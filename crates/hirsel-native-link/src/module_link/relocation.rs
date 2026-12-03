@@ -67,7 +67,7 @@ fn elf_use(arch: Arch, r_type: u32) -> Result<Use, String> {
 impl member::Reloc {
     pub(super) fn decode(&self, arch: Arch, section: &Section) -> Result<(Use, i64), String> {
         use object::macho::*;
-        match self.flags {
+        match self.flags() {
             RelocationFlags::Elf { r_type } => Ok((elf_use(arch, r_type.0)?, self.addend)),
             RelocationFlags::MachO {
                 r_type,
@@ -118,7 +118,8 @@ impl member::Reloc {
                     _ => {
                         return refuse(format_args!(
                             "unsupported Mach-O relocation {:?} at {:#x}",
-                            self.flags, self.site
+                            self.flags(),
+                            self.site
                         ));
                     }
                 };
@@ -167,4 +168,287 @@ pub(super) fn write_word(
         addend: offset as i64,
     });
     Ok(())
+}
+
+impl Link<'_> {
+    pub(super) fn resolve_relocation(
+        &self,
+        arch: Arch,
+        part: Part,
+        section: &Section,
+        relocation: &member::Reloc,
+    ) -> Result<Reference, String> {
+        let site = relocation.site;
+        let (kind, mut addend) = relocation.decode(arch, section)?;
+        let subtract = relocation
+            .subtractor()
+            .map(|index| self.resolve(part.0, index, 0))
+            .transpose()?;
+        let target = match relocation.target() {
+            RelocationTarget::Symbol(symbol) => {
+                // Absolute words and ELF S+A-P include A in the symbol's offset.
+                let offset = if matches!(kind, Use::Word | Use::Distance) && subtract.is_none() {
+                    std::mem::take(&mut addend)
+                } else {
+                    0
+                };
+                self.resolve(part.0, symbol, offset)?
+            }
+            RelocationTarget::Section(index) if matches!(kind, Use::Word) && subtract.is_none() => {
+                // A non-external Mach-O pointer contains the input address of its target.
+                let home = self.objects[part.0].section(index.0)?;
+                let offset = (addend as u64)
+                    .checked_sub(home.address)
+                    .ok_or("pointer before its input section")?;
+                addend = 0;
+                Target::Place((part.0, index.0), offset)
+            }
+            _ => return refuse("unsupported section-relative relocation"),
+        };
+        let takes_address = match arch {
+            Arch::X86_64 => relocation.rip_load() && matches!(target, Target::Place(..)),
+            Arch::Aarch64 => false,
+        };
+        Ok(Reference {
+            part,
+            site,
+            kind,
+            target,
+            addend,
+            subtract,
+            takes_address,
+        })
+    }
+}
+
+impl Placement {
+    /// Write one resolved relocation into the bands.
+    pub(super) fn apply(
+        &self,
+        arch: Arch,
+        objects: &[Arc<LinkMember>],
+        slots: u64,
+        reference: &Reference,
+        out: &mut Bands<'_>,
+    ) -> Result<(), String> {
+        let Reference {
+            part,
+            site,
+            kind,
+            target,
+            addend,
+            subtract,
+            takes_address,
+        } = *reference;
+        let band = self.bands[&part];
+        let at = self.starts[&part] + site;
+        let field = match band {
+            Band::Text => at as usize,
+            Band::Data => (at - slots) as usize,
+        };
+        match (kind, target) {
+            (Use::Word, Target::Import(import)) if subtract.is_none() => {
+                // Only a slab link keeps such a word (`link_core` refuses it for a pack).
+                out.words.push(hirsel_mod::slab::Word {
+                    site: offset32(at, "data")?,
+                    import: self.rows[&import],
+                    addend,
+                });
+            }
+            (Use::Word | Use::Distance, _) => {
+                let base = if kind == Use::Distance {
+                    Some(Target::Place(part, site))
+                } else {
+                    subtract
+                };
+                write_word(
+                    self,
+                    target,
+                    base,
+                    addend,
+                    at,
+                    &mut out.data[field..field + 8],
+                    out.data_fixups,
+                )?;
+            }
+            (Use::Direct(kind), _) => {
+                let (to, offset) = self.place(target)?;
+                match to {
+                    Band::Data => out.text_fixups.push(Fixup {
+                        site: offset32(at, "text")?,
+                        kind,
+                        bias: 0,
+                        addend: data_target(
+                            offset,
+                            addend,
+                            0,
+                            slots + out.data.len() as u64,
+                            "AArch64 local-data",
+                        )?,
+                    }),
+                    Band::Text => {
+                        // With T on a 4 KiB boundary, ADRP page differences and
+                        // low-12 fields inside text are independent of T.
+                        *out.text_align = (*out.text_align).max(4096);
+                        let target = offset
+                            .checked_add_signed(addend)
+                            .filter(|&n| n <= out.text.len() as u64)
+                            .ok_or("AArch64 local address outside text")?;
+                        let word: &mut [u8; 4] =
+                            (&mut out.text[field..field + 4]).try_into().unwrap();
+                        *word = kind
+                            .patch_aarch64(u32::from_le_bytes(*word), at, target)
+                            .ok_or("invalid AArch64 local-text instruction or address")?
+                            .to_le_bytes();
+                    }
+                }
+            }
+            (Use::Branch, _) => {
+                let (to, offset) = match target {
+                    Target::Import(row) => (Band::Text, self.row_stubs[&row]),
+                    other => self.place(other)?,
+                };
+                match (to, arch) {
+                    (Band::Data, Arch::X86_64) => {
+                        // x86-64 PIC `R_X86_64_PC32` addressing local data (`[rip + disp32]`).
+                        // `S + A - P = (D + offset + addend + bias) - (T + at + bias)`.
+                        let section = objects[part.0].section(part.1)?;
+                        let fields: &[(u64, u8)] = match out.cold_rip_fields.as_deref_mut() {
+                            Some(slot) => match slot {
+                                Some(fields) => fields,
+                                None => slot.insert(section.compute_rip_fields()?),
+                            },
+                            None => section.rip_fields()?,
+                        };
+                        let bias = fields
+                            .binary_search_by_key(&site, |&(field, _)| field)
+                            .ok()
+                            .map(|pos| fields[pos].1)
+                            .ok_or("PC32 is not a RIP-relative displacement")?;
+                        out.text_fixups.push(Fixup {
+                            site: offset32(at, "text")?,
+                            kind: Kind::Rel32Data,
+                            bias,
+                            addend: data_target(
+                                offset,
+                                addend,
+                                bias,
+                                slots + out.data.len() as u64,
+                                "PC32",
+                            )?,
+                        });
+                        return Ok(());
+                    }
+                    (Band::Data, Arch::Aarch64) => return refuse("a branch into data"),
+                    (Band::Text, Arch::X86_64) => {
+                        let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
+                        let Ok(value) = i32::try_from(distance) else {
+                            return refuse("a branch farther than 2 GiB");
+                        };
+                        out.text[field..field + 4].copy_from_slice(&value.to_le_bytes());
+                    }
+                    (Band::Text, Arch::Aarch64) => {
+                        let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
+                        if distance % 4 != 0 || !(-(1 << 27)..1 << 27).contains(&distance) {
+                            return refuse("a branch farther than 128 MiB");
+                        }
+                        let word =
+                            u32::from_le_bytes(out.text[field..field + 4].try_into().unwrap());
+                        let word = word & 0xfc00_0000 | (distance >> 2) as u32 & 0x03ff_ffff;
+                        out.text[field..field + 4].copy_from_slice(&word.to_le_bytes());
+                    }
+                }
+            }
+            (Use::Pointer | Use::PointerLow, _) => {
+                let fixed = offset32(at, "text")?;
+                let x86 = match arch {
+                    Arch::X86_64 => true,
+                    Arch::Aarch64 => false,
+                };
+                let bias = match u8::try_from(-i128::from(addend)) {
+                    Ok(bias) if x86 && (4..=8).contains(&bias) => bias,
+                    Ok(0) if !x86 => 0,
+                    _ => return refuse("a pointer load's addend"),
+                };
+                if takes_address {
+                    let (to, offset) = self.place(target)?;
+                    out.text[field - 2] = 0x8d;
+                    match to {
+                        Band::Text => {
+                            let distance = offset as i64 - (at as i64 + i64::from(bias));
+                            let Ok(value) = i32::try_from(distance) else {
+                                return refuse("code farther than 2 GiB");
+                            };
+                            out.text[field..field + 4].copy_from_slice(&value.to_le_bytes());
+                        }
+                        Band::Data => out.text_fixups.push(Fixup {
+                            site: fixed,
+                            kind: Kind::Rel32Data,
+                            bias,
+                            addend: offset as i64,
+                        }),
+                    }
+                } else {
+                    out.text_fixups.push(Fixup {
+                        site: fixed,
+                        kind: match (x86, kind) {
+                            (true, _) => Kind::Rel32Data,
+                            (false, Use::Pointer) => Kind::PageData,
+                            (false, _) => Kind::Low12LoadData,
+                        },
+                        bias,
+                        addend: self.slot(target) as i64,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Decode the original executable section. ELF function symbols can omit private
+/// helpers. Restart at known function boundaries so padding before a symbol
+/// cannot change the decoding of that function.
+pub(super) fn x86_rip_fields(code: &[u8], boundaries: BTreeSet<usize>) -> Box<[(u64, u8)]> {
+    use iced_x86::{Decoder, DecoderOptions, Register};
+    let mut fields = Vec::new();
+    let mut start = 0;
+    for end in boundaries.iter().copied().chain([code.len()]) {
+        let mut decoder =
+            Decoder::with_ip(64, &code[start..end], start as u64, DecoderOptions::NONE);
+        while decoder.can_decode() {
+            let instruction = decoder.decode();
+            if instruction.memory_base() == Register::RIP {
+                let offsets = decoder.get_constant_offsets(&instruction);
+                if offsets.displacement_size() == 4 {
+                    let field = instruction.ip() + offsets.displacement_offset() as u64;
+                    let bias = instruction.next_ip() - field;
+                    if (4..=8).contains(&bias) {
+                        fields.push((field, bias as u8));
+                    }
+                }
+            }
+        }
+        start = end;
+    }
+    debug_assert!(fields.windows(2).all(|w| w[0].0 < w[1].0));
+    fields.into_boxed_slice()
+}
+
+/// A closed fixup names a data byte or the one-past address. Use wide
+/// arithmetic so even the extreme ELF addends receive a module diagnostic.
+fn data_target(
+    offset: u64,
+    addend: i64,
+    bias: u8,
+    length: u64,
+    reloc: &str,
+) -> Result<i64, String> {
+    let target = i128::from(offset) + i128::from(addend) + i128::from(bias);
+    if !(0..=i128::from(length)).contains(&target) {
+        return refuse(format_args!(
+            "{reloc} target {target} outside data of length {length}"
+        ));
+    }
+    i64::try_from(target).map_err(|_| format!("{reloc} target exceeds a signed module addend"))
 }

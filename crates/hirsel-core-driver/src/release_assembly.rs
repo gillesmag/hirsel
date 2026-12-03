@@ -306,9 +306,10 @@ fn object<'m>(
             let module = module()?;
             let _emit = crate::meter::trace::span("emit");
             let mut glue = glue::Stored::new(store, emitter, options::optimized(options, instance));
+            let symbols = module.link_symbols();
             let object = emit_bound(
-                &module,
-                (module.link_symbols(), imports),
+                module,
+                (symbols, imports),
                 options,
                 key,
                 instance,

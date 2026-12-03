@@ -1,0 +1,17 @@
+pkg_v1.Package(
+    name: "hirsel.ai/fleet_journal_law",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("s3", Published(package: "hirsel.ai/s3", major: 1,
+        root: "sha256:d28143523c578e613d1db7f6815b1108861d7dec119a9806fd61cb231569487e",
+        locator: Git(url: "https://github.com/hirsel-lang/s3",
+        rev: "3bb11c00c7bffabc5771460741bb9e8ab2154ae5", reference: None, dir: None),
+        authority: [Net, Clock, Random, Tasks, Secret, Cred])),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+    ],
+)

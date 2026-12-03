@@ -227,6 +227,11 @@ fn define(
             FALLBACKS.fetch_add(1, Relaxed);
             // At opt_level none the passes before lowering are idempotent,
             // so this is the backtracking compilation of the same body.
+            // Release the first machine code and analyses before allowing
+            // the backtracking allocator to grow its live ranges.
+            let mut fresh = object.make_context();
+            std::mem::swap(&mut fresh.func, &mut context.func);
+            *context = fresh;
             observer
                 .compile(object, function, fallback, context)
                 .map_err(error)?;

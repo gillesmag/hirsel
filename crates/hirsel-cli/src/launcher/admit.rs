@@ -891,10 +891,9 @@ fn assemble<'a>(
     lease
         .publish(&ad.code, verified.recipe_bytes())
         .map_err(|e| unassembled(&e))?;
-    let publication = Publication::from_runtime(verified, &lease).map_err(|e| unassembled(&e))?;
-    let audit = hirsel_core_driver::foreign_archive::late_load::selected(publication.recipe())
+    let audit = hirsel_core_driver::foreign_archive::late_load::selected(verified.recipe())
         .map_err(|e| unassembled(&e))?;
-    let launch = &publication.recipe().launch;
+    let launch = &verified.recipe().launch;
     let launch_allowance = launch.n_place;
     let executable = hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?;
     crate::toolchain::native_target(&launch.target).map_err(Failure::Unassembled)?;
@@ -929,7 +928,7 @@ fn assemble<'a>(
     };
     // A recording serves in its own process, so only a plain Place gets a module.
     // Check PACK-7 before assembling the standalone image so a violation refuses cleanly.
-    let packed = (!recording && publication.serves_place()).then(|| publication.root());
+    let packed = (!recording && verified.serves_place()).then(|| verified.root());
     let module = packed
         .map(|root| {
             let mut native = native.clone();
@@ -947,6 +946,8 @@ fn assemble<'a>(
             "the release has no packed serving image".into(),
         ));
     }
+    // The standalone bodies need only be resident after packed member emission.
+    let publication = Publication::from_runtime(verified, &lease).map_err(|e| unassembled(&e))?;
     let product = publication
         .assemble_image(&native, Default::default(), library.as_deref())
         .map_err(native_assembly_failure)?;

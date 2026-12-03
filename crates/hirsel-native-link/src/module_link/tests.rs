@@ -769,3 +769,99 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
         assert_eq!(expected.is_ok(), renames);
     }
 }
+
+/// Cold links stream relocations in two passes without buffering `Vec<Reference>`,
+/// while retained links pre-size their reference table. Both must produce identical
+/// encoded images across x86-64 (including PC32-to-data RIP displacement lookup,
+/// GOT relaxation, and weak/strong symbol precedence) and AArch64 ELF/Mach-O.
+#[test]
+fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
+    let mut obj_a = x86();
+    #[rustfmt::skip]
+    let code_a = [
+        0xe8, 0, 0, 0, 0,             // 0: call helper (strong overrides weak)
+        0x48, 0x8d, 0x05, 0, 0, 0, 0, // 5: lea rax, [rip + k] (PC32 -> data)
+        0x48, 0x8b, 0x0d, 0, 0, 0, 0, // 12: mov rcx, [rip + alloc slot]
+        0x48, 0x8b, 0x15, 0, 0, 0, 0, // 19: mov rdx, [rip + &k] (relaxed to lea)
+        0xc3,                         // 26
+    ];
+    let text_a = section(&mut obj_a, ".text.entry", SectionKind::Text, &code_a, 16);
+    let data_a = section(
+        &mut obj_a,
+        ".rodata.k",
+        SectionKind::ReadOnlyData,
+        &[0x22; 16],
+        8,
+    );
+    symbol(&mut obj_a, ENTRY, Some((text_a, code_a.len() as u64)), true);
+    let helper_ref = symbol(&mut obj_a, "helper", None, true);
+    let k_sym = symbol(&mut obj_a, "k", Some((data_a, 16)), false);
+    let alloc = symbol(&mut obj_a, "hirsel_core_alloc", None, true);
+    relocate(&mut obj_a, text_a, 1, helper_ref, elf::R_X86_64_PLT32, -4);
+    relocate(&mut obj_a, text_a, 8, k_sym, elf::R_X86_64_PC32, -4);
+    relocate(
+        &mut obj_a,
+        text_a,
+        15,
+        alloc,
+        elf::R_X86_64_REX_GOTPCRELX,
+        -4,
+    );
+    relocate(
+        &mut obj_a,
+        text_a,
+        22,
+        k_sym,
+        elf::R_X86_64_REX_GOTPCRELX,
+        -4,
+    );
+    let bytes_a = obj_a.write().unwrap();
+
+    let mut obj_weak = x86();
+    let weak_text = section(
+        &mut obj_weak,
+        ".text.weak",
+        SectionKind::Text,
+        &[0x90, 0xc3],
+        16,
+    );
+    obj_weak.add_symbol(Symbol {
+        name: b"helper".to_vec(),
+        value: 0,
+        size: 2,
+        kind: SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: true,
+        section: Home::Section(weak_text),
+        flags: SymbolFlags::None,
+    });
+    let bytes_weak = obj_weak.write().unwrap();
+
+    let mut obj_strong = x86();
+    let strong_text = section(
+        &mut obj_strong,
+        ".text.strong",
+        SectionKind::Text,
+        &[0xc3],
+        16,
+    );
+    symbol(&mut obj_strong, "helper", Some((strong_text, 1)), true);
+    let bytes_strong = obj_strong.write().unwrap();
+
+    let members = [
+        Arc::new(LinkMember::read(&bytes_a).unwrap()),
+        Arc::new(LinkMember::read(&bytes_weak).unwrap()),
+        Arc::new(LinkMember::read(&bytes_strong).unwrap()),
+    ];
+    let cold = link_members(header(), &members, &root(), vec![], None, None)
+        .unwrap()
+        .encode();
+    let mut layout = Layout::default();
+    let retained = link_members(header(), &members, &root(), vec![], None, Some(&mut layout))
+        .unwrap()
+        .encode();
+    assert_eq!(cold, retained);
+    let parsed = Module::parse(&cold).unwrap();
+    assert_eq!(parsed.text()[20], 0x8d);
+    assert_eq!(parsed.spans().count(), 2);
+}

@@ -34,6 +34,10 @@ pub opaque type LocalHttpFront {
     sessions: FrontTasks,
 }
 
+// Opens the embedded host's local dialer inside the Front Unit so dial capture matches
+// the Front Unit key without making `launch_emit` reachable from `serve_installed` (PACK-7).
+type EmbedFrontDials = StaticFn[fn(u64) -> Result[Inbox[std.wsock.Dial], Capacity]]
+
 // What the Front's Unit opens for clients: it binds the address and answers the bound
 // one, takes a listener its host bound, or makes the local dial connection and hands
 // the dialer out. An inbox stays in the Unit that made it (CONC-17).
@@ -41,7 +45,8 @@ type FrontSource: cross =
     BindAddress(Net, Addr, core.Client[Result[Addr, NetError]])
     | BoundListener(Listener)
     | ProvidedBound(Listener)
-    | LocalOpens(u64, LocalSocket, Option[core.Client[std.wsock.Dialer]])
+    | LocalOpens(u64, LocalSocket, core.Client[std.wsock.Dialer])
+    | EmbeddedOpens(u64, LocalSocket, EmbedFrontDials)
 
 // A local open comes from this process, so its socket limits cross as numbers and the
 // Front applies the native origin policy (an `OriginPolicy` holds an `Arc`).
@@ -94,29 +99,19 @@ fn run_local_http_front(take seed: LocalFrontStart) -> Result[(), NetError] wait
         BoundListener(take listener) => NetworkListener(take listener),
         ProvidedBound(_) => return Error(Reset),
         LocalOpens(opens, socket, take reply) => {
-            if none(reply) {
-                emit_embed_tag(1u8)
-            }
             let (take dialer, take dials) = match std.wsock.dials(opens) {
                 Ok(take pair) => take pair,
-                Error(cap) => {
-                    if none(reply) {
-                        emit_embed_capacity(cap)
-                    }
-                    return Error(Exhausted)
-                },
+                Error(_) => return Error(Exhausted),
             }
-            if let Some(take to) = take reply {
-                let _ = conn.send(to, take dialer)
+            let _ = conn.send(reply, take dialer)
+            local_front_dials(take dials, socket)
+        },
+        EmbeddedOpens(opens, socket, open_dials) => {
+            let open = code.callable(open_dials)
+            let Ok(take dials) = open(opens) else {
+                return Error(Exhausted)
             }
-            let mut local = std.wsock.defaults(std.http_origin.native_origin())
-            local.max_frame = socket.max_frame
-            local.upgrade_ms = socket.upgrade_ms
-            local.hello_ms = socket.hello_ms
-            local.pending_max = socket.pending_max
-            local.close_ms = socket.close_ms
-            local.idle_ms = socket.idle_ms
-            LocalDials(take dials, take local)
+            local_front_dials(take dials, socket)
         },
     }
     if let Error(_) = conn.send(ready, take to_front) {
@@ -124,6 +119,17 @@ fn run_local_http_front(take seed: LocalFrontStart) -> Result[(), NetError] wait
     }
     run_front_group(take intake, LocalLink(take from_place, take place), tasks, clock, take cfg,
         limits, None, None)
+}
+
+fn local_front_dials(take dials: Inbox[std.wsock.Dial], socket: LocalSocket) -> FrontIntake {
+    let mut local = std.wsock.defaults(std.http_origin.native_origin())
+    local.max_frame = socket.max_frame
+    local.upgrade_ms = socket.upgrade_ms
+    local.hello_ms = socket.hello_ms
+    local.pending_max = socket.pending_max
+    local.close_ms = socket.close_ms
+    local.idle_ms = socket.idle_ms
+    LocalDials(take dials, take local)
 }
 
 /// Start the local host's ingress on its bound listener. Only the exchange

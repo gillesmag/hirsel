@@ -444,7 +444,7 @@ pub(super) fn emit_unit(
     cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     emit_bound(
-        module,
+        Cow::Borrowed(module),
         (symbols(), &Default::default()),
         options,
         object_key,
@@ -455,7 +455,7 @@ pub(super) fn emit_unit(
 }
 
 pub(super) fn emit_bound(
-    module: &Module,
+    module: Cow<'_, Module>,
     (mut symbols, imported): (Vec<String>, &hirsel_core_ir::extent::ViewImports),
     options: &NativeOptions,
     object_key: ContentHash,
@@ -464,7 +464,8 @@ pub(super) fn emit_bound(
     reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     let _timing = crate::meter::law_report::span("codegen");
-    let (shared, recipes) = prepare_bound(module.clone(), &mut symbols, imported, options, reach)?;
+    let (shared, recipes) =
+        prepare_bound(module.into_owned(), &mut symbols, imported, options, reach)?;
     let module = &shared;
     match options.backend {
         Backend::Cranelift => emit_cranelift_with_layouts(

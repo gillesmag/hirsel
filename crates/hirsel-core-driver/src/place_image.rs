@@ -30,9 +30,12 @@ impl Publication {
                 &NativeSemantics,
             )?,
         };
-        verified.assemble_place_image(options, counters, retained)
+        let published = retained.is_none().then_some(store);
+        verified.assemble_place_from(options, counters, retained, published)
     }
+}
 
+impl crate::code_admission::RuntimeRelease {
     pub fn serves_place(&self) -> bool {
         let main = self.recipe.serve().expect("verified main");
         matches!(main.role, Role::Serve(wire::Serve::Place(_)))
@@ -53,7 +56,7 @@ pub fn packed_module(
     if verified.serving_executor(&plan) == ServingExecutor::Dedicated {
         return Ok(None);
     }
-    match verified.assemble_place_image(options, Default::default(), None) {
+    match verified.assemble_place_from(options, Default::default(), None, Some(store)) {
         Ok(product) => Ok(Some(product)),
         Err(NativeStop::Module(_)) => Ok(None),
         Err(stop) => Err(stop),
@@ -160,10 +163,20 @@ impl VerifiedRelease {
 
     /// The launcher and public module builder accept the same verified release.
     pub fn assemble_place_image(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        retained: Option<&mut PlaceLink>,
+    ) -> Result<BuildProduct, NativeStop> {
+        self.assemble_place_from(options, counters, retained, None)
+    }
+
+    fn assemble_place_from(
         mut self,
         options: &NativeOptions,
         mut counters: crate::reach::ReachCounters,
         mut retained: Option<&mut PlaceLink>,
+        published: Option<&CodeStore>,
     ) -> Result<BuildProduct, NativeStop> {
         let main = self.recipe().serve().expect("admitted Serve");
         let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
@@ -191,7 +204,7 @@ impl VerifiedRelease {
             .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
         let environment =
             ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
-        let mut members = place_members::Members::default();
+        let mut members = place_members::Members::new(retained.is_some());
         let entry = &placement.factory.identity;
         let factory_unit = &export.units[entry];
         let declaration = factory_unit
@@ -310,11 +323,13 @@ impl VerifiedRelease {
         let placed = members.units(
             retained.as_deref(),
             environment,
-            &store,
+            (&store, published),
             units,
             &options,
             &contracts,
         )?;
+        drop(facts);
+        drop(contracts);
         for (identity, member, sites) in placed {
             objects.push(member);
             bound.insert(identity, sites);
@@ -331,7 +346,9 @@ impl VerifiedRelease {
                 )
             })
             .collect::<Vec<_>>();
+        drop(export.addresses);
         let carriers = members.revision_carriers(retained.as_deref_mut(), target, &revisions)?;
+        drop(revisions);
         let sources = place_members::ProjectionSources::for_members(
             retained.as_deref_mut().and_then(|link| link.sources.take()),
             target,
@@ -353,9 +370,14 @@ impl VerifiedRelease {
             inputs.push(members.support(retained.as_deref(), key, || Ok(bytes.to_vec()))?);
         }
         inputs.extend(objects);
-        inputs.extend(members.glue.values().cloned());
+        if retained.is_some() {
+            inputs.extend(members.glue.values().cloned());
+        } else {
+            inputs.extend(std::mem::take(&mut members.glue).into_values());
+            crate::working_sets::release_unused_pages();
+        }
         let phase = crate::meter::trace::span("Place link and encode");
-        let image = module_link::link_members(
+        let linked = module_link::link_members(
             header,
             &inputs,
             &roots,
@@ -376,19 +398,69 @@ impl VerifiedRelease {
                 };
             }
             NativeStop::Module(reason)
-        })?
-        .encode();
+        })?;
+        drop(inputs);
+        if retained.is_none() {
+            crate::working_sets::release_unused_pages();
+        }
+        crate::native::placement::check_serving_pack7_imports(&linked.imports)?;
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&options.output);
+        let (file, identity, write_error) = match opened {
+            Ok(mut file) => match linked.write_and_digest(&mut file) {
+                Ok(identity) => (Some(file), identity, None),
+                Err(error) => {
+                    drop(file);
+                    let _ = std::fs::remove_file(&options.output);
+                    (None, ContentHash::default(), Some(error))
+                }
+            },
+            Err(error) => {
+                let identity = linked
+                    .write_and_digest(&mut std::io::sink())
+                    .unwrap_or_default();
+                (None, identity, Some(error))
+            }
+        };
+        if retained.is_none() {
+            crate::working_sets::release_unused_pages();
+        }
         drop(phase);
         if let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal()) {
             crate::meter::trace::mark("Place full link, because:");
             crate::meter::trace::mark(reason);
         }
-        let phase = crate::meter::trace::span("Place parse and digest");
-        let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
-        crate::native::placement::check_serving_pack7(&module)?;
-        let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
-        let identity = hirsel_mod::digest(&image);
-        drop(phase);
+        let summary = if let Some(file) = file {
+            let phase = crate::meter::trace::span("Place parse and digest");
+            let mapped = ReadOnlyMap::open(&file).map_err(|e| {
+                let _ = std::fs::remove_file(&options.output);
+                error(e.to_string())
+            })?;
+            let parsed = hirsel_mod::Module::parse(mapped.bytes())
+                .map_err(|e| error(format!("{e:?}")))
+                .and_then(|module| {
+                    crate::native::placement::check_serving_pack7(&module)?;
+                    Ok(crate::native::placement::ModulePlacement::place(
+                        &module, &placement,
+                    ))
+                });
+            drop(mapped);
+            drop(file);
+            drop(phase);
+            match parsed {
+                Ok(summary) => Some(summary),
+                Err(stop) => {
+                    let _ = std::fs::remove_file(&options.output);
+                    return Err(stop);
+                }
+            }
+        } else {
+            None
+        };
         counters.source_map_rebased = 0;
         members.reads.report();
         let product = BuildProduct {
@@ -398,7 +470,7 @@ impl VerifiedRelease {
             address: placement.activation.address,
             recipe: Some(root),
             assembly: None,
-            placement: Some(summary),
+            placement: summary,
             revision: hirsel_core_ir::code_revision(placement.activation.address),
             compiled: members.emitted,
             linked: true,
@@ -407,14 +479,14 @@ impl VerifiedRelease {
             reach: counters,
             coverage: None,
         };
-        match std::fs::write(&options.output, &image) {
-            Ok(()) => {
+        match write_error {
+            None => {
                 if let Some(retained) = retained {
                     members.retain(retained, environment);
                 }
                 Ok(product)
             }
-            Err(error) => Err(NativeStop::Output {
+            Some(error) => Err(NativeStop::Output {
                 product: Box::new(product),
                 error,
             }),
@@ -539,5 +611,84 @@ impl VerifiedRelease {
                 root, module, activation, factory, accessors, revisions, handoff,
             )
         })
+    }
+}
+
+/// Read-only private file mapping used to validate a freshly streamed `.hirsel-mod`
+/// without allocating a second whole-module heap buffer (counted against `RLIMIT_DATA`).
+#[cfg(unix)]
+struct ReadOnlyMap {
+    at: *mut libc::c_void,
+    len: usize,
+}
+
+#[cfg(unix)]
+impl ReadOnlyMap {
+    fn open(file: &std::fs::File) -> std::io::Result<Self> {
+        use std::os::fd::AsRawFd;
+        let len = usize::try_from(file.metadata()?.len())
+            .map_err(|_| std::io::Error::other("module file exceeds address space"))?;
+        if len == 0 {
+            return Ok(Self {
+                at: std::ptr::null_mut(),
+                len: 0,
+            });
+        }
+        // SAFETY: read-only private mapping of `len > 0` bytes of an open file
+        // that we have finished writing and flushing.
+        let at = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if at == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { at, len })
+    }
+
+    fn bytes(&self) -> &[u8] {
+        if self.len == 0 {
+            &[]
+        } else {
+            // SAFETY: `self.at` is valid for `self.len` immutable bytes until `Drop`.
+            unsafe { std::slice::from_raw_parts(self.at.cast::<u8>(), self.len) }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnlyMap {
+    fn drop(&mut self) {
+        if self.len != 0 {
+            // SAFETY: `self.at` and `self.len` come from `Self::open`'s `mmap`.
+            unsafe {
+                libc::munmap(self.at, self.len);
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct ReadOnlyMap(Vec<u8>);
+
+#[cfg(not(unix))]
+impl ReadOnlyMap {
+    fn open(file: &std::fs::File) -> std::io::Result<Self> {
+        use std::io::{Read, Seek};
+        let mut file = file.try_clone()?;
+        file.seek(std::io::SeekFrom::Start(0))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(Self(bytes))
+    }
+
+    fn bytes(&self) -> &[u8] {
+        &self.0
     }
 }

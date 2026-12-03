@@ -155,27 +155,31 @@ impl Layout {
             }
             if prior.format != next.format
                 || prior.arch != next.arch
-                || prior.symbols.len() != next.symbols.len()
-                || prior.sections.len() != next.sections.len()
+                || prior.symbols().len() != next.symbols().len()
+                || prior.sections().len() != next.sections().len()
             {
                 return Err("a member's format, symbol count or section count changed");
             }
-            for ((&index, old), (&at, new)) in prior.symbols.iter().zip(&next.symbols) {
+            for (old, new) in prior.symbols().iter().zip(next.symbols()) {
+                let index = old.index as usize;
+                let at = new.index as usize;
                 if index != at
-                    || old.global != new.global
-                    || old.weak != new.weak
-                    || old.undefined != new.undefined
-                    || old.home != new.home
+                    || old.global() != new.global()
+                    || old.weak() != new.weak()
+                    || old.undefined() != new.undefined()
+                    || old.home() != new.home()
                     || old.address != new.address
                 {
                     return Err("a member's symbol changed");
                 }
-                if old.name == new.name {
+                let old_name = prior.symbol_name(old);
+                let new_name = next.symbol_name(new);
+                if old_name == new_name {
                     continue;
                 }
                 // A sized function's name is its span's name in the image.
-                if old.undefined
-                    || prior.sections.values().any(|section| {
+                if old.undefined()
+                    || prior.sections().iter().any(|(_, section)| {
                         section
                             .functions
                             .iter()
@@ -184,21 +188,21 @@ impl Layout {
                 {
                     return Err("a member renamed a reference or a function");
                 }
-                if old.global
-                    && (linked.names.defined.get(&*old.name) != Some(&(object, index))
-                        || linked.names.defined.contains_key(&*new.name)
-                        || read(&old.name)
-                        || read(&new.name)
-                        || !renamed.insert(&*new.name))
+                if old.global()
+                    && (linked.names.defined.get(old_name) != Some(&(object, index))
+                        || linked.names.defined.contains_key(new_name)
+                        || read(old_name)
+                        || read(new_name)
+                        || !renamed.insert(new_name))
                 {
                     return Err("a member renamed a global another resolution reads");
                 }
             }
-            for (&index, old) in &prior.sections {
+            for &(index_u32, ref old) in prior.sections() {
+                let index = index_u32 as usize;
                 let section = next
-                    .sections
-                    .get(&index)
-                    .ok_or("a member's section moved")?;
+                    .section(index)
+                    .map_err(|_| "a member's section moved")?;
                 if section.name != old.name
                     || section.kind != old.kind
                     || section.address != old.address
@@ -274,6 +278,7 @@ impl Layout {
                     data_fixups: &mut data_fixups,
                     words: &mut words,
                     text_align: &mut text_align,
+                    cold_rip_fields: None,
                 };
                 linked
                     .at

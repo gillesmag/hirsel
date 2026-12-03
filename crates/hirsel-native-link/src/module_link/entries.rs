@@ -71,7 +71,7 @@ pub(super) fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), 
         .filter(|fixup| fixup.kind == Kind::Rel64Text)
         .map(|fixup| (fixup.site, fixup.addend))
         .collect();
-    for (&name, &(object, symbol)) in &link.globals {
+    for (&name, &(object, symbol, _)) in &link.globals {
         let Some(adapter) = name.strip_suffix(hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes())
         else {
             continue;

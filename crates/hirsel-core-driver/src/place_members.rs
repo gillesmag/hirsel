@@ -9,6 +9,49 @@ use place_objects::Member;
 type Definitions = BTreeMap<ContentHash, Member>;
 type Unit = crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>;
 
+/// Cold launcher misses can reopen their admitted inputs from the published
+/// store. A retained dev link already owns decoded frames for the next edit.
+enum PendingUnit<'a> {
+    Decoded(Unit),
+    Stored {
+        store: &'a CodeStore,
+        code: BodyRef,
+        values: Vec<(DefPath, Arc<hirsel_core_ir::StaticValue>)>,
+    },
+}
+
+impl PendingUnit<'_> {
+    fn into_parts(self) -> Result<(Module, Arc<Annex>, BodyRef), NativeStop> {
+        let (store, code, values) = match self {
+            Self::Decoded(unit) => return Ok((unit.module.into_module(), unit.annex, unit.code)),
+            Self::Stored {
+                store,
+                code,
+                values,
+            } => (store, code, values),
+        };
+        let read = |kind, object: &ObjectRef| {
+            crate::code_admission::read_stored_object(store, kind, object, &Debit::unlimited())
+        };
+        let mut module = normal::assembly_module(&read(ObjectKind::Body, &code.body)?);
+        module
+            .bind_constants(|path| {
+                values
+                    .iter()
+                    .find(|(p, _)| p == path)
+                    .map(|(_, v)| v.as_ref().clone())
+            })
+            .map_err(|path| NativeStop::Link(format!("missing admitted constant {path}")))?;
+        let annex = Annex::read_frame(
+            &read(ObjectKind::Annex, &code.annex)?,
+            module.functions.len(),
+            &Debit::unlimited(),
+        )
+        .map_err(AdmissionError::from)?;
+        Ok((module, Arc::new(annex), code))
+    }
+}
+
 fn held(definitions: BTreeMap<ContentHash, place_objects::Held>) -> Definitions {
     definitions
         .into_iter()
@@ -146,6 +189,7 @@ impl ProjectionSources {
 
 #[derive(Default)]
 pub(super) struct Members {
+    retain: bool,
     units: BTreeMap<ContentHash, Product>,
     shapes: BTreeMap<ContentHash, ContentHash>,
     facts: BTreeMap<ContentHash, Arc<Facts>>,
@@ -190,6 +234,13 @@ impl Reads {
 }
 
 impl Members {
+    pub(super) fn new(retain: bool) -> Self {
+        Self {
+            retain,
+            ..Self::default()
+        }
+    }
+
     /// The facts of the unit whose body is `body`, read from `module` only
     /// when the previous recipe had no unit of that body.
     pub(super) fn facts(
@@ -210,7 +261,9 @@ impl Members {
                 })
             }
         };
-        self.facts.insert(body, facts.clone());
+        if self.retain {
+            self.facts.insert(body, facts.clone());
+        }
         Ok(facts)
     }
 
@@ -238,7 +291,9 @@ impl Members {
                 views().map(|(id, u)| (id, std::borrow::Cow::Borrowed(u.module.module()))),
             )?),
         };
-        self.contracts = Some((key, contracts.clone()));
+        if self.retain {
+            self.contracts = Some((key, contracts.clone()));
+        }
         Ok(contracts)
     }
 
@@ -249,7 +304,7 @@ impl Members {
         &mut self,
         prior: Option<&PlaceLink>,
         environment: ContentHash,
-        store: &Store,
+        (store, published): (&Store, Option<&CodeStore>),
         units: Vec<(Identity, Unit, &Facts)>,
         options: &NativeOptions,
         contracts: &ViewContracts,
@@ -274,7 +329,9 @@ impl Members {
                 Some(shape) => *shape,
                 None => binding::emission_shape(&unit.annex)?,
             };
-            self.shapes.insert(annex, shape);
+            if self.retain {
+                self.shapes.insert(annex, shape);
+            }
             let key = super::key(
                 "hirsel.place-unit.v3",
                 &(
@@ -302,33 +359,52 @@ impl Members {
                 }),
             };
             if product.is_none() {
+                let pending = match published {
+                    Some(store) => PendingUnit::Stored {
+                        store,
+                        code: unit.code,
+                        values: unit.values,
+                    },
+                    None => PendingUnit::Decoded(unit),
+                };
                 misses.push((
                     placed.len(),
                     key,
                     optimized,
                     identity.clone(),
-                    unit,
+                    pending,
                     imports,
                 ));
             }
             placed.push((identity, key, optimized, product));
         }
+        let retain = self.retain;
+        if published.is_some() {
+            crate::working_sets::release_unused_pages();
+        }
         let emitted = hirsel_guard::in_order(
             misses,
-            |(index, key, optimized, identity, unit, imports)| {
+            |(index, key, optimized, identity, pending, imports)| {
                 let _phase = crate::meter::trace::span("Place unit emit");
                 let mut required = place_objects::Required::new(&cleanups, optimized);
-                let mut module = unit.module.into_module();
-                let added = bind_module(&mut module, &unit.annex, Some(&identity.symbol()));
-                let sites = binding::Bound::of(&unit.annex, Some(added));
-                let object = crate::native::emit_bound(
-                    &module,
-                    (module.link_symbols(), &imports),
-                    options,
-                    unit.code.body.hash,
-                    &identity,
-                    &mut required,
-                    None,
+                let (mut module, annex, code) = pending.into_parts()?;
+                let added = bind_module(&mut module, &annex, Some(&identity.symbol()));
+                let sites = binding::Bound::of(&annex, Some(added));
+                drop(annex);
+                let symbols = module.link_symbols();
+                let object = hirsel_guard::with_memory_context(
+                    format!("emitting Place member {}", identity.definition),
+                    || {
+                        crate::native::emit_bound(
+                            Cow::Owned(module),
+                            (symbols, &imports),
+                            options,
+                            code.body.hash,
+                            &identity,
+                            &mut required,
+                            None,
+                        )
+                    },
                 )
                 .map_err(|message| NativeStop::Emit {
                     definition: identity.definition.clone(),
@@ -345,8 +421,13 @@ impl Members {
                     &required.definitions,
                     sites.anchored.clone(),
                 )?;
+                let large = !retain && object.bytes.len() >= 1 << 20;
+                drop(object);
+                if large {
+                    crate::working_sets::release_unused_pages();
+                }
                 let product = Product {
-                    annex: unit.code.annex.hash,
+                    annex: code.annex.hash,
                     member,
                     sites: Arc::new(sites),
                     definitions: held(required.definitions),
@@ -355,6 +436,9 @@ impl Members {
             },
         )?;
         drop(cleanups);
+        if !self.retain {
+            crate::working_sets::release_unused_pages();
+        }
         self.emitted += emitted.len();
         for (index, product) in emitted {
             placed[index].3 = Some(product);
@@ -363,13 +447,19 @@ impl Members {
         for (identity, key, optimized, product) in placed {
             let product = product.expect("every miss was emitted");
             for (&hash, definition) in &product.definitions {
-                self.definitions
-                    .entry((optimized, hash))
-                    .or_insert_with(|| definition.clone());
+                if self.retain {
+                    self.definitions
+                        .entry((optimized, hash))
+                        .or_insert_with(|| definition.clone());
+                }
                 self.glue.entry(hash).or_insert_with(|| definition.clone());
             }
-            members.push((identity, product.member.clone(), product.sites.clone()));
-            self.units.insert(key, product);
+            if self.retain {
+                members.push((identity, product.member.clone(), product.sites.clone()));
+                self.units.insert(key, product);
+            } else {
+                members.push((identity, product.member, product.sites));
+            }
         }
         Ok(members)
     }
@@ -432,7 +522,9 @@ impl Members {
                 .decode(&emit().map_err(NativeStop::Module)?)
                 .map_err(NativeStop::Module)?,
         };
-        self.support.insert(key, member.clone());
+        if self.retain {
+            self.support.insert(key, member.clone());
+        }
         Ok(member)
     }
 

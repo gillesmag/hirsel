@@ -228,6 +228,16 @@ fn a_module_that_breaks_one_rule_is_refused() {
     assert_eq!(Module::parse(&arm.encode()).err(), Some(TextFixups));
 }
 
+#[test]
+fn write_and_digest_matches_encode_and_digest() {
+    let expected = image().encode();
+    let expected_digest = crate::digest(&expected);
+    let mut streamed = Vec::new();
+    let got_digest = image().write_and_digest(&mut streamed).unwrap();
+    assert_eq!(streamed, expected);
+    assert_eq!(got_digest, expected_digest);
+}
+
 /// A module comes off a socket: no prefix and no corrupted word may panic the reader.
 #[test]
 fn truncated_and_corrupted_modules_are_refused_without_a_panic() {

@@ -74,9 +74,9 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
             (BindAddress(network, at, take address_to), true)
         },
         Some(Configured(Local(take dialing))) => (LocalOpens(limit + 1u64 + app_sockets,
-            local_socket(wire_config.socket), Some(take dialing)), false),
-        Some(Embedded) => (LocalOpens(limit + 1u64 + app_sockets, local_socket(wire_config.socket),
-            None), false),
+            local_socket(wire_config.socket), take dialing), false),
+        Some(Embedded(open_dials)) => (EmbeddedOpens(limit + 1u64 + app_sockets,
+            local_socket(wire_config.socket), open_dials), false),
         _ => {
             let _ = channel.try_send(head_to, HeadClose)
             return Ok(())

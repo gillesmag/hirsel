@@ -87,7 +87,7 @@ fn prepare_publication_call(
         }
         let imports = contracts.imports(module, &symbols);
         let object = emit_bound(
-            module,
+            std::borrow::Cow::Borrowed(module),
             (symbols, &imports),
             &options,
             publication.addresses[id],

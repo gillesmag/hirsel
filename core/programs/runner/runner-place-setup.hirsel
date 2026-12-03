@@ -83,7 +83,7 @@ pub type HostedConfig[G: send, H: shareable + inert + send, S: send, A: send]: s
     members: Option[LocalMembers[G, H]],
 }
 
-type PlaceListen: send = Configured(Listen) | Embedded | Attached
+type PlaceListen: send = Configured(Listen) | Embedded(EmbedFrontDials) | Attached
 
 type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     startup: Option[ServingStartup],

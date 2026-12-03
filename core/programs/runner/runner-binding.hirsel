@@ -459,6 +459,17 @@ fn emit_embed_start_error(problem: StartError) {
     let _ = launch_emit(out)
 }
 
+fn embed_open_dials(opens: u64) -> Result[Inbox[std.wsock.Dial], Capacity] {
+    emit_embed_tag(1u8)
+    match std.wsock.dials(opens) {
+        Ok((take _dialer, take dials)) => Ok(take dials),
+        Error(cap) => {
+            emit_embed_capacity(cap)
+            Error(cap)
+        },
+    }
+}
+
 fn embed_on_ready(launch: LaunchEnv, max_frame: u64) {
     if launch.embedded {
         let mut out: Bytes = list.with_capacity(9u64)
@@ -501,7 +512,7 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
     let launch = launch_env()
     let mut cfg = local_place_run(take p)
     if launch.embedded {
-        cfg.listen = Embedded
+        cfg.listen = Embedded(code.describe(embed_open_dials))
     }
     let result = operate_with_report_body(launch, mut made, take cfg, take stop, status,
         take watching, take observer, report, take probe, held, settings)

@@ -459,7 +459,7 @@ impl CheckProduct {
                 );
                 let symbols = materialized.link_symbols(instance, &module, &names);
                 let object = emit_bound(
-                    &module,
+                    module,
                     (symbols, &views.imports),
                     options,
                     object_key,

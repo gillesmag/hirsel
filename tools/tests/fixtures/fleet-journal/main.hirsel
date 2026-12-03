@@ -2,7 +2,7 @@ fn schema(mut d: store.Declare) -> Result[store.Cell[u64], store.Error] {
     store.declare_cell(mut d, "value", std.codec.of_u64())
 }
 
-fn swap(mut tx: store.Tx, cell: store.Cell[u64], caller: runner.Caller, value: u64) -> Result[u64,
+fn swap(mut tx: store.Tx, cell: store.Cell[u64], caller: runner.Caller, take value: u64) -> Result[u64,
     Never] {
     let before = result.unwrap(store.cell_fetch(tx, cell))
     result.unwrap(store.cell_set(mut tx, cell, value))

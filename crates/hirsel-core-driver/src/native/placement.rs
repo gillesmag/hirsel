@@ -54,7 +54,19 @@ pub fn class_name(class: Class) -> &'static str {
 /// Check that a module's complete import table fits the serving pool's PACK-7 mask
 /// (`Mask::PROVIDER`, `serving = true`).
 pub fn check_serving_pack7(module: &Module<'_>) -> Result<(), crate::NativeStop> {
-    for import in module.imports() {
+    check_serving_pack7_iter(module.imports())
+}
+
+/// Check an unencoded module's import table against the serving pool's PACK-7 mask
+/// before streaming it to disk.
+pub fn check_serving_pack7_imports(imports: &[Import]) -> Result<(), crate::NativeStop> {
+    check_serving_pack7_iter(imports.iter().copied())
+}
+
+fn check_serving_pack7_iter(
+    imports: impl IntoIterator<Item = Import>,
+) -> Result<(), crate::NativeStop> {
+    for import in imports {
         if let Import::Row(row) = import
             && !Mask::PROVIDER.admits_row(row, true)
         {
