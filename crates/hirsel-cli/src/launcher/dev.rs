@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::launch_settings::DevTiming;
+use crate::request::launch::dev::telemetry as dev_telemetry;
 
 use super::store_open::StoreId;
 
@@ -70,6 +71,7 @@ pub(crate) struct DevChild {
     child: RunningChild,
     endpoint: Arc<Mutex<Option<DevEndpoint>>>,
     tape: Option<PathBuf>,
+    telemetry: Option<dev_telemetry::Reader>,
     /// The Front end of a Place child's stream, held until the ingress has it.
     front: Option<UnixStream>,
 }
@@ -79,7 +81,7 @@ enum Role<'a> {
     /// A program that is not a Place inherits the listener as FD 3 with `LISTEN_FDS`.
     Plain(&'a TcpListener),
     /// A Place that serves its Front session over the Store at this descriptor.
-    Serving(&'a Path, RawFd),
+    Serving(&'a Path, RawFd, Option<dev_telemetry::Session>),
     /// A predecessor install over the Store at this descriptor.
     Install(RawFd),
 }
@@ -229,6 +231,19 @@ impl DevChild {
         Arc::clone(&self.endpoint)
     }
 
+    fn drain_telemetry(&mut self) {
+        let ended = self.child.status.is_some();
+        let result = if ended {
+            self.telemetry.take().map(|mut reader| reader.drain(true))
+        } else {
+            self.telemetry.as_mut().map(|reader| reader.drain(false))
+        };
+        if let Some(Err(error)) = result {
+            self.telemetry = None;
+            eprintln!("hirsel dev: telemetry reader stopped: {error}");
+        }
+    }
+
     pub(crate) fn exited(&mut self) -> io::Result<Option<Status>> {
         if let Ok(mut guard) = self.endpoint.try_lock()
             && let Some(endpoint) = guard.as_mut()
@@ -239,6 +254,7 @@ impl DevChild {
         if self.child.status.is_none() && self.child.process.exited() {
             self.child.reap_leader()?;
         }
+        self.drain_telemetry();
         Ok(self.child.status)
     }
 
@@ -318,6 +334,7 @@ impl Drop for DevChild {
         }
         let _ = self.child.signal(libc::SIGKILL);
         let _ = self.child.reap_leader();
+        self.drain_telemetry();
         if let Some(tape) = &self.tape {
             eprintln!("hirsel dev: tape {}", tape.display());
         }
@@ -374,6 +391,7 @@ fn spawn_child(
 ) -> io::Result<DevChild> {
     for name in [
         LAUNCH_IMAGE_ENV,
+        hirsel_core_ids::launch::TELEMETRY_SINK_ENV,
         hirsel_core_net::resolver::INSTANCE_ENV,
         hirsel_core_ids::launch::PLACES_ENV,
         "HIRSEL_CONTROL_FD",
@@ -411,11 +429,11 @@ fn spawn_child(
             slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
             command.env("LISTEN_FDS", "1");
         }
-        Role::Serving(_, store) | Role::Install(store) => {
+        Role::Serving(_, store, _) | Role::Install(store) => {
             slots.push((above_launch_slots(store)?, 5));
         }
     }
-    let endpoint = if let Role::Serving(scratch, _) = role {
+    let endpoint = if let Role::Serving(scratch, _, _) = &role {
         let (ours, theirs) = UnixStream::pair()?;
         let control = if ceiling.needed() {
             ceiling.start(&mut command, Some(&theirs))?
@@ -436,6 +454,13 @@ fn spawn_child(
         None
     };
     let listening = matches!(role, Role::Plain(_));
+    let telemetry = if let Role::Serving(_, _, Some(session)) = role {
+        dev_telemetry::Reader::attach(session, &mut command, &mut slots)
+            .inspect_err(|error| eprintln!("hirsel dev: cannot attach telemetry: {error}"))
+            .ok()
+    } else {
+        None
+    };
     let process = spawn::start(&command, workdir, slots, None, listening)?;
     Ok(DevChild {
         timing,
@@ -446,6 +471,7 @@ fn spawn_child(
         },
         endpoint: Arc::new(Mutex::new(endpoint)),
         front,
+        telemetry,
         tape: tape.map(Path::to_owned),
     })
 }
@@ -514,12 +540,13 @@ pub(crate) fn open(
     timing: DevTiming,
     tape: Option<&Path>,
     places: Option<&Harness>,
+    telemetry: Option<dev_telemetry::Session>,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Open> {
     let mut child = spawn_child(
         command,
         workdir,
-        Role::Serving(scratch, store_fd),
+        Role::Serving(scratch, store_fd, telemetry),
         libc::STDERR_FILENO,
         timing,
         tape,

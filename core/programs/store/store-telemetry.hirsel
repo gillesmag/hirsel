@@ -76,6 +76,7 @@ fn open_attempt(plan: Plan, at: Option[std.telemetry.Context], n: u64) -> Option
     let Some(x) = at else {
         return None
     }
+    let parent = std.telemetry.current(plan.trace?)?
     let id = std.telemetry.span_id(x)
     let attempt: u32 = if n > 0xFFFFFFFF {
         0xFFFFFFFF
@@ -85,6 +86,8 @@ fn open_attempt(plan: Plan, at: Option[std.telemetry.Context], n: u64) -> Option
     match AttemptSpan(t, id: id.id, attempt) {
         Ok(span) => {
             telemetry.open(t, id)
+            std.telemetry.annotate(std.telemetry.scope(t, Some(x)), telemetry.Name(id: TXN_NAME),
+                Uint(std.telemetry.span_id(parent).id))
             Some(span)
         },
         Error(_) => None,

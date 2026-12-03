@@ -1164,9 +1164,21 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
 | `hirsel dev link cut [DIR] [--json]` | Closes every relayed connection and clears both holds. |
+| `hirsel dev trace [DIR] [--follow] [--json]` | Prints the recent spans and events for a dev Place. Follow continues until the session ends or the reader detaches. |
 | `hirsel dev wait [DIR] [--json]` | Waits for the edit selected at invocation. Exits 0 when it activates, 1 on a failed edit and 75 if the outcome cannot be observed. |
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |
 | `hirsel dev stop [DIR] [--json]` | Stops the session for the selected package. |
+
+Dev prints a summary when the Runner finishes a wake, call or trigger and when
+it reports a failure. A wake shows the time spent opening the store, preparing
+registration and reaching serving. With `--json`, these summaries are `telemetry`
+records on the existing dev stream. Dev reads the Place's ring without a collector.
+
+`hirsel dev trace` defaults to the current package directory. Pass a member
+package directory for a workspace Place. It shows a bounded window from the current
+or most recent session and reports when earlier records expired. Text output
+indents child spans and events under their parent when the parent is present.
+`--json` emits one record per line with monotonic stamps and span and parent IDs.
 
 `--link` is off by default. When present it binds a second loopback listener on an OS-assigned port, which dev reports like its other addresses ([dev addresses](launch.md#the-dev-loop)), and runs a protocol-blind byte relay between that listener and the Place's ordinary listener. The relay copies bytes only; it never parses, rewrites, injects or drops an individual frame. `--link` is accepted only on `hirsel dev`. Clients under test connect to the link address; tools that must stay healthy keep using the ordinary public address. A session started without `--link` refuses the `link` verbs as unavailable. With `--json`, each verb returns only after the relay has applied the requested state. Because the relay never parses the wire, client outcomes such as `InDoubt`, `Gap` and `Reset` remain Runner-produced states rather than test doubles.
 

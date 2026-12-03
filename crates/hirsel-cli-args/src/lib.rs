@@ -356,6 +356,8 @@ commands! {
         DevToken(DevTokenOption), One: HELP, TokenLifetime as Once;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
+    "dev trace", "dev trace [DIR] [--follow] [--json]", "Read recent traces from this package's dev session.";
+        DevControl(DevControlOption), One: HELP, Follow as Once, Json as Once;
     "dev stop", "dev stop [DIR] [--json]", "Stop this package's running dev session.";
         [DevStop] DevControl(DevControlOption), One: HELP, Json;
     "preview", "preview <create|extend|release|status>", "Mount and manage an archive-backed Preview.";

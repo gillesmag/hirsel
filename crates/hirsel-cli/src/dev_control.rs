@@ -479,9 +479,33 @@ pub(crate) fn status(
     Ok(())
 }
 
+pub(super) fn trace_session(project: &Path) -> Result<Option<String>, Failure> {
+    let socket = socket_path(project).map_err(Failure::io)?;
+    Ok(query(&socket, b"status")?.and_then(|reply| reply["session"].as_str().map(str::to_owned)))
+}
+
 pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOption>) -> i32 {
     let mut env = Envelope::read(req.command.name);
     env.contract = "wait";
+    let machine = req
+        .options
+        .contains(&hirsel_cli_args::DevControlOption::Json);
+    if req.command.name == "dev trace" {
+        let follow = req
+            .options
+            .contains(&hirsel_cli_args::DevControlOption::Follow);
+        let directory = req.positional.as_deref().unwrap_or(".");
+        let observed = fs::canonicalize(directory)
+            .map_err(|error| Failure::input("directory", error))
+            .and_then(|directory| super::telemetry::observe(&directory, follow, machine));
+        return match observed {
+            Ok(()) => 0,
+            Err(failure) => {
+                env.fail(failure);
+                env.render(machine)
+            }
+        };
+    }
     let action = || -> Result<(), Failure> {
         let directory = if req.command.name == "dev link hold" {
             req.arguments.first().map(String::as_str)
@@ -589,7 +613,24 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
     if let Err(failure) = action() {
         env.fail(failure);
     }
-    env.render(!req.options.is_empty())
+    env.render(machine)
+}
+
+impl super::Supervisor<'_> {
+    pub(super) fn lifecycle(
+        &self,
+        state: &str,
+        mut payload: serde_json::Value,
+    ) -> Result<(), Error> {
+        payload["state"] = state.into();
+        payload["listen"] = self.public.to_string().into();
+        if self.options.json {
+            record(Some(&self.options.name), "event", None, payload)?;
+        } else if self.options.workspace || state != "Serving" {
+            eprintln!("hirsel dev {}: {payload}", self.options.name);
+        }
+        Ok(())
+    }
 }
 
 /// One stdout line, or one `address` record under `--json`, for a bound dev edge.

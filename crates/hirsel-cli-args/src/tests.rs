@@ -811,3 +811,29 @@ fn launcher_wake_phases_flag_is_opt_in() {
         assert!(req.options.contains(&LauncherOption::WakePhases));
     }
 }
+
+#[test]
+fn dev_telemetry_args_keep_dev_launch_and_trace_distinct() {
+    use crate::{DevControlOption, Invocation};
+
+    let read = |args: &[&str]| parse(args.iter().copied().map(str::to_owned));
+    let Action::Invoke(Invocation::DevControl(trace)) =
+        read(&["dev", "trace", "app", "--follow", "--json"]).unwrap()
+    else {
+        panic!("expected dev trace");
+    };
+    assert_eq!(trace.positional.as_deref(), Some("app"));
+    assert_eq!(
+        trace.options,
+        [DevControlOption::Follow, DevControlOption::Json]
+    );
+    assert!(read(&["dev", "trace", "--follow", "--follow"]).is_err());
+    assert!(read(&["dev", "trace", "--record"]).is_err());
+    let Action::Invoke(Invocation::Dev(dev)) =
+        read(&["dev", "./trace", "--record", "--", "--follow"]).unwrap()
+    else {
+        panic!("expected a dev launch");
+    };
+    assert_eq!(dev.positional.as_deref(), Some("./trace"));
+    assert_eq!(dev.arguments, ["--follow"]);
+}

@@ -256,6 +256,7 @@ impl Fixture {
             crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             None,
             None,
+            None,
             || false,
         )
         .unwrap() else {

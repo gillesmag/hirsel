@@ -379,6 +379,7 @@ pub enum DevOption {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DevControlOption {
+    Follow,
     Json,
 }
 

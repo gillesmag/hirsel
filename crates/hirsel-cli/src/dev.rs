@@ -35,6 +35,8 @@ mod link;
 mod proxy;
 #[path = "dev_session.rs"]
 mod session;
+#[path = "dev_telemetry.rs"]
+pub(crate) mod telemetry;
 #[path = "dev_transport.rs"]
 mod transport;
 
@@ -246,6 +248,7 @@ struct Supervisor<'a> {
     announced: bool,
     sdk_image: Option<Vec<u8>>,
     control: control::State,
+    telemetry: telemetry::Session,
     compiler: Option<compiler::Compiler>,
     link: Option<SocketAddr>,
     /// The session's `places` harness, started for the first image that needs it.
@@ -340,6 +343,7 @@ impl Supervisor<'_> {
             self.options.timing,
             tape.as_deref(),
             places,
+            Some(self.telemetry.clone()),
             stopped,
         )?)
     }
@@ -423,17 +427,6 @@ impl Supervisor<'_> {
             }
         }
         io::stdout().flush()?;
-        Ok(())
-    }
-
-    fn lifecycle(&self, state: &str, mut payload: serde_json::Value) -> Result<(), Error> {
-        payload["state"] = state.into();
-        payload["listen"] = self.public.to_string().into();
-        if self.options.json {
-            control::record(Some(&self.options.name), "event", None, payload)?;
-        } else if self.options.workspace || state != "Serving" {
-            eprintln!("hirsel dev {}: {payload}", self.options.name);
-        }
         Ok(())
     }
 
@@ -944,6 +937,12 @@ fn serve_place(
         "edges": edges,
     });
     let control = control::State::new(relay.as_ref().map(link::Relay::control), addresses.clone());
+    let telemetry = telemetry::Session::start(
+        &directory.root,
+        control.session(),
+        options.name.clone(),
+        options.json,
+    )?;
     let state = directory.root.join(ADDRESSES);
     let mut recorded = addresses;
     recorded["session"] = control.session().into();
@@ -965,6 +964,7 @@ fn serve_place(
         locator,
         announced: false,
         control,
+        telemetry,
         compiler: None,
         link: link_address,
         sdk_image: None,

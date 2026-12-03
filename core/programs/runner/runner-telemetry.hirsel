@@ -206,6 +206,8 @@ fn open_span(sink: Option[Telemetry], at: std.telemetry.Context, name: u32) -> O
     match CallSpan(t, id: id.id, name) {
         Ok(span) => {
             telemetry.open(t, id)
+            std.telemetry.annotate(std.telemetry.scope(t, Some(at)), telemetry.Name(id: name),
+                Uint(0))
             Some(span)
         },
         Error(_) => None,
