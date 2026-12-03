@@ -304,7 +304,7 @@ impl WaiterChunk {
 
 type ChunkGroup = [OnceLock<Box<WaiterChunk>>; CHUNKS_PER_GROUP];
 
-/// Lock-free O(1) waiter lookup table indexed by `slot_idx = slot_id - 1`.
+/// O(1) waiter lookup with a lock per chunk indexed by `slot_idx = slot_id - 1`.
 static WAITERS: [OnceLock<Box<ChunkGroup>>; MAX_GROUPS] = [const { OnceLock::new() }; MAX_GROUPS];
 
 #[inline]
@@ -330,45 +330,34 @@ fn get_or_init_chunk(slot_idx: usize) -> (&'static WaiterChunk, usize) {
 }
 
 #[derive(Clone, Copy, Default)]
-struct SlotMeta {
-    execution: Option<usize>,
-    exec_pos: usize,
-    view: Option<usize>,
-    view_pos: usize,
+struct Membership {
+    /// The address of the execution or run view, or zero for no membership.
+    key: usize,
+    position: u32,
 }
 
 #[derive(Default)]
+struct SlotMeta {
+    memberships: [Membership; 2],
+    next_free: u32,
+}
+
+const EXECUTION: usize = 0;
+const VIEW: usize = 1;
+type Index = HashMap<usize, Vec<u32>, foldhash::fast::FixedState>;
+
 struct Registry {
-    next: u32,
-    free: Vec<u32>,
+    /// One-based slot, or zero if all allocated slots are occupied.
+    free: u32,
     meta: Vec<SlotMeta>,
-    by_execution: HashMap<usize, Vec<u32>>,
-    by_view: HashMap<usize, Vec<u32>>,
+    indexes: [Index; 2],
 }
 
-static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
-
-fn registry() -> &'static Mutex<Registry> {
-    REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
-}
-
-fn remove_index_entry(
-    map: &mut HashMap<usize, Vec<u32>>,
-    meta: &mut [SlotMeta],
-    key: usize,
-    pos: usize,
-    set_pos: impl Fn(&mut SlotMeta, usize),
-) {
-    if let Some(list) = map.get_mut(&key) {
-        list.swap_remove(pos);
-        if let Some(&moved) = list.get(pos) {
-            set_pos(&mut meta[moved as usize], pos);
-        }
-        if list.is_empty() {
-            map.remove(&key);
-        }
-    }
-}
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+    free: 0,
+    meta: Vec::new(),
+    indexes: [const { HashMap::with_hasher(foldhash::fast::FixedState::with_seed(0)) }; 2],
+});
 
 pub struct Registered(Readies);
 impl Registered {
@@ -419,47 +408,35 @@ impl Drop for Registered {
     }
 }
 
+#[inline(never)]
 pub fn register(waiter: &Readies) {
     debug_assert_eq!(waiter.slot.load(Ordering::Relaxed), 0);
-    let execution = crate::run_stop::current_end().map(|end| std::ptr::from_ref(end).addr());
-    let view = waiter.run_view().map(RunView::tag);
+    let execution = crate::run_stop::current_end().map_or(0, |end| std::ptr::from_ref(end).addr());
+    let view = waiter.run_view().map_or(0, RunView::tag);
 
-    let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-    let slot_idx = if let Some(reused) = reg.free.pop() {
+    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let slot_idx = if reg.free != 0 {
+        let reused = reg.free - 1;
+        reg.free = reg.meta[reused as usize].next_free;
         reused
     } else {
-        if reg.next >= MAX_SLOT_ID {
+        let next = reg.meta.len() as u32;
+        if next == MAX_SLOT_ID {
             drop(reg);
             crate::run_stop::stop_static(b"HostHandles");
         }
-        let id = reg.next;
-        reg.next += 1;
         reg.meta.push(SlotMeta::default());
-        id
+        next
     };
 
-    let exec_pos = if let Some(exec_key) = execution {
-        let list = reg.by_execution.entry(exec_key).or_default();
-        let pos = list.len();
-        list.push(slot_idx);
-        pos
-    } else {
-        0
-    };
-    let view_pos = if let Some(view_key) = view {
-        let list = reg.by_view.entry(view_key).or_default();
-        let pos = list.len();
-        list.push(slot_idx);
-        pos
-    } else {
-        0
-    };
-    reg.meta[slot_idx as usize] = SlotMeta {
-        execution,
-        exec_pos,
-        view,
-        view_pos,
-    };
+    for (index, key) in [(EXECUTION, execution), (VIEW, view)] {
+        if key != 0 {
+            let list = reg.indexes[index].entry(key).or_default();
+            let position = list.len() as u32;
+            list.push(slot_idx);
+            reg.meta[slot_idx as usize].memberships[index] = Membership { key, position };
+        }
+    }
 
     let (chunk, offset) = get_or_init_chunk(slot_idx as usize);
     {
@@ -486,31 +463,33 @@ fn unregister_port(port: &crate::unit::ledger::Port) {
     }
     let slot_idx = slot_id - 1;
     let removed = {
-        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-        let meta = reg.meta[slot_idx as usize];
-        reg.meta[slot_idx as usize] = SlotMeta::default();
+        let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
         let Registry {
-            meta: metas,
-            by_execution,
-            by_view,
+            meta,
+            indexes,
             free,
-            ..
         } = &mut *reg;
-        if let Some(exec_key) = meta.execution {
-            remove_index_entry(by_execution, metas, exec_key, meta.exec_pos, |m, p| {
-                m.exec_pos = p
-            });
-        }
-        if let Some(view_key) = meta.view {
-            remove_index_entry(by_view, metas, view_key, meta.view_pos, |m, p| {
-                m.view_pos = p
-            });
+        let memberships = std::mem::take(&mut meta[slot_idx as usize].memberships);
+        for (index, Membership { key, position }) in memberships.into_iter().enumerate() {
+            if key == 0 {
+                continue;
+            }
+            if let Some(list) = indexes[index].get_mut(&key) {
+                list.swap_remove(position as usize);
+                if let Some(&moved) = list.get(position as usize) {
+                    meta[moved as usize].memberships[index].position = position;
+                }
+                if list.is_empty() {
+                    indexes[index].remove(&key);
+                }
+            }
         }
         let removed = get_chunk(slot_idx as usize).and_then(|(chunk, offset)| {
             let mut entries = chunk.0.lock().unwrap_or_else(|e| e.into_inner());
             entries[offset].waiter.take()
         });
-        free.push(slot_idx);
+        meta[slot_idx as usize].next_free = *free;
+        *free = slot_id;
         removed
     };
     drop(removed);
@@ -536,7 +515,12 @@ impl Drop for SchedulerWake {
     }
 }
 
-fn collect_waiters(slots: &[u32]) -> Vec<Readies> {
+#[inline(never)]
+fn collect_waiters(index: usize, key: usize) -> Vec<Readies> {
+    let reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slots) = reg.indexes[index].get(&key) else {
+        return Vec::new();
+    };
     let mut out = Vec::with_capacity(slots.len());
     for &slot_idx in slots {
         if let Some((chunk, offset)) = get_chunk(slot_idx as usize) {
@@ -550,25 +534,15 @@ fn collect_waiters(slots: &[u32]) -> Vec<Readies> {
 }
 
 pub(crate) fn wake_execution(end: &crate::run_stop::RunEnd) {
-    for_execution(end, |waiter| waiter.notify());
+    for waiter in collect_waiters(EXECUTION, std::ptr::from_ref(end).addr()) {
+        waiter.notify();
+    }
 }
 
 /// Post a Process stop token to schedulers of the Place that issued it.
 pub fn ready_execution(end: &crate::run_stop::RunEnd, token: u64) {
-    for_execution(end, |waiter| waiter.push(token));
-}
-
-fn for_execution(end: &crate::run_stop::RunEnd, visit: impl Fn(&Readies)) {
-    let key = std::ptr::from_ref(end).addr();
-    let waiters = {
-        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-        reg.by_execution
-            .get(&key)
-            .map(|slots| collect_waiters(slots))
-            .unwrap_or_default()
-    };
-    for waiter in waiters {
-        visit(&waiter);
+    for waiter in collect_waiters(EXECUTION, std::ptr::from_ref(end).addr()) {
+        waiter.push(token);
     }
 }
 
@@ -576,15 +550,7 @@ fn for_execution(end: &crate::run_stop::RunEnd, visit: impl Fn(&Readies)) {
 /// while the rest are quiet, so the last to quiet again decides (token 0 is no
 /// operation's).
 pub(super) fn wake_run_view(view: &RunView) {
-    let key = view.tag();
-    let waiters = {
-        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-        reg.by_view
-            .get(&key)
-            .map(|slots| collect_waiters(slots))
-            .unwrap_or_default()
-    };
-    for waiter in waiters {
+    for waiter in collect_waiters(VIEW, view.tag()) {
         waiter.push(0);
     }
 }

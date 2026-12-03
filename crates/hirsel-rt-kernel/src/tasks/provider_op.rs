@@ -361,32 +361,12 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
     let task = crate::tasks::current_task();
     // SAFETY: provider contract; request pinned by the caller through delivery.
     unsafe {
-        // A scheduler-less wait registers its thread's waiter first, so the
-        // token names its owner and a ready from inside `wait` or `issue` lands.
-        let alone_wait = task.is_null().then(AloneWait::enter);
-        let token = crate::readiness::operation_token_for(match &alone_wait {
-            Some(registration) => &registration.0,
-            None => &(*(*task).run).readies,
-        });
+        if task.is_null() {
+            return slow_alone(context, provider, request, delivery);
+        }
+        let token = crate::readiness::operation_token_for(&(*(*task).run).readies);
         #[cfg(feature = "prof")]
-        {
-            let [unit, id] = prof_key(task);
-            prof::append(
-                ProfKind::IoBegin,
-                &[
-                    token,
-                    unit,
-                    id,
-                    u64::from((*request).operation),
-                    (*request).site,
-                ],
-                &[],
-            );
-        }
-        if let Some(registration) = alone_wait {
-            let alone = slow_alone(context, provider, request, token, registration, delivery);
-            return provider_outcome_opt!(token, Some(alone));
-        }
+        prof_io_begin(prof_key(task), token, &*request);
         #[cfg(feature = "unit-check")]
         if SCHEDULER_ENTRY.get() {
             let start = Start::Entry(None);
@@ -498,16 +478,33 @@ unsafe fn slow_alone(
     context: *mut Context,
     provider: &ProviderPort,
     request: *mut crate::provider::Request,
-    token: u64,
-    registration: AloneWait,
     delivery: ProviderDelivery<'_>,
-) -> crate::provider::Outcome {
+) -> Option<crate::provider::Outcome> {
+    // Register before issuing a token so a ready from either callback lands.
+    let registration = AloneWait::enter();
+    let token = crate::readiness::operation_token_for(&registration.0);
     let provider = *provider;
     // SAFETY: forwarded.
     unsafe {
+        #[cfg(feature = "prof")]
+        prof_io_begin([0, 0], token, &*request);
         let outcome = alone(context, &provider, request, token, registration);
-        delivered(context, &provider, request, token, outcome, delivery)
+        provider_outcome_opt!(
+            token,
+            Some(delivered(
+                context, &provider, request, token, outcome, delivery
+            ))
+        )
     }
+}
+
+#[cfg(feature = "prof")]
+fn prof_io_begin([unit, id]: [u64; 2], token: u64, request: &crate::provider::Request) {
+    prof::append(
+        ProfKind::IoBegin,
+        &[token, unit, id, u64::from(request.operation), request.site],
+        &[],
+    );
 }
 /// An operation that parks. The provider is copied before the first park.
 #[cold]

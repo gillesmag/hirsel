@@ -283,6 +283,10 @@ and the operation's next step is decided there. A cancellation request ordered b
 readiness wins over it: an operation not yet issued fails `Cancelled`, and one in progress
 is ended by its provider (CONC-7).
 
+A provider's readiness token addresses only the waiter that issued it. A token with no
+live waiter, including one whose waiter has retired and whose slot has been reused, wakes
+no waiter.
+
 A **poll** is a non-waiting operation that returns without effect because of another
 task's state: a `try_send` that returns `Full`, a `try_receive` that returns `Empty`, a `task.check_cancel()` that finds no
 request, a `try_join` that finds the child running, a `try_unwrap` that returns the `Arc`, a `with_unique` that returns `None`, and a refused admission;
