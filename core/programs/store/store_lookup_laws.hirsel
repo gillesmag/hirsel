@@ -44,8 +44,8 @@ fn look_first_bucket_two(tx: Tx, ix: Index[u64, u64, u64, ()]) -> Result[Option[
 fn law_lookup_top_one(mut db: Db, t: Table[u64, u64], ix: Index[u64, u64, u64, ()]) -> bool waits {
     let before = snapshot(db)
     let read_handle = result.unwrap(reader(db, 0u64))
-    let observed = result.unwrap(look(read_handle, before, None, copy_env(ix),
-        look_first_bucket_two))
+    let observed = result.unwrap(
+        look(read_handle, before, None, copy_env(ix), look_first_bucket_two))
     let Seen(top) = observed else {
         return false
     }
@@ -84,4 +84,419 @@ fn law_lookup_top_one(mut db: Db, t: Table[u64, u64], ix: Index[u64, u64, u64, (
         return false
     }
     saw_index_row && equal_reads(same_top.reads, expected)
+}
+
+fn scalar_list_bucket(_k: u64, v: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, v % 16)
+    Ok(take keys)
+}
+
+fn scalar_list_unique(_k: u64, v: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, v)
+    Ok(take keys)
+}
+
+fn scalar_one_bucket(_k: u64, v: u64) -> Result[u64, Capacity] {
+    Ok(v % 16)
+}
+
+fn scalar_one_bucket_alt(_k: u64, v: u64) -> Result[u64, Capacity] {
+    Ok(v % 8)
+}
+
+fn scalar_one_unique(_k: u64, v: u64) -> Result[u64, Capacity] {
+    Ok(v)
+}
+
+fn scalar_one_release_schema(mut d: Declare) -> Result[(), Error] {
+    let key = std.codec.key_u64()
+    let mut decl = declare_table(mut d, "rows", key, std.codec.of_u64())?
+    let _ = index_one(mut d, mut decl, "by_bucket", Many, code.describe(scalar_one_bucket), key)?
+    let _ = index_one(mut d, mut decl, "by_unique", Unique, code.describe(scalar_one_unique), key)?
+    let _ = finish(mut d, take decl)?
+    Ok(())
+}
+
+fn collect_u64_index_rows(tx: Tx, ix: Index[u64, u64, u64, ()], at: u64) -> Result[List[(u64, u64)],
+    Error] {
+    let mut rows = lookup(tx, ix, Included(at), Included(at))?
+    let mut out: List[(u64, u64)] = list.new()
+    // Unbounded: walks the index cursor until exhausted.
+    while let Some(row) = next_indexed(mut rows)? forever {
+        list.push(mut out, row)
+    }
+    Ok(take out)
+}
+
+fn collect_raw_collection(s: Snapshot, id: u32) -> Result[List[(Bytes, Bytes)], Error] {
+    let mut cursor = byte_cursor(s.roots.collections,
+        Included(failure_result_from_rep(catalog.prefix(id))?),
+        failure_result_from_rep(catalog.prefix(id + 1))?)?
+    let mut out: List[(Bytes, Bytes)] = list.new()
+    // Unbounded: collects every raw entry in collection `id`.
+    while let Some((take k, take v)) = failure_result_from_rep(catalog.next_bytes(
+        mut cursor))? forever {
+        list.push(mut out, (take k, clone(v)))
+    }
+    Ok(take out)
+}
+
+fn probe_scalar_vs_list_bytes(c: Clock, scalar: bool, n: u64, budget: u64) -> bool waits {
+    let mut db = test_db(c, 536870912)
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let mut d = result.unwrap(declare(db, Migrate))
+    let mut decl = result.unwrap(declare_table(mut d, "rows", key, value))
+    if scalar {
+        let _ = result.unwrap(
+            index_one(mut d, mut decl, "b", Many, code.describe(scalar_one_bucket), key))
+        let _ = result.unwrap(
+            index_one(mut d, mut decl, "u", Unique, code.describe(scalar_one_unique), key))
+    } else {
+        let _ = result.unwrap(
+            index(mut d, mut decl, "b", Many, code.describe(scalar_list_bucket), key))
+        let _ = result.unwrap(
+            index(mut d, mut decl, "u", Unique, code.describe(scalar_list_unique), key))
+    }
+    let t = result.unwrap(finish(mut d, take decl))
+    let _ = result.unwrap(seal(mut db, take d))
+    let out = result.unwrap(run(mut db, None, (copy_env(t), copy_env(n), copy_env(budget)), fn(
+        mut tx, env) -> Result[bool, Error] {
+        let bounded: Result[Result[(), Error], Capacity] = bound bytes env.2 {
+            for i in 0u64 .. env.1 {
+                put(mut tx, env.0, i, i + 100)?
+            }
+            for i in 0u64 .. env.1 {
+                put(mut tx, env.0, i, i + 10001)?
+            }
+            for i in 0u64 .. env.1 {
+                let _ = delete(mut tx, env.0, i)?
+            }
+            Ok(())
+        }
+        match bounded {
+            Ok(Ok(())) => Ok(true),
+            _ => Ok(false),
+        }
+    }))
+    let _ = close(take db)
+    match take out {
+        Committed(Done(value: ok, ..)) => ok,
+        _ => false,
+    }
+}
+
+fn min_scalar_vs_list_bytes(c: Clock, scalar: bool, n: u64) -> u64 waits {
+    let mut lo = 0u64
+    let mut hi = 4096u64
+    // Unbounded: doubles until the batch fits in budget.
+    while !probe_scalar_vs_list_bytes(c, scalar, n, hi) forever {
+        hi *= 2
+    }
+    while lo < hi limit int.saturating_sub(hi, lo) {
+        let mid = lo + (hi - lo) / 2
+        if probe_scalar_vs_list_bytes(c, scalar, n, mid) {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    hi
+}
+
+@test
+fn test_index_one_crud_and_unique_conflict(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 536870912)
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let mut d = declare(db, Migrate)?
+    let mut decl = declare_table(mut d, "rows", key, value)?
+    let by_bucket = index_one(mut d, mut decl, "by_bucket", Many, code.describe(scalar_one_bucket),
+        key)?
+    let by_unique = index_one(mut d, mut decl, "by_unique", Unique, code.describe(
+        scalar_one_unique), key)?
+    let rows = finish(mut d, take decl)?
+    let _ = seal(mut db, take d)?
+    // Insert, overwrite (changed key and unchanged key), and delete.
+    let crud = run(mut db, None, (copy_env(rows), copy_env(by_bucket), copy_env(by_unique)), fn(
+        mut tx, env) -> Result[(), Error] {
+        put(mut tx, env.0, 1, 10)?
+        put(mut tx, env.0, 2, 26)?
+        put(mut tx, env.0, 3, 11)?
+        // Both 10 and 26 map to bucket 10.
+        if list.len(collect_u64_index_rows(tx, env.1, 10)?) != 2 || list.len(
+            collect_u64_index_rows(tx, env.2, 10)?) != 1 {
+            return Error(Missing("insert did not populate index_one entries"))
+        }
+        // Overwrite row 1 with a different bucket and unique key.
+        put(mut tx, env.0, 1, 42)?
+        if list.len(collect_u64_index_rows(tx, env.2, 10)?) != 0 || list.len(
+            collect_u64_index_rows(tx, env.2, 42)?) != 1 {
+            return Error(Missing("overwrite did not replace unique index_one entry"))
+        }
+        if list.len(collect_u64_index_rows(tx, env.1, 10)?) != 2 {
+            // 26 % 16 == 10 and 42 % 16 == 10 (unchanged Many bucket on row 1!).
+            return Error(Missing("overwrite with unchanged Many bucket lost entry"))
+        }
+        // Overwrite row 1 to a new Many bucket (43 % 16 == 11).
+        put(mut tx, env.0, 1, 43)?
+        if list.len(collect_u64_index_rows(tx, env.1, 10)?) != 1 || list.len(
+            collect_u64_index_rows(tx, env.1, 11)?) != 2 {
+            return Error(Missing("overwrite with changed Many bucket did not move entry"))
+        }
+        // Reuse freed unique value 10 on row 4.
+        put(mut tx, env.0, 4, 10)?
+        // Delete row 2 (bucket 10, unique 26).
+        if !delete(mut tx, env.0, 2)? {
+            return Error(Missing("delete of indexed row returned false"))
+        }
+        if list.len(collect_u64_index_rows(tx, env.2, 26)?) != 0 || list.len(
+            collect_u64_index_rows(tx, env.1, 10)?) != 1 {
+            return Error(Missing("delete did not remove index_one entries"))
+        }
+        Ok(())
+    })?
+    if let Committed(_) = crud {} else {
+        return Error(Missing("index_one CRUD commit failed"))
+    }
+    // Unique conflict makes the transaction abort-only even if the body swallows the error.
+    let conflict = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
+        put(mut tx, t, 99, 999)?
+        match put(mut tx, t, 5, 10) {
+            Error(Conflict(name)) if name == "by_unique" => (),
+            _ => return Error(Missing("duplicate unique key did not return Conflict")),
+        }
+        match put(mut tx, t, 100, 1000) {
+            Error(Conflict(name)) if name == "by_unique" => (),
+            _ => return Error(Missing("abort-only tx did not keep Conflict on later put")),
+        }
+        Ok(())
+    })?
+    match take conflict {
+        Failed(Conflict(name)) if name == "by_unique" => (),
+        _ => return Error(Missing("swallowed unique conflict must fail the transaction")),
+    }
+    let read_handle = reader(db, 0u64)?
+    if get(read_handle, snapshot(db), rows, 99)? != None {
+        return Error(Missing("aborted conflict tx leaked earlier put"))
+    }
+    // Verify scalar index_one strictly reduces peak bound-bytes admission vs singleton-list index.
+    let list_min = min_scalar_vs_list_bytes(c, false, 64)
+    let scalar_min = min_scalar_vs_list_bytes(c, true, 64)
+    if scalar_min >= list_min {
+        return Error(Missing("index_one did not reduce bound-bytes admission vs singleton list"))
+    }
+    close(take db)
+}
+
+@test
+fn test_index_one_entry_parity_and_backfill(c: Clock) -> Result[(), Error] waits {
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    // Store A: singleton-list store.index
+    let mut db_a = test_db(c, 536870912)
+    let mut da = declare(db_a, Migrate)?
+    let mut decl_a = declare_table(mut da, "rows", key, value)?
+    let many_a = index(mut da, mut decl_a, "by_bucket", Many, code.describe(scalar_list_bucket),
+        key)?
+    let uniq_a = index(mut da, mut decl_a, "by_unique", Unique, code.describe(scalar_list_unique),
+        key)?
+    let rows_a = finish(mut da, take decl_a)?
+    let _ = seal(mut db_a, take da)?
+    // Store B: scalar store.index_one
+    let mut db_b = test_db(c, 536870912)
+    let mut db_decl = declare(db_b, Migrate)?
+    let mut decl_b = declare_table(mut db_decl, "rows", key, value)?
+    let many_b = index_one(mut db_decl, mut decl_b, "by_bucket", Many,
+        code.describe(scalar_one_bucket), key)?
+    let uniq_b = index_one(mut db_decl, mut decl_b, "by_unique", Unique,
+        code.describe(scalar_one_unique), key)?
+    let rows_b = finish(mut db_decl, take decl_b)?
+    let _ = seal(mut db_b, take db_decl)?
+    if many_a.id != many_b.id || uniq_a.id != uniq_b.id {
+        return Error(Missing("index_one assigned different collection ids"))
+    }
+    let apply_seq = fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
+        for i in 0u64 .. 40 {
+            put(mut tx, t, i, i * 3 + 5)?
+        }
+        for i in 0u64 .. 20 {
+            put(mut tx, t, i, i * 5 + 200)?
+        }
+        for i in 10u64 .. 25 {
+            let _ = delete(mut tx, t, i)?
+        }
+        Ok(())
+    }
+    let ra = run(mut db_a, None, copy_env(rows_a), apply_seq)?
+    let rb = run(mut db_b, None, copy_env(rows_b), apply_seq)?
+    let Committed(_) = ra else {
+        return Error(Missing("store A batch failed"))
+    }
+    let Committed(_) = rb else {
+        return Error(Missing("store B batch failed"))
+    }
+    if collect_raw_collection(snapshot(db_a), many_a.id)? != collect_raw_collection(snapshot(db_b),
+        many_b.id)? {
+        return Error(Missing("Many index_one raw entries differ from singleton-list index"))
+    }
+    if collect_raw_collection(snapshot(db_a), uniq_a.id)? != collect_raw_collection(snapshot(db_b),
+        uniq_b.id)? {
+        return Error(Missing("Unique index_one raw entries differ from singleton-list index"))
+    }
+    // Backfill index_one onto a pre-populated table, including Unique conflict detection.
+    let mut db_bf = test_db(c, 536870912)
+    let mut d0 = declare(db_bf, Migrate)?
+    let decl0 = declare_table(mut d0, "rows", key, value)?
+    let t0 = finish(mut d0, take decl0)?
+    let _ = seal(mut db_bf, take d0)?
+    let seeded = run(mut db_bf, None, copy_env(t0), fn(mut tx, t) -> Result[(), Error] {
+        for i in 0u64 .. 20 {
+            put(mut tx, t, i, i + 100)?
+        }
+        Ok(())
+    })?
+    let Committed(_) = seeded else {
+        return Error(Missing("backfill seed failed"))
+    }
+    let mut d1 = declare(db_bf, Migrate)?
+    let mut decl1 = declare_table(mut d1, "rows", key, value)?
+    let bf_many = index_one(mut d1, mut decl1, "by_bucket", Many, code.describe(scalar_one_bucket),
+        key)?
+    let bf_uniq = index_one(mut d1, mut decl1, "by_unique", Unique, code.describe(
+        scalar_one_unique), key)?
+    let t1 = finish(mut d1, take decl1)?
+    let _ = seal(mut db_bf, take d1)?
+    let rh = reader(db_bf, 0u64)?
+    let mut found = find(rh, snapshot(db_bf), bf_uniq, Included(105), Included(105))?
+    if next(rh, mut found)? != Some((5, 105)) || next(rh, mut found)? != None {
+        return Error(Missing("backfilled index_one missing expected row"))
+    }
+    // Add a duplicate value in a fresh table and ensure Unique index_one backfill refuses Conflict.
+    let mut db_dup = test_db(c, 536870912)
+    let mut dd0 = declare(db_dup, Migrate)?
+    let ddecl0 = declare_table(mut dd0, "rows", key, value)?
+    let td0 = finish(mut dd0, take ddecl0)?
+    let _ = seal(mut db_dup, take dd0)?
+    let _ = run(mut db_dup, None, copy_env(td0), fn(mut tx, t) -> Result[(), Error] {
+        put(mut tx, t, 1, 77)?
+        put(mut tx, t, 2, 77)
+    })?
+    let mut dd1 = declare(db_dup, Migrate)?
+    let mut ddecl1 = declare_table(mut dd1, "rows", key, value)?
+    match index_one(mut dd1, mut ddecl1, "by_unique", Unique, code.describe(scalar_one_unique),
+        key) {
+        Error(Conflict(name)) if name == "by_unique" => (),
+        _ => return Error(Missing("unique index_one backfill did not detect conflict")),
+    }
+    let _ = bf_many
+    let _ = t1
+    close(take db_dup)?
+    close(take db_bf)?
+    close(take db_b)?
+    close(take db_a)
+}
+
+@test
+fn test_index_one_disk_reopen_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut decl_a = declare(db, Migrate)?
+    let mut td = declare_table(mut decl_a, "rows", key, value)?
+    let ix_many = index_one(mut decl_a, mut td, "by_bucket", Many, code.describe(scalar_one_bucket),
+        key)?
+    let ix_uniq = index_one(mut decl_a, mut td, "by_unique", Unique,
+        code.describe(scalar_one_unique), key)?
+    let rows = finish(mut decl_a, take td)?
+    let _ = seal(mut db, take decl_a)?
+    // Verify persisted catalog identity and 160-byte composite revision.
+    let meta = catalog_entry_in(snapshot(db).roots.catalog, ix_many.catalog_key)?
+    let expected_by = failure_result_from_rep(
+        types.copied(code.identity(code.describe(scalar_one_bucket))))?
+    if meta.by != expected_by || list.len(meta.revision) != indexes.INDEX_IDENTITY_BYTES {
+        return Error(Missing("index_one catalog identity or composite revision mismatch"))
+    }
+    let saved = run(mut db, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
+        put(mut tx, t, 1, 10)?
+        put(mut tx, t, 2, 26)?
+        put(mut tx, t, 3, 19)?
+        put(mut tx, t, 1, 35)?
+        let _ = delete(mut tx, t, 3)?
+        Ok(())
+    })?
+    let Committed(done) = saved else {
+        return Error(Missing("disk index_one write failed"))
+    }
+    durable(mut db, done.ticket)?
+    let version_before = version(snapshot(db))
+    let many_id_before = ix_many.id
+    let uniq_id_before = ix_uniq.id
+    close(take db)?
+    // Reopen from disk in Open mode with exact same scalar extractors -> zero rebuild.
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
+    let mut open_ok = declare(reopened, Open)?
+    let mut td_open = declare_table(mut open_ok, "rows", key, value)?
+    let reopened_many = index_one(mut open_ok, mut td_open, "by_bucket", Many,
+        code.describe(scalar_one_bucket), key)?
+    let reopened_uniq = index_one(mut open_ok, mut td_open, "by_unique", Unique,
+        code.describe(scalar_one_unique), key)?
+    let reopened_rows = finish(mut open_ok, take td_open)?
+    let _ = seal(mut reopened, take open_ok)?
+    if version(snapshot(reopened)) != version_before || reopened_many.id != many_id_before ||
+        reopened_uniq.id != uniq_id_before {
+        return Error(Missing("disk reopen with same index_one extractors triggered rebuild"))
+    }
+    let rh = reader(reopened, 0u64)?
+    let mut found = find(rh, snapshot(reopened), reopened_uniq, Included(35), Included(35))?
+    if next(rh, mut found)? != Some((1, 35)) || next(rh, mut found)? != None {
+        return Error(Missing("reopened index_one lost committed row"))
+    }
+    // verify_release reports 0 changed, 0 faults, 0 findings.
+    let verified = verify_release(mut reopened, code.describe(scalar_one_release_schema))?
+    if list.len(verified.changed) != 0 || list.len(verified.faults) != 0 || list.len(
+        verified.findings) != 0 {
+        return Error(Missing("verify_release reported unexpected drift on index_one"))
+    }
+    // Open mode with a DIFFERENT scalar extractor must refuse Changed("by_bucket").
+    let mut open_alt = declare(reopened, Open)?
+    let mut td_alt = declare_table(mut open_alt, "rows", key, value)?
+    match index_one(mut open_alt, mut td_alt, "by_bucket", Many,
+        code.describe(scalar_one_bucket_alt), key) {
+        Error(Changed(name)) if name == "by_bucket" => (),
+        _ => return Error(Missing("Open with changed scalar extractor did not refuse Changed")),
+    }
+    // Open mode with a singleton-list extractor of a different function identity must refuse Changed.
+    let mut open_list = declare(reopened, Open)?
+    let mut td_list = declare_table(mut open_list, "rows", key, value)?
+    match index(mut open_list, mut td_list, "by_bucket", Many, code.describe(scalar_list_bucket),
+        key) {
+        Error(Changed(name)) if name == "by_bucket" => (),
+        _ => return Error(Missing(
+            "Open with list extractor over index_one did not refuse Changed")),
+    }
+    // Migrate with the new scalar extractor rebuilds cleanly and updates index entries.
+    let mut mig = declare(reopened, Migrate)?
+    let mut td_mig = declare_table(mut mig, "rows", key, value)?
+    let rebuilt_many = index_one(mut mig, mut td_mig, "by_bucket", Many,
+        code.describe(scalar_one_bucket_alt), key)?
+    let _ = index_one(mut mig, mut td_mig, "by_unique", Unique, code.describe(scalar_one_unique),
+        key)?
+    let _ = finish(mut mig, take td_mig)?
+    let _ = seal(mut reopened, take mig)?
+    if rebuilt_many.id == many_id_before {
+        return Error(Missing("Migrate with changed scalar extractor did not rebuild index"))
+    }
+    // Row 2 has value 26: 26 % 8 == 2 under scalar_one_bucket_alt (was 26 % 16 == 10).
+    let mut alt_found = find(rh, snapshot(reopened), rebuilt_many, Included(2), Included(2))?
+    if next(rh, mut alt_found)? != Some((2, 26)) || next(rh, mut alt_found)? != None {
+        return Error(Missing("rebuilt index_one did not index rows under new extractor"))
+    }
+    let _ = reopened_rows
+    close(take reopened)
 }

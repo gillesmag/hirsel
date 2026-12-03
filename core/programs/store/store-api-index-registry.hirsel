@@ -8,6 +8,44 @@ type DeclaredExtractor[J, K, V, P]: send {
     cover_row: bool
 }
 
+type DeclaredScalarExtractor[J, K, V]: send {
+    table: Table[K, V],
+    kind: IndexKind,
+    id: u32,
+    key: std.codec.Key[J],
+    by: StaticFn[fn(K, V) -> Result[J, Capacity]]
+}
+
+fn encode_index_entry_key[J](id: u32, kind: IndexKind, key: std.codec.Key[J], j: J,
+    primary: Bytes) -> Result[Bytes, Error] {
+    let mut row = failure_result_from_rep(catalog.prefix(id))?
+    std.codec.encode_key(key, mut row, j)
+    if let Many = kind {
+        list.append(mut row, primary)
+    }
+    if list.len(row) > 4096 {
+        return Error(Limit(Key))
+    }
+    Ok(take row)
+}
+
+fn extract_declared_one[J, K, V](extractor: DeclaredScalarExtractor[J, K, V], raw: Bytes,
+    primary: Bytes) -> Result[(Bytes, Bytes), Error] {
+    let t = view extractor.table
+    let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, primary)))?
+    let v = row_value(t.readers, t.id, raw)?
+    let j = failure_result_from_rep(types.capacity((code.callable(extractor.by))(k, v)))?
+    let row = encode_index_entry_key(extractor.id, extractor.kind, extractor.key, j, primary)?
+    let mut payload: Bytes = list.new()
+    if let Unique = extractor.kind {
+        failure_result_from_rep(types.capacity(format.blob(mut payload, primary)))?
+    }
+    if list.len(payload) > VALUE_LIMIT {
+        return Error(Limit(Value))
+    }
+    Ok((take row, take payload))
+}
+
 fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: Bytes,
     primary: Bytes) -> Result[indexes.IndexValue, Error] {
     let t = view extractor.table
@@ -16,14 +54,7 @@ fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: B
     let js = failure_result_from_rep(types.capacity((code.callable(extractor.by))(k, v)))?
     let mut encoded: List[Bytes] = list.new()
     for j in js {
-        let mut row = failure_result_from_rep(catalog.prefix(extractor.id))?
-        std.codec.encode_key(extractor.key, mut row, j)
-        if let Many = extractor.kind {
-            list.append(mut row, primary)
-        }
-        if list.len(row) > 4096 {
-            return Error(Limit(Key))
-        }
+        let row = encode_index_entry_key(extractor.id, extractor.kind, extractor.key, j, primary)?
         list.push(mut encoded, take row)
     }
     if list.len(encoded) == 0 {
@@ -61,6 +92,29 @@ fn declare_binding[J, K, V, P](t: Table[K, V], record: indexes.Catalog, kind: In
     }
     indexes.index_registration(t.id, t.readers.current, record, take extract,
         indexes.entry_key_end(key))
+}
+
+fn declare_scalar_binding[J, K, V](t: Table[K, V], record: indexes.Catalog, kind: IndexKind,
+    by: StaticFn[fn(K, V) -> Result[J, Capacity]], key: std.codec.Key[J]) ->
+    indexes.IndexRegistration {
+    let one_extractor: DeclaredScalarExtractor[J, K, V] = DeclaredScalarExtractor(table: clone(t),
+        kind: kind, id: record.id, key: key, by: by)
+    let fallback_extractor: DeclaredScalarExtractor[J, K, V] = DeclaredScalarExtractor(
+        table: clone(t), kind: kind, id: record.id, key: key, by: by)
+    let extract_one: own[send] fn(Bytes, Bytes) -> Result[(Bytes, Bytes), types.Failure] = fn(
+        raw: Bytes, primary: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
+        failure_result_to_rep(extract_declared_one(one_extractor, raw, primary))
+    }
+    let extract: own[send] fn(Bytes, Bytes) -> Result[indexes.IndexValue, types.Failure] = fn(
+        raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
+        let (take row, take payload) = failure_result_to_rep(
+            extract_declared_one(fallback_extractor, raw, primary))?
+        let mut keys: List[Bytes] = list.with_capacity(1)
+        list.push(mut keys, take row)
+        Ok(indexes.IndexValue(keys: take keys, payload: take payload, sums: list.new()))
+    }
+    indexes.scalar_index_registration(t.id, t.readers.current, record, take extract,
+        take extract_one, indexes.entry_key_end(key))
 }
 
 /// An index's build state (STORE-SPEC §1.2). Backfilling's cursor is the

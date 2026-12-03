@@ -64,13 +64,42 @@ fn plan_index_put[Event: inert + shareable + send](tx: TxState[Event],
     Ok(())
 }
 
+fn plan_index_put_one[Event: inert + shareable + send](tx: TxState[Event],
+    mut edits: indexes.IndexEdits, mut frame: Option[u64], record: indexes.Catalog, primary: Bytes,
+    take old_key: Option[Bytes], take key: Bytes, take payload: Bytes) -> Result[(),
+    types.Failure] {
+    let unchanged = match take old_key {
+        Some(take prev) => if prev == key {
+            true
+        } else {
+            append_index_remove(tx, mut edits, record, primary, take prev, mut frame)?
+            false
+        },
+        None => false,
+    }
+    let stored = transaction_row(tx, key)?
+    if !unchanged {
+        if let Entries(UniqueEntry) = indexes.catalog_index(record)?.shape {
+            list.push(mut edits.probes, (record.id, types.copied(key)?))
+        }
+    }
+    if let Some(prior) = stored {
+        if prior == payload {
+            return Ok(())
+        }
+    }
+    frame = put_frame(tx, key, payload, frame)?
+    indexes.push_index_edit(mut edits, StoreRow(take key, take payload))
+    Ok(())
+}
+
 fn probe_index_keys[Event: inert + shareable + send](tx: TxState[Event], table_id: u32,
     primary: Bytes, probes: List[(u32, Bytes)]) -> Result[(), types.Failure] {
     for (index_id, key) in probes {
         if let Some(prior) = transaction_row(tx, key)? {
             if list.slice(prior, 4, indexes.unique_owner_end(prior)?) != primary {
-                return Error(Conflict(indexes.find_index_name(tx_roots(tx).catalog, table_id,
-                    index_id)?))
+                return Error(
+                    Conflict(indexes.find_index_name(tx_roots(tx).catalog, table_id, index_id)?))
             }
         }
     }
@@ -200,6 +229,24 @@ pub fn put_encoded[Event: inert + shareable + send](mut tx: TxState[Event],
             let primary = list.slice(p, 4, list.len(p))
             for (_, ix) in bound_records {
                 let bound_index = registered_index(registry, id, schema, ix)?
+                if indexes.has_scalar_extract(bound_index) {
+                    let (take key, take payload) = indexes.extract_row_one(bound_index, raw,
+                        primary)?
+                    if list.len(payload) > tx.limits.value {
+                        return Error(Limit(Value))
+                    }
+                    let old_key = match previous {
+                        Some(value) => {
+                            let (take old, _) = indexes.extract_row_one(bound_index, value,
+                                primary)?
+                            Some(take old)
+                        },
+                        None => None,
+                    }
+                    plan_index_put_one(tx, mut pending, mut frame, ix, primary, take old_key,
+                        take key, take payload)?
+                    continue
+                }
                 let incoming = indexes.extract_row(bound_index, raw, primary)?
                 if list.len(incoming.payload) > tx.limits.value {
                     return Error(Limit(Value))
@@ -302,6 +349,11 @@ pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], registry
         rest: list.new())
     for (_, ix) in bound_records {
         let bound_index = registered_index(registry, table_id, schema, ix)?
+        if indexes.has_scalar_extract(bound_index) {
+            let (take row, _) = indexes.extract_row_one(bound_index, old, key)?
+            append_index_remove(tx, mut pending, ix, key, take row, mut frame)?
+            continue
+        }
         let removed = indexes.extract_row(bound_index, old, key)?
         if let Groups(encoding) = indexes.catalog_index(ix)?.shape {
             plan_aggregate_edit(tx, mut pending, mut frame, ix, encoding, key, Some(take removed),
@@ -313,8 +365,8 @@ pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], registry
             append_index_remove(tx, mut pending, ix, key, take row, mut frame)?
         }
     }
-    Ok(indexes.DeletePlan(edits: take pending, refund: refund, frame: frame, indexed: list.len(
-        bound_records) != 0))
+    Ok(indexes.DeletePlan(edits: take pending, refund: refund, frame: frame,
+        indexed: list.len(bound_records) != 0))
 }
 
 pub fn apply_delete_plan[Event: inert + shareable + send](mut tx: TxState[Event], take p: Bytes,

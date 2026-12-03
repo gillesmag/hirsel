@@ -436,6 +436,17 @@ pub fn index[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind
     define_index(mut d, t, name, kind, by, key, None, std.codec.of_unit(), None, false)
 }
 
+/// Declare an index with a scalar extractor returning exactly one index key per row.
+pub fn index_one[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
+    by: StaticFn[fn(K, V) -> Result[J, Capacity]], take key: std.codec.Key[J]) -> Result[Index[J, K,
+    V, ()], Error] {
+    define_index_with(mut d, t, name, kind, by, key, None, std.codec.of_unit(), None, false,
+        scoped fn(proposed: indexes.Catalog, take _project: Option[catalog.IndexProjection[K, V,
+        ()]]) -> indexes.IndexRegistration {
+        declare_scalar_binding(t.handle, proposed, kind, by, key)
+    })
+}
+
 pub fn covering[J, K, V, P](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
     by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: std.codec.Key[J],
     project: StaticFn[fn(K, V) -> Result[P, Capacity]], take payload: std.codec.Codec[P]) -> Result[
@@ -455,6 +466,18 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
     project: Option[StaticFn[fn(K, V) -> Result[P, Capacity]]], codec: std.codec.Codec[P],
     take row_readers: Option[Arc[Readers[P]]], cover_row: bool) -> Result[Index[J, K, V, P],
     Error] {
+    define_index_with(mut d, t, name, kind, by, key, project, codec, take row_readers, cover_row,
+        scoped fn(proposed: indexes.Catalog, take extractor_project: Option[catalog.IndexProjection[
+        K, V, P]]) -> indexes.IndexRegistration {
+        declare_binding(t.handle, proposed, kind, by, key, take extractor_project, cover_row)
+    })
+}
+
+fn define_index_with[F, J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String,
+    kind: IndexKind, by: StaticFn[F], take key: std.codec.Key[J], project: Option[StaticFn[fn(K,
+    V) -> Result[P, Capacity]]], codec: std.codec.Codec[P], take row_readers: Option[Arc[Readers[
+    P]]], cover_row: bool, bind: scoped fn(indexes.Catalog, take Option[catalog.IndexProjection[K,
+    V, P]]) -> indexes.IndexRegistration) -> Result[Index[J, K, V, P], Error] {
     active_table(d, t)?
     d.failed = true
     failure_result_from_rep(catalog.declaration_name(name))?
@@ -490,8 +513,7 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
         schemas: list.new(), next: 0, by: take extractor_identity, revision: take revision)
     let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
         ends)?
-    let schema_binding = declare_binding(t.handle, proposed, kind, by, key, take extractor_project,
-        cover_row)
+    let schema_binding = bind(proposed, take extractor_project)
     build_declared_record(mut d, t.handle.store, t.handle.id, t.handle.catalog_key, lookup_key,
         name, proposed, indexes.binding_extractor(schema_binding), take rebuilt_for)?
     let handle = catalog_index_handle(d.plan.schema.roots.catalog, t.handle, proposed,

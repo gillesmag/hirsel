@@ -13,6 +13,7 @@ pub opaque type RegisteredIndex: send {
     by: Bytes,
     key: Bytes,
     extract: own[send] fn(Bytes, Bytes) -> Result[IndexValue, types.Failure],
+    extract_one: Option[own[send] fn(Bytes, Bytes) -> Result[(Bytes, Bytes), types.Failure]],
     // Where a Many entry's primary key starts in the entry key: after the
     // four-byte id and the index key. The verify walker reads it (§1.2a).
     key_end: own[send] fn(Bytes) -> Result[u64, types.Failure]
@@ -56,7 +57,16 @@ pub fn index_registration(table: u32, schema: u16, record: Catalog, take extract
     u64, types.Failure]) -> IndexRegistration {
     IndexRegistration(table: table, index: RegisteredIndex(id: record.id, schema: schema,
         ordinal: 0, by: clone(record.by), key: clone(record.key), extract: take extract,
-        key_end: take key_end))
+        extract_one: None, key_end: take key_end))
+}
+
+pub fn scalar_index_registration(table: u32, schema: u16, record: Catalog,
+    take extract: own[send] fn(Bytes, Bytes) -> Result[IndexValue, types.Failure],
+    take extract_one: own[send] fn(Bytes, Bytes) -> Result[(Bytes, Bytes), types.Failure],
+    take key_end: own[send] fn(Bytes) -> Result[u64, types.Failure]) -> IndexRegistration {
+    IndexRegistration(table: table, index: RegisteredIndex(id: record.id, schema: schema,
+        ordinal: 0, by: clone(record.by), key: clone(record.key), extract: take extract,
+        extract_one: Some(take extract_one), key_end: take key_end))
 }
 
 fn register_index(mut registry: IndexRegistry, take schema_binding: IndexRegistration) {
@@ -261,8 +271,8 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
         let number: u16 = int.truncate(take_le(raw, mut at, 2)?)
         let fingerprint = take_le(raw, mut at, 8)?
         let schema = take_blob(raw, mut at)?
-        list.push(mut schemas, catalog.ValueSchema(number: number, fingerprint: fingerprint,
-            schema: take schema))
+        list.push(mut schemas,
+            catalog.ValueSchema(number: number, fingerprint: fingerprint, schema: take schema))
     }
     let next_number: u16 = int.truncate(take_le(raw, mut at, 2)?)
     let by = take_blob(raw, mut at)?
@@ -737,6 +747,22 @@ pub fn extract_row(extractor: RegisteredIndex, raw: Bytes, primary: Bytes) -> Re
     (extractor.extract)(raw, primary)
 }
 
+pub fn has_scalar_extract(extractor: RegisteredIndex) -> bool {
+    if let Some(_) = view extractor.extract_one {
+        true
+    } else {
+        false
+    }
+}
+
+pub fn extract_row_one(extractor: RegisteredIndex, raw: Bytes, primary: Bytes) -> Result[(Bytes,
+    Bytes), types.Failure] {
+    let Some(one) = view extractor.extract_one else {
+        fail("store: expected scalar index extractor")
+    }
+    one(raw, primary)
+}
+
 pub fn entry_primary_offset(extractor: RegisteredIndex, raw: Bytes) -> Result[u64, types.Failure] {
     (extractor.key_end)(raw)
 }
@@ -795,8 +821,8 @@ pub fn count_drift(mut owner: IndexOwner, tree: pages.PageTree, seen: List[(u32,
         } else {
             let name = find_index_name(tree, table, id)?
             types.capacity(list.try_reserve(mut owner.drift, 1))?
-            list.push(mut owner.drift, DriftRep(table: table, id: id, index: take name, count: 1,
-                demoted: 0))
+            list.push(mut owner.drift,
+                DriftRep(table: table, id: id, index: take name, count: 1, demoted: 0))
         }
     }
     Ok(())
