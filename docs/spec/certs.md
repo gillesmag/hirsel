@@ -425,17 +425,21 @@ it does any group's serving child.
 
   A Cloudflare credential is the API token and may only be sent to
   `api.cloudflare.com`. A Route 53 credential is the secret access key of the entry's
-  `key_id` and may only derive a signing key. A KEK source that cannot be read refuses
-  the child's start. A DNS credential that cannot be read leaves that entry ungranted.
+  `key_id` and may only derive a signing key. A KEK source or a configured DNS credential
+  that is missing, unreadable, or malformed refuses the child's start with an explicit
+  diagnostic naming the entry and cause; hosts with no `host.certs.dns` entries are
+  unaffected.
   The catalog host's own entry takes none of these. The ingress takes the KEK
   generations alone.
 - **The supervisor.** The entry spawns two tasks: `certs.carrier` over the `Line`
   (CERT-8), and `runner.operate` over `certs.place_config`. The channel ends between them
-  are the only link. When either task ends the entry ends, and the catalog host starts
-  the child again under its usual backoff.
+  are the only link. When the carrier ends unexpectedly while serving, the entry exits
+  `75` and the catalog host starts the child again under its usual backoff; a graceful
+  stop exits `0`.
 - **Refusals.** With no KEK generation the entry ends before it opens or claims a Store
   (`KekMissing`, CERT-6), and the host's status names it. A `dns` row that names an entry
-  the host does not grant fails that name's order `Ungranted`; no other name is affected.
+  not configured in `host.certs.dns` fails that name's order `Ungranted`; no other name
+  is affected.
 - **Attachment.** A holder or local reader of `certs@1` keeps running when its
   ingress ends. Losing the Front stream retires that attachment and its sessions.
   The launcher attaches a fresh stream to the same child under `certs@1` after the

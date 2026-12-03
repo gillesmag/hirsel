@@ -778,12 +778,10 @@ fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
                 contact: Some("mailto:operator@example.org"), terms_agreed: Some(true),
                 dns: Some([
                     DnsEntry(name: "--example", provider: Cloudflare(zone_id: "zone", token: File({}))),
-                    DnsEntry(name: "missing", provider: Cloudflare(zone_id: "zone", token: File({}))),
                     DnsEntry(name: "aws", provider: Route53(hosted_zone: "ZTEST",
                         access_key_id: "AKIATEST", secret_key: File({}))),
                 ]))))"#,
             serde_json::to_string(&cloudflare).unwrap(),
-            serde_json::to_string(&work.join("missing")).unwrap(),
             serde_json::to_string(&route53).unwrap(),
         );
         let settings = Host::read(host_document.as_bytes(), Default::default()).unwrap();
@@ -800,7 +798,7 @@ def field(value):
 expected_grants = (
     struct.pack("<IQ", 2, 2 << 32)
     + field(b"--example") + struct.pack("<I", 0) + field(b"zone")
-    + struct.pack("<Q", (2 << 32) | 2)
+    + struct.pack("<Q", (2 << 32) | 1)
     + field(b"aws") + struct.pack("<I", 1) + field(b"ZTEST") + field(b"AKIATEST")
 )
 assert "--certs-dns-grants=" + expected_grants.hex() in sys.argv
@@ -816,7 +814,7 @@ expected = b"\x01" + b"".join(
 )
 for label, policy, material in [
     (2 << 32, b"tls_send(api.cloudflare.com)", b"example-cloudflare-token"),
-    ((2 << 32) | 2, b"kdf", b"example-route53-secret"),
+    ((2 << 32) | 1, b"kdf", b"example-route53-secret"),
 ]:
     expected += struct.pack("<QH", label, len(policy)) + policy + field(material)
 assert record == expected
@@ -890,4 +888,72 @@ open("rights_received", "x").close()
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(work.path().join("rights_received").is_file());
+}
+
+/// CERT-9: starting `certs@1` with a missing or malformed DNS-01 credential refuses the
+/// launch with `Refusal::Spawn` naming the entry rather than starting ungranted.
+#[test]
+fn launcher_refuses_certs_start_on_missing_dns_credential() {
+    use hirsel_config_schema::Config;
+    use hirsel_config_schema::host_v1::{EdgeSettings, Host};
+    use std::sync::Arc;
+
+    const LAW: &str = "launcher::laws::launcher_refuses_certs_start_on_missing_dns_credential";
+    const WORK: &str = "HIRSEL_TEST_MISSING_DNS_REFUSAL";
+    if let Some(work) = std::env::var_os(WORK) {
+        let work = PathBuf::from(work);
+        let (vault, recipient) = test_edge_store(&work);
+        install_test_generation(&vault, &recipient, 1, 42);
+        let state = super::private_dir(work.join("state")).unwrap();
+        let good_cf = work.join("good-cf-token");
+        let missing_cf = work.join("missing-cf-token");
+        fs::write(&good_cf, b"valid-cloudflare-token").unwrap();
+        let host_document = format!(
+            r#"host_v1.Host(certs: Some(CertSettings(
+                directory: Some("https://acme-staging-v02.api.letsencrypt.org/directory"),
+                contact: Some("mailto:operator@example.org"), terms_agreed: Some(true),
+                dns: Some([
+                    DnsEntry(name: "good", provider: Cloudflare(zone_id: "zone-a", token: File({}))),
+                    DnsEntry(name: "missing-cf", provider: Cloudflare(zone_id: "zone-b", token: File({}))),
+                ]))))"#,
+            serde_json::to_string(&good_cf).unwrap(),
+            serde_json::to_string(&missing_cf).unwrap(),
+        );
+        let settings = Host::read(host_document.as_bytes(), Default::default()).unwrap();
+        let mut images = images(&work, &["touch should_not_run"]);
+        images.edge = Some(Arc::new(super::EdgeHost {
+            program: images.scripts[0].clone(),
+            state: work.clone(),
+            settings: EdgeSettings { kek: vec![1] },
+            certs: settings.certs,
+        }));
+        let mut launcher = Launcher::new(&state, Leader, || Ok(images)).unwrap();
+        let bound = launcher.ask_request(Request::Bind(group(), "127.0.0.1:0".into()));
+        let address = launcher.listener_addr(&group()).unwrap();
+        assert_eq!(bound, [Event::Bound(group(), address.to_string())]);
+        let events = launcher.ask_request(launch(0, &work, Mode::Serving(1, serve(0, None))));
+        let refused = events.iter().find_map(|event| match event {
+            Event::Refused(child, Refusal::Spawn(why)) if *child == serving(1) => Some(why.clone()),
+            _ => None,
+        });
+        let why = refused.unwrap_or_else(|| {
+            panic!("expected Refusal::Spawn for missing DNS credential, got: {events:?}")
+        });
+        assert!(
+            why.contains("host.certs.dns") && why.contains("missing-cf"),
+            "refusal must name host.certs.dns and the failing entry: {why}"
+        );
+        assert!(
+            !work.join("should_not_run").exists(),
+            "certs_host must not start when a configured DNS credential is missing"
+        );
+        return;
+    }
+
+    let work = tempfile::tempdir().unwrap();
+    let mut child = hirsel_test_platform::process::command();
+    child
+        .env(WORK, work.path())
+        .env("XDG_CONFIG_HOME", work.path().join("config"));
+    hirsel_test_platform::process::run_exactly(child, LAW);
 }

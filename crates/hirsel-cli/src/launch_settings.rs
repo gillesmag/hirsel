@@ -88,8 +88,76 @@ pub(crate) fn edge_kek_rights(
         .collect()
 }
 
+/// Typed refusal for a configured DNS-01 provider credential that is missing,
+/// unreadable, empty, or malformed. Never carries raw secret material.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DnsCredentialFailure {
+    MissingEnv(String),
+    UnreadableFile { path: String, detail: String },
+    InvalidSealedName(String),
+    MissingSealedState(String),
+    UnreadableSealed { name: String, detail: String },
+    Empty,
+    Malformed(&'static str),
+}
+
+impl std::fmt::Display for DnsCredentialFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DnsCredentialFailure::MissingEnv(name) => {
+                write!(f, "DNS credential env:{name} is not set")
+            }
+            DnsCredentialFailure::UnreadableFile { path, detail } => {
+                write!(f, "DNS credential file:{path} could not be read: {detail}")
+            }
+            DnsCredentialFailure::InvalidSealedName(name) => {
+                write!(
+                    f,
+                    "DNS credential sealed:{name:?} is not a valid sealed secret name"
+                )
+            }
+            DnsCredentialFailure::MissingSealedState(name) => {
+                write!(
+                    f,
+                    "sealed DNS credential {name:?} requires --state DIR or a local --context"
+                )
+            }
+            DnsCredentialFailure::UnreadableSealed { name, detail } => {
+                write!(
+                    f,
+                    "DNS credential sealed:{name} could not be resolved: {detail}"
+                )
+            }
+            DnsCredentialFailure::Empty => f.write_str("DNS credential is empty"),
+            DnsCredentialFailure::Malformed(reason) => {
+                write!(f, "DNS credential is malformed: {reason}")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DnsCredentialError {
+    pub scope: &'static str,
+    pub entry: String,
+    pub provider: &'static str,
+    pub failure: DnsCredentialFailure,
+}
+
+impl std::fmt::Display for DnsCredentialError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} entry {:?} ({}): {}",
+            self.scope, self.entry, self.provider, self.failure
+        )
+    }
+}
+
+impl std::error::Error for DnsCredentialError {}
+
 /// The secret rights and the provider words of one `certs@1` start. An unreadable KEK
-/// source refuses the start; an unreadable DNS credential leaves that entry ungranted.
+/// source or a missing, unreadable, or malformed DNS credential refuses the start.
 pub(crate) fn edge_start(
     edge: &Edge,
     certs: Option<&CertSettings>,
@@ -107,10 +175,16 @@ pub(crate) fn edge_start(
         .enumerate()
     {
         let number = u32::try_from(number).map_err(std::io::Error::other)?;
-        if let Ok(right) = dns_right(state, &entry.provider, number, None) {
-            grants.push((right.label, entry));
-            rights.push(right);
-        }
+        let right = dns_right(
+            state,
+            "host.certs.dns",
+            &entry.name,
+            &entry.provider,
+            number,
+            None,
+        )?;
+        grants.push((right.label, entry));
+        rights.push(right);
     }
     let mut encoded = hirsel_client::codec::Writer::new(false);
     codec_count(&mut encoded, grants.len())?;
@@ -135,70 +209,148 @@ pub(crate) fn edge_start(
     Ok((rights, words))
 }
 
-pub(crate) fn resolve_dns_credential(
+fn resolve_dns_credential_inner(
     state: Option<&std::path::Path>,
     provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
     relative_to: Option<&std::path::Path>,
-) -> std::io::Result<hirsel_core_net::host_envelope::PrivateBytes> {
+) -> Result<hirsel_core_net::host_envelope::PrivateBytes, (std::io::ErrorKind, DnsCredentialFailure)>
+{
     use hirsel_config_schema::host_v1::{Binding, DnsProviderSpec};
     let source = match provider {
         DnsProviderSpec::Cloudflare { token, .. } => token,
         DnsProviderSpec::Route53 { secret_key, .. } => secret_key,
     };
     let mut material: hirsel_core_net::host_envelope::PrivateBytes = match source {
+        Binding::Environment(name) if name.is_empty() => {
+            return Err((
+                std::io::ErrorKind::InvalidInput,
+                DnsCredentialFailure::Malformed("empty environment variable name"),
+            ));
+        }
         Binding::Environment(name) => std::env::var_os(name)
             .map(|v| v.into_encoded_bytes().into())
             .ok_or_else(|| {
-                std::io::Error::new(
+                (
                     std::io::ErrorKind::NotFound,
-                    format!("DNS credential environment variable {name} is not set"),
+                    DnsCredentialFailure::MissingEnv(name.clone()),
                 )
-            }),
+            })?,
+        Binding::File(path) if path.is_empty() => {
+            return Err((
+                std::io::ErrorKind::InvalidInput,
+                DnsCredentialFailure::Malformed("empty file path"),
+            ));
+        }
         Binding::File(path) => {
-            let path = std::path::Path::new(path);
-            let path = relative_to.map_or_else(|| path.to_owned(), |base| base.join(path));
-            std::fs::read(&path)
-                .map(Into::into)
-                .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+            let resolved = {
+                let path = std::path::Path::new(path);
+                relative_to.map_or_else(|| path.to_owned(), |base| base.join(path))
+            };
+            std::fs::read(&resolved).map(Into::into).map_err(|error| {
+                (
+                    error.kind(),
+                    DnsCredentialFailure::UnreadableFile {
+                        path: resolved.display().to_string(),
+                        detail: error.to_string(),
+                    },
+                )
+            })?
         }
         Binding::Sealed(name) if hirsel_core_net::SecretSource::valid_sealed_name(name) => {
             let state = state.ok_or_else(|| {
-                std::io::Error::new(
+                (
                     std::io::ErrorKind::NotFound,
-                    format!(
-                        "sealed DNS credential {name:?} requires --state DIR or a local --context"
-                    ),
+                    DnsCredentialFailure::MissingSealedState(name.clone()),
                 )
             })?;
-            crate::sealed_store::Vault::at(state).resolve(name)
+            crate::sealed_store::Vault::at(state)
+                .resolve(name)
+                .map_err(|error| {
+                    (
+                        error.kind(),
+                        DnsCredentialFailure::UnreadableSealed {
+                            name: name.clone(),
+                            detail: error.to_string(),
+                        },
+                    )
+                })?
         }
-        Binding::Sealed(_) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "invalid sealed DNS credential name",
-        )),
-    }?;
+        Binding::Sealed(name) => {
+            return Err((
+                std::io::ErrorKind::InvalidInput,
+                DnsCredentialFailure::InvalidSealedName(name.clone()),
+            ));
+        }
+    };
     while matches!(material.last(), Some(b'\r' | b'\n')) {
         material.pop();
     }
     if material.is_empty() {
-        return Err(std::io::Error::other("empty DNS credential"));
+        return Err((std::io::ErrorKind::InvalidData, DnsCredentialFailure::Empty));
+    }
+    if material.iter().any(|&b| b == b'\r' || b == b'\n') {
+        return Err((
+            std::io::ErrorKind::InvalidData,
+            DnsCredentialFailure::Malformed("contains embedded newline"),
+        ));
+    }
+    if material.iter().any(|&b| b < 0x20 || b == 0x7f) {
+        return Err((
+            std::io::ErrorKind::InvalidData,
+            DnsCredentialFailure::Malformed("contains control byte"),
+        ));
+    }
+    if material.iter().any(|&b| b.is_ascii_whitespace()) {
+        return Err((
+            std::io::ErrorKind::InvalidData,
+            DnsCredentialFailure::Malformed("contains whitespace"),
+        ));
+    }
+    if !material.is_ascii() {
+        return Err((
+            std::io::ErrorKind::InvalidData,
+            DnsCredentialFailure::Malformed("contains non-ASCII bytes"),
+        ));
     }
     Ok(material)
 }
 
+pub(crate) fn resolve_dns_credential(
+    state: Option<&std::path::Path>,
+    provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
+    relative_to: Option<&std::path::Path>,
+) -> std::io::Result<hirsel_core_net::host_envelope::PrivateBytes> {
+    resolve_dns_credential_inner(state, provider, relative_to)
+        .map_err(|(kind, failure)| std::io::Error::new(kind, failure.to_string()))
+}
+
 fn dns_right(
     state: &std::path::Path,
+    scope: &'static str,
+    entry_name: &str,
     provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
     number: u32,
     relative_to: Option<&std::path::Path>,
 ) -> std::io::Result<hirsel_core_net::secret_rights::SecretRight> {
     use hirsel_config_schema::host_v1::DnsProviderSpec;
     use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
-    let policy = match provider {
-        DnsProviderSpec::Cloudflare { .. } => "tls_send(api.cloudflare.com)",
-        DnsProviderSpec::Route53 { .. } => "kdf",
+    let (provider_name, policy) = match provider {
+        DnsProviderSpec::Cloudflare { .. } => ("cloudflare", "tls_send(api.cloudflare.com)"),
+        DnsProviderSpec::Route53 { .. } => ("route53", "kdf"),
     };
-    let material = resolve_dns_credential(Some(state), provider, relative_to)?;
+    let material = resolve_dns_credential_inner(Some(state), provider, relative_to).map_err(
+        |(kind, failure)| {
+            std::io::Error::new(
+                kind,
+                DnsCredentialError {
+                    scope,
+                    entry: entry_name.to_owned(),
+                    provider: provider_name,
+                    failure,
+                },
+            )
+        },
+    )?;
     Ok(SecretRight {
         label: label(EDGE_DNS, number),
         policy: policy.into(),
@@ -263,8 +415,15 @@ pub(crate) fn fleet_dns(
     let config = FleetDnsSteering::read(&bytes, Default::default())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     check_provider(&config.provider).map_err(|why| format!("{}: {why}", path.display()))?;
-    let right = dns_right(state, &config.provider, 0, Some(&directory))
-        .map_err(|e| format!("{} DNS credential: {e}", path.display()))?;
+    let right = dns_right(
+        state,
+        "identity/dns.hcfg",
+        &config.record_name,
+        &config.provider,
+        0,
+        Some(&directory),
+    )
+    .map_err(|e| format!("{} DNS credential: {e}", path.display()))?;
     let mut encoded = hirsel_client::codec::Writer::new(false);
     codec_text(&mut encoded, &config.address_zone)?;
     encode_dns_grant(
@@ -286,19 +445,30 @@ pub(crate) fn fleet_dns(
 }
 
 fn check_provider(provider: &hirsel_config_schema::host_v1::DnsProviderSpec) -> Result<(), String> {
-    use hirsel_config_schema::host_v1::DnsProviderSpec;
-    let valid = match provider {
-        DnsProviderSpec::Cloudflare { zone_id, .. } => !zone_id.is_empty(),
+    use hirsel_config_schema::host_v1::{Binding, DnsProviderSpec};
+    let (valid, source) = match provider {
+        DnsProviderSpec::Cloudflare { zone_id, token } => (!zone_id.is_empty(), token),
         DnsProviderSpec::Route53 {
             hosted_zone,
             access_key_id,
-            ..
-        } => !hosted_zone.is_empty() && !access_key_id.is_empty(),
+            secret_key,
+        } => (
+            !hosted_zone.is_empty() && !access_key_id.is_empty(),
+            secret_key,
+        ),
     };
-    if valid {
-        Ok(())
-    } else {
-        Err("incomplete DNS provider coordinates".into())
+    if !valid {
+        return Err("incomplete DNS provider coordinates".into());
+    }
+    match source {
+        Binding::Environment(name) if name.is_empty() => {
+            Err("empty DNS credential environment variable name".into())
+        }
+        Binding::File(path) if path.is_empty() => Err("empty DNS credential file path".into()),
+        Binding::Sealed(name) if !hirsel_core_net::SecretSource::valid_sealed_name(name) => {
+            Err(format!("invalid sealed DNS credential name {name:?}"))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -470,3 +640,7 @@ impl DevTiming {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "launch_settings_laws.rs"]
+mod tests;

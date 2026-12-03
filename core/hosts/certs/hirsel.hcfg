@@ -45,4 +45,14 @@ pkg_v1.Package(
             authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret],
         )),
     ],
+    tests: Some(Tests(
+        sources: [
+            ("certs_host_laws.hirsel", "certs_host"),
+        ],
+        grants: [
+            Clock,
+            Tasks,
+        ],
+        runs: [],
+    )),
 )
