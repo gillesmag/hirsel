@@ -361,12 +361,18 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   These calls admit no bytes. Each takes one step, and `xxh3_stripes` also takes the
   work steps of `b` ([MEM-30](budgets.md#mem-30-step-bounds)). Vector and portable
   kernels compute the same words ([SEM-8](semantics.md#sem-8-determinism)).
-- **Freestanding digest and checksum operations.** These operations use only
+- **Freestanding compute operations.** Digest and checksum kernels use only
   their arguments and debit the same steps and bytes as native execution.
+  See the [compute export rules](cli.md#compute-export-roles) for entry requirements.
 
-  | Target | Admitted operations | Compile-time refusals |
-  | --- | --- | --- |
-  | `wasm32-unknown-unknown` | SHA-1 padded hashing and block compression, SHA-256 and SHA-512 block compression, CRC-32C and CRC-64/NVME updates and combinations, XXH3 short hashes and stripe accumulation. | Process-keyed map hashing and placement, signature verification, Argon2id. |
+  | `wasm32-unknown-unknown` operation | Compute admission |
+  | --- | --- |
+  | SHA-1 padded hashing and block compression, SHA-256 and SHA-512 block compression, CRC-32C and CRC-64/NVME updates and combinations, XXH3 short hashes and stripe accumulation | Admitted. |
+  | Ed25519 verification, P-256 and P-384 verification with fixed-width or DER signatures, RSA PKCS#1 v1.5 and RSA-PSS verification with SHA-256 | Admitted. |
+  | Argon2id | Admitted. |
+  | Map hashing and placement | Admitted. Reachable Map hashing sets `mapKey` and uses the key delivered through the [compute ABI](sdk.md#compute-call-abi-v2). |
+  | `net.class` | Admitted. |
+  | ML-DSA-65 verification and Data decode (`RtOp::DataDecode`) | Refused at compile time. |
 - **SHA-1 blocks.** `sha1.blocks(mut h, b)` applies RFC 3174 compression to the
   64-byte blocks of `b` and its RFC 3174 padding, updating the five state words
   `h`. This call is `noalloc` and takes one step plus the work steps of `b`
