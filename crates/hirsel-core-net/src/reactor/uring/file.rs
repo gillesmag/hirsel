@@ -269,17 +269,17 @@ impl FileRing {
         }
     }
 
-    /// Drain pending deferred task work (such as `io-wq` request cleanup and
-    /// `fput`) or CQ overflow when the kernel has flagged it on this ring.
+    /// Run one nonblocking flush on an idle issuer. Newly flagged task work
+    /// makes the next reactor turn due. Overflow still queued after the enter
+    /// cannot make progress here because there are no live slots to reap.
     fn flush_deferred(&self) -> io::Result<()> {
         while self.ring.taskrun() || self.ring.overflowed() {
             match self.ring.submit(0, None) {
-                Ok(_) if !self.ring.taskrun() => return Ok(()),
-                Ok(_) => {}
-                Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
-                Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY | libc::EAGAIN)) => {
-                    return Ok(());
+                Ok(_) if self.ring.overflowed() => {
+                    return Err(io::Error::from_raw_os_error(libc::EOVERFLOW));
                 }
+                Ok(_) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             }
         }
@@ -428,7 +428,15 @@ impl FileRing {
 impl Drop for FileRing {
     fn drop(&mut self) {
         let state = self.state.get_mut();
-        if state.free.len() != state.slots.len() && self.drain().is_err() {
+        let result = if state.free.len() != state.slots.len() {
+            self.drain()
+        } else if thread::current().id() == self.owner {
+            self.flush_deferred()
+        } else {
+            // Pool workers drain on the issuing thread before handing off teardown.
+            return;
+        };
+        if result.is_err() {
             std::process::abort();
         }
     }
@@ -437,8 +445,56 @@ impl Drop for FileRing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::IntoRawFd;
+    use std::os::fd::{BorrowedFd, IntoRawFd};
     use std::os::unix::fs::OpenOptionsExt;
+
+    fn overflowed_file_ring() -> FileRing {
+        let files = FileRing::new(1).unwrap();
+        let ring = &files.ring;
+        // Bypass slot admission to fill the CQ and force one NODROP overflow.
+        for id in 0..=ring.cq_entries() as u64 {
+            let entry = opcode::Nop::new().build().user_data(id);
+            // SAFETY: the test owns the ring, and NOP has no borrowed operands.
+            assert!(unsafe { ring.push(&entry) });
+            assert_eq!(ring.submit(0, None).unwrap(), 1);
+        }
+        assert!(ring.overflowed());
+        assert!(!ring.taskrun());
+        files
+    }
+
+    #[test]
+    fn idle_file_ring_drive_reports_blocked_cq_overflow() {
+        let files = overflowed_file_ring();
+        let blocked = files.drive(false);
+        // SAFETY: the test is the only CQ reader.
+        let first = unsafe { files.ring.next() }.unwrap();
+        assert_eq!((first.user_data(), first.result()), (0, 0));
+        assert_eq!(files.drive(false).unwrap(), 0);
+        assert!(!files.ring.overflowed());
+        // SAFETY: the test is the only CQ reader.
+        let recovered = unsafe { files.ring.next() }.unwrap();
+        assert_eq!((recovered.user_data(), recovered.result()), (1, 0));
+        assert_eq!(blocked.unwrap_err().raw_os_error(), Some(libc::EOVERFLOW));
+    }
+
+    #[test]
+    fn idle_file_ring_drop_flushes_cq_overflow() {
+        let files = overflowed_file_ring();
+        // SAFETY: files owns the descriptor while we duplicate it.
+        let retained = unsafe { BorrowedFd::borrow_raw(files.ring.as_raw_fd()) }
+            .try_clone_to_owned()
+            .unwrap();
+        let fdinfo = format!("/proc/self/fdinfo/{}", retained.as_raw_fd());
+        // SAFETY: the test is the only CQ reader.
+        assert_eq!(unsafe { files.ring.next() }.unwrap().user_data(), 0);
+        let before = std::fs::read_to_string(&fdinfo).unwrap();
+        assert!(before.contains("user_data=1, res=0, flags=0"));
+        drop(files);
+        let after = std::fs::read_to_string(&fdinfo).unwrap();
+        assert!(after.contains("user_data:1, res:0, flags:0"), "{after}");
+        assert!(!after.contains("user_data=1, res=0, flags=0"), "{after}");
+    }
 
     fn run_one(ring: &FileRing, entry: squeue::Entry) -> io::Result<i32> {
         unsafe fn finish(ctx: *const (), result: i32) {

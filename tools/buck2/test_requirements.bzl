@@ -3,10 +3,17 @@
 # The profiler exercises perf_event_open on a child of the test process.
 HOST_TEST_BINARIES = ["hirsel-prof-unittest"]
 
-# The file issuer law exercises durable O_DIRECT and actual /dev/full
-# completions. The pool's tmpfs scratch cannot establish this contract.
+# File ring laws need native io_uring. The runtime laws also require a
+# filesystem that supports durable O_DIRECT.
 FILE_RING_TEST_CASES = {
-    "hirsel-core-rt-unittest": ["host::host::linux::file_tests::file_issuer_writes_and_reaps"],
+    "hirsel-core-net-unittest": [
+        "reactor::uring::file::tests::idle_file_ring_drive_reports_blocked_cq_overflow",
+        "reactor::uring::file::tests::idle_file_ring_drop_flushes_cq_overflow",
+    ],
+    "hirsel-core-rt-unittest": [
+        "host::host::linux::file_tests::file_issuer_writes_and_reaps",
+        "host::host::linux::file_tests::tied_write_close_releases_flock_immediately",
+    ],
 }
 
 # The io_uring iowait law measures a scratch systemd user scope's io.pressure.
@@ -170,6 +177,7 @@ OPENAT2_TEST_CASES = {
         "provider_tests::rule_provider_tests::cap7_temporary_dir_never_widens_its_parent_authority",
         "provider_tests::guarded_root_routes_real_os_calls_through_the_separate_host_stack",
         "provider_tests::locks_are_exclusive_idempotent_and_end_at_close",
+        "host::host::linux::file_tests::provider_drop_releases_flock_with_a_live_duplicate",
         "provider_tests::operator_listener_is_private",
         "provider_tests::paths_cannot_escape_grants_and_tree_drop_never_follows_links",
         "provider_tests::unix_endpoints_retain_authority_and_datagrams_commit_exactly_one_packet",

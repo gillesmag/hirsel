@@ -4,6 +4,7 @@
 use super::{Installed, Listing, OsProvider};
 use std::{
     collections::BTreeMap,
+    io,
     os::fd::{AsFd, AsRawFd, OwnedFd},
     sync::{MutexGuard, atomic::Ordering::Relaxed},
 };
@@ -32,13 +33,52 @@ impl UnixRoots {
 }
 
 pub(super) struct OpenFile {
-    pub(super) fd: OwnedFd,
+    fd: Option<OwnedFd>,
     peer_wait: bool,
     /// Whether writes wait for room first (`host::file::takes_room`).
     room: bool,
     /// Whether this descriptor currently holds an advisory flock acquired
     /// through `OsProvider`.
-    pub(super) locked: bool,
+    locked: bool,
+}
+
+impl OpenFile {
+    pub(super) fn raw_fd(&self) -> i32 {
+        self.fd.as_ref().unwrap().as_raw_fd()
+    }
+
+    fn unlock(&mut self) -> io::Result<()> {
+        if !self.locked {
+            return Ok(());
+        }
+        let fd = self.raw_fd();
+        // Release the flock before closing the descriptor. io-wq may still
+        // hold a reference to the open file description after close.
+        let result = loop {
+            // SAFETY: this OpenFile still owns fd.
+            if unsafe { libc::flock(fd, libc::LOCK_UN) } == 0 {
+                break Ok(());
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                break Err(error);
+            }
+        };
+        self.locked = false;
+        result
+    }
+
+    pub(super) fn close(mut self) -> io::Result<()> {
+        let unlock = self.unlock();
+        let close = super::path::close_file(self.fd.take().unwrap());
+        unlock.and(close)
+    }
+}
+
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        let _ = self.unlock();
+    }
 }
 
 #[cfg(feature = "unit-check")]
@@ -78,7 +118,7 @@ impl OsProvider {
     /// The descriptor behind a live file handle. The issuing unit owns the
     /// handle, so no other unit closes it while this operation runs.
     pub(super) fn file(&self, handle: u64) -> i32 {
-        self.tables().files[&handle].fd.as_raw_fd()
+        self.tables().files[&handle].raw_fd()
     }
     /// The file's descriptor, whether its writes take the ring, and whether
     /// they wait for room first.
@@ -86,7 +126,7 @@ impl OsProvider {
         let (fd, peer, room) = {
             let tables = self.tables();
             let file = &tables.files[&handle];
-            (file.fd.as_raw_fd(), file.peer_wait, file.room)
+            (file.raw_fd(), file.peer_wait, file.room)
         };
         Ok((fd, !peer && crate::host::write_ring()?, room))
     }
@@ -110,7 +150,7 @@ impl OsProvider {
         self.tables().files.insert(
             id,
             OpenFile {
-                fd,
+                fd: Some(fd),
                 peer_wait,
                 room,
                 locked: false,

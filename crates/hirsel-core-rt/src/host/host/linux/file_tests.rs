@@ -428,6 +428,37 @@ fn device_reader_reports_support_and_reads_unaligned_eof() {
 }
 
 #[test]
+fn provider_drop_releases_flock_with_a_live_duplicate() {
+    use hirsel_rt_host::provider::{TRY_LOCK, TRY_LOCK_SHARED};
+    use std::os::fd::BorrowedFd;
+
+    crate::openat2_required::require();
+    for operation in [TRY_LOCK, TRY_LOCK_SHARED] {
+        let mut f = Fixture::new();
+        let handle = f.open(b"lock", 1);
+        let locked = f.simple(operation, handle, b"", 0);
+        assert_eq!((locked.error, locked.value), (IoError::OK, 1));
+        // SAFETY: the provider owns this descriptor until it drops below.
+        let retained = unsafe { BorrowedFd::borrow_raw(f.os.file_descriptor(handle)) }
+            .try_clone_to_owned()
+            .unwrap();
+        let contender = fs::File::open(f.root.path().join("lock")).unwrap();
+        let try_exclusive = || {
+            // SAFETY: contender owns a separately opened descriptor.
+            unsafe { libc::flock(contender.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }
+        };
+        assert_eq!(try_exclusive(), -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EWOULDBLOCK)
+        );
+        drop(f);
+        assert_eq!(try_exclusive(), 0, "flock survived provider teardown");
+        drop(retained);
+    }
+}
+
+#[test]
 fn tied_write_close_releases_flock_immediately() {
     use hirsel_rt_host::provider::{OPEN, TRY_LOCK, TRY_LOCK_SHARED};
 

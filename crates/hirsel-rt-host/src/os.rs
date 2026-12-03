@@ -338,14 +338,7 @@ impl OsProvider {
             }
             CLOSE => {
                 let file = self.tables().files.remove(&request.handle).unwrap();
-                if file.locked {
-                    // Release any advisory flock synchronously before closing so
-                    // an async io-wq file reference cannot extend the lock past
-                    // CLOSE.
-                    // SAFETY: fd is live and owned exclusively by this close.
-                    let _ = unsafe { libc::flock(file.fd.as_raw_fd(), libc::LOCK_UN) };
-                }
-                close_file(file.fd)?;
+                file.close()?;
             }
             TRY_LOCK | TRY_LOCK_SHARED | UNLOCK => {
                 let fd = self.file(request.handle);
@@ -618,7 +611,7 @@ pub unsafe fn duplicate_file(provider: &Provider, handle: u64) -> Option<OwnedFd
     }
     // SAFETY: the OS provider's state is its OsProvider.
     let os = unsafe { &*provider.state.cast::<OsProvider>() };
-    let fd = os.tables().files.get(&handle)?.fd.as_raw_fd();
+    let fd = os.tables().files.get(&handle)?.raw_fd();
     // SAFETY: a live descriptor; the duplicate is owned by the result.
     let dup = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
     // SAFETY: a fresh descriptor nothing else owns.
