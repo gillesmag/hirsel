@@ -31,6 +31,7 @@ case "${HIRSEL_TEST_DEDICATED_CASE:-}|${1:-}" in
   native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads\|* | \
   native::tests::exec_test_and_deploy_require_the_exact_profile_approval\|* | \
   *\|*/operator_remote.py | *\|operator_remote.py | \
+  *\|*/deploy_e2e_golden_path.py | *\|deploy_e2e_golden_path.py | \
   *\|*/store_archive.py | *\|store_archive.py | \
   *\|*/store_preview.py | *\|store_preview.py | \
   *\|*/store_host_recovery.py | *\|store_host_recovery.py | \

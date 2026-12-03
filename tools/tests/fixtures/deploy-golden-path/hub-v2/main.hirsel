@@ -1,0 +1,182 @@
+type Handles: shareable + send {
+    notes: store.Table[String, String],
+}
+
+type HubApp: send {
+    banner: String,
+    api_key: Secret,
+    items: places.Places,
+}
+
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let mut notes = store.declare_table(mut d, "notes", std.codec.key_string(),
+        std.codec.of_string())?
+    Ok(Handles(notes: store.finish(mut d, take notes)?))
+}
+
+fn put_note(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take pair: (String, String)) ->
+    Result[String, Never] {
+    let (take key, take value) = take pair
+    result.unwrap(store.put(mut tx, h.notes, key, value))
+    Ok("v2:\(value)")
+}
+
+fn get_note(tx: store.Tx, h: Handles, take key: String) -> Result[runner.Answer[Option[String]],
+    Capacity] {
+    let found = result.unwrap(store.fetch(tx, h.notes, key))
+    Ok(runner.Answer(value: take found, covers: runner.covers()))
+}
+
+fn place(mut reg: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.query(mut reg, code.describe(get_note), runner.slots(), 65536u64,
+        runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(put_note), 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn flag_value(a: Args, flag: String, fallback: String) -> String {
+    let count = args.len(a)
+    let mut i: u64 = 0u64
+    while i + 1u64 < count {
+        if let Some(word) = args.get(a, i) {
+            if word == flag {
+                if let Some(value) = args.get(a, i + 1u64) {
+                    return string.from(value)
+                }
+            }
+        }
+        i += 1u64
+    }
+    string.from(fallback)
+}
+
+fn hmac_hex(key: Secret, data: Bytes) -> String {
+    let tag = result.unwrap(secret.hmac_sha256(key, data))
+    let mut raw: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut raw, tag[i])
+    }
+    let mut out = string.new()
+    std.hex.encode(mut out, raw)
+    take out
+}
+
+fn hub_connect(seed: HubApp) -> HubApp {
+    HubApp(banner: string.from(seed.banner), api_key: secret.share(seed.api_key),
+        items: seed.items)
+}
+
+fn info_route(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    state: runner.HttpConnection[(), Handles, HubApp]) -> Result[std.http.Outcome,
+    std.http.HandlerError] {
+    let app = runner.http_app(state)
+    let message = "v2:\(app.banner)"
+    let sig = hmac_hex(app.api_key, string.as_bytes(message))
+    let body = "{\"version\":\"v2\",\"banner\":\"\(app.banner)\",\"hmac\":\"\(sig)\"}"
+    Ok(Reply(std.http.response(200u16, string.into_bytes(take body), false)?))
+}
+
+fn spawn_route(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    state: runner.HttpConnection[(), Handles, HubApp]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let app = runner.http_app(state)
+    let Some(key) = std.http.field(req, b"x-item-key") else {
+        return Ok(Reply(std.http.response(400u16, b"missing x-item-key", false)?))
+    }
+    let Some(seed) = std.http.field(req, b"x-item-seed") else {
+        return Ok(Reply(std.http.response(400u16, b"missing x-item-seed", false)?))
+    }
+    match places.ensure(app.items, key, seed) {
+        Ok(Created(reach)) => {
+            let body = "{\"status\":\"created\",\"base\":\"\(reach.base)\"}"
+            Ok(Reply(std.http.response(200u16, string.into_bytes(take body), false)?))
+        },
+        Ok(Exists(reach)) => {
+            let body = "{\"status\":\"exists\",\"base\":\"\(reach.base)\"}"
+            Ok(Reply(std.http.response(200u16, string.into_bytes(take body), false)?))
+        },
+        Error(_) => Ok(Reply(std.http.response(500u16, b"places.ensure refused", false)?)),
+    }
+}
+
+fn children_route(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    state: runner.HttpConnection[(), Handles, HubApp]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let app = runner.http_app(state)
+    let Ok(rows) = places.list(app.items, None, 16u32) else {
+        return Ok(Reply(std.http.response(500u16, b"places.list refused", false)?))
+    }
+    let mut body = string.from("[")
+    let mut first = true
+    for row in rows {
+        if !first {
+            string.push(mut body, ",")
+        }
+        first = false
+        let key_text = result.unwrap(string.from_utf8(std.http.copy_bytes(row.key)))
+        string.push(mut body, "{\"key\":\"\(key_text)\",\"base\":\"\(row.reach.base)\"}")
+    }
+    string.push(mut body, "]")
+    Ok(Reply(std.http.response(200u16, string.into_bytes(take body), false)?))
+}
+
+fn hub_http(a: Args, errors: Stderr, api_key: Secret, items: places.Places) -> runner.PlaceHttp[(),
+    Handles, HubApp] {
+    let mut raw: std.router.Builder[runner.HttpConnection[(), Handles, HubApp]] =
+        std.router.builder()
+    result.unwrap(std.router.add(mut raw, "GET", "/info", std.router.raw(info_route)))
+    result.unwrap(std.router.add(mut raw, "POST", "/spawn", std.router.raw(spawn_route)))
+    result.unwrap(std.router.add(mut raw, "GET", "/children", std.router.raw(children_route)))
+    let limits = std.http.Config(sockets_max: 4u64, http_max: 4u64,
+        upgrades_max: 0u64, conns_max: 4u64, ip_sockets_max: 4u64, refuse_max: 1u64,
+        refuse_ms: 1000u64, inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64,
+        pipeline_max: 8192u64, body_inline: 16384u64, body_max: 4096u64, out_cap: 1024u64,
+        handler_bytes: 262144u64, first_head_ms: 2000u64, idle_ms: 5000u64, head_ms: 2000u64,
+        body_ms: 2000u64, handler_ms: 10000u64, write_ms: 2000u64, drain_ms: 500u64,
+        linger_ms: 5u64, drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64,
+        heartbeat_ms: 0u64, lease: std.stream.DEFAULT_LEASE)
+    let seed = HubApp(banner: flag_value(a, "--banner", "default"), api_key: secret.share(api_key),
+        items)
+    runner.PlaceHttp(raw: take raw,
+        app: runner.HttpApp(seed: take seed, connect: hub_connect, drive: None),
+        managed: list.new(), http: take limits, err: errors,
+        relay: runner.RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64,
+            arg_max: 4096u64),
+        server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64), subscription_read_bytes: None,
+        frame_bytes: Some(65536u64), stream_queue: Some(4u64))
+}
+
+fn session_config() -> runner.WireConfig {
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    session.n_pool = 33554432u64
+    take session
+}
+
+fn place_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
+    take http: Option[runner.PlaceHttp[(), Handles, HubApp]]) -> Result[runner.HostedConfig[(),
+    Handles, (), HubApp], Exit] {
+    Ok(runner.HostedConfig(directory: dir, sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?, place: code.describe(place),
+        n_place: 1048576u64, schema: code.describe(schema), session: session_config(),
+        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), tasks, clock,
+        random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64), wire: None, grants: None,
+        triggers: None, idle: None, http: take http, members: None))
+}
+
+pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, errors: Stderr,
+    api_key: Secret, items: places.Places) -> Result[(), Exit] waits {
+    let Some(_) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    let _ = errors
+    let _ = secret.share(api_key)
+    let _ = items
+    runner.store_hosted(place_setup(dir, clock, random, tasks, args, None)?)
+}
+
+fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, errors: Stderr,
+    api_key: Secret, items: places.Places) -> Result[(), Exit] waits {
+    runner.serve_hosted(args, place_setup(dir, clock, random, tasks, args, Some(hub_http(args,
+        errors, api_key, items)))?)
+}

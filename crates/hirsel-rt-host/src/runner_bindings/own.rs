@@ -115,7 +115,10 @@ pub unsafe extern "C" fn hirsel_core_place_enter(
     let Some(execution) = owner(unsafe { &*context }) else {
         return 0;
     };
-    if execution.serving_startup().is_none() {
+    if !execution
+        .serving_startup()
+        .is_some_and(|startup| startup.serves_front())
+    {
         return 0;
     }
     let Ok(layout) = Layout::from_size_align(size as usize, align as usize) else {

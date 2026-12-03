@@ -1,0 +1,798 @@
+"""SAM GO deterministic golden-path `hirsel deploy` E2E suite.
+
+Exercises the real `hirsel` CLI end-to-end with zero raw `operator.sock` framing
+and zero Python approval loops:
+  1. `hirsel data check <manifest>` (offline schema validation)
+  2. `hirsel deploy <manifest> --plan --offline --plan-out <file>`
+  3. Ephemeral local host (`hirsel dev launcher`) + `hirsel login <STATE> --local`
+  4. `hirsel secret init` / `secret set` / `secret status --manifest`
+  5. `hirsel deploy <manifest> --approve all --wait` (v1 initial creation)
+  6. Live HTTP + WebSocket on Dedicated Hub, Packed Root (`sidecar`), and Packed
+     Class Child (`item_worker`, exercising `places.Seed` + Store persistence)
+  7. Full launcher restart on the same state dir + Store/Seed survival
+  8. `hirsel deploy <manifest-v2> --approve held --wait` (v2 upgrade + Store survival)
+  9. Clean retirement via `hirsel host retire` + `hirsel op decide --approve @PLAN`
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+FIXTURE_ROOT = Path("tools/tests/fixtures/deploy-golden-path")
+SECRET_NAME = "golden_api_key"
+SECRET_VALUE = b"golden-path-sealed-hmac-secret-32b!"
+ITEM_KEY = "alpha"
+ITEM_SEED = "seed-alpha-42"
+
+
+def free_address():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return f"127.0.0.1:{sock.getsockname()[1]}"
+
+
+def until(what, check, limit=60.0, interval=0.05):
+    deadline = time.monotonic() + limit
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            value = check()
+            if value:
+                return value
+        except Exception as err:  # noqa: BLE001 - retry transient startup errors
+            last_error = err
+        time.sleep(interval)
+    if last_error is not None:
+        raise AssertionError(f"{what} (last error: {last_error})") from last_error
+    raise AssertionError(what)
+
+
+def run_cli(hirsel, env, *args, expected_code=0, stdin=None, binary_stdin=None, cwd=None):
+    data = binary_stdin if binary_stdin is not None else (stdin.encode() if stdin is not None else None)
+    proc = subprocess.run(
+        [str(hirsel), *(str(a) for a in args)],
+        env=env,
+        input=data,
+        capture_output=True,
+        cwd=cwd,
+    )
+    stdout = proc.stdout.decode(errors="replace")
+    stderr = proc.stderr.decode(errors="replace")
+    assert proc.returncode == expected_code, (
+        f"command {[str(a) for a in args]} exited {proc.returncode} (expected {expected_code})\n"
+        f"stdout:\n{stdout}\nstderr:\n{stderr}"
+    )
+    return stdout, stderr
+
+
+def run_json(hirsel, env, *args, expected_code=0, stdin=None, cwd=None):
+    stdout, stderr = run_cli(hirsel, env, *args, expected_code=expected_code, stdin=stdin, cwd=cwd)
+    try:
+        return json.loads(stdout)
+    except json.JSONDecodeError as err:
+        raise AssertionError(f"invalid JSON from {args}: {stdout!r}\nstderr:\n{stderr}") from err
+
+
+def http_json(url, method="GET", headers=None, timeout=10.0):
+    req = Request(url, method=method, headers=headers or {})
+    with urlopen(req, timeout=timeout) as resp:
+        assert resp.status == 200, (url, resp.status)
+        return json.loads(resp.read().decode())
+
+
+def wait_ready(addr, prefix="", on_fail=None):
+    url = f"http://{addr}{prefix}/hirsel/status"
+    last_err = [""]
+
+    def probe():
+        try:
+            with urlopen(url, timeout=2.0) as resp:
+                status = json.loads(resp.read().decode())
+                if status.get("phase") == "ready":
+                    return status
+                last_err[0] = f"status={status!r}"
+        except (HTTPError, URLError, OSError, json.JSONDecodeError) as err:
+            last_err[0] = repr(err)
+            return None
+        return None
+
+    try:
+        return until(f"{url} never became ready", probe, limit=60.0)
+    except AssertionError as err:
+        extra = f"\nlast probe: {last_err[0]}"
+        if on_fail is not None:
+            extra += f"\n{on_fail()}"
+        raise AssertionError(f"{err}{extra}") from err
+
+
+def ws_request(hirsel, env, url, entry, arg=None):
+    cmd = [
+        "call",
+        "--url",
+        url,
+        "--set",
+        "cli.call_timeout_ms=15000",
+        "--",
+        entry,
+    ]
+    if arg is not None:
+        cmd.extend(["--arg", arg])
+    stdout, _ = run_cli(hirsel, env, *cmd)
+    return stdout
+
+
+def ws_call(hirsel, env, url, entry, arg=None):
+    value = ws_granted(hirsel, env, url, entry, arg)
+    assert isinstance(value, dict) and value.get("tag") == "Ok", (entry, value)
+    return value.get("value")
+
+
+def ws_granted(hirsel, env, url, entry, arg=None):
+    reply = json.loads(ws_request(hirsel, env, url, entry, arg))
+    assert reply.get("tag") == "Returned", (entry, reply)
+    return reply.get("value")
+
+
+def ws_query(hirsel, env, url, entry, arg=None):
+    stdout = ws_request(hirsel, env, url, entry, arg)
+    reply = json.loads(stdout.strip().splitlines()[-1])
+    assert reply.get("tag") == "Cut" and reply.get("complete") is True, (entry, reply)
+    return reply.get("value")
+
+
+def descendants(root_pid):
+    found, queue = [], [str(root_pid)]
+    while queue:
+        pid = queue.pop()
+        try:
+            children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except FileNotFoundError:
+            continue
+        queue.extend(children)
+        if pid != str(root_pid):
+            found.append((int(pid), [a.decode(errors="replace") for a in argv]))
+    return found
+
+
+@contextmanager
+def running_launcher(hirsel, state, env, log_path):
+    cmd = [
+        str(hirsel),
+        "dev",
+        "launcher",
+        "--control",
+        str(state / "launcher.sock"),
+        "--state",
+        str(state),
+        "--operator-listen",
+        str(state / "operator.sock"),
+        "--set",
+        "host.max_places=8",
+        "--set",
+        "host.idle_ms=300000",
+    ]
+    with log_path.open("ab") as err_log:
+        proc = subprocess.Popen(cmd, env=env, stdout=err_log, stderr=err_log)
+        try:
+            last_probe = [""]
+
+            def login_ready():
+                if proc.poll() is not None:
+                    raise AssertionError(
+                        f"launcher exited early ({proc.returncode}):\n{log_path.read_text(errors='replace')}"
+                    )
+                if not (state / "operator.sock").exists():
+                    last_probe[0] = "operator.sock not created yet"
+                    return False
+                attempt = subprocess.run(
+                    [str(hirsel), "login", str(state), "--local"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                if attempt.returncode == 0:
+                    return True
+                last_probe[0] = f"rc={attempt.returncode} stdout={attempt.stdout!r} stderr={attempt.stderr!r}"
+                return False
+
+            try:
+                until("hirsel login --local did not succeed against ephemeral launcher", login_ready, limit=60.0)
+            except AssertionError as err:
+                raise AssertionError(
+                    f"{err}\nlast login probe: {last_probe[0]}\nlauncher log:\n{log_path.read_text(errors='replace')}"
+                ) from err
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+
+def build_recipe(hirsel, env, work, fixture_name, entry, code_store, grants):
+    pkg = work / f"src-{fixture_name}"
+    shutil.copytree(FIXTURE_ROOT / fixture_name, pkg)
+    local_code = work / f"code-{fixture_name}"
+    args = [
+        "build",
+        pkg,
+        "--entry",
+        entry,
+        "--emit",
+        "recipe",
+        "--backend",
+        "cranelift",
+        "--code-store",
+        local_code,
+        "--dir",
+        ".",
+    ]
+    for grant in grants:
+        args.extend(["--grant", grant])
+    stdout, _ = run_cli(hirsel, env, *args, cwd=work)
+    recipe = stdout.strip()
+    assert re.fullmatch(r"[0-9a-f]{64}", recipe), (fixture_name, recipe)
+    return fixture_name, recipe, local_code
+
+
+def merge_code_stores(dest, sources):
+    dest.mkdir(parents=True, exist_ok=True)
+    for src in sources:
+        for path in sorted(src.rglob("*")):
+            rel = path.relative_to(src)
+            target = dest / rel
+            if path.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(path, target)
+        shutil.rmtree(src, ignore_errors=True)
+
+
+def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, item_recipe, item_version):
+    return f"""pkg_v1.Stack(
+    members: [
+        ("hub", StackMember(
+            role: Root,
+            recipe: "{hub_recipe}",
+            secrets: Some([("api_key", "{SECRET_NAME}")]),
+            tenant: Some("golden"),
+            trusted: Some(true),
+            package: Package(
+                name: "local/golden_hub",
+                version: "{hub_version}",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [
+                    ("std", Toolchain(package: "std", major: 1, authority: [])),
+                    ("store", Toolchain(package: "store", major: 1, authority: [])),
+                    ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+                ],
+                program: Some(Program(grants: Some([
+                    Dir("."),
+                    Clock,
+                    Random,
+                    Tasks,
+                    Stderr,
+                    Secret(parameter: "api_key", source: Sealed("{SECRET_NAME}"), policy: "mac"),
+                ]))),
+                deploy: Some(Deploy(
+                    serve: Some([Http(["hub.golden.test"])]),
+                    memory_bytes: Some(536870912),
+                    places: [Class(
+                        param: "items",
+                        template: Some("item_worker"),
+                        children: 4,
+                        memory_bytes: Some(268435456),
+                        retire: Keep,
+                    )],
+                    keep: Some(Keep(pitr_days: Some(7), recordings_days: None)),
+                    spread: Some(Regions(["local-eu"])),
+                    tenant: Some("golden"),
+                    trusted: Some(true),
+                )),
+            ),
+        )),
+        ("sidecar", StackMember(
+            role: Root,
+            recipe: "{sidecar_recipe}",
+            tenant: Some("golden"),
+            trusted: Some(true),
+            package: Package(
+                name: "local/golden_sidecar",
+                version: "1.0.0",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [
+                    ("std", Toolchain(package: "std", major: 1, authority: [])),
+                    ("store", Toolchain(package: "store", major: 1, authority: [])),
+                    ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+                ],
+                program: Some(Program(grants: Some([
+                    Dir("."),
+                    Clock,
+                    Random,
+                    Tasks,
+                ]))),
+                deploy: Some(Deploy(
+                    serve: Some([Http(["sidecar.golden.test"])]),
+                    memory_bytes: Some(268435456),
+                    places: [],
+                    keep: Some(Keep(pitr_days: Some(7), recordings_days: None)),
+                    spread: Some(Regions(["local-eu"])),
+                    tenant: Some("golden"),
+                    trusted: Some(true),
+                )),
+            ),
+        )),
+        ("item_worker", StackMember(
+            role: Template,
+            recipe: "{item_recipe}",
+            package: Package(
+                name: "local/golden_item",
+                version: "{item_version}",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [
+                    ("std", Toolchain(package: "std", major: 1, authority: [])),
+                    ("store", Toolchain(package: "store", major: 1, authority: [])),
+                    ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+                ],
+                program: Some(Program(grants: Some([
+                    Dir("."),
+                    Clock,
+                    Random,
+                    Tasks,
+                ]))),
+                deploy: Some(Deploy(
+                    places: [],
+                )),
+            ),
+        )),
+    ],
+)
+"""
+
+
+def expected_hmac(version, banner):
+    return hmac.new(SECRET_VALUE, f"{version}:{banner}".encode(), hashlib.sha256).hexdigest()
+
+
+def retire_group(hirsel, env, work, group_name):
+    status = run_json(hirsel, env, "status", "--group", group_name, "--json")
+    incarnation = status["result"]["incarnation"]
+    plan_file = work / f"retire-{group_name}.json"
+    plan = run_json(
+        hirsel,
+        env,
+        "host",
+        "retire",
+        "--group",
+        f"{group_name}@{incarnation}",
+        "--delete-store",
+        "--plan",
+        "--json",
+    )
+    assert plan["outcome"]["effect"] == "none", plan
+    plan_file.write_text(json.dumps(plan))
+    op_id = plan["operation"]["id"]
+    retired = run_json(
+        hirsel,
+        env,
+        "op",
+        "decide",
+        op_id,
+        "--approve",
+        f"@{plan_file}",
+        "--wait",
+        "--json",
+    )
+    assert retired["result"]["phase"] == "retired", retired
+
+
+def run_golden_path(hirsel, work):
+    t0 = time.monotonic()
+
+    def mark(label):
+        print(f"[{time.monotonic() - t0:6.1f}s] {label}", file=sys.stderr, flush=True)
+
+    state = work / "host"
+    state.mkdir(mode=0o700)
+    config_home = work / "config"
+    config_home.mkdir(mode=0o700)
+    state_home = work / "operator"
+    state_home.mkdir(mode=0o700)
+    code_store = work / "code"
+    log_path = work / "launcher.log"
+
+    env = dict(
+        os.environ,
+        XDG_CONFIG_HOME=str(config_home),
+        XDG_STATE_HOME=str(state_home),
+        TMPDIR=str(work),
+    )
+
+    hub_grants = [
+        "Clock",
+        "Random",
+        "Tasks",
+        "Stderr",
+        f"Secret:api_key=sealed:{SECRET_NAME} mac",
+    ]
+    item_grants = ["Clock", "Random", "Tasks"]
+    sidecar_grants = ["Clock", "Random", "Tasks"]
+
+    build_specs = [
+        ("hub", "local/golden_hub@1/main/main", hub_grants),
+        ("hub-v2", "local/golden_hub@1/main/main", hub_grants),
+        ("item", "local/golden_item@1/main/main", item_grants),
+        ("sidecar", "local/golden_sidecar@1/main/main", sidecar_grants),
+    ]
+    recipes = {}
+    partial_stores = []
+    with ThreadPoolExecutor(max_workers=len(build_specs)) as pool:
+        futures = [
+            pool.submit(build_recipe, hirsel, env, work, name, entry, code_store, grants)
+            for name, entry, grants in build_specs
+        ]
+        for fut in futures:
+            name, recipe, partial = fut.result()
+            recipes[name] = recipe
+            partial_stores.append(partial)
+    merge_code_stores(code_store, partial_stores)
+    hub_v1, hub_v2 = recipes["hub"], recipes["hub-v2"]
+    item_v1 = recipes["item"]
+    sidecar_v1 = recipes["sidecar"]
+    mark("built 4 recipes")
+
+    manifest_v1 = work / "stack-v1.hcfg"
+    manifest_v2 = work / "stack-v2.hcfg"
+    manifest_v1.write_text(render_stack_manifest(hub_v1, "1.0.0", sidecar_v1, item_v1, "1.0.0"))
+    manifest_v2.write_text(render_stack_manifest(hub_v2, "1.1.0", sidecar_v1, item_v1, "1.0.0"))
+
+    # 1. Offline schema validation via `hirsel data check`.
+    run_cli(hirsel, env, "data", "check", manifest_v1)
+    run_cli(hirsel, env, "data", "check", manifest_v2)
+
+    hub_addr = free_address()
+    sidecar_addr = free_address()
+
+    member_settings = [
+        "--set",
+        f"deploy.listen.hub={hub_addr}",
+        "--set",
+        f"deploy.listen.sidecar={sidecar_addr}",
+        "--set",
+        'deploy.arguments.hub=["--banner","golden-stack"]',
+        "--set",
+        'deploy.arguments.sidecar=["--tag","sidecar-stack"]',
+    ]
+
+    # 2. Offline deploy lowering & plan check (zero host required).
+    plan_out = work / "offline-plan.json"
+    offline = run_json(
+        hirsel,
+        env,
+        "deploy",
+        manifest_v1,
+        "--code-store",
+        code_store,
+        "--plan",
+        "--offline",
+        "--plan-out",
+        plan_out,
+        *member_settings,
+        "--json",
+    )
+    assert offline["exit"] == 0 and offline["result"]["mode"] == "offline", offline
+    written_plan = json.loads(plan_out.read_text())
+    assert written_plan["result"] == offline["result"]
+    roots_by_name = {row["group"]: row for row in offline["result"]["roots"]}
+    assert set(roots_by_name) == {"hub", "sidecar"}, roots_by_name
+    for group_name, addr, front_host, expected_args in (
+        ("hub", hub_addr, "hub.golden.test", ["--banner", "golden-stack"]),
+        ("sidecar", sidecar_addr, "sidecar.golden.test", ["--tag", "sidecar-stack"]),
+    ):
+        row = roots_by_name[group_name]
+        assert row["recipe_resolved"] is True, row
+        create = row["create"]
+        assert create["tenant"] == "golden", create
+        assert create["listen"] == addr, create
+        assert create["args"] == ["--origin", f"https://{front_host}", "--origin", "{origin}", *expected_args], create
+        assert create["pitr_days"] == 7, create
+        assert create["spread"] == ["local-eu"], create
+        assert create["fronts"][0]["names"][0]["name"] == front_host, create
+    assert roots_by_name["hub"]["create"]["places"][0]["param"] == "items"
+    assert roots_by_name["hub"]["create"]["places"][0]["template"] == item_v1
+
+    # 3. Initialize host seal, boot ephemeral launcher, and pair with `hirsel login STATE --local`.
+    recovery_pub, _ = run_cli(hirsel, env, "secret", "recovery-public", binary_stdin=os.urandom(32))
+    run_cli(hirsel, env, "secret", "init", "--state", state, "--recovery-recipient", recovery_pub.strip())
+
+    with ExitStack() as stack:
+        launcher_stack = stack.enter_context(ExitStack())
+        launcher_proc = launcher_stack.enter_context(running_launcher(hirsel, state, env, log_path))
+
+        contexts_file = config_home / "hirsel/contexts.json"
+        assert contexts_file.is_file(), "hirsel login --local did not persist contexts.json"
+
+        # 4. Sealed secret lifecycle via real CLI using the logged-in context.
+        missing = run_json(hirsel, env, "secret", "status", "--manifest", manifest_v1, "--json", expected_code=1)
+        assert missing["ok"] is False and missing["summary"]["missing"] == 1, missing
+
+        run_cli(hirsel, env, "secret", "set", SECRET_NAME, binary_stdin=SECRET_VALUE)
+        present = run_json(hirsel, env, "secret", "status", "--manifest", manifest_v1, "--json")
+        assert present["ok"] is True and present["summary"]["present"] == 1 and present["summary"]["missing"] == 0
+
+        # 5. Deploy v1 stack via real CLI (`--approve all --wait` on first creation).
+        mark("starting deploy v1")
+        deployed_v1 = run_json(
+            hirsel,
+            env,
+            "deploy",
+            manifest_v1,
+            "--code-store",
+            code_store,
+            *member_settings,
+            "--approve",
+            "all",
+            "--wait",
+            "--json",
+        )
+        mark(
+            "finished deploy v1: "
+            + ", ".join(
+                f"{r['group']} assemble_ns={r['result'].get('report', {}).get('assemble_ns')}"
+                for r in deployed_v1["result"]["roots"]
+            )
+        )
+        assert deployed_v1["exit"] == 0, deployed_v1
+        for row in deployed_v1["result"]["roots"]:
+            assert row["result"]["phase"] == "installed", row
+
+        def diag():
+            parts = []
+            for g in ("hub", "sidecar"):
+                p = subprocess.run([str(hirsel), "status", "--group", g, "--json"], env=env, capture_output=True, text=True)
+                parts.append(f"status {g} (rc={p.returncode}): {p.stdout.strip()} {p.stderr.strip()}")
+            parts.append("launcher.log:\n" + log_path.read_text(errors="replace")[-4000:])
+            for logf in sorted(state.rglob("*stderr*")):
+                if logf.is_file():
+                    parts.append(f"{logf}:\n{logf.read_text(errors='replace')[-2000:]}")
+            return "\n".join(parts)
+
+        @contextmanager
+        def dump_on_error():
+            try:
+                yield
+            except Exception:
+                print("=== DIAGNOSTICS ===\n" + diag(), file=sys.stderr, flush=True)
+                raise
+
+        stack.enter_context(dump_on_error())
+
+        hub_status = wait_ready(hub_addr, on_fail=diag)
+        wait_ready(sidecar_addr, on_fail=diag)
+        hub_url = f"ws://{hub_addr}/hirsel"
+        sidecar_url = f"ws://{sidecar_addr}/hirsel"
+
+        # 6. Live HTTP + WebSocket on Dedicated Hub, Packed Root (`sidecar`), and Packed Class Child.
+        info_v1 = http_json(f"http://{hub_addr}/info")
+        assert info_v1 == {
+            "version": "v1",
+            "banner": "golden-stack",
+            "hmac": expected_hmac("v1", "golden-stack"),
+        }, info_v1
+
+        assert ws_call(hirsel, env, hub_url, "main/put_note", json.dumps(["k1", "hello-v1"])) == "v1:hello-v1"
+        got_note = ws_query(hirsel, env, hub_url, "main/get_note", "k1")
+        assert got_note == {"tag": "Some", "value": "hello-v1"}, got_note
+
+        assert ws_call(hirsel, env, sidecar_url, "main/bump", "7") == 7
+        assert ws_query(hirsel, env, sidecar_url, "main/total") == 7
+
+        spawned = http_json(
+            f"http://{hub_addr}/spawn",
+            method="POST",
+            headers={"X-Item-Key": ITEM_KEY, "X-Item-Seed": ITEM_SEED},
+        )
+        assert spawned["status"] == "created", spawned
+        match = re.search(r"(/place/[^/]+)/hirsel$", spawned["base"])
+        assert match is not None, spawned
+        child_prefix = match.group(1)
+
+        wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
+        child_url = f"ws://{hub_addr}{child_prefix}/hirsel"
+        seed_v1 = ws_granted(hirsel, env, child_url, "main/get_seed")
+        assert seed_v1 == ["v1", ITEM_KEY, ITEM_SEED], seed_v1
+
+        assert (
+            ws_call(
+                hirsel,
+                env,
+                child_url,
+                "main/write_kv",
+                json.dumps(["slot1", "packed-v1-val"]),
+            )
+            == "item-v1:packed-v1-val"
+        )
+        got_kv = ws_query(
+            hirsel,
+            env,
+            child_url,
+            "main/read_kv",
+            "slot1",
+        )
+        assert got_kv == {"tag": "Some", "value": "packed-v1-val"}, got_kv
+
+        children = http_json(f"http://{hub_addr}/children")
+        assert len(children) == 1 and children[0]["key"] == ITEM_KEY, children
+
+        # Confirm BOTH execution modes: Dedicated hub image process + Packed host process.
+        procs = descendants(launcher_proc.pid)
+        assert any(
+            argv and Path(argv[0]).name in {"pack_host", "hirsel-pack-host"} for _, argv in procs
+        ), procs
+        assert any(argv and Path(argv[0]).name == hub_status["digest"] for _, argv in procs), procs
+        mark("verified v1 live HTTP/WS on hub + sidecar + packed child")
+
+        # 7. Restart launcher on the same state dir and assert Store + Seed survival.
+        launcher_stack.close()
+        launcher_stack = stack.enter_context(ExitStack())
+        launcher_proc = launcher_stack.enter_context(running_launcher(hirsel, state, env, log_path))
+        stack.enter_context(dump_on_error())
+
+        wait_ready(hub_addr, on_fail=diag)
+        wait_ready(sidecar_addr, on_fail=diag)
+        assert ws_query(hirsel, env, hub_url, "main/get_note", "k1") == {
+            "tag": "Some",
+            "value": "hello-v1",
+        }
+        assert ws_query(hirsel, env, sidecar_url, "main/total") == 7
+        wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
+        seed_after_restart = ws_granted(hirsel, env, child_url, "main/get_seed")
+        assert seed_after_restart == ["v1", ITEM_KEY, ITEM_SEED], seed_after_restart
+        assert ws_query(
+            hirsel,
+            env,
+            child_url,
+            "main/read_kv",
+            "slot1",
+        ) == {"tag": "Some", "value": "packed-v1-val"}
+        mark("verified restart Store + Seed survival")
+
+        # 8. Deploy v2 update via real CLI (`--approve held --wait`) and verify v2 behavior + v1 Store survival.
+        v1_revision = deployed_v1["result"]["revision"]
+        deployed_v2 = run_json(
+            hirsel,
+            env,
+            "deploy",
+            manifest_v2,
+            "--code-store",
+            code_store,
+            "--set",
+            f"deploy.stack.previous={v1_revision}",
+            *member_settings,
+            "--approve",
+            "held",
+            "--wait",
+            "--json",
+        )
+        mark(
+            "finished deploy v2: "
+            + ", ".join(
+                f"{r['group']} outcome={r['outcome']['kind']} assemble_ns={r['result'].get('report', {}).get('assemble_ns')}"
+                for r in deployed_v2["result"]["roots"]
+            )
+        )
+        assert deployed_v2["exit"] == 0, deployed_v2
+        v2_roots = {row["group"]: row for row in deployed_v2["result"]["roots"]}
+        assert v2_roots["hub"]["outcome"]["kind"] == "Completed", v2_roots["hub"]
+        assert v2_roots["hub"]["result"]["phase"] == "installed", v2_roots["hub"]
+        assert v2_roots["sidecar"]["outcome"]["kind"] == "AlreadyAt", v2_roots["sidecar"]
+        assert v2_roots["sidecar"]["result"]["already_at"] is True, v2_roots["sidecar"]
+
+        until(
+            "hub did not switch to v2 image",
+            lambda: (s := wait_ready(hub_addr)) if http_json(f"http://{hub_addr}/info")["version"] == "v2" else None,
+            limit=60.0,
+        )
+
+        info_v2 = http_json(f"http://{hub_addr}/info")
+        assert info_v2 == {
+            "version": "v2",
+            "banner": "golden-stack",
+            "hmac": expected_hmac("v2", "golden-stack"),
+        }, info_v2
+        assert ws_query(hirsel, env, hub_url, "main/get_note", "k1") == {
+            "tag": "Some",
+            "value": "hello-v1",
+        }
+        assert (
+            ws_call(
+                hirsel,
+                env,
+                hub_url,
+                "main/put_note",
+                json.dumps(["k2", "hello-v2"]),
+            )
+            == "v2:hello-v2"
+        )
+
+        wait_ready(sidecar_addr, on_fail=diag)
+        assert ws_query(hirsel, env, sidecar_url, "main/total") == 7
+        assert ws_call(hirsel, env, sidecar_url, "main/bump", "3") == 10
+
+        wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
+        seed_v2 = ws_granted(hirsel, env, child_url, "main/get_seed")
+        assert seed_v2 == ["v1", ITEM_KEY, ITEM_SEED], seed_v2
+        assert ws_query(
+            hirsel,
+            env,
+            child_url,
+            "main/read_kv",
+            "slot1",
+        ) == {"tag": "Some", "value": "packed-v1-val"}
+        assert (
+            ws_call(
+                hirsel,
+                env,
+                child_url,
+                "main/write_kv",
+                json.dumps(["slot2", "packed-v2-val"]),
+            )
+            == "item-v1:packed-v2-val"
+        )
+        mark("verified v2 upgrade + Store survival")
+
+        # 9. Clean retirement via real CLI (`host retire` + `op decide --approve @PLAN`).
+        retire_group(hirsel, env, work, "hub")
+        retire_group(hirsel, env, work, "sidecar")
+
+        def listeners_closed():
+            for endpoint in (hub_addr, sidecar_addr):
+                host_ip, port_str = endpoint.rsplit(":", 1)
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    if sock.connect_ex((host_ip, int(port_str))) == 0:
+                        return False
+            return True
+
+        until("retired group listeners did not close", listeners_closed, limit=30.0)
+
+    print("deploy_e2e_golden_path: PASS", flush=True)
+
+
+def main():
+    hirsel = (
+        Path(sys.argv[1]) if len(sys.argv) > 1 else Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel"
+    ).resolve()
+    with tempfile.TemporaryDirectory(
+        prefix="deploy-golden-",
+        dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT"),
+    ) as temp:
+        run_golden_path(hirsel, Path(temp).resolve())
+
+
+if __name__ == "__main__":
+    main()

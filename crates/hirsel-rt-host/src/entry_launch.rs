@@ -64,6 +64,12 @@ impl ServingStartup {
         self.front_rights.receive()
     }
 
+    /// True when this startup serves a Place through a Front (or replays one),
+    /// false for a control-only prepare launch.
+    pub fn serves_front(&self) -> bool {
+        !self.serving_fields.is_empty()
+    }
+
     pub fn take_serving_fields(&self) -> &[u8] {
         if self
             .fields_taken
