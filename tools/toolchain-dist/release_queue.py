@@ -18,7 +18,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 DAY = 86400
 RETENTION = 14 * DAY
 CANARY_EVIDENCE = "crates/hirsel-distribution/src/statements/evidence.rs"
-FRESH_GUARD = "4155d659d03019648202f9f9ef00a4fd97b7e254"
+QUALIFICATION = "0d076981b81692bda6480cac1a8e2d2635899b6b"
 
 
 def sync_directory(path):
@@ -147,7 +147,7 @@ class Queue:
             check(tag.endswith(".g" + commit[:7]) and rolling_instant(tag) <= int(time.time()),
                   "rolling version must bind this commit and a current or earlier instant")
         else:
-            check(self.ancestor(FRESH_GUARD, commit), "prerelease source predates the fresh qualification guard")
+            check(self.ancestor(QUALIFICATION, commit), "prerelease source predates revision-bound qualification")
         check(self.git("ls-tree", commit, "--", CANARY_EVIDENCE), "commit predates schema 3 evidence")
         check(self.git("ls-tree", commit, "--", "tools/toolchain-dist/archive_members.py"),
               "commit predates the ready-candidate packager")

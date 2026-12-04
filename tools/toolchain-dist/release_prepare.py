@@ -59,7 +59,7 @@ def gates(directory, request, checkout, lock):
         verdict.unlink(missing_ok=True)
         run(DIST / "full-tests", "--fresh", "--verdict-report", verdict)
         data = verdict.read_bytes()
-        verify_selected_tests(data)
+        verify_selected_tests(data, request["commit"])
         write_bytes(verdict, data)
         result.update(selected_tests="passed", workspace_laws="passed", verdict_sha256=sha(verdict))
     result["seconds"] = round(time.monotonic() - started, 3)
@@ -163,5 +163,5 @@ def evidence(directory, request):
         check(all(proof.get(key) == "passed" for key in ("selected_tests", "workspace_laws"))
               and proof["verdict_sha256"] == sha(directory / "selected-tests.json"),
               "prerelease requires complete selected tests and workspace laws")
-        verify_selected_tests((directory / "selected-tests.json").read_bytes())
+        verify_selected_tests((directory / "selected-tests.json").read_bytes(), request["commit"])
     return ready

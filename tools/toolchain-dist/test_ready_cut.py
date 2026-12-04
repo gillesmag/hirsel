@@ -160,17 +160,64 @@ class ReadyCutTest(unittest.TestCase):
                 self.controller["promote"](self.queue, directory, request, self.root / "key", time.time())
         signing.assert_not_called()
 
+    def test_github_draft_resumes_after_an_upload_succeeds_before_disconnect(self):
+        tag = "v0.4.5-pre"
+        self.git("tag", "-a", tag, "-m", tag)
+        commits = dict(tag=tag, commit=self.first)
+        release = self.root / "release"
+        release.mkdir()
+        archive = release / f"hirsel-{tag}-x86_64-unknown-linux-gnu.tar.gz"
+        archive.write_bytes(b"fixture archive")
+        sums = release / "SHA256SUMS"
+        sums.write_text(f"{sha(archive)}  {archive.name}\n")
+        ready = {"candidate": {"sums_sha256": sha(sums)}}
+        metadata = dict(draft=True, prerelease=True, published_at=None, assets=[],
+                        body=f"<!-- hirsel-candidate-sha256 {sha(sums)} -->")
+        calls = []
+
+        def asset(path):
+            return dict(name=path.name, digest="sha256:" + sha(path), state="uploaded", size=path.stat().st_size)
+
+        def gh(tool, command, action, *options):
+            self.assertEqual((tool, command), ("gh", "release"))
+            calls.append(action)
+            if action == "upload":
+                self.assertEqual(options[-1], sums)
+                metadata["assets"].append(asset(sums))
+                raise subprocess.CalledProcessError(1, ["connection lost"])
+            self.assertEqual(action, "edit")
+            metadata.update(draft=False, published_at="2026-12-04T10:00:00Z")
+
+        metadata["assets"].append(asset(archive))
+        with patch.object(release_publish, "github_metadata", return_value=metadata), \
+             patch.object(release_publish, "invoke", gh):
+            with self.assertRaises(subprocess.CalledProcessError):
+                release_publish.github_publish(self.queue, self.root, commits, ready)
+            published = release_publish.github_publish(self.queue, self.root, commits, ready)
+            self.assertEqual(release_publish.github_publish(self.queue, self.root, commits, ready), published)
+            self.assertEqual(calls, ["upload", "edit"])
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed release asset"):
+                release_publish.github_publish(self.queue, self.root, commits, ready)
+            self.assertEqual(calls, ["upload", "edit"])
+
 
 class EvidenceTest(unittest.TestCase):
     def test_prerelease_requires_actual_unsharded_fresh_passes(self):
-        result = dict(universe=["a", "b"], total_targets=2, selected_targets=2, shard=None,
+        commit = "a" * 40
+        result = dict(version=1, sha=commit, local_changes=False, partial=False,
+                      configured={"a": "test-floor#42", "b": "test-floor#42"},
+                      universe=["a", "b"], total_targets=2, selected_targets=2, shard=None,
                       buck_exit_code=0, errors=[], verdicts={"a": "pass", "b": "pass"},
                       executions={"a": "fresh", "b": "fresh"})
-        verify_selected_tests(json.dumps(result))
+        verify_selected_tests(json.dumps(result), commit)
         for change in ({"executions": {"a": "fresh"}}, {"executions": {"a": "fresh", "b": "remote_cache"}},
+                       {"sha": "b" * 40}, {"local_changes": True}, {"configured": {"a": "test-floor#42"}},
                        {"verdicts": {"a": "pass"}}, {"shard": "1/2"}, {"errors": ["missing producer"]}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                verify_selected_tests(json.dumps(dict(result, **change)))
+                verify_selected_tests(json.dumps(dict(result, **change)), commit)
+        with self.assertRaises(ValueError):
+            verify_selected_tests(json.dumps(result)[:-5], commit)
 
     def test_streaming_and_system_tar_see_every_fragment_and_reuse_only_identical_inputs(self):
         with TemporaryDirectory() as raw:
