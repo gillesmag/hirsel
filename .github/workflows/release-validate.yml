@@ -165,7 +165,7 @@ jobs:
 
   darwin:
     needs: linux
-    if: needs.linux.outputs.macos == 'true'
+    if: inputs.tag != '' && !inputs.candidate && needs.linux.outputs.macos == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

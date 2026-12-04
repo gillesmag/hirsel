@@ -140,9 +140,16 @@ class ApfsEvidence(unittest.TestCase):
                 aggregate(root, 'qualification', 1)
             with self.assertRaisesRegex(ValueError, 'expected APFS evidence directories'):
                 aggregate(root, 'deep', 1)
-            completed.write_text(json.dumps(dict(mode='weekly', shard=0, cycles=1, elapsed=4)))
+            for shard in range(3):
+                deep = root / f'store-apfs-evidence-1-{shard}'
+                deep.mkdir(exist_ok=True)
+                (deep / 'cases.ndjson').write_text('\n'.join(case_rows))
+                (deep / 'completed.json').write_text(
+                    json.dumps(dict(mode='deep', shard=shard, cycles=1, elapsed=180 * 60)))
+            self.assertIn('Shard 2: 1 cycles, 6 passed cases', aggregate(root, 'deep', 1))
+            completed.write_text(json.dumps(dict(mode='deep', shard=0, cycles=1, elapsed=4)))
             with self.assertRaisesRegex(ValueError, 'incomplete APFS shard'):
-                aggregate(root, 'weekly', 1)
+                aggregate(root, 'deep', 1)
 
 
 if __name__ == '__main__':

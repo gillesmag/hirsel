@@ -1,33 +1,18 @@
 name: Store APFS qualification
 on:
-  schedule:
-    - cron: '15 5 * * 1'
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/store-apfs.yml'
-      - 'crates/**/src/host/darwin/**'
-      - 'crates/hirsel-core-rt/**'
-      - 'crates/hirsel-rt-*/**'
-      - 'crates/hirsel-rt/**'
-      - 'tools/native-toolchain/darwin/**'
-      - 'tools/native-toolchain/apple-targets.json'
-      - 'tools/buck2/native-toolchain/**'
-      - 'tools/store-chaos/apfs*'
-      - 'tools/store-chaos/build.py'
-      - 'tools/store-chaos/fixture.hirsel'
-      - 'tools/store-chaos/history.py'
-      - 'tools/store-chaos/test_apfs.py'
   workflow_dispatch:
     inputs:
       mode:
         description: APFS qualification cadence
         type: choice
         default: qualification
-        options: [qualification, weekly, deep]
+        options: [qualification, deep]
   workflow_call:
     inputs:
       mode:
+        type: string
+        required: true
+      source_commit:
         type: string
         required: true
     outputs:
@@ -38,8 +23,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: store-apfs-${{ github.event_name }}-${{ github.ref }}-${{ github.workflow }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    store-apfs-${{ (inputs.mode == 'deep' || inputs.source_commit != '' || github.ref_type == 'tag' ||
+    startsWith(github.ref, 'refs/heads/ci/')) && format('exact-{0}-{1}', github.run_id, github.run_attempt) ||
+    format('diagnostic-{0}', github.ref) }}
+  cancel-in-progress: ${{ inputs.mode == 'qualification' && inputs.source_commit == '' && github.ref_type == 'branch' && !startsWith(github.ref, 'refs/heads/ci/') }}
 
 jobs:
   plan:
@@ -49,22 +37,32 @@ jobs:
     timeout-minutes: 2
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
+      source: ${{ steps.plan.outputs.source }}
       shards: ${{ steps.plan.outputs.shards }}
       timeout: ${{ steps.plan.outputs.timeout }}
     steps:
       - name: Choose required shards
         id: plan
         env:
-          MODE: ${{ inputs.mode || (github.event_name == 'schedule' && 'weekly' || 'qualification') }}
+          MODE: ${{ inputs.mode }}
+          SOURCE_PIN: ${{ inputs.source_commit }}
         run: |
+          source=${SOURCE_PIN:-$GITHUB_SHA}
+          if [[ -n "$SOURCE_PIN" ]]; then
+            [[ "$MODE" == deep && "$source" == "$GITHUB_SHA" ]]
+          elif [[ "$MODE" == deep && "$GITHUB_REF_TYPE" != tag && "$GITHUB_REF" != refs/heads/release/* ]]; then
+            echo '::error::Deep APFS dispatch requires a release ref.'
+            exit 1
+          fi
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
           case "$MODE" in
             qualification) shards='[0]'; timeout=20 ;;
-            weekly)        shards='[0]'; timeout=110 ;;
             deep)          shards='[0,1,2]'; timeout=215 ;;
             *) echo "::error::Unknown APFS qualification mode: $MODE"; exit 1 ;;
           esac
           {
             echo "mode=$MODE"
+            echo "source=$source"
             echo "shards=$shards"
             echo "timeout=$timeout"
           } >> "$GITHUB_OUTPUT"
@@ -78,6 +76,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.source }}
       - name: Prepare pinned build tools
         run: |
           rustup toolchain install --no-self-update
@@ -108,6 +107,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.source }}
       - name: Assert arm64 macOS 26
         run: tools/ci/mac_assert.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -152,6 +152,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.source }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: store-apfs-evidence-${{ github.run_attempt }}-*

@@ -29,6 +29,7 @@ jobs:
         run: |
           if [[ -n "$CANDIDATE_TAG" || -n "$CANDIDATE_COMMIT" ]]; then
             [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+            test "$CANDIDATE_COMMIT" = "$GITHUB_SHA"
             version=$CANDIDATE_TAG
             source_commit=$CANDIDATE_COMMIT
             actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$source_commit" --jq .sha)
@@ -54,6 +55,7 @@ jobs:
     uses: ./.github/workflows/store-apfs.yml
     with:
       mode: deep
+      source_commit: ${{ needs.plan.outputs.source_commit }}
 
   build-darwin:
     needs: [plan, test, store-apfs]

@@ -22,7 +22,7 @@ CUTS = ('1-before', '1-after', '2-before', '2-after')
 CASES = ('mirrored', *CUTS, 'enospc')
 FILE_SYNC = 'FULLFSYNC MANIFEST.tmp file 0 0'
 DIR_SYNC = 'FULLFSYNC . directory 0 0'
-MINUTES = {'qualification': (0,), 'weekly': (75,), 'deep': (180, 180, 180)}
+MINUTES = {'qualification': (0,), 'deep': (180, 180, 180)}
 BUSY_DELAYS = (0.25, 0.5, 1, 2, None)
 
 
