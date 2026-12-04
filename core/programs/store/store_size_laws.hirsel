@@ -352,9 +352,9 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
 @test
 fn staged_row_layout_charge() -> Result[(), Error] {
     // DataOp is 24 + (8 + 8 + 24) + (8 + 16) + (8 + 4) = 100.
-    // DataRows is 8 + 2*100 + 2*(8 + 16) + 24 = 280, including two leaf numbers and paths.
-    // DataOps adds three 24-byte maps. Staged has two DataOps, or 2*352 = 704.
-    if bytes[pages.DataRows] != 280 || bytes[pages.DataOps] != 352 || bytes[pages.Staged] != 704 {
+    // Each Location holds one 8-byte RowPath. DataRows is 8 + 2*100 + 2*(8 + 8) + 24 = 264.
+    // DataOps adds three 24-byte maps. Staged has two DataOps, or 2*336 = 672.
+    if bytes[pages.DataRows] != 264 || bytes[pages.DataOps] != 336 || bytes[pages.Staged] != 672 {
         return Error(Missing("staged row logical size changed"))
     }
     let mut ops = pages.empty_ops()
@@ -363,13 +363,14 @@ fn staged_row_layout_charge() -> Result[(), Error] {
     let staged = pages.Staged(ops: take ops, stream_ops: pages.empty_ops())
     let before = writer_law_room()
     let frozen = arc.new(take staged)
-    if before - writer_law_room() != 712 {
+    let frozen_charge: u64 = 680 // One 672-byte payload and the 8-byte counted header.
+    if before - writer_law_room() != frozen_charge {
         return Error(Missing("one-row frozen draft charge changed"))
     }
     let before_list = writer_law_room()
     let mut folded: List[pages.Staged] = list.new()
     list.push(mut folded, result.unwrap(arc.try_unwrap(take frozen)))
-    if before_list + 712 - writer_law_room() != 2816 || list.len(folded) != 1 {
+    if before_list + frozen_charge - writer_law_room() != 2688 || list.len(folded) != 1 {
         return Error(Missing("one-row folded draft charge changed"))
     }
     Ok(())
