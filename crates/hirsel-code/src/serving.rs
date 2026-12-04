@@ -71,11 +71,25 @@ impl ServingInstaller {
         bytes: &[u8],
         assembly_digest: ContentHash,
     ) -> Result<Installed, Refusal> {
+        Self::check_digest(bytes, assembly_digest)?;
+        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        self.install_module(&module, assembly_digest)
+    }
+
+    fn check_digest(bytes: &[u8], assembly_digest: ContentHash) -> Result<(), Refusal> {
         if hirsel_mod::digest(bytes) != assembly_digest {
             return Err(Refusal::NotAdmitted);
         }
+        Ok(())
+    }
+
+    fn install_module(
+        &self,
+        module: &Module<'_>,
+        assembly_digest: ContentHash,
+    ) -> Result<Installed, Refusal> {
         self.loader
-            .load_image(bytes, assembly_digest, None, true, Some(self))
+            .load_module(module, assembly_digest, None, true, Some(self))
             .map(Installed)
     }
 
@@ -107,8 +121,9 @@ impl ServingInstaller {
         {
             return Err(Refusal::Mismatch("Prepare descriptor"));
         }
-        let installed = self.install(bytes, assembly_digest)?;
-        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
+        Self::check_digest(bytes, assembly_digest)?;
+        let installed = self.install_module(&module, assembly_digest)?;
+        let bindings = installed.directory(&module)?.ok_or(Refusal::NoEntry)?;
         Ok(PrepareInstallation {
             prepare: installed.0.text + entry.text as usize,
             bindings: Arc::new(bindings),
@@ -157,8 +172,9 @@ impl ServingInstaller {
         {
             return Err(Refusal::Mismatch("class Install descriptor"));
         }
-        let installed = self.install(bytes, assembly_digest)?;
-        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
+        Self::check_digest(bytes, assembly_digest)?;
+        let installed = self.install_module(&module, assembly_digest)?;
+        let bindings = installed.directory(&module)?.ok_or(Refusal::NoEntry)?;
         Ok(ServingInstallation {
             root: recipe.root,
             class_install: installed.0.text + install.text as usize,

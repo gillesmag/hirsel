@@ -46,7 +46,12 @@ impl Installed {
         if hirsel_mod::digest(bytes) != self.0.digest {
             return Err(Refusal::Mismatch("binding module"));
         }
-        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        self.directory(&Module::parse(bytes).map_err(Refusal::Malformed)?)
+    }
+
+    /// The binding contract of this image read from `module`, the parsed bytes
+    /// its digest names.
+    pub(crate) fn directory(&self, module: &Module<'_>) -> Result<Option<Bindings>, Refusal> {
         let Some(table) = module.binding_table().map_err(Refusal::Malformed)? else {
             return Ok(None);
         };

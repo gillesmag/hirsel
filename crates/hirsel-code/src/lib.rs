@@ -629,9 +629,21 @@ impl Loader {
         flush: bool,
         serving: Option<&ServingInstaller>,
     ) -> Result<Arc<Image>, Refusal> {
+        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        self.load_module(&module, digest, want, flush, serving)
+    }
+
+    /// [`Self::load_image`] of the parsed bytes `module`, whose digest the caller checked.
+    fn load_module(
+        &self,
+        module: &Module<'_>,
+        digest: ContentHash,
+        want: Option<&Want<'_>>,
+        flush: bool,
+        serving: Option<&ServingInstaller>,
+    ) -> Result<Arc<Image>, Refusal> {
         let shared = &*self.0;
         let config = &shared.config;
-        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
         let header = &module.header;
         if header.target != TARGET {
             return Err(Refusal::Mismatch("target"));
@@ -673,7 +685,7 @@ impl Loader {
         let held = slab.images.get(&digest).and_then(|held| held.1.upgrade());
         let image = match held {
             Some(held) => held,
-            None => self.install(&mut slab, &module, digest, private_runner_row)?,
+            None => self.install(&mut slab, module, digest, private_runner_row)?,
         };
         shared.settled(slab, image, flush)
     }
