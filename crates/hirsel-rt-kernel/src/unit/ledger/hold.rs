@@ -90,16 +90,13 @@ impl UnitCtx {
         }
         self.hold_published();
         let held = self.held.as_mut().unwrap();
-        let notice = held.iter().position(
-            |a| matches!(&a.body, Body::LastRelease(_, c) if Arc::as_ptr(c).addr() == conn),
-        );
-        debug_assert!(
-            notice.is_some(),
-            "the retirement notice was not published here"
-        );
-        if let Some(i) = notice {
-            let a = held.remove(i).unwrap();
-            self.rare().reached.push_back(a);
-        }
+        let notice = held
+            .iter()
+            .position(
+                |a| matches!(&a.body, Body::LastRelease(_, c) if Arc::as_ptr(c).addr() == conn),
+            )
+            .expect("the retirement notice was not published here");
+        let arrival = held.remove(notice).unwrap();
+        self.rare().reached.push_back(arrival);
     }
 }
