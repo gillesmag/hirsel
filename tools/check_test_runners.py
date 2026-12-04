@@ -228,10 +228,13 @@ def passes_ignored(node):
                for arg in ast.walk(keyword.value))
 
 
-def python_runners(root, rules):
+def buck_script_path(root, attrs):
     # A script in a subpackage is its export_file label, `//<package>:<path>`.
-    runners = {root / literal(attrs, 'script').removeprefix('//').replace(':', '/', 1)
-               for rule, attrs in rules if rule == 'hirsel_script_test'}
+    return root / literal(attrs, 'script').removeprefix('//').replace(':', '/', 1)
+
+
+def python_runners(root, rules):
+    runners = {buck_script_path(root, attrs) for rule, attrs in rules if rule == 'hirsel_script_test'}
     scripts = [*(root / 'tools').glob('nightly-*.sh'), *(root / '.github/workflows').glob('*.y*ml')]
     for script in scripts:
         for match in PYTHON_COMMAND.finditer(script.read_text()):
@@ -344,6 +347,27 @@ def standalone_rust_roots(root, files):
         yield from directory.glob('tests/*.rs')
 
 
+def script_fixture_selectors(path):
+    if path.suffix != '.py' or not path.is_file():
+        return []
+    text = path.read_text()
+    if not any(flag in text for flag in IGNORED):
+        return []
+    calls = (node for node in ast.walk(ast.parse(text, filename=str(path))) if isinstance(node, ast.Call))
+    selectors = []
+    for call in calls:
+        for arg in call.args:
+            if not isinstance(arg, (ast.List, ast.Tuple)) or not arg.elts:
+                continue
+            words = [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None
+                     for item in arg.elts]
+            if words[0] is None:  # Executable in a subprocess argument vector.
+                words = words[1:]
+            if None not in words and IGNORED.intersection(words):
+                selectors.append(words)
+    return selectors
+
+
 def rust_problems(root, files, rules, registrations=None):
     cache = {}
 
@@ -366,19 +390,18 @@ def rust_problems(root, files, rules, registrations=None):
             for label in (literal(attrs, 'files_env', {}) or {}).values():
                 if label.endswith('-harness'):
                     harness = label.removeprefix('//:').removesuffix('-harness')
-                    fixtures[harness].append((literal(attrs, 'name'), root / literal(attrs, 'script')))
+                    args = script_fixture_selectors(buck_script_path(root, attrs))
+                    fixtures[harness].extend((literal(attrs, 'name'), selection) for selection in args)
     for harness, entry in entries:
         if not entry.is_file():
             continue
         paths, cases = rust_inventory(entry, read)
         reached.update(paths)
         child_runners = {p: read(p)[0] for p in paths if any(flag in read(p)[0] for flag in IGNORED)}
-        fixture_owners = {target for target, fixture in fixtures[harness]
-                          if fixture.is_file() and any(flag in fixture.read_text() for flag in IGNORED)}
         for path, name, body in cases:
             case = path, name
             ignored.add(case)
-            owners = fixture_owners | {target for target, args in runners[harness] if selected(args, name)}
+            owners = {target for target, args in [*fixtures[harness], *runners[harness]] if selected(args, name)}
             if not owners:
                 quote = '"' + name + '"'
                 _, syntax = read(path)

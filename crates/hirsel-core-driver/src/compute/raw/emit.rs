@@ -451,6 +451,20 @@ pub(super) fn program(
         hirsel_core_layout::map_index::MIX
     )
     .unwrap();
+    let has_packet_ops = crate::compute::operations::contains_packet_ops(module);
+    let packet_fixture = matches!(
+        boundary,
+        Boundary::Frame {
+            packet_fixture: true,
+            ..
+        }
+    );
+    if has_packet_ops != packet_fixture {
+        return Err(io::Error::other(
+            "packet operations require the private Compute fixture",
+        ));
+    }
+    writeln!(out, "#define HAS_PACKET_OPS {}", u8::from(has_packet_ops)).unwrap();
     out.push_str(include_str!("runtime.h"));
     out.push_str(include_str!("map.h"));
     writeln!(
@@ -472,6 +486,7 @@ pub(super) fn program(
     out.push_str(include_str!("causes.h"));
     out.push_str(include_str!("steps.h"));
     out.push_str(include_str!("resource.h"));
+    out.push_str(include_str!("packet.h"));
     let sites = match boundary {
         Boundary::Words => None,
         Boundary::Frame { .. } => Some(sites(module)),
@@ -574,10 +589,13 @@ pub(super) fn program(
         })
         .collect::<Result<Vec<_>>>()?;
     if let Boundary::Frame {
-        input_bytes, roles, ..
+        input_bytes,
+        roles,
+        packet_fixture,
+        ..
     } = boundary
     {
-        boundary::emit(&mut out, &roots, roles, input_bytes)?;
+        boundary::emit(&mut out, &roots, roles, input_bytes, packet_fixture)?;
         return Ok(out);
     }
     writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps, word key_lo, word key_hi) {{

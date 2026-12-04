@@ -73,6 +73,26 @@ def hirsel_test():
         self.assertEqual(runners.problems(self.root, registrations), [])
         self.assertEqual(registrations, {(path, 'laws::child'): set()})
 
+    def test_subpackage_script_registers_only_its_selected_ignored_case(self):
+        path = self.write('crates/example/src/lib.rs', '''#[test]
+#[ignore]
+fn installed() {}
+#[test]
+#[ignore]
+fn unrelated() {}
+''')
+        self.write('tools/dist/compute.py', '''import subprocess
+subprocess.run([harness, '--exact', 'installed', '--ignored'], check=True)
+''')
+        with (self.root / 'BUCK').open('a') as buck:
+            buck.write('hirsel_script_test(name="installed-compute", script="//tools/dist:compute.py", '
+                       'files_env={"FIXTURE": "//:example-harness"})\n')
+        registrations = defaultdict(set)
+        self.assertEqual(runners.problems(self.root, registrations), [
+            'crates/example/src/lib.rs::unrelated (ignored, no runner passes --ignored)',
+        ])
+        self.assertEqual(registrations, {(path, 'installed'): {'installed-compute'}})
+
     def test_ignored_macro_templates_name_invocations_instead_of_the_next_helper(self):
         text = '\n'.join([
             'macro_rules! controls { ($name:ident) => {',

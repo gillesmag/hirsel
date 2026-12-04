@@ -240,6 +240,7 @@ pub(super) enum Boundary<'a> {
         input_bytes: u32,
         roles: &'a [u8],
         map_key: bool,
+        packet_fixture: bool,
     },
 }
 
@@ -365,6 +366,15 @@ pub(super) fn link(
         .arg(kit.input("compute-rt.a")?)
         .arg("-o")
         .arg(&binary);
+    if matches!(
+        boundary,
+        Boundary::Frame {
+            packet_fixture: true,
+            ..
+        }
+    ) {
+        command.arg("--export=hc_fixture_grants");
+    }
     let map = dir.path().join("compute.map");
     if symbols.is_some() {
         command.arg("--Map").arg(&map);
@@ -382,9 +392,15 @@ pub(super) fn link(
         }
     })?;
     let wasm = std::fs::read(binary)?;
-    use hirsel_core_contained::compile::{check_compute, check_compute_abi};
+    use hirsel_core_contained::compile::{
+        check_compute, check_compute_abi, check_compute_packet_fixture_abi,
+    };
     match boundary {
         Boundary::Words => check_compute(&wasm, profile.memory_pages),
+        Boundary::Frame {
+            packet_fixture: true,
+            ..
+        } => check_compute_packet_fixture_abi(&wasm, profile.memory_pages),
         Boundary::Frame { .. } => check_compute_abi(&wasm, profile.memory_pages),
     }
     .map_err(io::Error::other)?;

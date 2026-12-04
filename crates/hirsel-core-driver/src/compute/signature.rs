@@ -88,7 +88,7 @@ impl<'a> State<'a> {
     }
 
     /// The checks of the type itself, once every export has been read.
-    pub(super) fn finish(&self, program: &Program<'_>) -> io::Result<()> {
+    pub(super) fn finish(&self, program: &Program<'_>, packet_fixture: bool) -> io::Result<()> {
         let fail = |why: String| io::Error::other(format!("compute_state: {why}"));
         let Some(ty) = self.seen.filter(|_| self.opens) else {
             return Err(fail("no open export".into()));
@@ -99,6 +99,9 @@ impl<'a> State<'a> {
         }
         if crate::reachability::authority::holds_function(program, ty) {
             return Err(fail(format!("state carries a callable in {name}")));
+        }
+        if packet_fixture {
+            handles::check_packet_types(program, ty).map_err(&fail)?;
         }
         let mut types = Local::new(&program.types);
         let mut emitter = hirsel_core_front::Emitter::new();
@@ -112,7 +115,8 @@ impl<'a> State<'a> {
             .map_err(|why| fail(why.into()))?;
         emitter.seal();
         for row in &emitter.module.types {
-            handles::check(row).map_err(|why| fail(format!("state carries {why}")))?;
+            handles::check(row, packet_fixture)
+                .map_err(|why| fail(format!("state carries {why}")))?;
         }
         Ok(())
     }
@@ -122,6 +126,7 @@ pub(super) fn export(
     program: &Program<'_>,
     path: &DefPath,
     mut state: Option<&mut State<'_>>,
+    packet_fixture: bool,
     resolver: &mut hirsel_core_materialize::Resolver,
 ) -> io::Result<ComputeExport> {
     let fail = |why: &str| io::Error::other(format!("{path}: {why}"));
@@ -181,6 +186,24 @@ pub(super) fn export(
             role = Role::Open;
             state.opens = true;
         }
+    }
+    if packet_fixture && role == Role::Open {
+        let takes_secret = |param: &hirsel_core_front::ParamDecl| {
+            param.mode == Mode::Take
+                && matches!(program.types.kind(param.ty), TyKind::Adt(id, args)
+                    if args.is_empty() && program.decls[id.index()].path.is_core("core.Secret"))
+        };
+        let [send, receive, rest @ ..] = params else {
+            return Err(fail(
+                "packet fixture open requires two leading owned Secret parameters",
+            ));
+        };
+        if !takes_secret(send) || !takes_secret(receive) {
+            return Err(fail(
+                "packet fixture open requires two leading owned Secret parameters",
+            ));
+        }
+        params = rest;
     }
     let mut codecs = BTreeSet::new();
     let admit = |ty: TyId| {

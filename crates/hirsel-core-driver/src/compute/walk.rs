@@ -6,6 +6,7 @@ pub(super) struct Proof<'a, 'p> {
     program: &'a Program<'p>,
     product: &'a CheckProduct,
     target: BuildTarget,
+    packet_fixture: bool,
     units: Option<&'a mut raw::Units>,
     pub resolver: Resolver,
     pub calls: super::calls::Calls,
@@ -17,12 +18,14 @@ impl<'a, 'p> Proof<'a, 'p> {
         program: &'a Program<'p>,
         product: &'a CheckProduct,
         target: BuildTarget,
+        packet_fixture: bool,
         units: Option<&'a mut raw::Units>,
     ) -> Self {
         Self {
             program,
             product,
             target,
+            packet_fixture,
             units,
             resolver: Resolver::default(),
             calls: Default::default(),
@@ -79,6 +82,11 @@ impl<'a, 'p> Proof<'a, 'p> {
             return Ok(Vec::new());
         }
         let target = self.target;
+        let allowed = if self.packet_fixture {
+            1 << (hirsel_core_ir::release_recipe::GrantKind::Secret as u8)
+        } else {
+            0
+        };
         let args = self
             .resolver
             .arguments(id)
@@ -93,16 +101,16 @@ impl<'a, 'p> Proof<'a, 'p> {
                 if fun.waits {
                     return Err("waits function".into());
                 }
-                if fun
-                    .params
-                    .iter()
-                    .map(|p| p.ty)
-                    .chain([fun.result])
-                    .any(|ty| {
-                        crate::reachability::authority::held_capabilities(self.program, ty) != 0
-                    })
-                {
-                    return Err("reached signature carries a capability".into());
+                for ty in fun.params.iter().map(|p| p.ty).chain([fun.result]) {
+                    if crate::reachability::authority::held_capabilities(self.program, ty)
+                        & !allowed
+                        != 0
+                    {
+                        return Err("reached signature carries a capability".into());
+                    }
+                    if self.packet_fixture {
+                        handles::check_packet_types(self.program, ty)?;
+                    }
                 }
             }
             let def = self
@@ -127,7 +135,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         if let Some(reason) = hirsel_core_ir::unsupported_reason(module, made.function) {
             return Err(format!("target.unsupported: {reason}"));
         }
-        inspect(self.program, module)?;
+        inspect(self.program, module, self.packet_fixture)?;
         self.calls
             .collect(module, chain, target.physical_layout())?;
         self.resolver.add(&made.children);
@@ -189,11 +197,11 @@ impl<'a, 'p> Proof<'a, 'p> {
     }
 }
 
-fn inspect(program: &Program<'_>, module: &Module) -> Result<(), String> {
+fn inspect(program: &Program<'_>, module: &Module, packet_fixture: bool) -> Result<(), String> {
     for fun in &module.functions {
         let Some(body) = &fun.body else { continue };
         for (i, inst) in body.insts.iter().enumerate() {
-            let mut checked = operations::instruction(inst, body);
+            let mut checked = operations::instruction(inst, body, packet_fixture);
             if let hirsel_core_ir::Inst::Call { call } = inst
                 && let hirsel_core_ir::Callee::Direct(target) = body.calls[call.index()].callee
             {
@@ -219,7 +227,7 @@ fn inspect(program: &Program<'_>, module: &Module) -> Result<(), String> {
         }
     }
     for row in &module.types {
-        handles::check(row).map_err(|why| format!("{}: {why}", row.name))?;
+        handles::check(row, packet_fixture).map_err(|why| format!("{}: {why}", row.name))?;
     }
     Ok(())
 }

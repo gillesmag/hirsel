@@ -691,6 +691,15 @@ if __name__ == '__main__':
         shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
         packet_oracle = Path(os.environ['HIRSEL_WASM_PACKET_ORACLE']).resolve()
         subprocess.run([packet_oracle, root / 'compute'], env=env, check=True)
+        packet_fixture = Path(os.environ['HIRSEL_COMPUTE_PACKET_FIXTURE']).resolve()
+        fixture = subprocess.run([packet_fixture, '--exact', 'compute::packet_fixture::packet_boundary',
+                                  '--ignored', '--nocapture'],
+                                 env={**env, 'HIRSEL_PACKET_FIXTURE_KIT': str(root / 'compute'),
+                                      'HIRSEL_PACKET_FIXTURE_SOURCE': str(ROOT / 'tools/toolchain-dist/fixtures/compute-packet.hirsel')},
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(fixture.stdout.decode(), flush=True)
+        fixture.check_returncode()
+        assert b'1 passed' in fixture.stdout, fixture.stdout
         shutil.copyfile(os.environ['HIRSEL_RESERVATION_PACKAGE'], root / 'core-packages/reservation-1.hpkg')
         node = Path(os.environ['HIRSEL_NODE']).resolve()
         check_reservation(root / 'hirsel', scratch, env, node)

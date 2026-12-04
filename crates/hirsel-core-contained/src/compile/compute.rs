@@ -4,14 +4,19 @@ use wasmparser::{
 };
 
 pub fn check_compute(bytes: &[u8], pages: u32) -> Result<(), String> {
-    check(bytes, pages, false)
+    check(bytes, pages, false, false)
 }
 
 pub fn check_compute_abi(bytes: &[u8], pages: u32) -> Result<(), String> {
-    check(bytes, pages, true)
+    check(bytes, pages, true, false)
 }
 
-fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
+/// The installed compiler's synthetic packet law has one extra private staging entry.
+pub fn check_compute_packet_fixture_abi(bytes: &[u8], pages: u32) -> Result<(), String> {
+    check(bytes, pages, true, true)
+}
+
+fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result<(), String> {
     let features = WasmFeatures::WASM1
         | WasmFeatures::SIGN_EXTENSION
         | WasmFeatures::BULK_MEMORY
@@ -104,6 +109,18 @@ fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
             ("raw_call", Func, &[]),
             ("raw_words", Global, &[]),
         ]
+    };
+    let fixture_signatures;
+    let signatures = if packet_fixture {
+        fixture_signatures = {
+            let mut signatures = signatures.to_vec();
+            signatures.push(("hc_fixture_grants", Func, &[]));
+            signatures.sort_by_key(|row| row.0);
+            signatures
+        };
+        &fixture_signatures
+    } else {
+        signatures
     };
     exports.sort_by_key(|e| e.0);
     if memories != 1 || exports.len() != signatures.len() {

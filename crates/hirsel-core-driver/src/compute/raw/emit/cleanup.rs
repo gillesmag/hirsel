@@ -23,6 +23,8 @@ const DROP_OWN_FN: u32 = 14;
 const DROP_RELEASE_NODE: u32 = 15;
 const DROP_COLUMNS_START: u32 = 16;
 const DROP_COLUMNS_ROW: u32 = 17;
+const DROP_PACKET_OWNER: u32 = 18;
+const DROP_PACKET_GRANT: u32 = 19;
 
 pub(super) fn needs_drop(module: &Module, recipes: &[RecipeRow], ty: TypeId) -> bool {
     module.types[ty.index()].repr == Repr::Resource || recipes[ty.index()].drop.is_some()
@@ -119,7 +121,7 @@ impl Plan {
             | FieldTy::Link(_)
             | FieldTy::Text
             | FieldTy::Handle(Handle::Capability)
-            | FieldTy::Handle(Handle::Causes)
+            | FieldTy::Handle(Handle::Causes | Handle::Media | Handle::Secret)
             | FieldTy::FrozenBytes
             | FieldTy::OwnFn => Ok(()),
             FieldTy::Inline(t) => self.visit_type(module, recipes, *t),
@@ -180,6 +182,18 @@ impl Plan {
             | FieldTy::Link(_)
             | FieldTy::Text
             | FieldTy::Handle(Handle::Capability) => {}
+            FieldTy::Handle(Handle::Media | Handle::Secret) => {
+                let kind = if matches!(field, FieldTy::Handle(Handle::Media)) {
+                    DROP_PACKET_OWNER
+                } else {
+                    DROP_PACKET_GRANT
+                };
+                writeln!(
+                    out,
+                    "drop_push(d, (DropItem){{{kind}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                )
+                .unwrap();
+            }
             FieldTy::Handle(Handle::Causes) => {
                 writeln!(
                     out,
@@ -600,6 +614,10 @@ pub(super) fn emit_worklist(
          case {DROP_FREE_SEQ}u: drop_sequence(item.at); break;\n\
          case {DROP_FREE_BOX}u: free_owned(item.at, owned_charge(item.at)); break;\n\
          case {DROP_CAUSES}u: drop_chain((Cell *)(uintptr_t)load(item.at, 4)); break;\n\
+         #if HAS_PACKET_OPS\n\
+         case {DROP_PACKET_OWNER}u: {{ word key = load(item.at, 8); if (!stopped() && key) drop_packet_owner(key); }} break;\n\
+         case {DROP_PACKET_GRANT}u: {{ word key = load(item.at, 8); if (!stopped() && key) drop_packet_grant(key); }} break;\n\
+         #endif\n\
          case {DROP_FROZEN_BYTES}u: {{\n\
              if (load(item.at + 16, 8)) {{\n\
                  word meta = load(item.at + 8, 8);\n\

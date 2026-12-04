@@ -20,6 +20,18 @@ impl Code<'_> {
             writeln!(self.out, "{} = {expr};", registers.value(results[i])).unwrap()
         };
         match op {
+            RtOp::Host(host) => {
+                let symbol = crate::compute::operations::packet_symbol(host)
+                    .ok_or_else(|| io::Error::other(format!("unavailable compute host operation {host:?}")))?;
+                let operands = (0..args.len()).map(arg).collect::<Vec<_>>().join(", ");
+                writeln!(self.out, "{{ PacketResult packet = {symbol}({operands});").unwrap();
+                writeln!(self.out, "if (stopped()) return;").unwrap();
+                writeln!(self.out, "if (packet.tag == PACKET_FAULT) {{ cause(1, {site}); {} }}", failure(fail)).unwrap();
+                for (id, field) in results.iter().zip(["value", "tag", "code", "available"]) {
+                    writeln!(self.out, "{} = packet.{field};", registers.value(*id)).unwrap();
+                }
+                writeln!(self.out, "}}").unwrap();
+            }
             RtOp::IsolateEnter => {
                 result(0, format!("isolate_enter(&{})", registers.value(results[1])));
                 writeln!(self.out, "if (stopped()) return;").unwrap();

@@ -11,6 +11,7 @@ pub(super) fn install(
     exports: &[ComputeExport],
     state: Option<&DefPath>,
     native: bool,
+    packet_fixture: bool,
 ) -> BTreeMap<DefPath, Identity> {
     let mut package = crate::package("hirsel.compute/frames");
     while request.inputs.packages.iter().any(|p| p.package == package) {
@@ -21,7 +22,14 @@ pub(super) fn install(
     let state = state.map(spelled);
     for (i, export) in exports.iter().enumerate() {
         let entry = format!("entry_{i}");
-        adapter(&mut source, i, &entry, export, state.as_deref());
+        adapter(
+            &mut source,
+            i,
+            &entry,
+            export,
+            state.as_deref(),
+            packet_fixture,
+        );
         let mut path = export.definition.clone();
         path.item_mut().package = package.clone();
         path.item_mut().modules = vec!["frame".into()];
@@ -109,7 +117,14 @@ fn spelled(path: &DefPath) -> String {
 /// lends it the state and a view shows it: the raw entry takes them from the
 /// instance's state slot, a list of at most one state, and the native runner
 /// from its own owner. An open's raw entry fills the slot.
-fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, state: Option<&str>) {
+fn adapter(
+    out: &mut String,
+    id: usize,
+    entry: &str,
+    export: &ComputeExport,
+    state: Option<&str>,
+    packet_fixture: bool,
+) {
     let mut generics = Vec::new();
     let mut parameters = Vec::new();
     let mut arguments = Vec::new();
@@ -144,6 +159,16 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, sta
                 ", state[0]",
             )
         }
+    };
+    let (grants, take_grants) = if packet_fixture && export.role == Role::Open {
+        parameters.extend(["take Secret".into(), "take Secret".into()]);
+        arguments.extend(["take send".into(), "take receive".into()]);
+        (
+            ", take send: Secret, take receive: Secret",
+            ", take send, take receive",
+        )
+    } else {
+        ("", "")
     };
     for (i, (mode, schema)) in export.modes.iter().zip(&export.parameters).enumerate() {
         let prefix = match mode {
@@ -250,7 +275,7 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, sta
     writeln!(
         out,
         "
-fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}{held}) -> u32 {{
+fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}{held}{grants}) -> u32 {{
     let mut at = 0u64
     {reads}
     if at != list.len(input) {{
@@ -260,8 +285,8 @@ fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}{held}) -> 
     let value = f({arguments})
     {write}
 }}
-pub fn {entry}({transport}{slot}) -> u32 {{
-    invoke_{id}({subject}, input, max, mut output, mut detail{lend})
+pub fn {entry}({transport}{slot}{grants}) -> u32 {{
+    invoke_{id}({subject}, input, max, mut output, mut detail{lend}{take_grants})
 }}
 fn identify_{id}{generics}(f: fn({parameters}) -> {result}) -> Inline[u8, 80] {{
     let args: std.codec.Codec[{tuple}] = std.codec.of()

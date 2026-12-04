@@ -104,6 +104,24 @@ extern uint64_t hirsel_core_p384_verify(const uint8_t *, uint64_t, const uint8_t
 extern uint64_t hirsel_core_p384_verify_der(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
 extern uint64_t hirsel_core_rsa_verify_pkcs1_sha256(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
 extern uint64_t hirsel_core_rsa_verify_pss_sha256(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+#if HAS_PACKET_OPS
+extern word hirsel_core_packet_import_traffic(word profile, word suite, word use,
+    uint8_t *secret, word secret_len, word room, word *schedule_out, word *result);
+extern word hirsel_core_packet_sealer(word schedule, word space, word domain, word floor, word room,
+    word *sealer_out, word *result);
+extern word hirsel_core_packet_opener(word schedule, word space, word room, word *opener_out, word *result);
+extern word hirsel_core_packet_retire(word schedule, word space);
+extern word hirsel_core_packet_seal_into(word sealer, word sequence,
+    const uint8_t *plain, word plain_len, const uint8_t *header, word header_len,
+    const uint8_t *extra, word extra_len, uint8_t *out, word available, word *result);
+extern word hirsel_core_packet_open_into(word opener, word domain, word sequence,
+    const uint8_t *header, word header_len, const uint8_t *sealed, word sealed_len,
+    const uint8_t *extra, word extra_len, uint8_t *out, word available, word *result);
+extern word hirsel_core_packet_schedule_release(word handle);
+extern word hirsel_core_packet_sealer_release(word handle);
+extern word hirsel_core_packet_opener_release(word handle);
+extern void hirsel_core_packet_reset(void);
+#endif
 static unsigned fits(word p, word size) {
     return p <= MEMORY_BYTES && size <= MEMORY_BYTES - p;
 }

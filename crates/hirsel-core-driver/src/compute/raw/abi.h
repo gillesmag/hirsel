@@ -48,6 +48,9 @@ static void publish(addr result, unsigned size, unsigned detail, unsigned site) 
 
 // Nothing is live in the idle and retired phases, so the whole heap is reclaimed at once.
 static void wipe(void) {
+#if HAS_PACKET_OPS
+    reset_packets();
+#endif
     heap_reset(0);
     state_slot = (FrameBytes){0};
     invocation = (Invocation){0};
@@ -55,6 +58,9 @@ static void wipe(void) {
 }
 
 static enum Status stop_invocation(void) {
+#if HAS_PACKET_OPS
+    reset_packets();
+#endif
     // An unexpected engine failure is distinct from physical allocation refusal.
     if (invocation.status != 2) __builtin_trap();
     boundary.phase = RETIRED;
@@ -67,6 +73,13 @@ static enum Status stop_invocation(void) {
 }
 
 addr hc_control(void) { return (uintptr_t)&control; }
+#if HAS_PACKET_OPS
+addr hc_fixture_grants(void) {
+    if (boundary.phase != STAGED || entry_roles[boundary.entry] != OPEN) return 0;
+    if (packet_grants[0].live || packet_grants[1].live) return 0;
+    return (uintptr_t)packet_grants;
+}
+#endif
 
 unsigned hc_begin(unsigned entry, unsigned length, word bytes, word steps, word key_lo, word key_hi) {
     if ((boundary.phase != IDLE && boundary.phase != HELD) || entry >= ENTRY_COUNT) return BAD_ARGUMENT;
@@ -111,6 +124,9 @@ unsigned hc_run(void) {
     if (boundary.phase != STAGED) return BAD_ARGUMENT;
     enum Status status = run_entry(boundary.entry, boundary.input, boundary.input_length);
     if (stopped()) return stop_invocation();
+#if HAS_PACKET_OPS
+    clear_packet_grants();
+#endif
     boundary.input = 0;
     boundary.input_length = 0;
     if (causes.head) {

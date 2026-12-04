@@ -1,6 +1,6 @@
 //! Rows supported by the freestanding compute target. Adding an IR opcode requires
 //! deciding its status here even when ordinary authority collection reports no grant.
-use hirsel_core_ir::{AllocPlace, Body, Callee, Inst, Module, RtOp, Terminator};
+use hirsel_core_ir::{AllocPlace, Body, Callee, HostOp, Inst, Module, RtOp, Terminator};
 
 enum Runtime {
     Plain,
@@ -27,6 +27,27 @@ pub(super) fn body_uses_map_key(body: &Body) -> bool {
     body.insts.iter().any(|inst| {
         let Inst::Call { call } = inst else { return false };
         matches!(body.calls[call.index()].callee, Callee::Runtime(op) if matches!(runtime(op), Ok(Runtime::Map)))
+    })
+}
+
+pub(super) fn packet_symbol(op: HostOp) -> Option<&'static str> {
+    Some(match op {
+        HostOp::ScheduleImportTraffic => "packet_import",
+        HostOp::ScheduleSealer => "packet_sealer",
+        HostOp::ScheduleOpener => "packet_opener",
+        HostOp::ScheduleRetire => "packet_retire",
+        HostOp::PacketSealInto => "packet_seal_into",
+        HostOp::PacketOpenInto => "packet_open_into",
+        _ => return None,
+    })
+}
+
+pub(super) fn contains_packet_ops(module: &Module) -> bool {
+    module.functions.iter().filter_map(|fun| fun.body.as_ref()).any(|body| {
+        body.insts.iter().any(|inst| {
+            let Inst::Call { call } = inst else { return false };
+            matches!(body.calls[call.index()].callee, Callee::Runtime(RtOp::Host(op)) if packet_symbol(op).is_some())
+        })
     })
 }
 
@@ -182,10 +203,13 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
     }
 }
 
-pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
+pub(super) fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Result<(), String> {
     match inst {
         Inst::Call { call } => match body.calls[call.index()].callee {
             Callee::Direct(_) => Ok(()),
+            Callee::Runtime(RtOp::Host(op)) if packet_fixture && packet_symbol(op).is_some() => {
+                Ok(())
+            }
             Callee::Runtime(op) => runtime(op).map(|_| ()),
             Callee::PackExport(_) => Err("dynamic pack export".into()),
             // calls::Calls resolves the operands of executable indirect calls.

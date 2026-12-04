@@ -17,6 +17,7 @@ pub(super) fn emit(
     roots: &[(usize, &Signature)],
     roles: &[u8],
     input_bytes: u32,
+    packet_fixture: bool,
 ) -> Result<()> {
     writeln!(out, "#define ENTRY_COUNT {}u", roots.len()).unwrap();
     writeln!(out, "#define WIRE_INPUT_BYTES {input_bytes}u").unwrap();
@@ -39,6 +40,15 @@ pub(super) fn emit(
     );
     if roles.iter().any(|&role| role != 0) {
         out.push_str("exchange[4] = (uintptr_t)&state_slot;\n");
+    }
+    if packet_fixture {
+        out.push_str(
+            "word send = (uintptr_t)&packet_grants[0], receive = (uintptr_t)&packet_grants[1];\n\
+             if (entry_roles[entry] == OPEN) {\n\
+                 if (packet_grants[0].live != 1 || packet_grants[1].live != 1) return BAD_ARGUMENT;\n\
+                 exchange[5] = (uintptr_t)&send; exchange[6] = (uintptr_t)&receive;\n\
+             }\n",
+        );
     }
     out.push_str("switch(entry) {\n");
     for (id, (function, _)) in roots.iter().enumerate() {
