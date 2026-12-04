@@ -129,7 +129,7 @@ flags! {
     Install ["--install"] "ROOT" => "Register new products and an optional runtime in an installation root.";
     LinkKit ["--link-kit"] "DIRECTORY" => "Install the pinned link kit alongside the host runtime.";
     ConsumerLlvm ["--consumer-llvm"] "FILE" => "Key a distribution release-std prebuild for the pinned LLVM engine the installation uses.";
-    Workspace ["--workspace"] => "Treat package-dir as a workspace root and run the request for every member in one compiler session.";
+    Workspace ["--workspace"] => "Run the request across the members of package-dir. With test, --json reports member verdicts and --list reports selected instances.";
     Resident ["--resident"] => "Serve the request from this toolchain's resident compiler, starting one if none runs.";
     Stop ["--stop"] => "Stop this toolchain's resident compiler.";
     ProfTasks ["--tasks"] => "Capture runtime task, wake, host-stack and I/O observations.";
@@ -177,7 +177,7 @@ flags! {
     TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Conflicts with --filter.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
-    TestTimeout ["--test-timeout"] "SECONDS" => "Bound each native test's execution, excluding build time. Unavailable with --backend eval.";
+    TestTimeout ["--test-timeout"] "SECONDS" => "Bound each native test's execution, excluding build time. Unavailable when any selected backend is eval.";
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
     TestRemote ["--remote"] "HTTPS_URL" => "Run tests on an authenticated target runner. Unavailable capacity exits 75.";
     TestFixture ["--fixture"] "NAME=DIR" => "Bind a read-only test fixture directory to NAME.";

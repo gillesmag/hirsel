@@ -176,7 +176,7 @@ fn workspace_selectors_run_the_requested_bodies() {
 }
 
 #[test]
-fn workspace_selectors_list_members_without_executing_tests() {
+fn workspace_selectors_report_plans_and_verdicts() {
     use serde_json::{Value, json};
 
     let law = PackageLaw::new();
@@ -216,22 +216,14 @@ fn workspace_selectors_list_members_without_executing_tests() {
     let lock = law.path("work/hirsel.lock");
     let locked = std::fs::read(&lock).unwrap();
 
-    let list = |options: &[&str], code| {
-        let (status, out, err) = law.run(
-            &[
-                &[
-                    "test",
-                    "work",
-                    "--workspace",
-                    "--locked",
-                    "--list",
-                    "--json",
-                ][..],
-                options,
-            ]
-            .concat(),
-        );
-        assert_eq!(status, Some(code), "{out}{err}");
+    let request = |locked, options: &[&str], code| {
+        let mut args = vec!["test", "work", "--workspace", "--json", "-j1"];
+        if locked {
+            args.push("--locked");
+        }
+        args.extend_from_slice(options);
+        let (status, out, err) = law.run(&args);
+        assert_eq!(status, Some(code), "{args:?}\n{out}{err}");
         (serde_json::from_str::<Value>(&out).unwrap(), err)
     };
     let root = "local/root@1/checks/root_test";
@@ -273,32 +265,90 @@ fn workspace_selectors_list_members_without_executing_tests() {
             ],
         ),
     ] {
-        let (report, err) = list(args, 0);
-        assert!(err.is_empty(), "{err}");
-        assert_eq!(report, json!({"mode": "list", "members": expected}));
+        for locked in [false, true] {
+            let (report, err) = request(locked, &[&["--list"][..], args].concat(), 0);
+            assert!(err.is_empty(), "{err}");
+            assert_eq!(report, json!({"mode": "list", "members": expected}));
+        }
     }
     let plain = PackageLaw::pass(law.run(&["test", "work", "--locked", "--workspace", "--list"]));
     assert_eq!(
         plain,
         format!("== .\n{root}\n== browser\nskipped: no test suite\n== child\n{child}\n"),
     );
-    let (status, out, err) = law.run(&["test", "work", "--workspace", "--json"]);
-    assert_eq!(status, Some(2), "{out}{err}");
-    assert!(err.contains("--json requires test --list"), "{err}");
+    for locked in [false, true] {
+        for (selection, expected) in [
+            (&[][..], [Some(root), None, Some(child)]),
+            (
+                &["--exact", root, "--exact", root][..],
+                [Some(root), None, None],
+            ),
+            (
+                &["--exact", child, "--exact", root][..],
+                [Some(root), None, Some(child)],
+            ),
+            (&["--filter", "_test"][..], [Some(root), None, Some(child)]),
+        ] {
+            let mut options = vec!["--backend", "eval", "--rerun"];
+            options.extend_from_slice(selection);
+            let (report, err) = request(locked, &options, 0);
+            assert!(err.is_empty(), "{err}");
+            assert_eq!(report["mode"], "run");
+            assert_eq!(report["passed"], true);
+            let members = report["members"].as_array().unwrap();
+            assert_eq!(members.len(), expected.len());
+            for ((row, definition), name) in
+                members.iter().zip(expected).zip([".", "browser", "child"])
+            {
+                assert_eq!(row["member"], name);
+                if let Some(definition) = definition {
+                    assert_eq!(row["status"], "passed");
+                    assert_eq!(row["exit_code"], 0);
+                    assert_eq!(row["summary"]["passed"], 1);
+                    assert_eq!(row["tests"].as_array().unwrap().len(), 1);
+                    let result = &row["tests"][0];
+                    assert_eq!(result["definition"], definition);
+                    assert_eq!(result["passed"], true);
+                    assert_eq!(result["source"], "executed");
+                    assert!(result["wall_ms"].is_number(), "{result}");
+                } else {
+                    let reason = if selection.first() == Some(&"--exact") {
+                        "not_selected"
+                    } else {
+                        "no_test_suite"
+                    };
+                    assert_eq!(*row, skip(name, reason));
+                }
+            }
+        }
+    }
 
-    let (report, err) = list(&["--exact", "local/child@1/gate/child_test"], 2);
-    assert_eq!(report["members"][2]["status"], "failed");
-    assert_eq!(report["members"][2]["exit_code"], 2);
-    assert!(
-        err.contains("definition \"local/child@1/gate/child_test\" not found"),
-        "{err}"
-    );
-    assert!(err.contains(&format!("did you mean `{child}`?")), "{err}");
+    for flag in ["--explain", "--link-only"] {
+        let (status, out, err) = law.run(&["test", "work", "--workspace", "--json", flag]);
+        assert_eq!(status, Some(2), "{out}{err}");
+        assert!(out.is_empty(), "{out}");
+        assert!(
+            err.contains("--workspace --json cannot be combined"),
+            "{err}"
+        );
+    }
+
+    for mode in [&["--list"][..], &["--backend", "eval"][..]] {
+        let options = [mode, &["--exact", "local/child@1/gate/child_test"]].concat();
+        let (report, err) = request(true, &options, 2);
+        assert_eq!(report["members"][2]["status"], "failed");
+        assert_eq!(report["members"][2]["exit_code"], 2);
+        assert!(
+            err.contains("definition \"local/child@1/gate/child_test\" not found"),
+            "{err}"
+        );
+        assert!(err.contains(&format!("did you mean `{child}`?")), "{err}");
+    }
     assert_eq!(std::fs::read(&lock).unwrap(), locked);
 
     let args = ["test", "work/child", "--locked", "--json", "--exact", child];
     let help = PackageLaw::pass(law.tool(&["test", "--help"]));
-    assert!(help.contains("Unavailable with --backend eval"), "{help}");
+    assert!(help.contains("any selected backend is eval"), "{help}");
     assert!(help.contains("structured listing"), "{help}");
     for backend in ["eval", "cranelift,eval", "eval,cranelift"] {
         let (status, out, err) = law.run(
@@ -330,7 +380,16 @@ fn workspace_selectors_list_members_without_executing_tests() {
     // Use the installed launch recipe and a private pass store to exercise reuse.
     let installed = |options: &[&str]| {
         let output = std::process::Command::new(&compiler)
-            .args(args)
+            .args([
+                "test",
+                "work",
+                "--workspace",
+                "--locked",
+                "--json",
+                "--exact",
+                child,
+                "-j1",
+            ])
             .args(["--package-store", "packages", "--test-cache", "passes"])
             .args(options)
             .current_dir(law.dir.path())
@@ -347,22 +406,48 @@ fn workspace_selectors_list_members_without_executing_tests() {
         );
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
-    assert_eq!(
-        installed(&["--list"]),
-        json!({"mode": "list", "tests": [{"definition": child, "seed": null}]})
-    );
+    let plan = installed(&["--list"]);
+    assert_eq!(plan["mode"], "list");
+    assert_eq!(plan["members"][2], row("child", child, None));
     assert!(!law.path("passes").exists());
-    for source in ["executed", "cached"] {
-        let report = installed(&[]);
-        assert_eq!(report["tests"][0]["definition"], child);
-        assert_eq!(report["tests"][0]["source"], source, "{report}");
+    for (options, source, passed, cached) in [
+        (&[][..], "executed", 1, 0),
+        (&[][..], "cached", 0, 1),
+        (&["--rerun"][..], "executed", 1, 0),
+    ] {
+        let report = installed(options);
+        let verdict = &report["members"][2];
+        assert_eq!(verdict["tests"][0]["definition"], child);
+        assert_eq!(verdict["tests"][0]["source"], source, "{report}");
+        assert_eq!(verdict["summary"]["passed"], passed, "{report}");
+        assert_eq!(verdict["summary"]["cached"], cached, "{report}");
     }
 
-    std::fs::remove_file(lock).unwrap();
-    let (report, err) = list(&["--exact", child], 2);
-    assert_eq!(report["members"][2]["exit_code"], 2);
-    assert!(
-        err.contains("hirsel.lock is missing under --locked"),
-        "{err}"
+    law.write(
+        "work/gate.hirsel",
+        "@test fn root_test() -> Result[(), ()] { Error(()) }\n",
     );
+    let (report, err) = request(false, &["--backend", "eval", "--rerun"], 1);
+    assert_eq!(report["passed"], false);
+    assert_eq!(report["members"][2]["status"], "passed");
+    let failed = &report["members"][0];
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["exit_code"], 1);
+    assert_eq!(failed["summary"]["failed"], 1);
+    assert_eq!(failed["tests"][0]["definition"], root);
+    assert_eq!(failed["tests"][0]["passed"], false);
+    assert_eq!(failed["tests"][0]["source"], "executed");
+    assert!(failed["tests"][0]["wall_ms"].is_number(), "{failed}");
+    assert!(err.contains("members that failed: . (exit 1)"), "{err}");
+
+    std::fs::remove_file(lock).unwrap();
+    for mode in ["--list", "--rerun"] {
+        let (report, err) = request(true, &[mode, "--exact", child], 2);
+        assert_eq!(report["members"][2]["exit_code"], 2);
+        assert_eq!(report["members"][2]["tests"], json!([]));
+        assert!(
+            err.contains("hirsel.lock is missing under --locked"),
+            "{err}"
+        );
+    }
 }

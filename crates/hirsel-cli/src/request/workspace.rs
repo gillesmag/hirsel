@@ -6,9 +6,10 @@ use super::*;
 use hirsel_pkg::{package_dir::MANIFEST, package_manifest::Manifest};
 use std::{collections::BTreeMap, io::Write};
 
-#[path = "workspace/listing.rs"]
-mod listing;
-use listing::{MemberResult, Skip};
+#[path = "workspace/report.rs"]
+mod report;
+use hirsel_test_runner::test_run::TestSession;
+use report::{MemberResult, Skip};
 
 /// A member's thread stack: twice the 8 MiB a lone request's main thread
 /// usually has, for the same check and walk.
@@ -70,12 +71,25 @@ fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<Opt>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if invocation.options.contains(&Opt::Json) {
+        if invocation.command.name != "test" {
+            return Err("--workspace accepts --json only with test".into());
+        }
+        if invocation
+            .options
+            .iter()
+            .any(|option| matches!(option, Opt::ExplainTests | Opt::LinkOnly))
+        {
+            return Err(
+                "test: --workspace --json cannot be combined with --explain or --link-only".into(),
+            );
+        }
+    }
     if !member_options(&invocation) {
         return Err(
             "--workspace runs every member and refuses -o, --entry, --recipe, --inputs, --against, \
                     --emit, --resident, --metrics, --manifest, \
-                    --logical-charge-report and --coverage-out. \
-                    With --workspace, --json requires test --list."
+                    --logical-charge-report and --coverage-out."
                 .into(),
         );
     }
@@ -101,7 +115,10 @@ fn read_root(root: &str) -> Result<Option<Manifest>, Box<dyn std::error::Error>>
 }
 
 fn check_root(invocation: &Request<Opt>) -> Option<Manifest> {
-    if invocation.command.name != "check" || !member_options(invocation) {
+    if invocation.command.name != "check"
+        || invocation.options.contains(&Opt::Json)
+        || !member_options(invocation)
+    {
         return None;
     }
     // Let ordinary discovery report malformed manifests and invalid paths.
@@ -115,7 +132,6 @@ fn is_listing(invocation: &Request<Opt>) -> bool {
 }
 
 fn member_options(invocation: &Request<Opt>) -> bool {
-    let json_allowed = is_listing(invocation);
     !invocation.options.iter().any(|option| {
         matches!(
             option,
@@ -130,7 +146,7 @@ fn member_options(invocation: &Request<Opt>) -> bool {
                 | Opt::ReleaseManifest(_)
                 | Opt::LogicalChargeReport(_)
                 | Opt::CoverageOut(_)
-        ) || matches!(option, Opt::Json if !json_allowed)
+        )
     })
 }
 
@@ -167,14 +183,14 @@ fn run_manifest(
                 (skip_testless && !member_has_tests(&root, &member, package.as_ref()))
                     .then_some(Skip::NoTestSuite)
             };
-            (list || skip.is_none()).then_some((member, skip))
+            (list || json || skip.is_none()).then_some((member, skip))
         })
         .collect();
     if !exact.is_empty() && members.iter().filter(|(_, skip)| skip.is_none()).count() != exact.len()
     {
         return Err("workspace membership changed while selecting tests".into());
     }
-    if members.is_empty() && !list {
+    if members.is_empty() && !list && !json {
         return conclude(Outcome::Exit(0));
     }
     let threads = if test_mode {
@@ -227,22 +243,10 @@ fn run_manifest(
                     run_member(compiler, &invocation, &root, member, selectors);
                 // A test session stays on the thread that built it.
                 let _turn = turn.wait(k);
-                if list {
-                    let mut stderr = std::io::stderr().lock();
-                    stderr.write_all(&printed.out)?;
-                    stderr.write_all(&printed.err)?;
-                } else {
-                    let mut stdout = std::io::stdout().lock();
-                    writeln!(stdout, "== {member}")?;
-                    stdout.write_all(&printed.out)?;
-                    stdout.flush()?;
-                    drop(stdout);
-                    std::io::stderr().lock().write_all(&printed.err)?;
-                }
-                drop(printed);
+                print_member_output(printed, list || json, Some(member))?;
                 let result = if let Some(session) = session {
-                    MemberResult::Exit(match session.conclude() {
-                        Ok(code) => code,
+                    match conclude_member(*session, json) {
+                        Ok(result) => result,
                         Err(error)
                             if hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
                         {
@@ -250,21 +254,18 @@ fn run_manifest(
                                 super::launch::with_damaged_body_repair(|| {
                                     run_member(compiler, &invocation, &root, member, selectors)
                                 });
-                            let mut stdout = std::io::stdout().lock();
-                            stdout.write_all(&retry_printed.out)?;
-                            stdout.flush()?;
-                            drop(stdout);
-                            std::io::stderr().lock().write_all(&retry_printed.err)?;
-                            drop(retry_printed);
+                            print_member_output(retry_printed, json, None)?;
                             match retry_session {
-                                Some(session) => session
-                                    .conclude()
-                                    .unwrap_or_else(|error| report_request_error(error.as_ref())),
-                                None => retry_result.code(),
+                                Some(session) => {
+                                    conclude_member(*session, json).unwrap_or_else(|error| {
+                                        MemberResult::Exit(report_request_error(error.as_ref()))
+                                    })
+                                }
+                                None => retry_result,
                             }
                         }
-                        Err(error) => report_request_error(error.as_ref()),
-                    })
+                        Err(error) => MemberResult::Exit(report_request_error(error.as_ref())),
+                    }
                 } else {
                     result
                 };
@@ -284,17 +285,29 @@ fn run_manifest(
             },
         )
     })?;
-    let rows = members
+    let failed: Vec<_> = members
         .iter()
         .zip(&results)
-        .map(|((member, _), result)| (member.as_str(), result));
-    if list {
-        listing::print(rows.clone(), json)?;
-    }
-    let failed: Vec<_> = rows
-        .map(|(member, result)| (member, result.code()))
+        .map(|((member, _), result)| (member, result.code()))
         .filter(|&(_, code)| code != 0)
         .collect();
+    if list {
+        report::print_listing(
+            members
+                .iter()
+                .zip(&results)
+                .map(|((member, _), result)| (member.as_str(), result)),
+            json,
+        )?;
+    } else if json {
+        report::print_run(
+            members
+                .iter()
+                .zip(results)
+                .map(|((member, _), result)| (member.as_str(), result)),
+            failed.is_empty(),
+        )?;
+    }
     let Some(&(_, code)) = failed.first() else {
         return conclude(Outcome::Exit(0));
     };
@@ -304,6 +317,39 @@ fn run_manifest(
         .collect();
     eprintln!("hirsel: members that failed: {}", failed.join(", "));
     conclude(Outcome::Exit(code))
+}
+
+fn print_member_output(
+    printed: hirsel_guard::output::Captured,
+    report_only: bool,
+    header: Option<&str>,
+) -> std::io::Result<()> {
+    if report_only {
+        let mut stderr = std::io::stderr().lock();
+        stderr.write_all(&printed.out)?;
+        stderr.write_all(&printed.err)
+    } else {
+        let mut stdout = std::io::stdout().lock();
+        if let Some(member) = header {
+            writeln!(stdout, "== {member}")?;
+        }
+        stdout.write_all(&printed.out)?;
+        stdout.flush()?;
+        drop(stdout);
+        std::io::stderr().lock().write_all(&printed.err)
+    }
+}
+
+fn conclude_member(
+    session: TestSession,
+    json: bool,
+) -> Result<MemberResult, Box<dyn std::error::Error>> {
+    if json {
+        let (code, report) = session.conclude_json()?;
+        Ok(MemberResult::Ran(code, report))
+    } else {
+        Ok(MemberResult::Exit(session.conclude()?))
+    }
 }
 
 /// Route exact paths by the owning workspace package. Each member still resolves
@@ -391,12 +437,13 @@ fn run_member(
     selectors: Option<&[&str]>,
 ) -> (
     MemberResult,
-    Option<Box<hirsel_test_runner::test_run::TestSession>>,
+    Option<Box<TestSession>>,
     hirsel_guard::output::Captured,
 ) {
     let directory = format!("{root}/{member}");
     let member_option = |option: &Opt| match option {
-        Opt::Workspace | Opt::Json => false,
+        Opt::Workspace => false,
+        Opt::Json => !is_listing(invocation),
         Opt::TestExact(path) => selectors.is_none_or(|selected| selected.contains(&path.as_str())),
         _ => true,
     };

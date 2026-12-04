@@ -829,7 +829,19 @@ a `tests` array. Skipped rows give a `reason` of `no_test_suite`, `not_selected`
 or `no_matching_tests`. A member whose listing fails has status `failed` and an
 `exit_code`. Diagnostics go to standard error. Listed members have status `listed`.
 
-`--workspace` accepts `--json` only with `test --list`. It refuses
+`hirsel test --workspace --json` writes one document with `mode: "run"`,
+an overall `passed` boolean, and a `members` array in manifest order.
+Completed members include the same `tests`, `summary` and optional coverage or
+reach report as a package run. A passing test row with `source: "executed"`
+records a fresh pass. A row with `source: "cached"` records a reused pass.
+Each member has a `member` path and a `status` of `passed`, `failed` or `skipped`. Passed
+and failed members give an `exit_code`. Skipped members give a `reason` of
+`no_test_suite` or `not_selected`. Skipped members and members that fail
+before reporting any verdicts have an empty `tests` array. The exit code
+and standard error follow the workspace rules above.
+
+Workspace JSON is available for tests. It cannot be combined with
+`--explain` or `--link-only`. `--workspace` refuses
 `-o`, `--entry`, `--recipe`, `--inputs`, `--against`, `--emit`,
 `--resident`, `--metrics`, `--manifest`,
 `--logical-charge-report` and `--coverage-out`, which

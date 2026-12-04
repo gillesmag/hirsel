@@ -3,7 +3,7 @@ use hirsel_test_runner::{
     coverage::Report,
     test_run::{
         TestOutcome,
-        session::{Reporter, Summary},
+        session::{Reporter, Summary, json_report},
         write_failure_groups,
     },
 };
@@ -141,14 +141,7 @@ impl Reporter for Output {
         reach: Option<&(String, serde_json::Value)>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if json {
-            let mut report =
-                serde_json::json!({"passed": passed, "tests": rows, "summary": summary});
-            if let Some(coverage) = coverage {
-                report["coverage"] = coverage.document.clone();
-            }
-            if let Some((_, reach)) = reach {
-                report["reach"] = reach.clone();
-            }
+            let report = json_report(passed, summary, rows, coverage, reach);
             hirsel_core_driver::meter::law_report::finish(&report)
                 .map_err(|error| format!("write test report: {error}"))?;
         } else {

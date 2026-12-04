@@ -84,11 +84,30 @@ pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool 
 impl TestSession {
     /// Drive every unit here, then finish.
     pub fn conclude(self) -> Result<i32, Box<dyn std::error::Error>> {
+        self.drive_local()?;
+        self.finish()
+    }
+
+    /// Run locally and return the normal JSON verdict for a caller to collect.
+    pub fn conclude_json(self) -> Result<(i32, serde_json::Value), Box<dyn std::error::Error>> {
+        self.drive_local()?;
+        self.finish_with(|_, _, finished| {
+            Ok(json_report(
+                finished.code == 0,
+                &finished.summary,
+                &finished.rows,
+                finished.coverage.as_ref(),
+                finished.reach.as_ref(),
+            ))
+        })
+    }
+
+    fn drive_local(&self) -> io::Result<()> {
         self.drive(LaunchSpec::run)?;
         if let Some(error) = self.units.take_damaged_body() {
-            return Err(error.into());
+            return Err(error);
         }
-        self.finish()
+        Ok(())
     }
 
     fn drive(&self, execute: impl Fn(LaunchSpec) -> io::Result<Ran> + Sync) -> io::Result<()> {
@@ -112,6 +131,7 @@ impl TestSession {
             }
             report(finished.code, finished.rows)
         })
+        .map(|(code, ())| code)
     }
 
     /// Fold coverage, print the report, and give the request's exit status.
@@ -126,12 +146,13 @@ impl TestSession {
                 finished.reach.as_ref(),
             )
         })
+        .map(|(code, ())| code)
     }
 
-    fn finish_with(
+    fn finish_with<T>(
         self,
-        report: impl FnOnce(&dyn Reporter, bool, Finished) -> Result<(), Box<dyn std::error::Error>>,
-    ) -> Result<i32, Box<dyn std::error::Error>> {
+        report: impl FnOnce(&dyn Reporter, bool, Finished) -> Result<T, Box<dyn std::error::Error>>,
+    ) -> Result<(i32, T), Box<dyn std::error::Error>> {
         let Self {
             units,
             mut meter,
@@ -172,7 +193,7 @@ impl TestSession {
         // their packs before the caller can report completion and exit.
         let _ = hirsel_core_driver::store::commit_all();
         let code = if units.no_tests { 2 } else { i32::from(failed) };
-        report(
+        let report = report(
             units.reporter,
             units.json,
             Finished {
@@ -190,6 +211,24 @@ impl TestSession {
         if let Some(path) = &metrics {
             meter.write_metrics(path.clone())?;
         }
-        Ok(code)
+        Ok((code, report))
     }
+}
+
+/// The JSON verdict shared by direct package runs and workspace member runs.
+pub fn json_report(
+    passed: bool,
+    summary: &Summary,
+    rows: &[serde_json::Value],
+    coverage: Option<&crate::coverage::Report>,
+    reach: Option<&(String, serde_json::Value)>,
+) -> serde_json::Value {
+    let mut report = serde_json::json!({"passed": passed, "tests": rows, "summary": summary});
+    if let Some(coverage) = coverage {
+        report["coverage"] = coverage.document.clone();
+    }
+    if let Some((_, reach)) = reach {
+        report["reach"] = reach.clone();
+    }
+    report
 }

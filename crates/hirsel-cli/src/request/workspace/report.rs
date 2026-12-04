@@ -22,6 +22,7 @@ impl Skip {
 
 pub(super) enum MemberResult {
     Exit(i32),
+    Ran(i32, serde_json::Value),
     Listed(Listing),
     Skipped(Skip),
 }
@@ -29,13 +30,13 @@ pub(super) enum MemberResult {
 impl MemberResult {
     pub(super) fn code(&self) -> i32 {
         match self {
-            Self::Exit(code) => *code,
+            Self::Exit(code) | Self::Ran(code, _) => *code,
             Self::Listed(_) | Self::Skipped(_) => 0,
         }
     }
 }
 
-pub(super) fn print<'a>(
+pub(super) fn print_listing<'a>(
     rows: impl Iterator<Item = (&'a str, &'a MemberResult)>,
     json: bool,
 ) -> io::Result<()> {
@@ -52,6 +53,7 @@ pub(super) fn print<'a>(
                 MemberResult::Exit(code) => {
                     json!({"member": member, "status": "failed", "exit_code": code, "tests": []})
                 }
+                MemberResult::Ran(..) => unreachable!("a listing runs no tests"),
             })
             .collect();
         return hirsel_core_driver::meter::law_report::finish(
@@ -64,7 +66,34 @@ pub(super) fn print<'a>(
             MemberResult::Listed(listing) => listing.print(false)?,
             MemberResult::Skipped(reason) => println!("skipped: {}", reason.message()),
             MemberResult::Exit(code) => println!("listing failed (exit {code})"),
+            MemberResult::Ran(..) => unreachable!("a listing runs no tests"),
         }
     }
     Ok(())
+}
+
+pub(super) fn print_run<'a>(
+    rows: impl Iterator<Item = (&'a str, MemberResult)>,
+    passed: bool,
+) -> io::Result<()> {
+    let members: Vec<_> = rows
+        .map(|(member, result)| match result {
+            MemberResult::Ran(code, mut report) => {
+                report["member"] = member.into();
+                report["status"] = if code == 0 { "passed" } else { "failed" }.into();
+                report["exit_code"] = code.into();
+                report
+            }
+            MemberResult::Skipped(reason) => {
+                json!({"member": member, "status": "skipped", "reason": reason, "tests": []})
+            }
+            MemberResult::Exit(code) => {
+                json!({"member": member, "status": "failed", "exit_code": code, "tests": []})
+            }
+            MemberResult::Listed(_) => unreachable!("a run returns verdicts"),
+        })
+        .collect();
+    let mut report = json!({"mode": "run", "passed": passed});
+    report["members"] = members.into();
+    hirsel_core_driver::meter::law_report::finish(&report)
 }

@@ -9,6 +9,7 @@
 use super::cache::Execution;
 pub use super::failure::Summary;
 mod finish;
+pub use finish::json_report;
 
 /// Summarize the complete ordered results returned by a target session.
 pub fn summarize(rows: &[serde_json::Value]) -> Summary {
