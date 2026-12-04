@@ -46,29 +46,46 @@ fn array<const N: usize>(bytes: &[u8]) -> [u8; N] {
 }
 
 /// Each prompt case with its expected result, named by `(tgId, tcId)`.
-fn cases((prompt, expected): (&str, &str)) -> Vec<((u64, u64), Value, Value, Value)> {
+fn cases(
+    (prompt, expected): (&str, &str),
+    group_ids: &[u64],
+) -> Vec<((u64, u64), Value, Value, Value)> {
     let prompt: Value = serde_json::from_str(prompt).expect("prompt.json");
     let expected: Value = serde_json::from_str(expected).expect("expectedResults.json");
+    let groups = prompt["testGroups"].as_array().expect("prompt groups");
+    let result_groups = expected["testGroups"].as_array().expect("result groups");
+    assert_eq!(groups.len(), group_ids.len(), "ACVP prompt group count");
+    assert_eq!(
+        result_groups.len(),
+        group_ids.len(),
+        "ACVP result group count"
+    );
+
     let mut out = Vec::new();
-    for (group, results) in prompt["testGroups"]
-        .as_array()
-        .expect("groups")
-        .iter()
-        .zip(expected["testGroups"].as_array().expect("groups"))
-    {
-        assert_eq!(group["tgId"], results["tgId"]);
-        for (test, result) in group["tests"]
-            .as_array()
-            .expect("tests")
-            .iter()
-            .zip(results["tests"].as_array().expect("tests"))
-        {
-            assert_eq!(test["tcId"], result["tcId"]);
-            let id = (
-                group["tgId"].as_u64().expect("tgId"),
-                test["tcId"].as_u64().expect("tcId"),
+    for ((group, results), &group_id) in groups.iter().zip(result_groups).zip(group_ids) {
+        assert_eq!(group["tgId"].as_u64(), Some(group_id), "prompt tgId");
+        assert_eq!(results["tgId"].as_u64(), Some(group_id), "result tgId");
+        let tests = group["tests"].as_array().expect("prompt tests");
+        let results = results["tests"].as_array().expect("result tests");
+        assert!(!tests.is_empty(), "ACVP tgId {group_id} has no tests");
+        assert_eq!(
+            tests.len(),
+            results.len(),
+            "ACVP tgId {group_id} case count"
+        );
+        for (test, result) in tests.iter().zip(results) {
+            let case_id = test["tcId"].as_u64().expect("tcId");
+            assert_eq!(
+                result["tcId"].as_u64(),
+                Some(case_id),
+                "ACVP tgId {group_id} tcId"
             );
-            out.push((id, group.clone(), test.clone(), result.clone()));
+            out.push((
+                (group_id, case_id),
+                group.clone(),
+                test.clone(),
+                result.clone(),
+            ));
         }
     }
     out
@@ -77,7 +94,7 @@ fn cases((prompt, expected): (&str, &str)) -> Vec<((u64, u64), Value, Value, Val
 #[test]
 fn ml6_acvp() {
     let mut failed = Vec::new();
-    for (id, _, test, result) in cases(KEY_GEN) {
+    for (id, _, test, result) in cases(KEY_GEN, &[2]) {
         let pair = portable::generate_key_pair(array(&hex(&test["seed"])));
         if pair.verification_key.as_slice() != hex(&result["pk"]).as_slice()
             || pair.signing_key.as_slice() != hex(&result["sk"]).as_slice()
@@ -85,7 +102,7 @@ fn ml6_acvp() {
             failed.push(("keyGen", id));
         }
     }
-    for (id, group, test, result) in cases(SIG_GEN) {
+    for (id, group, test, result) in cases(SIG_GEN, &[3, 10, 15, 22]) {
         let key = MLDSA65SigningKey::new(array(&hex(&test["sk"])));
         let msg = hex(&test["message"]);
         // Deterministic groups sign with 32 zero bytes of randomness (FIPS 204 §3.4).
@@ -99,7 +116,7 @@ fn ml6_acvp() {
             failed.push(("sigGen", id));
         }
     }
-    for (id, group, test, result) in cases(SIG_VER) {
+    for (id, group, test, result) in cases(SIG_VER, &[3, 10]) {
         let (pk, msg, sig) = (
             hex(&test["pk"]),
             hex(&test["message"]),
