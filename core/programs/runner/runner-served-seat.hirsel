@@ -56,3 +56,22 @@ pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: se
     release_activation(take image)
     take answer
 }
+
+/// Describe or preview the fixture loader's admitted image using its real registration.
+pub fn describe_served_image[G: send, H: shareable + inert + send](take image: ReleaseImage,
+    take preview: Option[Bytes], n_place: u64, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], clock: Clock, schema: StaticFn[fn(mut store.Declare) -> Result[H,
+    store.Error]]) -> Result[Result[Bytes, RegisterError], store.Error] {
+    describe_response(FromImage(take image, take preview), n_place, place, clock, schema)
+}
+
+/// Prepare the fixture loader's admitted image in the real export directory.
+pub fn prepare_served_image[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
+    take image: ReleaseImage, take control: Option[Socket]) -> Result[(), PrepareError] waits {
+    let mut source = prepare_result(store.open_export(p.scratch, p.clock, p.attempt, p.options))?
+    if list.len(image.digest) != 32 || image.digest != p.image_digest || list.len(image.revision) ==
+        0 {
+        return Error(Identity)
+    }
+    prepare_export_image(p, mut source, take control, take image)
+}

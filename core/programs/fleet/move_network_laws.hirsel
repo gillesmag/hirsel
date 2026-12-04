@@ -145,9 +145,27 @@ fn place_by_link(mut f: SeatFleet, mut a: platform.Host, b: platform.Host) -> Li
     }
 }
 
-fn drive_seat_clocks(take job: (std.sim.world.Clocks, Tasks)) waits {
-    let (take clocks, tasks) = take job
-    std.sim.world.drive(take clocks, tasks)
+type SeatProgress: shareable + send {
+    point: String
+}
+
+fn drive_seat_clocks(take job: (std.sim.world.Clocks, Tasks, Latest[SeatProgress])) waits {
+    let (take clocks, tasks, take witness) = take job
+    let mut bound = std.sim.world.liveness(10000)
+    let mut point = string.new()
+    std.sim.world.drive_observed(take clocks, tasks, scoped fn() -> () {
+        let progress = latest.read(witness)
+        let name = progress.point
+        if name != "" {
+            if point != name {
+                point = string.from(name)
+                std.sim.world.progress(mut bound, name)
+            }
+            if let Error(why) = std.sim.world.tick(mut bound) {
+                fail(clone(why))
+            }
+        }
+    })
 }
 
 fn move_by_link(mut f: SeatFleet, mut b: platform.Host) -> (List[platform.launcher.Request],
@@ -188,11 +206,12 @@ fn cut_incumbent(f: SeatFleet, env: SeatWorld, serving: Addr) waits {
     for peer in [root, destination] {
         result.unwrap(std.sim.udp.link(f.udp, incumbent, peer, Cut))
         result.unwrap(std.sim.udp.link(f.udp, peer, incumbent, Cut))
-        result.unwrap(std.sim.net.cut(env.network, incumbent, peer, Break))
-        result.unwrap(std.sim.net.cut(env.network, peer, incumbent, Break))
+        result.unwrap(std.sim.net.cut(env.network, incumbent, peer, Stall))
+        result.unwrap(std.sim.net.cut(env.network, peer, incumbent, Stall))
     }
     result.unwrap(s3.sim_node.cut(s3.sim.endpoint_network(env.endpoint), std.net.localhost(8081)))
-    if let Error(Reset) = host.connect(env.network, serving, Never) {} else {
+    if let Error(Reset) = host.connect(env.network, serving,
+        At(env.time, std.clock.deadline_after_ms(host.mono_ns(env.time), 1))) {} else {
         fail("the outside client's connection to A crossed its partition")
     }
 }

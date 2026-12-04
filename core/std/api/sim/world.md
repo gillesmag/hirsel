@@ -21,6 +21,7 @@ pub fn pause_at(mut c: Clocks, index: u64, start_ns: u64, end_ns: u64)
 pub fn repro(c: Clocks, mut out: String)
 pub fn driven(w: World) -> bool
 pub fn drive(take c: Clocks, tasks: Tasks) waits
+pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) waits
 ```
 
 For nodes that disagree about time, `clocks` takes the world's clock hand as
@@ -45,6 +46,8 @@ of these clocks. Each round waits until every task waits. It finds the first
 base instant at which some clock reaches its earliest pending timer or a
 step falls due, and advances every clock in index order to its reading at
 that instant. It returns after two rounds in a row find nothing to advance.
+`drive_observed` calls the observer before every advance, so a law can count
+quiescent turns without advancing the clocks itself.
 After `clocks`, the world is driven: `run` and `step` fail on it, and
 `driven` returns true. `sim.udp.serve` refuses a driven world; start the UDP
 provider with [`sim.udp.start`](udp.md#driven-clocks) instead. A world

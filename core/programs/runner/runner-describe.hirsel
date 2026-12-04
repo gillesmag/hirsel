@@ -232,13 +232,13 @@ pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeE
     Ok(take out)
 }
 
-fn describe_registered[G: send, H: shareable + inert + send](launch: LaunchEnv, take r: Registry[G,
-    H], take tables: List[store.DeclaredCollection], take preview: Option[List[Entry]]) -> Result[
-    Bytes, RegisterError] {
+fn describe_registered[G: send, H: shareable + inert + send](take image: ReleaseImage, n_place: u64,
+    take r: Registry[G, H], take tables: List[store.DeclaredCollection], take preview: Option[List[
+    Entry]]) -> Result[Bytes, RegisterError] {
     let hooks = session_contracts(r)
-    let description = Describe(digest: launch_bytes(launch.digest),
-        target: owned_launch_target(launch.target), n_place: launch.n_place,
-        revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables,
+    let ReleaseImage(digest: take digest, target: take target, revision: take revision) = take image
+    let description = Describe(digest: take digest, target: take target, n_place,
+        revision: take revision, exported: clone(r.t.exported), tables: take tables,
         bindings: clone(r.t.bindings), hooks: take hooks, bucket_cutover: r.bucket_cutover,
         sizing: clone(r.sizing))
     if let Some(take answers) = take preview {
@@ -272,20 +272,28 @@ fn preview_schema[H](clock: Clock, raw: Bytes, schema: StaticFn[fn(mut store.Dec
     }
 }
 
-fn describe_response[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]]) -> Result[Result[Bytes, RegisterError],
-    store.Error] {
+type DescribeSource = FromLaunch(LaunchEnv) | FromImage(ReleaseImage, Option[Bytes])
+
+fn describe_response[G: send, H: shareable + inert + send](input: DescribeSource, n_place: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]]) -> Result[Result[Bytes,
+    RegisterError], store.Error] {
     let run = code.callable(place)
     // The isolate's cause cell belongs to the parent, outside n_place.
     let ran = isolate(scoped fn() -> Result[Result[Result[Bytes, RegisterError], store.Error],
         Capacity] {
-        bound bytes launch.n_place {
+        bound bytes n_place {
             let mut r: Registry[G, H] = registry()
-            let preview = if let Some(input) = launch.preview {
+            let payload: Option[Bytes] = match input {
+                FromLaunch(launch) => match launch.preview {
+                    Some(span) => Some(launch_bytes(span)),
+                    None => None,
+                },
+                FromImage(_, preview) => clone(preview),
+            }
+            let preview = if let Some(raw) = payload {
                 let codec: std.codec.Codec[(Bytes, Bytes)] = std.codec.of()
-                let Ok((take entries, take snapshot)) = std.codec.decode(codec, launch_bytes(
-                    input)) else {
+                let Ok((take entries, take snapshot)) = std.codec.decode(codec, raw) else {
                     return Ok(Ok(Error(Bounds)))
                 }
                 match preview_schema(clock, snapshot, schema) {
@@ -307,7 +315,12 @@ fn describe_response[G: send, H: shareable + inert + send](launch: LaunchEnv, pl
                             },
                             None => None,
                         }
-                        Ok(describe_registered(launch, take r, take tables, take answers))
+                        let image: ReleaseImage = match input {
+                            FromLaunch(words) => installed_release_image(words),
+                            FromImage(identity, _) => clone(identity),
+                        }
+                        Ok(describe_registered(take image, n_place, take r, take tables,
+                            take answers))
                     },
                     Error(take problem) => Error(take problem),
                 },
@@ -317,14 +330,13 @@ fn describe_response[G: send, H: shareable + inert + send](launch: LaunchEnv, pl
     })
     match take ran {
         Ok(Ok(Ok(Ok(Error(Full(c)))))) => Ok(
-            Error(GrantFull(grant_shortage(PlaceRegistration, launch.n_place, c)))),
+            Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c)))),
         Ok(Ok(Ok(take answer))) => take answer,
         Ok(Ok(Error(c))) => Ok(Error(GrantFull(hosting_grant(c)))),
         Ok(Error(causes)) => {
             for cause in causes {
                 if let Capacity(c) = cause.kind {
-                    return Ok(
-                        Error(GrantFull(grant_shortage(PlaceRegistration, launch.n_place, c))))
+                    return Ok(Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c))))
                 }
                 break
             }
@@ -356,7 +368,8 @@ pub fn launch_factory[G: send, H: shareable + inert + send, F](clock: Clock, pla
 fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
     mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]]) -> Result[(), Exit] {
-    let error: DescribeError = match describe_response(launch, place, clock, schema) {
+    let error: DescribeError = match describe_response(FromLaunch(launch), launch.n_place, place,
+        clock, schema) {
         Ok(Ok(take payload)) => return if launch_emit(payload) {
             Ok(())
         } else {

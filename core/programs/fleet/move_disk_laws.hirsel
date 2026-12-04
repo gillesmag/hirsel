@@ -69,8 +69,8 @@ fn seat_directory(tasks: Tasks, directory: Dir, time: Clock, seed: u64, expected
 }
 
 fn continue_seat(mut h: SeatHost, restarting: List[platform.launcher.Request], env: SeatWorld,
-    applied: fleet_kernel.move_kernel.HeadPair, permit: fleet_kernel.move_kernel.ClaimAuth) ->
-    RunningSeat waits {
+    applied: fleet_kernel.move_kernel.HeadPair, permit: fleet_kernel.move_kernel.ClaimAuth,
+    retain: bool) -> (RunningSeat, platform.launcher.Child) waits {
     let probe = start_seat(mut h, restarting, env, 9376)
     let OpeningSeat(child: take child, input: take input, job: take job, output: take output,
         front: take front, stop: take stop) = take probe
@@ -111,9 +111,19 @@ fn continue_seat(mut h: SeatHost, restarting: List[platform.launcher.Request], e
     }
     let ends = platform.launcher.end(mut h.launcher, child, Code(int.widen(exit.status)), None)
     let mut orders: List[platform.launcher.Request] = list.new()
+    let mut withheld = false
     for ended in ends {
         let more = seat_event(mut h.catalog, mut h.driver, ended, env.time)
         for req in more {
+            if retain {
+                if let Acknowledge(who) = req {
+                    if platform.launcher.same_child(who, child) {
+                        assert(!withheld)
+                        withheld = true
+                        continue
+                    }
+                }
+            }
             list.push(mut orders, clone(req))
         }
     }
@@ -128,6 +138,7 @@ fn continue_seat(mut h: SeatHost, restarting: List[platform.launcher.Request], e
             next = Some(auth)
         }
     }
+    assert(withheld == retain)
     let continuation = option.unwrap(next)
     let opening = start_seat(mut h, orders, env, 9377)
     let selected = select_seat(mut h, take opening, env)
@@ -137,5 +148,5 @@ fn continue_seat(mut h: SeatHost, restarting: List[platform.launcher.Request], e
     assert(lineage.class == Continue && lineage.epoch == selected.head.pair.epoch &&
         lineage.attempt == continuation.attempt && lineage.permit_epoch == applied.epoch &&
         lineage.permit_attempt == permit.attempt)
-    take selected
+    (take selected, take child)
 }

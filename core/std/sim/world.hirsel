@@ -651,6 +651,11 @@ fn idler(take i: Idler) waits noalloc {
 /// index order to its reading at that instant. Returns after two rounds in a
 /// row find nothing to advance to.
 pub fn drive(take c: Clocks, tasks: Tasks) waits {
+    drive_observed(take c, tasks, scoped fn() -> () {})
+}
+
+/// Runs the clock driver and calls `turn` before each quiescent clock advance.
+pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) waits {
     let mut owned = take c
     let n = list.len(owned.hands)
     let (report, reports): (Sender[Idle], Receiver[Idle]) = channel.new(n)
@@ -705,6 +710,7 @@ pub fn drive(take c: Clocks, tasks: Tasks) waits {
             continue
         }
         quiet = false
+        turn()
         owned.base = t
         for index in 0u64 .. n {
             let mono = reading(owned, index, t, awake(owned.hands[index], t))

@@ -1,0 +1,36 @@
+fn seat_witness(out: Option[Stdout], text: String) waits {
+    if let Some(sink) = out {
+        result.unwrap(stdout.write(sink, "\(text)\n"))
+    }
+}
+
+fn seat_ack_witness(out: Option[Stdout], ack: SeatAck) waits {
+    if let Some(sink) = out {
+        let codec: std.codec.Codec[SeatAck] = std.codec.of()
+        let mut encoded: Bytes = list.new()
+        result.unwrap(std.codec.encode(codec, mut encoded, ack))
+        let mut row = string.from("ack ")
+        std.hex.encode(mut row, encoded)
+        seat_witness(Some(sink), row)
+    }
+}
+
+fn seat_head_witness(out: Option[Stdout], report: s3.sim.Report) waits {
+    if option.is_some(out) {
+        for write in report.head_writes {
+            if write.key != CLAIM_HEAD {
+                continue
+            }
+            let endpoint = claim_peer(report, write.request)
+            let match_tag = if let Some(tag) = view write.if_match {
+                string.from(tag)
+            } else {
+                string.from("*")
+            }
+            let mut row = string.from(
+                "head \(write.request) \(endpoint.port) \(match_tag) \(write.etag) ")
+            std.hex.encode(mut row, write.data)
+            seat_witness(out, row)
+        }
+    }
+}

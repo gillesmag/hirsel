@@ -1,0 +1,105 @@
+const SEAT_STALE_KEY: u64 = 53
+
+// This client was already bound to A before the partition. No new handshake or
+// catalog routing can substitute a new writer for the incumbent.
+fn probe_old_seat(mut client: runner.client.Client, mut observer: s3.Client) waits {
+    claim_marker(mut observer, "before-stale-write")
+    let target = runner.client.transact_entry(code.describe(seat_write))
+    let result = runner.client.call(mut client, target, (SEAT_STALE_KEY, b"old writer"), 5000)
+    if let Ok(reply) = result {
+        if let Returned(Ok(_)) = reply.answer {
+            fail("the deposed writer acknowledged the direct write")
+        }
+    }
+    claim_marker(mut observer, "after-stale-write")
+}
+
+fn reject_old_value(mut client: runner.client.Client, tasks: Tasks) waits {
+    let target = runner.client.query_entry(code.describe(seat_value), runner.slots())
+    let seen = result.unwrap(runner.client.fence(mut client, target, SEAT_STALE_KEY, tasks, 5000))
+    assert(seen.value == None)
+}
+
+fn check_stale_request(report: s3.sim.Report, matched: u64) {
+    let mut phase = 0u64
+    let mut rejected = false
+    for request in report.requests {
+        if request.request == matched {
+            assert(phase == 0)
+            phase = 1
+        } else if request.key == "place/17/before-stale-write" {
+            assert(phase == 1 && request.method == "GET" && request.status == 404)
+            phase = 2
+        } else if request.key == "place/17/after-stale-write" {
+            assert(phase == 2 && rejected && request.method == "GET" && request.status == 404)
+            phase = 3
+        } else if phase > 0 && request.key == CLAIM_HEAD && claim_peer(report, request.request) ==
+            std.net.localhost(8081) {
+            if phase <= 2 && !rejected && request.method == "GET" {
+                fail("A polled the new head before its direct write")
+            }
+            if request.method == "PUT" {
+                assert(!request.applied && request.status == 412)
+                if phase == 2 {
+                    rejected = true
+                }
+            }
+        }
+    }
+    assert(phase == 3)
+}
+
+type SeatWait {
+    child: platform.launcher.Child,
+    status: platform.launcher.Status,
+    report: Option[Option[u64]]
+}
+
+fn wait_old_seat(take live_child: RunningSeat) -> SeatWait waits {
+    let RunningSeat(child: take child, job: take job, stop: take stop, ingress: take ingress,
+        input: take input, output: take output, control: take control, ..) = take live_child
+    let _ = channel.try_send(stop, ())
+    let process = result.unwrap(task.join(take job))
+    let outcome: Result[runner.Ended, runner.MainError] = match take process {
+        Ok(take ended) => Ok(take ended),
+        Error(take why) => Error(Start(take why)),
+    }
+    let status: platform.launcher.Status = match runner.hosted_exit(take outcome, None) {
+        Ok(()) => Code(0i32),
+        Error(exit) => Code(int.widen(exit.status)),
+    }
+    let _ = task.cancel_join(take ingress)
+    let mut reader = take input
+    let mut report: Option[Option[u64]] = None
+    let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
+    while let Some(take raw) = platform.launcher.read_frame(mut reader, Never) {
+        let reply = result.unwrap(std.codec.decode(codec, raw))
+        if let WakeReport(wake) = reply {
+            assert(report == None)
+            report = Some(wake)
+        }
+    }
+    drop(take output)
+    drop(take control)
+    SeatWait(child: take child, status: take status, report)
+}
+
+fn deliver_old_exit(mut h: SeatHost, take wait: SeatWait, time: Clock) -> List[
+    platform.launcher.Request] waits {
+    let SeatWait(child: take child, status: take status, report) = take wait
+    let events = platform.launcher.end(mut h.launcher, child, status, report)
+    let mut ended = false
+    let mut commands: List[platform.launcher.Request] = list.new()
+    for event in events {
+        if let Ended(who, observed) = event {
+            assert(!ended && platform.launcher.same_child(who, child) && observed.report == report)
+            ended = true
+        }
+        let more = seat_event(mut h.catalog, mut h.driver, event, time)
+        for command in more {
+            list.push(mut commands, clone(command))
+        }
+    }
+    assert(ended && !platform.launcher.routes_to(h.launcher, child))
+    take commands
+}

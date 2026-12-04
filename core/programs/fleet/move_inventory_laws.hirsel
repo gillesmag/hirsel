@@ -1,0 +1,74 @@
+fn replay_retained_probe(mut h: SeatHost, take old: platform.launcher.Child,
+    mut selected: RunningSeat, env: SeatWorld, mut client: runner.client.Client,
+    ack: SeatAck) waits {
+    let Serving(retired_gen) = old.role else {
+        fail("retired probe lost its serving generation")
+    }
+    let Serving(gen) = selected.child.role else {
+        fail("successor lost its serving generation")
+    }
+    assert(retired_gen < gen && platform.launcher.same_group(old.group, selected.child.group))
+    let persisted = option.unwrap(platform.wake_row(h.catalog, "moving"))
+    let Dirty(active_gen) = persisted.wake else {
+        fail("successor was clean before reconnect")
+    }
+    assert(active_gen == gen && platform.launcher.routes_to(h.launcher, selected.child))
+    seat_read(mut client, env.tasks, ack)
+    let mut retained = false
+    let mut active = false
+    let mut acked_old = false
+    for hello in platform.reconnect(h.catalog) {
+        let frames = platform.launcher.handle(mut h.launcher, clone(hello))
+        for frame in frames {
+            if let Inventory(children, _, _) = frame {
+                for row in children {
+                    if platform.launcher.same_child(row.child, old) {
+                        let Exited(end) = row.phase else {
+                            fail("launcher lost the retired process exit")
+                        }
+                        let Code(status) = end.status else {
+                            fail("retired probe kept another wait outcome")
+                        }
+                        assert(status == 1 && end.report == None && !retained)
+                        retained = true
+                    } else if platform.launcher.same_child(row.child, selected.child) {
+                        if let Started = row.phase {} else {
+                            fail("the successor was not running at reconnect")
+                        }
+                        assert(row.store_accepted && !active)
+                        active = true
+                    }
+                }
+            }
+            let effects = seat_event(mut h.catalog, mut h.driver, frame, env.time)
+            for effect in effects {
+                match effect {
+                    Acknowledge(child) if platform.launcher.same_child(child, old) => {
+                        acked_old = true
+                    },
+                    Start(_) => fail("retired inventory started an extra generation"),
+                    Stop(child) if platform.launcher.same_child(child, selected.child) => fail(
+                        "retired inventory stopped the successor"),
+                    Command(child, HostStoreAccepted) if platform.launcher.same_child(child,
+                        selected.child) => send_seat_command(mut selected.output,
+                        HostStoreAccepted),
+                    _ => (),
+                }
+                let events = platform.launcher.handle(mut h.launcher, clone(effect))
+                for event in events {
+                    let later = seat_event(mut h.catalog, mut h.driver, event, env.time)
+                    assert(list.len(later) == 0)
+                }
+            }
+        }
+    }
+    assert(retained && active && acked_old && !platform.launcher.routes_to(h.launcher, old))
+    let afterward = option.unwrap(platform.wake_row(h.catalog, "moving"))
+    let Dirty(obligation) = afterward.wake else {
+        fail("retired inventory cleared the dirty obligation")
+    }
+    assert(obligation == gen && afterward.gen == persisted.gen && platform.launcher.routes_to(
+        h.launcher, selected.child))
+    let wrote = seat_ack(mut client, 55, b"successor after retained inventory")
+    seat_read(mut client, env.tasks, wrote)
+}

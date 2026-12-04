@@ -72,7 +72,7 @@ fn serve_seat_ingress(take job: SeatIngress) -> Result[(), NetError] waits {
         funding, take mailbox, None)
 }
 
-type SeatAck: send {
+type SeatAck: codec + send {
     caller: store.Caller,
     stream: store.StreamId,
     position: u64,
@@ -405,19 +405,29 @@ fn stop_seat(take live_child: RunningSeat) waits {
     let _ = task.cancel_join(take ingress)
 }
 
-fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> u64 waits {
+type SeatSchedule = MoveOnly | RetainOldInventory | PendingDeploy
+
+fn run_move_seats(tasks: Tasks, tel: Telemetry, target: Option[u64], schedule: SeatSchedule,
+    out: Option[Stdout]) -> u64 waits {
+    let retain = if let RetainOldInventory = schedule {
+        true
+    } else {
+        false
+    }
     let (take initial, time) = std.sim.world.new(9272, 1000000000, 1369353600000)
     let mut world = take initial
     let mut clocks = std.sim.world.clocks(mut world)
     let (_, fleet_time) = std.sim.world.drifting(mut clocks, 1000000000, 1767225600000, 0)
-    let driver_task = task.spawn(tasks, bytes 1048576, (take clocks, tasks), drive_seat_clocks)
+    let progress = latest.new(arc.new(SeatProgress(point: string.new())))
+    let driver_task = task.spawn(tasks, bytes 1048576, (take clocks, tasks, latest.handle(
+        progress)), drive_seat_clocks)
     let (endpoint, take bucket) = s3.bucket.serve(tasks, time, claim_bucket_spec(target))
     result.unwrap(s3.sim_node.join(s3.sim.endpoint_network(endpoint), std.net.localhost(8081)))
     let (network, take port) = provide.net(bytes 1048576)
     let link = task.spawn(tasks, bytes 16777216,
         SeatStreamNet(port: take port, network, clock: time, tasks), serve_seat_streams)
-    let opened_a = result.unwrap(store.memory(time, provide.random(9274),
-        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let a_disk = seat_disk(tasks, time, std.sim.fs.new(), 5)
+    let opened_a = seat_directory(tasks, a_disk.root, time, 9274, None)
     let mut b_disk = seat_disk(tasks, time, std.sim.fs.new(), 6)
     let opened_b = seat_directory(tasks, b_disk.root, time, 9275, None)
     let catalog_id = store.identity(opened_b)
@@ -425,16 +435,34 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
     let mut b = seat_catalog(take opened_b, 2, time, tasks)
     let mut fleet = open_seat_fleet(tasks, take world, fleet_time,
         platform.host_incarnation(a.catalog), platform.host_incarnation(b.catalog))
-    let env = SeatWorld(address: V4(127, 0, 0, 2), endpoint, network, scratch: d, time, tasks,
-        telemetry: tel)
+    let env = SeatWorld(address: V4(127, 0, 0, 2), endpoint, network, scratch: a_disk.root, time,
+        tasks, telemetry: tel)
     let commands = place_by_link(mut fleet, mut a.catalog, b.catalog)
     let process_a = start_seat(mut a, commands, env, 9281)
-    let first = select_seat(mut a, take process_a, env)
+    let mut first = select_seat(mut a, take process_a, env)
     assert(first.head.pair.epoch == 1)
     let mut client = seat_client(network, tasks, time, first.address, 9291)
     let ack = seat_ack(mut client, 51, b"acknowledged on A")
     seat_read(mut client, tasks, ack)
-    runner.client.close(take client)
+    seat_witness(out, "A selected Place \(CLAIM_PLACE) epoch \(first.head.pair.epoch)")
+    seat_ack_witness(out, ack)
+    let deploying = if let PendingDeploy = schedule {
+        let pending = prepare_seat_deploy(mut a, mut first, env)
+        assert(first.child.role == Serving(pending.active) && platform.serving_ready(a.catalog,
+            "moving") == Some(first.version))
+        seat_read(mut client, tasks, ack)
+        seat_witness(out,
+            "deploy pending from generation \(pending.active) attempt \(pending.attempt.hi)/\(pending.attempt.lo)")
+        Some(take pending)
+    } else {
+        None
+    }
+    let idle = option.unwrap(platform.wake_row(b.catalog, "moving"))
+    if let Clean(_) = idle.wake {} else {
+        fail("destination already dirty before Fleet move")
+    }
+    let id = first.store_id
+    let prior = first.head.pair
     result.unwrap(s3.sim_node.join(s3.sim.endpoint_network(endpoint), std.net.localhost(8082)))
     result.unwrap(
         live.control_attach(mut fleet.control, CLAIM_PLACE, claim_client(endpoint, time, tasks, 0)))
@@ -455,12 +483,17 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
         assert(second.store_id == first.store_id)
         let evidence: (fleet_kernel.move_kernel.HeadView, ReadHead) = (clone(second.head),
             read_claim_head(mut observer))
+        latest.publish(progress, arc.new(SeatProgress(point: "healthy B selected")))
         let mut successor = seat_client(network, tasks, time, second.address, 9292)
         seat_read(mut successor, tasks, ack)
         let ack_b = seat_ack(mut successor, 52, b"acknowledged on B")
         seat_read(mut successor, tasks, ack_b)
+        seat_ack_witness(out, ack_b)
+        latest.publish(progress, arc.new(SeatProgress(point: string.new())))
         runner.client.close(take successor)
         stop_seat(take second)
+        runner.client.close(take client)
+        let _ = wait_old_seat(take first)
         take evidence
     } else {
         claim_marker(mut observer, "claim-applied")
@@ -468,7 +501,9 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
         let (_, new_head) = result.unwrap(
             live.place_head(mut observer, Some(first.store_id), CLAIM_MS))
         assert(!platform.launcher.routes_to(b.launcher, process_b.child))
+        seat_witness(out, "B Permit applied at epoch \(new_head.pair.epoch), reply lost")
         cut_incumbent(fleet, env, first.address)
+        seat_witness(out, "A partition refused an outside connection")
         let OpeningSeat(input: take input, job: take job, front: take front, output: take output,
             stop: take stop, ..) = take process_b
         let mut lifecycle = take input
@@ -500,6 +535,7 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
         let (take back, restart_orders) = open_seat_catalog(take reopened, 2, time, tasks)
         b = take back
         let incarnation = platform.host_incarnation(b.catalog)
+        seat_witness(out, "B reopened its synced Catalog under incarnation \(incarnation)")
         assert(incarnation == previous_incarnation + 1)
         assert(result.unwrap(platform.group_place(b.catalog, "moving")) == Some(CLAIM_PLACE))
         let dirty = option.unwrap(platform.wake_row(b.catalog, "moving"))
@@ -543,23 +579,62 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
         claim_marker(mut observer, "reconcile")
         let rebooted_env = SeatWorld(address: V4(127, 0, 0, 3), endpoint, network,
             scratch: b_disk.root, time, tasks, telemetry: tel)
-        let selected = continue_seat(mut b, restart_orders, rebooted_env, new_head.pair, permit)
+        let (take running, take retired) = continue_seat(mut b, restart_orders, rebooted_env,
+            new_head.pair, permit, retain)
+        let mut selected = take running
         assert(selected.store_id == first.store_id)
         heal_incumbent(fleet, env, first.address.ip)
+        latest.publish(progress, arc.new(SeatProgress(point: "healed after B accepted Continue")))
+        seat_witness(out, "B selected epoch \(selected.head.pair.epoch) and A healed")
+        probe_old_seat(mut client, mut observer)
+        runner.client.close(take client)
+        let deferred = wait_old_seat(take first)
         let mut reader = seat_client(network, tasks, time, selected.address, 9392)
         seat_read(mut reader, tasks, ack)
         let ack_b = seat_ack(mut reader, 52, b"acknowledged after B's reboot")
         seat_read(mut reader, tasks, ack_b)
+        seat_ack_witness(out, ack_b)
+        latest.publish(progress,
+            arc.new(SeatProgress(point: "B acknowledged a write before A exit delivery")))
         runner.client.close(take reader)
+        let old: platform.launcher.Child = clone(deferred.child)
+        let effects = deliver_old_exit(mut a, take deferred, time)
+        seat_witness(out, "A launcher received the delayed writer exit")
+        if let Some(deploy) = view deploying {
+            release_seat_cutover(mut a, deploy, old, time)
+            seat_witness(out, "A deploy failed after the held cutover reached the closed endpoint")
+        }
+        for effect in effects {
+            if let Start(launch) = effect {
+                let ServingMode(_, serving) = launch.mode else {
+                    fail("unexpected old host relaunch role")
+                }
+                assert(launch.assembly == seat_hash(7u8) && list.len(serving.move_envelope) > 0)
+            }
+        }
+        let mut after_exit = seat_client(network, tasks, time, selected.address, 9492)
+        let ack_after = seat_ack(mut after_exit, 54, b"acknowledged after A's exit")
+        seat_read(mut after_exit, tasks, ack_after)
+        seat_ack_witness(out, ack_after)
+        runner.client.close(take after_exit)
+        let mut fresh = seat_client(network, tasks, time, selected.address, 9493)
+        let ledger: List[SeatAck] = [ack, ack_b, clone(ack_after)]
+        for delivered in ledger {
+            seat_read(mut fresh, tasks, delivered)
+        }
+        reject_old_value(mut fresh, tasks)
+        if retain {
+            replay_retained_probe(mut b, take retired, mut selected, rebooted_env, mut fresh,
+                ack_after)
+            seat_witness(out, "B served through retained retired-generation inventory")
+        }
+        runner.client.close(take fresh)
+        latest.publish(progress, arc.new(SeatProgress(point: string.new())))
         recovered = Some(clone(selected.head))
         stop_seat(take selected)
         (take new_head, take applied_head)
     }
-    assert(actual.pair.epoch == first.head.pair.epoch + 1 && actual.pair.holder !=
-        first.head.pair.holder)
-    let id = first.store_id
-    let prior = first.head.pair
-    stop_seat(take first)
+    assert(actual.pair.epoch == prior.epoch + 1 && actual.pair.holder != prior.holder)
     drop(take observer)
     let SeatFleet(catalog: take fleet_db, provider: take udp, ..) = take fleet
     let _ = task.cancel_join(take udp)
@@ -567,12 +642,15 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
     finish_seat_host(take b)
     let _ = unmount_seat_disk(take b_disk)
     finish_seat_host(take a)
+    let _ = unmount_seat_disk(take a_disk)
     let _ = task.cancel_join(take link)
     let report = result.unwrap(task.join(take bucket))
     result.unwrap(task.join(take driver_task))
+    seat_head_witness(out, report)
     let matched = check_applied_claim(report, id, prior, actual.pair, permit, before, after,
         target != None, recovered)
     if let Some(n) = target {
+        check_stale_request(report, matched)
         let mut puts = 0u64
         let mut hit = false
         let mut observed = false
@@ -598,9 +676,9 @@ fn run_move_seats(d: Dir, tasks: Tasks, tel: Telemetry, target: Option[u64]) -> 
 /// oracle: The public client commits on A and reads the acknowledged bytes on B after Catalog
 /// accepts B's real Runner under the signed move. Both writers lie on one conditional head chain.
 @test
-fn signed_assignment_opens_selected_runner_seat(d: Dir, tasks: Tasks, tel: Telemetry) -> Result[(),
+fn signed_assignment_opens_selected_runner_seat(tasks: Tasks, tel: Telemetry) -> Result[(),
     ()] waits {
-    let _ = run_move_seats(d, tasks, tel, None)
+    let _ = run_move_seats(tasks, tel, None, MoveOnly, None)
     Ok(())
 }
 
@@ -608,9 +686,31 @@ fn signed_assignment_opens_selected_runner_seat(d: Dir, tasks: Tasks, tel: Telem
 /// oracle: In a fresh world B's matching CAS changes the provider head under the signed permit.
 /// B emits no lifecycle byte, its front is unselected, and cancelling its Runner preserves that head.
 @test
-fn lost_runner_claim_precedes_destination_open(d: Dir, tasks: Tasks, tel: Telemetry) -> Result[(),
+fn lost_runner_claim_precedes_destination_open(tasks: Tasks, tel: Telemetry) -> Result[(),
     ()] waits {
-    let n = run_move_seats(d, tasks, tel, None)
-    assert(run_move_seats(d, tasks, tel, Some(n)) == n)
+    let n = run_move_seats(tasks, tel, None, MoveOnly, None)
+    assert(run_move_seats(tasks, tel, Some(n), MoveOnly, None) == n)
+    Ok(())
+}
+
+/// bug: Reconnecting a surviving launcher delivers its retained old wait after a newer Seat serves.
+/// oracle: The real deposed probe remains in inventory until Catalog acknowledges it. The same
+/// launcher retains the successor's dirty obligation, selected front and public write service.
+@test
+fn retained_deposed_inventory_preserves_successor(tasks: Tasks, tel: Telemetry) -> Result[(),
+    ()] waits {
+    let n = run_move_seats(tasks, tel, None, MoveOnly, None)
+    assert(run_move_seats(tasks, tel, Some(n), RetainOldInventory, None) == n)
+    Ok(())
+}
+
+/// bug: An overlapping deployment or delayed wait lets A publish after B takes the Store.
+/// oracle: A's real v2 stays pending until the held cutover reaches the surviving launcher.
+/// B recovers its applied Permit from disk and serves all acknowledged writes after A's exit.
+@test
+fn move_during_pending_deploy_survives_ambiguous_claim(tasks: Tasks, tel: Telemetry, out: Stdout) ->
+    Result[(), ()] waits {
+    let n = run_move_seats(tasks, tel, None, PendingDeploy, Some(out))
+    assert(run_move_seats(tasks, tel, Some(n), PendingDeploy, Some(out)) == n)
     Ok(())
 }

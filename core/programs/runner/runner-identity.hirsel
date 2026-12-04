@@ -308,17 +308,20 @@ fn not_current_activation(db: store.Db, version: u64, take description: Bytes, w
 // describe mode reports; the other activations record none.
 fn prepare_activation[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
     take tables: List[store.DeclaredCollection]) -> Result[(Bytes, ReleaseRecord), RegisterError] {
-    let launch = launch_env()
-    activation_of(r, n_place, take tables, ReleaseImage(revision: launch_bytes(launch.revision),
-        digest: launch_bytes(launch.digest), target: owned_launch_target(launch.target)))
+    activation_of(r, n_place, take tables, installed_release_image(launch_env()))
 }
 
 // The image a release names. A launched process reads its own from its launch
 // words. A resident process takes a staged candidate's from the admitted recipe.
-type ReleaseImage: send {
+pub type ReleaseImage: send {
     revision: Bytes,
     digest: Bytes,
     target: String
+}
+
+fn installed_release_image(words: LaunchEnv) -> ReleaseImage {
+    ReleaseImage(revision: launch_bytes(words.revision), digest: launch_bytes(words.digest),
+        target: owned_launch_target(words.target))
 }
 
 fn activation_of[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,

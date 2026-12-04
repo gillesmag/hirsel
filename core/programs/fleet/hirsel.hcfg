@@ -117,6 +117,10 @@ pkg_v1.Package(
             ("move_network_laws.hirsel", "laws"),
             ("move_disk_laws.hirsel", "laws"),
             ("move_seat_laws.hirsel", "laws"),
+            ("move_witness_laws.hirsel", "laws"),
+            ("move_stale_laws.hirsel", "laws"),
+            ("move_inventory_laws.hirsel", "laws"),
+            ("move_deploy_laws.hirsel", "laws"),
             ("join_laws.hirsel", "laws"),
             ("removal_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
@@ -126,6 +130,14 @@ pkg_v1.Package(
         root_limit: Some(134217728),
         grants: [Clock, Random, Telemetry, Tasks],
         runs: [
+            ("hirsel.ai/fleet@1/laws/move_during_pending_deploy_survives_ambiguous_claim", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceAll([Dir("."), Clock, Telemetry, Tasks, Stdout])),
+            )),
+            ("hirsel.ai/fleet@1/laws/retained_deposed_inventory_preserves_successor", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceAll([Dir("."), Clock, Telemetry, Tasks])),
+            )),
             ("hirsel.ai/fleet@1/laws/signed_assignment_opens_selected_runner_seat", TestRun(
                 root_limit: Some(536870912),
                 grant_change: Some(ReplaceAll([Dir("."), Clock, Telemetry, Tasks])),
