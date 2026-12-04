@@ -1,8 +1,13 @@
 //! HCL2 worker request framing and canonical library facts.
-use super::{CheckLibraryCaps, CheckLibraryRequest};
+use super::{CheckLibraryCaps, CheckLibraryRequest, HistoryRow};
+use hirsel_core_ids::ContentHash;
 use serde_json::Value;
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::{self, BufRead, Read, Write};
+
+#[cfg(test)]
+#[path = "../tests/library_wire.rs"]
+mod tests;
 
 pub const WIRE_MAGIC: &[u8; 4] = b"HCL2";
 pub const UNSUPPORTED_PREFIX: &str = "check_library: unsupported: ";
@@ -225,7 +230,77 @@ pub fn write_wire_request(
     writer: &mut impl Write,
     request: &CheckLibraryRequest<'_>,
     caps: CheckLibraryCaps,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
+    write_wire_sources(
+        writer,
+        PackageInput::bytes(request.root, request.content),
+        request
+            .closure
+            .iter()
+            .map(|entry| PackageInput::bytes(entry.root, entry.content)),
+        request.history,
+        caps,
+    )
+}
+
+// The reader supplies the expanded bytes for one advertised extent.
+struct PackageInput<R> {
+    root: ContentHash,
+    len: u64,
+    source: R,
+}
+
+impl<'a> PackageInput<&'a [u8]> {
+    fn bytes(root: ContentHash, source: &'a [u8]) -> Self {
+        Self {
+            root,
+            len: source.len() as u64,
+            source,
+        }
+    }
+}
+
+impl<R: BufRead> PackageInput<R> {
+    fn write(mut self, writer: &mut impl Write) -> io::Result<()> {
+        writer.write_all(&self.root.0)?;
+        writer.write_all(&self.len.to_le_bytes())?;
+        let mut left = self.len;
+        loop {
+            let bytes = match self.source.fill_buf() {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            let count = bytes.len();
+            if count as u64 > left {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "trailing package source bytes",
+                ));
+            }
+            if count == 0 {
+                return if left == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "truncated package source",
+                    ))
+                };
+            }
+            writer.write_all(bytes)?;
+            self.source.consume(count);
+            left -= count as u64;
+        }
+    }
+}
+
+fn write_wire_sources<R: BufRead>(
+    writer: &mut impl Write,
+    head: PackageInput<R>,
+    closure: impl ExactSizeIterator<Item = PackageInput<R>>,
+    history: &[HistoryRow],
+    caps: CheckLibraryCaps,
+) -> io::Result<()> {
     writer.write_all(WIRE_MAGIC)?;
     for value in [
         caps.max_raw_content_bytes,
@@ -236,17 +311,13 @@ pub fn write_wire_request(
     ] {
         writer.write_all(&value.to_le_bytes())?;
     }
-    writer.write_all(&request.root.0)?;
-    writer.write_all(&(request.content.len() as u64).to_le_bytes())?;
-    writer.write_all(request.content)?;
-    writer.write_all(&(request.closure.len() as u32).to_le_bytes())?;
-    for entry in request.closure {
-        writer.write_all(&entry.root.0)?;
-        writer.write_all(&(entry.content.len() as u64).to_le_bytes())?;
-        writer.write_all(entry.content)?;
+    head.write(writer)?;
+    writer.write_all(&(closure.len() as u32).to_le_bytes())?;
+    for package in closure {
+        package.write(writer)?;
     }
-    writer.write_all(&(request.history.len() as u32).to_le_bytes())?;
-    for row in request.history {
+    writer.write_all(&(history.len() as u32).to_le_bytes())?;
+    for row in history {
         writer.write_all(&(row.origin.len() as u32).to_le_bytes())?;
         writer.write_all(row.origin.as_bytes())?;
         writer.write_all(&(row.identity.len() as u32).to_le_bytes())?;
