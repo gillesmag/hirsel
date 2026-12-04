@@ -15,9 +15,10 @@ from unittest.mock import patch
 from archive_members import pack
 import linux_cut
 from pre_evidence import verify_selected_tests
+import release_failure
 import release_prepare
 import release_publish
-from release_queue import CANARY_EVIDENCE, Queue, read_json, write_json
+from release_queue import CANARY_EVIDENCE, Queue, channel_floor, read_json, write_json
 from release_record import sha
 
 HERE = Path(__file__).resolve().parent
@@ -38,6 +39,8 @@ class ReadyCutTest(unittest.TestCase):
         self.git("tag", "v0.4.4-pre")
         self.queue = Queue(self.root / "state", self.origin)
         self.controller = runpy.run_path(str(HERE / "cut"))
+        self.channels = self.enterContext(patch.object(release_publish, "rolling_channels",
+                                                       return_value={"pre": "v0.4.4-pre"}))
 
     def git(self, *args):
         env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
@@ -59,7 +62,7 @@ class ReadyCutTest(unittest.TestCase):
             return self.controller["main"]()
 
     def tag(self, commit):
-        return self.queue.rolling_tag(commit, int(time.time()))
+        return self.queue.rolling_tag(commit, int(time.time()), channel_floor(self.channels.return_value))
 
     def ready(self):
         tag = self.tag(self.first)
@@ -122,6 +125,37 @@ class ReadyCutTest(unittest.TestCase):
                              for path in self.queue.candidates.iterdir()))
         self.assertEqual(self.queue.ready_canary(later, time.time())[1]["commit"], later)
         self.assertEqual(self.queue.ready_canary(later, time.time(), self.first)[1]["commit"], self.first)
+
+    def test_signed_version_floor_supersedes_an_older_ready_tag(self):
+        _, old = self.ready()
+        self.channels.return_value = {"pre": "v0.4.14-pre", "nightly": "v0.4.17-nightly.20261204090000.g0123456"}
+        _, selected = self.controller["select"](self.queue, "canary", self.first, None, None)
+        self.assertNotEqual(selected["tag"], old["tag"])
+        self.assertTrue(selected["tag"].startswith("v0.4.17-canary."))
+        self.assertEqual(selected["commit"], self.first)
+
+    def test_background_cools_down_exact_failed_inputs_and_runs_after_a_source_change(self):
+        self.first = self.commit("compiler/front.rs", "broken")
+        built = []
+
+        def build(queue, directory, request, lock):
+            built.append(request["commit"])
+            if len(built) == 1:
+                release_failure.remember(directory / "failure-gates.json", self.origin, request["commit"],
+                                         "build", "stale call", ["compiler/front.rs"])
+                raise ValueError("stale call")
+            write_json(directory / "ready.json", {"candidate": request})
+            return {"candidate": request}
+
+        with patch.object(release_prepare, "prepare", build):
+            with self.assertRaisesRegex(ValueError, "stale call"):
+                self.main("warm")
+            unchanged = self.commit("docs/help.md", "does not affect the action")
+            self.main("warm")
+            fixed = self.commit("compiler/front.rs", "fixed")
+            self.main("warm")
+        self.assertEqual(built, [self.first, fixed])
+        self.assertIsNone(self.queue.pending_canary(unchanged, time.time(), floor=(0, 0, 0)))
 
     def test_exact_status_persists_a_failed_attempt_and_keeps_original_request_on_retry(self):
         tag = self.tag(self.first)

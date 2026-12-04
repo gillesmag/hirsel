@@ -254,6 +254,18 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(checked, [(receipt["commit"], stale.fields["commit"])])
             self.assertEqual({path: store.get(path) for path in pointers}, before)
 
+            pre_tag = "v2.3.5-pre"
+            pre = catalog.record(pre_tag, corpus["inputs"]["pre-release"].encode())
+            catalog.write_record(pre)
+            pointer_seed = hashlib.sha256(b"Hirsel v2 public fixture pointer").digest()
+            pointer_key = catalog.file("tagged.der", bytes.fromhex("302e020100300506032b657004220420") + pointer_seed)
+            pointer_key.chmod(0o600)
+            pre_pointer = catalog.sign("pre", pre, None, catalog.now + 120, pointer_key)
+            store.put(CHANNELS, SOURCE["encode"](dict(stable=None, latest=None, pre=pre_pointer)))
+            with self.assertRaisesRegex(ValueError, "must sort above selected prerelease"):
+                catalog.publish(stale, key, lifetime=60, retention=120)
+            self.assertEqual({path: store.get(path) for path in pointers}, before)
+
     def test_signed_tag_attachment_preserves_the_original_record_and_hosts(self):
         fixtures = HERE.parents[1] / "crates/hirsel-distribution/src/statements/fixtures/corpus.json"
         corpus = json.loads(fixtures.read_bytes())

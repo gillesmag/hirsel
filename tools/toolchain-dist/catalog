@@ -96,6 +96,19 @@ class Object:
     etag: str
 
 
+class PublicCatalogObjects:
+    """Read the served signed objects without publication credentials."""
+
+    def get(self, key, limit=LIMIT):
+        try:
+            with public(LIVE + quote(key)) as response:
+                return Object(bounded(response, limit), response.headers.get("ETag"))
+        except HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+
 class R2:
     """Read the uncached origin of the served objects and mutate it using R2's atomic conditions."""
 
@@ -376,8 +389,16 @@ class Catalog:
         commit = self.plan([f"commit:{record.fields['commit']}"], record, deadline, deadline, key)
         self.apply(commit | pending)
 
+    def check_canary_version(self, record):
+        if record.kind == "canary":
+            _, channels = Catalog.snapshot(self, CHANNELS)
+            if pre := Catalog.current(self, "pre", channels["pre"]):
+                require(json.loads(self.run("compare-tags", record.tag, pre[1].tag)) > 0,
+                        f"canary {record.tag} must sort above selected prerelease {pre[1].tag}")
+
     def publish(self, record, key, lifetime, retention, *, upload_from=None, ancestry=None):
         require(record.kind in ("canary", "nightly"), "publish requires a rolling record")
+        self.check_canary_version(record)
         cutoff = record.fields["published_at"] + retention
         deadline = self.now + lifetime
         pending = self.plan([f"commit:{record.fields['commit']}", record.kind], record, deadline,
@@ -394,6 +415,7 @@ class Catalog:
         check_assets(record, rolling=True)
         self.write_record(record)
         self.check_exact(record)
+        self.check_canary_version(record)
         self.apply(pending)
 
     def selected(self, selector, tag):
@@ -681,12 +703,25 @@ def upload(store, tag, directory):
             require(hash_stream(response, size) == digest, f"wrong served digest for {name}")
 
 
+def rolling_channels(tool):
+    with TemporaryDirectory() as scratch:
+        catalog = Catalog(PublicCatalogObjects(), tool.resolve(strict=True), Path(scratch), int(time.time()))
+        catalog.load_keys()
+        _, tagged = catalog.snapshot(CHANNELS)
+        wire = dict(tagged)
+        for selector in ("canary", "nightly"):
+            _, wire[selector] = catalog.snapshot(pointer_path(selector))
+        return {selector: checked[1].tag for selector, pointer in wire.items()
+                if (checked := catalog.current(selector, pointer)) is not None}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--account", default=os.getenv("CLOUDFLARE_ACCOUNT_ID", ""))
     parser.add_argument("--bucket", default="hirsel-toolchain-dist")
     parser.add_argument("--tool", type=Path, default=os.getenv("HIRSEL_RELEASE_TOOL"))
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("rolling-channels")
     commands.add_parser("publish-keys").add_argument("envelope", type=Path)
     assets = commands.add_parser("upload")
     assets.add_argument("tag")
@@ -723,6 +758,9 @@ def main():
     args = parser.parse_args()
     if args.command != "upload" and not args.tool:
         parser.error("pass --tool or set HIRSEL_RELEASE_TOOL")
+    if args.command == "rolling-channels":
+        print(json.dumps(rolling_channels(args.tool), sort_keys=True))
+        return
     store = R2(args.account, args.bucket)
     state = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "hirsel-catalog"
     state.mkdir(mode=0o700, parents=True, exist_ok=True)

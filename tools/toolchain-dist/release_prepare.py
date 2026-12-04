@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 
 import linux_cut
+from release_failure import build_failure, remember
 from pre_evidence import verify_selected_tests
 from release_queue import read_json, sync_directory, sync_files, write_bytes, write_json
 from release_record import check, decode, sha
@@ -52,8 +53,14 @@ def gates(directory, request, checkout, lock):
         return result
     started = time.monotonic()
     run = partial(run_in, checkout, lock)
-    run(DIST / "release-gates", "--tag", request["tag"], "--work", directory,
-        "--failure", directory / "gate-failure.json")
+    failure = directory / "gate-failure.json"
+    try:
+        run(DIST / "release-gates", "--tag", request["tag"], "--work", directory, "--failure", failure)
+    except subprocess.CalledProcessError as error:
+        if request["kind"] == "canary" and (reported := read_json(failure)):
+            remember(directory / "failure-gates.json", checkout, request["commit"],
+                     reported["check"], f"release-gates exit {error.returncode}", reported["inputs"])
+        raise
     result = {"release_gates": "passed"}
     if request["kind"] == "pre":
         verdict = directory / "selected-tests.json"
@@ -82,8 +89,18 @@ def build_one(directory, request, checkout, target, lock, cache):
         destination = scratch / target
         assets = destination / "assets"
         assets.mkdir(parents=True)
-        linux_cut.build_host(checkout, target, request["tag"], destination / "build", assets,
-                             invoke=run, rolling=request["kind"] == "canary", archive_cache=cache)
+        work = destination / "build"
+        try:
+            linux_cut.build_host(checkout, target, request["tag"], work, assets,
+                                 invoke=run, rolling=request["kind"] == "canary", archive_cache=cache)
+        except subprocess.CalledProcessError:
+            if request["kind"] == "canary":
+                try:
+                    if failure := build_failure(checkout, work, run):
+                        remember(directory / f"failure-{target}.json", checkout, request["commit"], **failure)
+                except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+                    print(f"cut: cannot fingerprint {target} build failure: {error}", file=sys.stderr)
+            raise
         result = dict(seconds=round(time.monotonic() - start, 3),
                       assets={path.name: sha(path) for path in assets.iterdir()})
         write_json(destination / "build.json", result)

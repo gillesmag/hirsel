@@ -382,9 +382,10 @@ absent release for the reader.
 The signing host prepares a canary by its exact class, main commit and version.
 The host can prepare new main ancestors in the background. A new head replaces
 pending background work after the active build finishes. Explicit commit
-requests retain their identity. The version core is the larger of the package
-minimum on that commit and the next patch after the highest stable or
-prerelease tag by SemVer precedence.
+requests retain their identity. The version core covers the package minimum
+on that commit and the highest verified rolling channel. It advances at
+least one patch beyond the highest verified tagged channel. Promotion
+checks that the new canary sorts above the current signed prerelease.
 
 An operator promotes a prepared candidate with `tools/toolchain-dist/cut`.
 When selecting a ready canary, the controller considers unexpired candidates

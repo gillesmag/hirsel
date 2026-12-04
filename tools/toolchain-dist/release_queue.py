@@ -71,13 +71,12 @@ def version_core(tag):
     return tuple(map(int, match[1].split(".")))
 
 
-def precedence(tag):
-    match = RELEASE_TAG.fullmatch(tag)
-    core = version_core(tag)
-    if not match[2]:
-        return core, (1,)
-    parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in match[2].split("."))
-    return core, (0, parts)
+def channel_floor(channels):
+    highest = [(0, 0, 0)]
+    for selector, tag in channels.items():
+        major, minor, patch = version_core(tag)
+        highest.append((major, minor, patch + int(selector in ("stable", "pre", "latest"))))
+    return max(highest)
 
 
 class Queue:
@@ -121,19 +120,9 @@ class Queue:
     def minimum(self, commit):
         return version_core("v" + self.git("show", f"{commit}:{MINIMUM_FILE}"))
 
-    def rolling_tag(self, commit, now):
+    def rolling_tag(self, commit, now, floor):
         check(COMMIT.fullmatch(commit), "expected a full source commit")
-        tags = []
-        for row in self.git("ls-remote", "--tags", "--refs", "origin", "refs/tags/v*").splitlines():
-            tag = row.split("\t", 1)[1].removeprefix("refs/tags/")
-            try:
-                if tag_class(tag) in ("stable", "pre"):
-                    tags.append(precedence(tag))
-            except ValueError:
-                continue
-        check(tags, "no stable or prerelease version found on origin")
-        newest, _ = max(tags)
-        major, minor, patch = max((newest[0], newest[1], newest[2] + 1), self.minimum(commit))
+        major, minor, patch = max(floor, self.minimum(commit))
         stamp = datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%d%H%M%S")
         return f"v{major}.{minor}.{patch}-canary.{stamp}.g{commit[:7]}"
 
@@ -175,13 +164,14 @@ class Queue:
         write_json(directory / "request.json", entry)
         return directory, entry
 
-    def ready_canary(self, main, now, commit=None):
+    def ready_canary(self, main, now, commit=None, *, floor=(0, 0, 0)):
         by_commit = {}
         for directory in self.candidates.iterdir():
             request = read_json(directory / "request.json")
             if not request or request["kind"] != "canary" or (commit and request["commit"] != commit):
                 continue
-            if not (directory / "ready.json").is_file() or now >= rolling_instant(request["tag"]) + RETENTION:
+            if (not (directory / "ready.json").is_file() or now >= rolling_instant(request["tag"]) + RETENTION
+                    or version_core(request["tag"]) < floor):
                 continue
             prior = by_commit.get(request["commit"])
             if prior is None or rolling_instant(request["tag"]) > rolling_instant(prior[1]["tag"]):
@@ -192,11 +182,12 @@ class Queue:
                     return by_commit[ancestor]
         return None
 
-    def pending_canary(self, commit, now):
+    def pending_canary(self, commit, now, *, floor):
         requests = []
         for directory in self.candidates.iterdir():
             request = read_json(directory / "request.json")
             if (request and request["kind"] == "canary" and request["commit"] == commit
-                    and now < rolling_instant(request["tag"]) + RETENTION):
+                    and now < rolling_instant(request["tag"]) + RETENTION
+                    and version_core(request["tag"]) >= floor):
                 requests.append((directory, request))
         return max(requests, key=lambda match: match[1]["requested_at"], default=None)

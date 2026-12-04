@@ -53,6 +53,15 @@ def catalog_env():
                 AWS_SECRET_ACCESS_KEY=hashlib.sha256(token.encode()).hexdigest())
 
 
+def rolling_channels(queue, verifier):
+    if verifier is None:
+        tools = [signer(directory) for directory in queue.candidates.iterdir()]
+        verifier = max((path for path in tools if path.is_file()),
+                       key=lambda path: path.stat().st_mtime, default=None)
+    check(verifier is not None, "pass --verifier or HIRSEL_RELEASE_TOOL to verify the signed rolling version floor")
+    return json.loads(output(TOOLS / "catalog", "--tool", verifier.resolve(strict=True), "rolling-channels"))
+
+
 def github_metadata(tag):
     endpoint = f"repos/{REPOSITORY}/releases"
     pages = json.loads(output("gh", "api", "--paginate", "--slurp", endpoint))

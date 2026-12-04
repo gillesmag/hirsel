@@ -170,11 +170,16 @@ Use `cut status TAG` for the stored result. The prerelease path requires the
 complete fresh selected-test report and a successful workspace law board.
 
 `cut warm` refreshes canary candidates from origin/main. It resumes the
-active generation and coalesces main updates that arrived while it ran.
+active generation and coalesces main updates that arrived while it ran. The builder cools down
+an identical reported gate or build failure for six hours while its tracked
+inputs match. Explicit exact preparations can retry it immediately.
 Install the separate `hirsel-release-prepare` user service and timer from
 `deploy/toolchain-canary` with the controller at
 `~/.local/share/hirsel-release-controller`. A main-push notifier may start
-the same service. The preparation service has no signing operation.
+the same service. The preparation service has no signing operation. Set
+`HIRSEL_RELEASE_TOOL` to a trusted verifier for the first warm run. The
+controller derives the rolling version floor from the signed channels,
+and publication refuses a canary that sorts at or below signed pre.
 
 Use `cut canary --key KEY` to promote the newest unexpired ready
 ancestor of main. It requests the current head if none is ready.

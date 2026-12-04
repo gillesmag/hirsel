@@ -10,9 +10,10 @@ import time
 
 sys.dont_write_bytecode = True
 
+import release_failure
 import release_prepare
 import release_publish
-from release_queue import Queue, RETENTION, read_json, write_json
+from release_queue import Queue, RETENTION, channel_floor, read_json, write_json
 from release_record import check, rolling_instant
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ def request_exact(queue, kind, commit, tag):
         return queue.request(kind, commit, tag, heads)
 
 
-def warm(queue):
+def warm(queue, verifier):
     """Resume the active generation and sample main again before taking another."""
     background = queue.directory / "background.json"
     while True:
@@ -49,13 +50,17 @@ def warm(queue):
                 if entry and entry["result"] == "running" and queue.ancestor(entry["commit"], main):
                     directory, request = queue.get(entry["tag"])
                 else:
-                    if queue.ready_canary(main, now, main):
+                    floor = channel_floor(release_publish.rolling_channels(queue, verifier))
+                    if queue.ready_canary(main, now, main, floor=floor):
                         return
-                    found = queue.pending_canary(main, now)
+                    if failed := release_failure.matching_failure(queue, main, now):
+                        display(dict(commit=main, preparation="cooldown", failure=failed["fingerprint"]))
+                        return
+                    found = queue.pending_canary(main, now, floor=floor)
                     if found:
                         directory, request = found
                     else:
-                        directory, request = queue.request("canary", main, queue.rolling_tag(main, now), heads)
+                        directory, request = queue.request("canary", main, queue.rolling_tag(main, now, floor), heads)
                 active = dict(commit=request["commit"], tag=request["tag"], result="running")
                 write_json(background, active)
             try:
@@ -67,7 +72,7 @@ def warm(queue):
             write_json(background, dict(active, result="ready"))
 
 
-def select(queue, kind, commit, tag):
+def select(queue, kind, commit, tag, verifier):
     with queue.lock("queue"):
         heads = queue.fetch(kind, tag)
         if kind == "pre":
@@ -77,12 +82,13 @@ def select(queue, kind, commit, tag):
         check(tag is None, "pass an exact version to prepare or promote")
         main, = heads
         now = int(time.time())
-        if found := queue.ready_canary(main, now, commit):
+        floor = channel_floor(release_publish.rolling_channels(queue, verifier))
+        if found := queue.ready_canary(main, now, commit, floor=floor):
             return found
         commit = commit or main
-        if found := queue.pending_canary(commit, now):
+        if found := queue.pending_canary(commit, now, floor=floor):
             return found
-        return queue.request(kind, commit, queue.rolling_tag(commit, now), heads)
+        return queue.request(kind, commit, queue.rolling_tag(commit, now, floor), heads)
 
 
 def begin_promotion(directory, received_at):
@@ -127,6 +133,7 @@ def promote(queue, directory, request, key, received_at, *, prepare_missing=Fals
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=STATE, help="private state and retained builder worktrees")
+    parser.add_argument("--verifier", type=Path, default=os.environ.get("HIRSEL_RELEASE_TOOL"))
     commands = parser.add_subparsers(dest="command", required=True)
     exact = commands.add_parser("prepare", help="prepare and retain one exact candidate")
     exact.add_argument("kind", choices=("canary", "pre"))
@@ -164,7 +171,7 @@ def main():
     tmp.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(tmp)
     if args.command == "warm":
-        warm(queue)
+        warm(queue, args.verifier)
         return
     if args.command == "prepare":
         directory, request = request_exact(queue, args.kind, args.commit, args.tag)
@@ -173,7 +180,7 @@ def main():
         return
     if args.command in ("canary", "pre"):
         key = args.key.resolve(strict=True)
-        directory, request = select(queue, args.command, args.commit, args.tag)
+        directory, request = select(queue, args.command, args.commit, args.tag, args.verifier)
         promote(queue, directory, request, key, received_at, prepare_missing=True)
         return
     directory, request = queue.get(args.tag)
