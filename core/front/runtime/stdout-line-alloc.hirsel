@@ -1,0 +1,40 @@
+// The composed line admits string.byte_len(s) + 1: eight bytes of text ask for
+// round8(9) = 16, not 8. A child with no storage grant is refused before stdout sees a
+// byte, and the same line then lands whole.
+type Work: send {
+    out: Stdout
+}
+
+fn line(take w: Work) -> u64 waits {
+    result.unwrap(stdout.write_line(w.out, "abcdefgh"))
+    0u64
+}
+
+pub fn main(out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
+    let mut h = task.spawn(tasks, bytes 0, Work(out: out), line)
+    match task.join(take h) {
+        Error(Failed(take causes)) => {
+            if refused(causes) != 16u64 {
+                return Error(Exit(status: 1u8))
+            }
+        },
+        _ => return Error(Exit(status: 2u8)),
+    }
+    match stdout.write_line(out, "abcdefgh") {
+        Ok(()) => Ok(()),
+        Error(_) => Error(Exit(status: 3u8)),
+    }
+}
+
+// The bytes requested by a caught refusal that found no room, else 0.
+fn refused(causes: Causes) -> u64 {
+    for c in causes {
+        if let Capacity(k) = c.kind {
+            if k.available == 0u64 {
+                return k.requested
+            }
+        }
+        return 0u64
+    }
+    0u64
+}

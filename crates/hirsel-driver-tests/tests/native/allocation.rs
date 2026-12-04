@@ -324,6 +324,8 @@ fn stream_operations(backend: Backend) {
         ),
         ("stdout-closed", vec![], "", "", 1, 1 << 4),
         ("stderr-closed", vec![], "", "", 2, 1 << 5),
+        ("stdout-line", vec![], "hi\n", "", 0, 1 << 4),
+        ("stderr-line", vec![], "", "hi\n", 0, 1 << 5),
         ("stdout-cancel", vec![], "", "", 0, (1 << 4) | (1 << 9)),
         ("stderr-cancel", vec![], "", "", 0, (1 << 5) | (1 << 9)),
     ] {
@@ -374,6 +376,97 @@ fn stream_operations_cranelift() {
 #[ignore = "explicit native integration target"]
 fn stream_operations_llvm() {
     stream_operations(Backend::Llvm);
+}
+
+/// `write_line`'s composed buffer admits `byte_len(s) + 1`: eight bytes of text ask for
+/// `round8(9) = 16`, not 8. A child with no storage grant is refused before stdout sees
+/// a byte, and the same line then lands whole.
+fn stdout_line_alloc(backend: Backend) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        std::fs::read_to_string(root.join("core/front/runtime/stdout-line-alloc.hirsel")).unwrap();
+    let mut request = source_request(&source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = core_ops_options(backend, dir.path());
+    // 288 bytes of main startup, the spawned task's 296-byte frame, the joined 32-byte
+    // cause cell, and the line's 16.
+    options.root_limit = 288 + 296 + 32 + 16;
+    options.grant_mask = (1 << 4) | (1 << 9);
+    let built = product.build(&entry, &options).unwrap();
+    let output = Command::new(built.executable).output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"abcdefgh\n");
+    assert!(output.stderr.is_empty());
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn stdout_line_alloc_cranelift() {
+    stdout_line_alloc(Backend::Cranelift);
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn stdout_line_alloc_llvm() {
+    stdout_line_alloc(Backend::Llvm);
+}
+
+/// Two tasks write 1000 lines each through one `Stdout`. Every line stays whole: the
+/// output is 2000 four-byte lines, 1000 from each task, in either order.
+fn stdout_line_tasks(backend: Backend) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        std::fs::read_to_string(root.join("core/front/runtime/stdout-line-tasks.hirsel")).unwrap();
+    let mut request = source_request(&source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = core_ops_options(backend, dir.path());
+    options.grant_mask = (1 << 4) | (1 << 9);
+    let built = product.build(&entry, &options).unwrap();
+    let output = Command::new(built.executable).output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'), "{text:?}");
+    let mut first = 0usize;
+    let mut second = 0usize;
+    for line in text[..text.len() - 1].split('\n') {
+        match line {
+            "aaaa" => first += 1,
+            "bbbb" => second += 1,
+            other => panic!("line {other:?} is not whole"),
+        }
+    }
+    assert_eq!((first, second), (1000, 1000));
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn stdout_line_tasks_cranelift() {
+    stdout_line_tasks(Backend::Cranelift);
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn stdout_line_tasks_llvm() {
+    stdout_line_tasks(Backend::Llvm);
 }
 
 /// A cancellation made while a child's finalizer is parked in a provider

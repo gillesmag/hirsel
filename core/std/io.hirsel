@@ -280,6 +280,43 @@ pkg fn write_bytes(mut w: Out, b: Bytes) -> Result[(), WriteError] waits {
     Ok(())
 }
 
+/// Appends s and then LF, flushing only whole buffers. Zero allocation. The LF is
+/// always committed in the same host write as the last byte of s when cap >= 2;
+/// cap 0 or 1 (direct) writes the text and the LF as two operations.
+/// On flush error, written counts that flushed buffer, not s; its suffix remains pending.
+/// Alloc: none. Ex: io.write_line(mut w, "hello")? io.flush(mut w)?
+pub fn write_line(mut w: Out, s: String) -> Result[(), WriteError] waits {
+    let cap = list.capacity(w.buffer)
+    if cap < 2 {
+        write(mut w, s)?
+        return write(mut w, "\n")
+    }
+    let b = string.as_bytes(s)
+    let mut at: u64 = 0
+    // One byte stays spare until the LF lands, so the line is never split across
+    // two host writes: a buffer holding cap - 1 is flushed before more text enters.
+    while at < list.len(b) {
+        if list.len(w.buffer) >= cap - 1 {
+            flush(mut w)?
+        }
+        let spare = cap - 1 - list.len(w.buffer)
+        let count = if list.len(b) - at < spare {
+            list.len(b) - at
+        } else {
+            spare
+        }
+        let _ = list.append(mut w.buffer, list.slice(b, at, at + count))
+        at += count
+    }
+    // The loop leaves at most cap - 1 bytes, so only a buffer another writer filled to
+    // cap can make the LF grow storage.
+    if list.len(w.buffer) >= cap {
+        flush(mut w)?
+    }
+    list.push(mut w.buffer, b'\n')
+    Ok(())
+}
+
 pub opaque type BufferedInput {
     src: Input,
     buffer: Bytes,

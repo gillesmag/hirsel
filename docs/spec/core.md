@@ -680,7 +680,13 @@ Outcome: success.
   `b`, all of it on `Ok`, and `written` counts the bytes of `b` committed, at any byte
   boundary; `stdout.write(out, s)` and `stderr.write` are those operations on
   `string.as_bytes(s)`. So the rest of a partial write is `list.slice(b, written, len)`,
-  a view of bytes, and no caller has to form a `String` from a part of a scalar. On macOS
+  a view of bytes, and no caller has to form a `String` from a part of a scalar.
+  `stdout.write_line(out, s)` and `stderr.write_line` are one provider operation over the
+  bytes of `string.as_bytes(s)` followed by the one byte `0x0A`, so no other task's output
+  is ordered between a line's text and its newline
+  ([CONC-10](tasks.md#conc-10-event-order)); their `written` counts bytes of that
+  composite, so `written == string.byte_len(s) + 1` means the whole line is out, and
+  `written <= string.byte_len(s)` means the LF was not committed. On macOS
   the kernel gives no count for a write it took part of and then failed, as when a pipe's
   reader goes away while the writer waits for room. So the host there waits for room in a
   pipe or a stream socket before each write longer than `PIPE_BUF` and offers no more than

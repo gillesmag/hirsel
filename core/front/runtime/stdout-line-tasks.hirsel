@@ -1,0 +1,27 @@
+// Two tasks write 1000 lines each. Every line must stay whole, so the run's stdout is
+// 2000 lines of four bytes: 1000 "aaaa" and 1000 "bbbb", in either order.
+type Work: send {
+    out: Stdout,
+    mark: String,
+}
+
+fn writer(take w: Work) -> u64 waits {
+    for _ in 0u64 .. 1000u64 {
+        result.unwrap(stdout.write_line(w.out, w.mark))
+    }
+    0u64
+}
+
+pub fn main(out: Stdout, tasks: Tasks) -> Result[(), Exit] {
+    let mut a = task.spawn(tasks, bytes 64, Work(out: out, mark: "aaaa"), writer)
+    let mut b = task.spawn(tasks, bytes 64, Work(out: out, mark: "bbbb"), writer)
+    match task.join(take a) {
+        Ok(_) => {},
+        Error(_) => return Error(Exit(status: 1u8)),
+    }
+    match task.join(take b) {
+        Ok(_) => {},
+        Error(_) => return Error(Exit(status: 2u8)),
+    }
+    Ok(())
+}

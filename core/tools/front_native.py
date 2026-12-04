@@ -16,8 +16,9 @@ from case_progress import Case
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ['args-empty', 'args-len', 'args-print', 'args-returned-views', 'args-values',
          'clocks', 'host-close-cancel', 'host-read', 'host-wait-cancel', 'host', 'host-rename-sleep', 'sleep-peer', 'sleep-cancel', 'parent-failure',
-         'mkdtemp-bounds', 'mkdtemp', 'stderr-cancel', 'stderr-closed', 'stdout-cancel',
-         'stdout-closed', 'streams', 'string-growth-refusal', 'string-growth', 'string-shorten']
+         'mkdtemp-bounds', 'mkdtemp', 'stderr-cancel', 'stderr-closed', 'stderr-line', 'stdout-cancel',
+         'stdout-closed', 'stdout-line', 'stdout-line-alloc', 'stdout-line-tasks', 'streams',
+         'string-growth-refusal', 'string-growth', 'string-shorten']
 
 
 def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=None, only=None, report=None, backend="llvm", optimize=True):
@@ -51,13 +52,16 @@ def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=No
                 {'package': {'name': 'app', 'version': '1'}, 'dependencies': [core],
                  'sources': [{'file': str(paths[name]), 'modules': ['main'], 'signatures': False}]}]}))
             limit = {'args-returned-views': 288, 'string-growth': 344,
-                     'string-growth-refusal': 320, 'string-shorten': 296}.get(name, 1_048_576)
+                     'string-growth-refusal': 320, 'string-shorten': 296,
+                     'stdout-line-alloc': 632}.get(name, 1_048_576)
             sleeping = ('sleep-peer', 'sleep-cancel', 'parent-failure')
             grants = {
-                'Stdout': ('streams', 'args-print', 'args-returned-views', 'stdout-closed', 'stdout-cancel', *sleeping),
-                'Stderr': ('streams', 'stderr-closed', 'stderr-cancel'),
+                'Stdout': ('streams', 'args-print', 'args-returned-views', 'stdout-closed', 'stdout-cancel',
+                           'stdout-line', 'stdout-line-alloc', 'stdout-line-tasks', *sleeping),
+                'Stderr': ('streams', 'stderr-closed', 'stderr-cancel', 'stderr-line'),
                 'Clock': ('clocks', 'host-rename-sleep', *sleeping),
-                'Tasks': ('stdout-cancel', 'stderr-cancel', 'host-close-cancel', 'host-wait-cancel', *sleeping),
+                'Tasks': ('stdout-cancel', 'stderr-cancel', 'host-close-cancel', 'host-wait-cancel',
+                          'stdout-line-alloc', 'stdout-line-tasks', *sleeping),
             }
             binary = scratch / 'program'
             command = [str(compiler), 'build', '--source-core', '--inputs', str(inputs),
@@ -104,11 +108,17 @@ def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=No
                         if writer is not None:
                             os.close(writer)
                 row['ran'] = True
-                want_stdout = b'alphabeta' if name in ('args-print', 'args-returned-views') else b'out' if name == 'streams' else b'PS' if name == 'sleep-peer' else b'C' if name == 'sleep-cancel' else b'F' if name == 'parent-failure' else b''
-                want_stderr = b'err' if name == 'streams' else b''
+                want_stdout = b'alphabeta' if name in ('args-print', 'args-returned-views') else b'out' if name == 'streams' else b'PS' if name == 'sleep-peer' else b'C' if name == 'sleep-cancel' else b'F' if name == 'parent-failure' else b'hi\n' if name == 'stdout-line' else b'abcdefgh\n' if name == 'stdout-line-alloc' else b''
+                want_stderr = b'err' if name == 'streams' else b'hi\n' if name == 'stderr-line' else b''
                 want_exit = 101 if name == 'mkdtemp-bounds' else 0
                 assert result.returncode == want_exit, f'exit {result.returncode}, stderr={result.stderr!r}'
-                assert (result.stdout or b'') == want_stdout, f'stdout {result.stdout!r} != {want_stdout!r}'
+                if name == 'stdout-line-tasks':
+                    # Two tasks wrote 1000 lines each: every record is one whole line.
+                    lines = (result.stdout or b'').split(b'\n')
+                    assert lines[-1:] == [b''] and len(lines) == 2001, f'{len(lines) - 1} records'
+                    assert lines[:-1].count(b'aaaa') == 1000 and lines[:-1].count(b'bbbb') == 1000, 'line split'
+                else:
+                    assert (result.stdout or b'') == want_stdout, f'stdout {result.stdout!r} != {want_stdout!r}'
                 if name == 'mkdtemp-bounds':
                     assert result.stderr.startswith(b'Bounds'), repr(result.stderr)
                 else:

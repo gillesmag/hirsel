@@ -2,8 +2,7 @@
 // Each mode prints one line per observation; the driver's law compares them
 // with the values the spec derives.
 fn say(out: Stdout, text: String) waits {
-    result.unwrap(stdout.write(out, text))
-    result.unwrap(stdout.write(out, "\n"))
+    result.unwrap(stdout.write_line(out, text))
 }
 
 fn number(out: Stdout, label: String, n: u64) waits {
@@ -531,7 +530,7 @@ fn fuel(f: Foreign[laws.Box], out: Stdout) waits {
 fn typed_loans(f: Foreign[laws.Box], out: Stdout) waits {
     let prefix = zeros(3)
     let mut src: List[u32] = list.with_capacity(5)
-    for n in[11u32, 10001u32, 20002u32, 30003u32, 99u32] {
+    for n in [11u32, 10001u32, 20002u32, 30003u32, 99u32] {
         list.push(mut src, n)
     }
     let mut dst: List[u32] = list.with_capacity(8)

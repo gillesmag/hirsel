@@ -1,0 +1,5 @@
+// Native oracle: write_line commits the text and its LF as one provider operation.
+pub fn main(out: Stdout) -> Result[(), Exit] {
+    result.unwrap(stdout.write_line(out, "hi"))
+    Ok(())
+}

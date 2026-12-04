@@ -179,6 +179,74 @@ fn flush_zero_progress(o: Stdout) -> bool waits {
     true
 }
 
+// write_line appends LF and flushes only on the explicit call.
+// expect: stdout "hi\n"
+// expect: run line_leaves_lf_pending(out) = true
+fn line_leaves_lf_pending(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 8)
+    result.unwrap(io.write_line(mut w, "hi"))
+    {
+        let p = io.pending(w)
+        if list.len(p) != 3 || p[2] != b'\n' {
+            return false
+        }
+    }
+    result.unwrap(io.flush(mut w))
+    list.len(io.pending(w)) == 0
+}
+
+// Text of exactly cap - 1 bytes still leaves the LF in the same pending buffer.
+// expect: stdout "abc\n"
+// expect: run line_exactly_cap_minus_one(out) = true
+fn line_exactly_cap_minus_one(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 4)
+    result.unwrap(io.write_line(mut w, "abc"))
+    {
+        let p = io.pending(w)
+        if list.len(p) != 4 || p[3] != b'\n' {
+            return false
+        }
+    }
+    result.unwrap(io.flush(mut w))
+    list.len(io.pending(w)) == 0
+}
+
+// A line longer than the buffer flushes whole buffers and keeps the tail and LF together.
+// expect: stdout "abcdefg\n"
+// expect: run line_spans_buffers(out) = true
+fn line_spans_buffers(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 4)
+    result.unwrap(io.write_line(mut w, "abcdefg"))
+    {
+        let p = io.pending(w)
+        if list.len(p) != 2 || p[0] != b'g' || p[1] != b'\n' {
+            return false
+        }
+    }
+    result.unwrap(io.flush(mut w))
+    list.len(io.pending(w)) == 0
+}
+
+// cap 0 is direct byte output: the text and the LF are two writes and nothing is buffered.
+// expect: stdout "hi\n"
+// expect: run line_cap_zero(out) = true
+fn line_cap_zero(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 0)
+    result.unwrap(io.write_line(mut w, "hi"))
+    list.len(io.pending(w)) == 0
+}
+
+// A buffer another writer filled to cap flushes before the LF, which stays with the text.
+// expect: stdout "abcdx\n"
+// expect: run line_after_full_buffer(out) = true
+fn line_after_full_buffer(o: Stdout) -> bool waits {
+    let mut w = io.out(o, 4)
+    result.unwrap(io.write(mut w, "abcd"))
+    result.unwrap(io.write_line(mut w, "x"))
+    result.unwrap(io.flush(mut w))
+    list.len(io.pending(w)) == 0
+}
+
 // Direct byte primitive accepts invalid UTF8 suffixes. Native scripted write commits C3,
 // and the caller retries exactly the A9 78 suffix using the matching byte operation.
 // host: first_write 1

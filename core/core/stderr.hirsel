@@ -3,6 +3,18 @@ pub fn write(err: Stderr, s: String) -> Result[(), WriteError] waits
 
 pub fn write_bytes(err: Stderr, b: Bytes) -> Result[(), WriteError] waits
 
+/// Writes s followed by one LF as a single provider operation, so no other task's
+/// output can interleave between the text and its newline.
+/// Fails: the stream's WriteError, whose written counts bytes of s and then the LF.
+/// Alloc: string.byte_len(s) + 1, rounded to 8, current limit; a refusal raises
+/// Capacity before stderr sees a write. Ex: stderr.write_line(err, "hello")?
+pub fn write_line(err: Stderr, s: String) -> Result[(), WriteError] waits {
+    let mut b: Bytes = list.with_capacity(int.saturating_add(string.byte_len(s), 1u64))
+    list.append(mut b, string.as_bytes(s))
+    list.push(mut b, b'\n')
+    write_bytes(err, b)
+}
+
 pub fn is_terminal(e: Stderr) -> bool noalloc
 
 // The terminal's size, or None when the stream is not a terminal or gives no size.

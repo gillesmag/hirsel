@@ -52,6 +52,13 @@ absent at launch ([entry grants](../../../docs/spec/capabilities.md#cap-4-entry-
 command-line program that stops quietly when its output is closed matches `Closed`; it never
 needs the host's `EPIPE` number.
 
+**One line, one operation.** `stdout.write_line(out, s)` writes `s` and then LF as one
+provider operation, so no other task's output is ordered between a line's text and its
+newline ([event order](../../../docs/spec/tasks.md#conc-10-event-order)). Two writes do not
+keep a line whole: each operation is an event where the scheduler may run another task.
+`written` counts bytes of the composite, `s` then the LF. `io.write_line` gives one line
+per host write too, without allocating.
+
 **Charging.** `read` admits nothing and charges no limit. The bytes land in capacity
 the caller already holds ([core](../../../docs/spec/core.md#contracts-the-signatures-do-not-state)).
 

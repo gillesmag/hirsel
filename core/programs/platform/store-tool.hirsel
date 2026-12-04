@@ -56,15 +56,14 @@ fn deploy_refusal(e: store.DeployError) -> String {
 fn refused(err: Stderr, name: String) -> Result[(), Exit] waits {
     let mut line = string.from("hirsel store: refused: ")
     string.push(mut line, name)
-    string.push(mut line, "\n")
-    let _ = stderr.write(err, line)
+    let _ = stderr.write_line(err, line)
     Error(Exit(status: 1u8))
 }
 
 fn finished(out: Stdout, verb: String, stamp: store.ExportStamp) -> Result[(), Exit] waits {
     let mut line = string.from(verb)
-    string.push(mut line, " \(id_hex(stamp.store_hi, stamp.store_lo)) head \(stamp.head)\n")
-    match stdout.write(out, line) {
+    string.push(mut line, " \(id_hex(stamp.store_hi, stamp.store_lo)) head \(stamp.head)")
+    match stdout.write_line(out, line) {
         Ok(_) => Ok(()),
         Error(_) => Error(Exit(status: 1u8)),
     }

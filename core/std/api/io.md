@@ -6,8 +6,10 @@ Buffered I/O uses explicit host capabilities. `Lines` owns its input source and
 lexical line views freeze its buffer. `BufferedInput` reads raw bytes into a
 reusable buffer. `read_until_lf` appends through the delimiter or EOF.
 `Out` exposes `pending` and explicit
-`flush`; it performs no hidden close or flush work. Source contracts specify
-allocation, buffer growth and partial host effects for each operation.
+`flush`; it performs no hidden close or flush work. `write_line` appends one LF after
+its bytes and holds one byte of every buffer spare for it, so the text and its LF leave
+in one host write while `cap >= 2`, and it flushes no more than `write` does. Source
+contracts specify allocation, buffer growth and partial host effects for each operation.
 
 **Input sources.** `pub type Input = File(HostFile) | Stdin(Stdin)` is the one source
 type for every buffered reader in this module. `lines(take src: Input, cap: u64) -> Lines`
