@@ -208,7 +208,8 @@ at the operation:
 - a call of a function, or an invocation of a callable, whose type is not `noalloc`;
   `isolate`, every foreign function and every growing function are such calls. Direct
   calls of `list.clear` and `list.truncate` are allowed when their element type is
-  `noalloc_drop`;
+  `noalloc_drop`. A direct call of `list.sort_ordered` is allowed for a concrete fixed-width
+  integer element type, which selects the radix sort;
 - `bound bytes` (`bound steps` is allowed);
 - the creation of an owning closure, a resource, a task, a channel, a counted or boxed
   value or a region, and every other operation that

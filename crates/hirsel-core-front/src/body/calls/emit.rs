@@ -1,5 +1,5 @@
 use super::*;
-use templates::dispatch::{ORDERED_SORT_INTEGER, ordered_sort_integer};
+use templates::dispatch::ORDERED_SORT_INTEGER;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(in crate::body) fn emit_call(
@@ -17,20 +17,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let g = &self.p.fns[f];
         let flags = self.p.fn_flags(f);
         let ordered_sort = flags & crate::FN_CORE_SORT_ORDERED_COMPARISON != 0;
-        if ordered_sort && !has_param(&self.t, types[0]) {
-            let ty = self.e.type_row(self.p, &mut self.t, types[0])?;
-            if ordered_sort_integer(&self.e.module, ty) {
-                let Some(integer) = self
-                    .p
-                    .fns
-                    .iter()
-                    .position(|f| f.path.is_core(ORDERED_SORT_INTEGER))
-                else {
-                    self.gap(n, "the integer sort body is missing from core");
-                    return None;
-                };
-                return self.emit_call(integer, types, vals, result, n);
-            }
+        if ordered_sort && self.ordered_sort_integer_type(types[0])? {
+            let Some(integer) = self
+                .p
+                .fns
+                .iter()
+                .position(|f| f.path.is_core(ORDERED_SORT_INTEGER))
+            else {
+                self.gap(n, "the integer sort body is missing from core");
+                return None;
+            };
+            return self.emit_call(integer, types, vals, result, n);
         }
         if flags & crate::FN_CORE_STRING_FROM != 0
             && let Some(&(_, len)) = self

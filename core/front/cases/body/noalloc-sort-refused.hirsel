@@ -1,0 +1,35 @@
+// expect: refuse LANG-8 at 8:5
+// expect: refuse LANG-8 at 14:5
+// expect: refuse LANG-8 at 18:5
+// expect: refuse LANG-8 at 24:5
+// expect: refuse LANG-8 at 30:22
+
+fn scalar_comparison(mut xs: List[char]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+type TinySortKey: ordered = SmallKey | BigKey
+
+fn word_variant(mut xs: List[TinySortKey]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn open_ordered[T: ordered](mut xs: List[T]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+type Wrapped: ordered { value: u64 }
+
+fn one_field_record(mut xs: List[Wrapped]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn requires_noalloc(sort: scoped fn(mut List[char]) noalloc) {}
+
+fn comparison_callback() {
+    requires_noalloc(fn(mut items: List[char]) {
+        list.sort_ordered(mut items)
+    })
+}
+
+// expect: compared LANG-8 at 30:22 | not noalloc | noalloc

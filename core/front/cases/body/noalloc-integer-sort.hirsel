@@ -1,0 +1,62 @@
+// expect: accept
+// expect: run signed_and_unsigned(3) = true
+// expect: run signed_and_unsigned(130) = true
+fn sort_u8(mut xs: List[u8]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_u16(mut xs: List[u16]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_u32(mut xs: List[u32]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_u64(mut xs: List[u64]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_i8(mut xs: List[i8]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_i16(mut xs: List[i16]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_i32(mut xs: List[i32]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_i64(mut xs: List[i64]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn sort_with(mut xs: List[i64], sorter: scoped fn(mut List[i64]) noalloc) noalloc {
+    sorter(mut xs)
+}
+
+fn signed_and_unsigned(n: u64) -> bool {
+    let mut unsigned: List[u64] = list.new()
+    let mut signed: List[i64] = list.new()
+    for i in 0u64 .. n {
+        let rank = n - 1 - i
+        let signed_rank: i64 = int.narrow(rank)
+        list.push(mut unsigned, rank * 257)
+        list.push(mut signed, (signed_rank - 64) * 257)
+    }
+    result.unwrap(bound bytes 0 {
+        sort_u64(mut unsigned)
+        sort_with(mut signed, fn(mut values: List[i64]) {
+            list.sort_ordered(mut values)
+        })
+    })
+    for i in 0u64 .. n {
+        let signed_rank: i64 = int.narrow(i)
+        if unsigned[i] != i * 257 || signed[i] != (signed_rank - 64) * 257 {
+            return false
+        }
+    }
+    true
+}

@@ -13,14 +13,15 @@ pub(super) enum Admits {
 }
 
 impl Cx<'_, '_, '_> {
-    /// A call of `fns[f]` admits unless its signature says `noalloc`. For clone and
-    /// list shortening, check the argument type once inference has determined it.
+    /// A call of `fns[f]` admits unless its signature says `noalloc` or a core
+    /// operation checks the types after argument inference.
     pub(super) fn calls_marked(&mut self, f: usize, n: NodeId) {
         let g = &self.p.fns[f];
         if !g.noalloc
             && !g.path.is_core("core.clone")
             && !g.path.is_core("list.clear")
             && !g.path.is_core("list.truncate")
+            && !g.path.is_core("list.sort_ordered")
         {
             self.may_admit(n, Admits::Call(f));
         }
@@ -37,6 +38,10 @@ impl Cx<'_, '_, '_> {
             return;
         }
         let path = &self.p.fns[f].path;
+        if path.is_core("list.sort_ordered") && self.ordered_sort_integer_type(tys[0]) != Some(true)
+        {
+            self.may_admit(n, Admits::Call(f));
+        }
         if path.is_core("core.clone") && self.type_kind(tys[0]) != Kind::Plain {
             self.may_admit(n, Admits::Operation("clones a value that is not plain"));
         }

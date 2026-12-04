@@ -20,7 +20,7 @@ pub enum CallOperation {
 pub(in crate::body) const ORDERED_SORT_COMPARISON: &str = "list.sort_ordered_comparison";
 pub(in crate::body) const ORDERED_SORT_INTEGER: &str = "list.sort_ordered_integer";
 
-pub(in crate::body) fn ordered_sort_integer(module: &Module, ty: TypeId) -> bool {
+fn ordered_sort_integer(module: &Module, ty: TypeId) -> bool {
     matches!(
         key_glue::scalar_row(module, ty),
         Some(
@@ -34,6 +34,17 @@ pub(in crate::body) fn ordered_sort_integer(module: &Module, ty: TypeId) -> bool
                 | Scalar::I64
         )
     )
+}
+
+impl Cx<'_, '_, '_> {
+    /// The concrete type must select the same radix body in checking and lowering.
+    pub(in crate::body) fn ordered_sort_integer_type(&mut self, ty: TyId) -> Option<bool> {
+        if has_param(&self.t, ty) {
+            return Some(false);
+        }
+        let row = self.e.type_row(self.p, &mut self.t, ty)?;
+        Some(ordered_sort_integer(&self.e.module, row))
+    }
 }
 
 pub(super) fn sort_ordered(module: &Module, key: &mut InstanceKey) {
