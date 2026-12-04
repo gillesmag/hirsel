@@ -83,6 +83,12 @@ def qualify(args, peers, scratch, build_image):
 
     runner = scratch / 'runner'
     try:
+        engine = subprocess.check_output(['docker', 'version', '--format', '{{.Server.Version}}'],
+                                         text=True).strip()
+        summary['docker_engine'] = engine
+        match = re.match(r'(\d+)\.(\d+)\.', engine)
+        if not match or tuple(map(int, match.groups())) < (28, 1):
+            raise ValueError(f'QNS simulator interface_name requires Docker Engine >= 28.1, found {engine}')
         version = subprocess.check_output(['tshark', '--version'], text=True).splitlines()[0]
         match = re.search(r'\b(\d+)\.(\d+)\.\d+\b', version)
         if not match or tuple(map(int, match.groups())) < (4, 5):
