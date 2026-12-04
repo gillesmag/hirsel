@@ -78,27 +78,29 @@ pkg_v1.Package(
         ("analytics", Published(
             package: "hirsel.ai/analytics",
             major: 1,
-            root: "sha256:91f3f69a9ce7f81a1f6230e29e325bcf2a6ef2300777fa396b5179252ca380ed",
+            root: "sha256:6595f6aff01404f0db572775760380d6f745fd4d9f43f1b99dd4896f02f68bcc",
             locator: Git(
                 url: "https://github.com/hirsel-lang/analytics",
-                rev: "d76249a0b17b618c35abf65b11b4c0503fc220b6",
+                rev: "31fe5210594b8504313b75650422860771162c45",
                 reference: None,
                 dir: None,
             ),
             authority: [Dir, Clock, Random],
         )),
         ("s3", Published(package: "hirsel.ai/s3", major: 1,
-        root: "sha256:54f3929a4170d1c1dcb5749d110c2343ceb7b1189b69d2d53e17ab8a746114bb",
-        locator: Git(url: "https://github.com/hirsel-lang/s3",
-        rev: "59a7c1f005c4bcdaf5fadbb92f42155e7f770459", reference: None, dir: None),
-        authority: [Net, Clock, Random, Tasks, Secret, Cred])),
+            root: "sha256:b9400f87f94621dcf326f9559b3ef20d13e02219f706eef383c421fa8da2ce31",
+            locator: Git(url: "https://github.com/hirsel-lang/s3",
+            rev: "16c74b70d4df4c3ee87629020b21a82671ab4fdb", reference: None, dir: None),
+            authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
+            Telemetry, Tasks])),
         ("runner", Path(
             package: "runner",
             major: 1,
             path: "../runner",
-            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret,
+                Cred],
         )),
     ],
     tests: Some(Tests(
@@ -142,7 +144,8 @@ pkg_v1.Package(
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             // The CA edge_handshake_never_gaps draws from its seeded virtual Random.
-            Net(Tls("edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
+            Net(Tls(
+                "edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
             Dir("."),
         ],
         runs: [
@@ -152,25 +155,39 @@ pkg_v1.Package(
             ("platform@1/platform/harness_open_class_publish_and_upgrade", TestRun(
                 open_places: Some(["open_apps"]),
             )),
-            ("platform@1/local_laws/test_local_genesis_recovers", TestRun(root_limit: Some(134217728))),
+            ("platform@1/local_laws/test_local_genesis_recovers", TestRun(
+                root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_one_head", TestRun(root_limit: Some(134217728))),
-            ("platform@1/local_laws/test_local_route_during_unload", TestRun(root_limit: Some(134217728))),
+            ("platform@1/local_laws/test_local_route_during_unload", TestRun(
+                root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_idle_unload", TestRun(root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_reopen_keeps", TestRun(root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_stale_dial", TestRun(root_limit: Some(134217728))),
-            ("platform@1/local_laws/test_local_small_place_budget", TestRun(root_limit: Some(134217728))),
+            ("platform@1/local_laws/test_local_small_place_budget", TestRun(
+                root_limit: Some(134217728))),
             ("platform@1/local_laws/test_local_start_full", TestRun(root_limit: Some(134217728))),
-            ("platform@1/platform/bucket_activation_witness_distinguishes_prepared", TestRun(root_limit: Some(134217728))),
+            ("platform@1/platform/bucket_activation_witness_distinguishes_prepared", TestRun(
+                root_limit: Some(134217728))),
             ("platform@1/platform/replaced_catalog", TestRun(root_limit: Some(134217728))),
-            ("platform@1/platform/catalog_refusal_ends_attachment", TestRun(root_limit: Some(134217728))),
-            ("platform@1/platform/class_rollout_approved_template", TestRun(root_limit: Some(134217728))),
-            ("platform@1/platform/bucket_moved_activation_recovery", TestRun(root_limit: Some(134217728))),
-            ("platform@1/platform/bucket_hand_install_adopts_at_12", TestRun(root_limit: Some(134217728))),
-            ("platform@1/local_laws/test_local_workdir_held_once", TestRun(root_limit: Some(134217728), grant_change: Some(ReplaceDirs([ReadOnlyDir("/proc"), Dir(".")])))),
-            ("platform@1/local_laws/test_local_creates_to_max_places", TestRun(root_limit: Some(134217728))),
-            ("platform@1/local_laws/test_local_units_run_together", TestRun(root_limit: Some(268435456))),
-            ("platform@1/local_laws/test_local_live_pin_and_projection", TestRun(root_limit: Some(134217728))),
-            ("platform@1/local_laws/test_local_sibling_stays_parked", TestRun(root_limit: Some(268435456))),
+            ("platform@1/platform/catalog_refusal_ends_attachment", TestRun(
+                root_limit: Some(134217728))),
+            ("platform@1/platform/class_rollout_approved_template", TestRun(
+                root_limit: Some(134217728))),
+            ("platform@1/platform/bucket_moved_activation_recovery", TestRun(
+                root_limit: Some(134217728))),
+            ("platform@1/platform/bucket_hand_install_adopts_at_12", TestRun(
+                root_limit: Some(134217728))),
+            ("platform@1/local_laws/test_local_workdir_held_once", TestRun(
+                root_limit: Some(134217728), grant_change: Some(ReplaceDirs([ReadOnlyDir("/proc"),
+                Dir(".")])))),
+            ("platform@1/local_laws/test_local_creates_to_max_places", TestRun(
+                root_limit: Some(134217728))),
+            ("platform@1/local_laws/test_local_units_run_together", TestRun(
+                root_limit: Some(268435456))),
+            ("platform@1/local_laws/test_local_live_pin_and_projection", TestRun(
+                root_limit: Some(134217728))),
+            ("platform@1/local_laws/test_local_sibling_stays_parked", TestRun(
+                root_limit: Some(268435456))),
             ("platform@1/local_laws/test_local_bucket_standalone", TestRun(
                 root_limit: Some(268435456),
                 grant_change: Some(ReplaceNonDir([
@@ -231,13 +248,20 @@ pkg_v1.Package(
                 ])),
             )),
             ("platform@1/store_tool/describe_matches_open", TestRun(root_limit: Some(536870912))),
-            ("platform@1/store_desk/stats_prints_persisted_scrub_round", TestRun(root_limit: Some(536870912))),
-            ("platform@1/store_desk/desk_verbs_write_nothing", TestRun(root_limit: Some(536870912))),
-            ("platform@1/store_desk/archive_desk_refuses_unless_present", TestRun(root_limit: Some(1073741824))),
-            ("platform@1/store_desk/export_consistency_and_formats", TestRun(root_limit: Some(1073741824))),
-            ("platform@1/store_desk/export_incremental_since", TestRun(root_limit: Some(1073741824))),
-            ("platform@1/platform/test_la11_host_adopts_restored_child", TestRun(root_limit: Some(536870912))),
-            ("platform@1/store_tool/test_la9_adoption_checks_restore_origin", TestRun(root_limit: Some(536870912))),
+            ("platform@1/store_desk/stats_prints_persisted_scrub_round", TestRun(
+                root_limit: Some(536870912))),
+            ("platform@1/store_desk/desk_verbs_write_nothing", TestRun(root_limit: Some(
+                536870912))),
+            ("platform@1/store_desk/archive_desk_refuses_unless_present", TestRun(
+                root_limit: Some(1073741824))),
+            ("platform@1/store_desk/export_consistency_and_formats", TestRun(
+                root_limit: Some(1073741824))),
+            ("platform@1/store_desk/export_incremental_since", TestRun(root_limit: Some(
+                1073741824))),
+            ("platform@1/platform/test_la11_host_adopts_restored_child", TestRun(
+                root_limit: Some(536870912))),
+            ("platform@1/store_tool/test_la9_adoption_checks_restore_origin", TestRun(
+                root_limit: Some(536870912))),
             ("platform@1/platform/edge_cross_front_tls_resumption", TestRun(
                 root_limit: Some(134217728),
                 grant_change: Some(ReplaceAll([
@@ -247,8 +271,10 @@ pkg_v1.Package(
                     Tasks,
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                     Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                    Net(Tls("edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
-                    Secret(parameter: "kek", source: File("fixtures/edge-ticket-kek.bin"), policy: "wrap"),
+                    Net(Tls(
+                        "edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
+                    Secret(parameter: "kek", source: File("fixtures/edge-ticket-kek.bin"),
+                        policy: "wrap"),
                 ])),
             )),
             ("platform@1/platform/edge_ticket_key_rotation_and_expiry", TestRun(
@@ -260,8 +286,10 @@ pkg_v1.Package(
                     Tasks,
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                     Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                    Net(Tls("edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
-                    Secret(parameter: "kek", source: File("fixtures/edge-ticket-kek.bin"), policy: "wrap"),
+                    Net(Tls(
+                        "edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
+                    Secret(parameter: "kek", source: File("fixtures/edge-ticket-kek.bin"),
+                        policy: "wrap"),
                 ])),
             )),
         ],

@@ -36,10 +36,10 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("s3", Published(package: "hirsel.ai/s3", major: 1,
-        root: "sha256:54f3929a4170d1c1dcb5749d110c2343ceb7b1189b69d2d53e17ab8a746114bb",
-        locator: Git(url: "https://github.com/hirsel-lang/s3",
-        rev: "59a7c1f005c4bcdaf5fadbb92f42155e7f770459", reference: None, dir: None),
-        authority: [Net, Clock, Random, Tasks, Secret, Cred])),
+            root: "sha256:b9400f87f94621dcf326f9559b3ef20d13e02219f706eef383c421fa8da2ce31",
+            locator: Git(url: "https://github.com/hirsel-lang/s3",
+            rev: "16c74b70d4df4c3ee87629020b21a82671ab4fdb", reference: None, dir: None),
+            authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("quic", Published(package: "hirsel.ai/quic", major: 1,
             root: "sha256:08321d11a7a3ecc90bc1de68fb8f3f52bb65d59b145b16ef5ebf17fbe86e023e",
             locator: Git(url: "https://github.com/hirsel-lang/quic",
@@ -50,10 +50,10 @@ pkg_v1.Package(
         ("certs", Published(
             package: "hirsel.ai/certs",
             major: 1,
-            root: "sha256:e93b78a84042f8803f8c054a1feee3990d4f2ed2eea912a874730bafa539b0b6",
+            root: "sha256:2b8083752326581930c5384d7263bee6b9f89aa924845685c100b135e28c2d13",
             locator: Git(
                 url: "https://github.com/hirsel-lang/certs",
-                rev: "eb59f4594c2ae20d992fd9da8bf032efbb5be479",
+                rev: "aa534c09109dfded6c591ba4edf5a77a7173b55d",
                 reference: None,
                 dir: Some("certs"),
             ),
@@ -187,8 +187,8 @@ pkg_v1.Package(
                     Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
             )),
-            ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(root_limit: Some(
-                536870912))),
+            ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(
+                root_limit: Some(536870912))),
             ("hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf", TestRun(
                 grant_change: Some(ReplaceNonDir([Stdout])))),
             ("hirsel.ai/fleet@1/laws/fleet_expired_udp_polls_keep_draining", TestRun(

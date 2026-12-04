@@ -202,9 +202,9 @@ pkg_v1.Package(
             authority: [Net, Clock, Random, Secret],
         )),
         ("s3", Published(package: "hirsel.ai/s3", major: 1,
-            root: "sha256:54f3929a4170d1c1dcb5749d110c2343ceb7b1189b69d2d53e17ab8a746114bb",
+            root: "sha256:b9400f87f94621dcf326f9559b3ef20d13e02219f706eef383c421fa8da2ce31",
             locator: Git(url: "https://github.com/hirsel-lang/s3",
-            rev: "59a7c1f005c4bcdaf5fadbb92f42155e7f770459", reference: None, dir: None),
+            rev: "16c74b70d4df4c3ee87629020b21a82671ab4fdb", reference: None, dir: None),
             authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
@@ -367,7 +367,10 @@ pkg_v1.Package(
             ("runner@1/runner/runner_event_sequence", TestRun(
                 root_limit: Some(134217728),
                 grant_change: Some(ReplaceNonDir([
-                    Clock, Tasks, Stdout, Stderr,
+                    Clock,
+                    Tasks,
+                    Stdout,
+                    Stderr,
                     Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                     Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
@@ -417,56 +420,57 @@ pkg_v1.Package(
             ("runner@1/runner_calls/test_fixture_granted", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/fixture_disk_backing_persists_and_upgrades", TestRun(
                 root_limit: Some(1342177280))),
-            ("runner@1/runner_calls/test_frame_argument_decodes_once", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/test_subscription_drops_expired_row", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/client_corpus_agrees_with_store", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner_calls/test_frame_argument_decodes_once", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_subscription_drops_expired_row", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/client_corpus_agrees_with_store", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner_calls/unrecovered_send_once", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/fixture_via_unrecovered", TestRun(root_limit: Some(
                 1342177280))),
-            ("runner@1/runner_calls/directory_claim_complete_rounds", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/one_origin_serves_app_route_and_wire", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/raw_route_reads_place_http_app_state", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/app_http_serves_routes_and_stops", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/app_http_starts_on_a_host_made_activation", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/app_http_refuses_sse_handoff_over_budget", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/app_http_uses_place_retry_delays", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/app_http_attenuates_managed_handlers", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/app_http_managed_unrecovered_calls", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner_calls/directory_claim_complete_rounds", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/one_origin_serves_app_route_and_wire", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/raw_route_reads_place_http_app_state", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_serves_routes_and_stops", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_starts_on_a_host_made_activation", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_refuses_sse_handoff_over_budget", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_uses_place_retry_delays", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_attenuates_managed_handlers", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/app_http_managed_unrecovered_calls", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/app_http_managed_ctx_random", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/app_http_managed_with_app_host_caps", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner/app_http_managed_with_app_host_caps", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/http_renderer_rows_carry_ordered_store_keys", TestRun(
                 root_limit: Some(1342177280))),
             ("runner@1/runner/lifecycle_stream_cancellation", TestRun(root_limit: Some(
                 1342177280))),
             ("runner@1/runner/http_stream_route_round_trip", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/webhook_executes_trigger_on_http_head", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner/webhook_executes_trigger_on_http_head", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_client_live_stream", TestRun(root_limit: Some(
                 1342177280))),
             ("runner@1/runner_calls/client_via_entries", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner_calls/test_client_positions_stored", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/lifecycle_deny_before_service", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/lifecycle_force_and_reopen", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/credential_canary_stays_out", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_client_positions_stored", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/lifecycle_deny_before_service", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/lifecycle_force_and_reopen", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/credential_canary_stays_out", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner_calls/lifecycle_close_causes", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner_calls/watched_wire_closes_on_revocation", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner_calls/watched_wire_closes_on_revocation", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner_calls/watched_wire_closes_on_revocation_at_write", TestRun(
                 root_limit: Some(1342177280))),
             ("runner@1/runner/lifecycle_mixed_transport_storm", TestRun(root_limit: Some(
@@ -480,32 +484,33 @@ pkg_v1.Package(
             ("runner@1/runner_calls/test_mint_scope", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_queue_lost_claimant", TestRun(root_limit: Some(
                 1342177280))),
-            ("runner@1/runner_calls/test_queue_without_attempt_mint", TestRun(root_limit: Some(
-                268435456))),
-            ("runner@1/runner_calls/test_queue_reconnect_keeps_claim", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/test_queue_no_double_hand_out", TestRun(root_limit: Some(
-                2684354560))),
+            ("runner@1/runner_calls/test_queue_without_attempt_mint", TestRun(
+                root_limit: Some(268435456))),
+            ("runner@1/runner_calls/test_queue_reconnect_keeps_claim", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_queue_no_double_hand_out", TestRun(
+                root_limit: Some(2684354560))),
             ("runner@1/runner_calls/test_queue_place_claims", TestRun(root_limit: Some(
                 2684354560))),
-            ("runner@1/runner_calls/test_grants_without_triggers", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/test_trigger_no_grant_refuses", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner_calls/test_stop_in_flight_attempt", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner_calls/test_grants_without_triggers", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_trigger_no_grant_refuses", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_stop_in_flight_attempt", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/test_subject_length_ingress", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_j2_binding", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner_calls/test_bind_revoked_close_at_directory_seal", TestRun(root_limit: Some(268435456))),
+            ("runner@1/runner_calls/test_bind_revoked_close_at_directory_seal", TestRun(
+                root_limit: Some(268435456))),
             ("runner@1/runner/default_disk_open", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/wire_for_root_small_host_and_full_throughput", TestRun(
                 root_limit: Some(1610612736))),
             ("runner@1/runner/runner_slow_request_flight_paired", TestRun(
                 root_limit: Some(134217728))),
-            ("runner@1/runner/room_zero_relay_reports_n_relay", TestRun(
-                root_limit: Some(134217728))),
-            ("runner@1/runner/default_disk_share_funds_executor", TestRun(root_limit: Some(
+            ("runner@1/runner/room_zero_relay_reports_n_relay", TestRun(root_limit: Some(
                 134217728))),
+            ("runner@1/runner/default_disk_share_funds_executor", TestRun(
+                root_limit: Some(134217728))),
             ("runner@1/runner/operate_derived_budgets", TestRun(
                 root_limit: Some(134217728),
                 grant_change: Some(ReplaceNonDir([
@@ -522,24 +527,24 @@ pkg_v1.Package(
                 134217728))),
             ("runner@1/runner/first_admission_installs_adm", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/room_admits_300_funded_peers", TestRun(root_limit: Some(268435456))),
-            ("runner@1/runner/waiter_set_not_installed_after_promotion", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/direct_destination_survives_full_block", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/room_decode_capacity_reports_loss", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner/waiter_set_not_installed_after_promotion", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/direct_destination_survives_full_block", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/room_decode_capacity_reports_loss", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/room_client_over_socket", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/local_member_publishes_without_session", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/room_via_admits_the_bound_principal", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner/local_member_publishes_without_session", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/room_via_admits_the_bound_principal", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/room_client_keeps_quiet_link", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/room_client_note_wakes_parked_waiter", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/room_client_note_survives_rejoin", TestRun(root_limit: Some(
-                1342177280))),
-            ("runner@1/runner/room_sender_burst_loses_nothing", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner/room_client_note_wakes_parked_waiter", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/room_client_note_survives_rejoin", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/room_sender_burst_loses_nothing", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/dev_identity_vectors", TestRun(grant_change: Some(ReplaceNonDir([
                 Stdout])))),
             // The gate trace: a 192 MiB Directory writer opening over std.sim.fs, printed to stdout.
@@ -549,15 +554,15 @@ pkg_v1.Package(
             )),
             // L21r: the front's run holds n_e = 192 MiB beside a 36,000,000 B store and the
             // HTTP listener, relay and client tasks.
-            ("runner@1/runner/refused_front_fails_after_recover_max", TestRun(root_limit: Some(
-                805306368))),
-            ("runner@1/runner/first_keyed_refusal_uses_reserved_reply", TestRun(root_limit: Some(
-                805306368))),
+            ("runner@1/runner/refused_front_fails_after_recover_max", TestRun(
+                root_limit: Some(805306368))),
+            ("runner@1/runner/first_keyed_refusal_uses_reserved_reply", TestRun(
+                root_limit: Some(805306368))),
             // L17: a store at the Tiered floor (r = 182,375,272 B, the pager's C + K + P
             // among it), the head, the HTTP listener, the relay and the client tasks.
             ("runner@1/runner/keyed_http_join_on_cold_read", TestRun(root_limit: Some(536870912))),
-            ("runner@1/runner/resident_install_releases_cold_held_run", TestRun(root_limit: Some(
-                536870912))),
+            ("runner@1/runner/resident_install_releases_cold_held_run", TestRun(
+                root_limit: Some(536870912))),
             ("runner@1/runner/bucket_reopens_without_objects_cache", TestRun(
                 root_limit: Some(134217728),
                 grant_change: Some(ReplaceNonDir([
@@ -570,14 +575,19 @@ pkg_v1.Package(
                     Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
             )),
-            ("runner@1/runner/activation_fate_survives_bucket_crash", TestRun(root_limit: Some(
-                1342177280))),
+            ("runner@1/runner/activation_fate_survives_bucket_crash", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/test_reader_prefix", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/test_reader_rebases_idle_cuts", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/test_reader_omission_fences_cached_content", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/test_reader_wire_relays_anonymous_sessions", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/test_reader_b_l2_outcome_with_its_state", TestRun(root_limit: Some(1342177280))),
-            ("runner@1/runner/test_reader_b_l4_write_leg_dedup_and_rebind", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_rebases_idle_cuts", TestRun(root_limit: Some(
+                1342177280))),
+            ("runner@1/runner/test_reader_omission_fences_cached_content", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_wire_relays_anonymous_sessions", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_b_l2_outcome_with_its_state", TestRun(
+                root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_b_l4_write_leg_dedup_and_rebind", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner/test_reader_hint", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_bounded_stale_holds", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/front_dynamic_gzip_round_trip", TestRun(
@@ -598,7 +608,8 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceAll([
                     Random,
                     Tasks,
-                    Secret(parameter: "kek", source: File("tests/edge-ticket-kek.bin"), policy: "wrap"),
+                    Secret(parameter: "kek", source: File("tests/edge-ticket-kek.bin"),
+                        policy: "wrap"),
                 ])),
             )),
             ("runner@1/runner/front_h3_alt_svc_iff_active", TestRun(root_limit: Some(536870912))),
@@ -608,15 +619,15 @@ pkg_v1.Package(
                 root_limit: Some(536870912))),
             ("runner@1/runner/front_h3_edge_stop_drains_at_goaway_boundary", TestRun(
                 root_limit: Some(536870912))),
-            ("runner@1/runner/front_h3_sni_parity_with_tcp_tls", TestRun(root_limit: Some(
-                536870912))),
+            ("runner@1/runner/front_h3_sni_parity_with_tcp_tls", TestRun(
+                root_limit: Some(536870912))),
             ("runner@1/runner/edge_supervised_http01_responds_before_rows_ready", TestRun(
                 root_limit: Some(536870912))),
             // E0: holds the 180 MiB edge acceptor beside std.sim.net's 20,000 pipes and 10,000 client sockets.
-            ("runner@1/runner/edge_slim_idle_connections_and_cap", TestRun(root_limit: Some(
-                536870912))),
-            ("runner@1/runner/edge_h2_serves_10000_idle_connections", TestRun(root_limit: Some(
-                4450000000))),
+            ("runner@1/runner/edge_slim_idle_connections_and_cap", TestRun(
+                root_limit: Some(536870912))),
+            ("runner@1/runner/edge_h2_serves_10000_idle_connections", TestRun(
+                root_limit: Some(4450000000))),
         ],
         refusals: Some([
             "refusals/ctx-escape.hirsel",
