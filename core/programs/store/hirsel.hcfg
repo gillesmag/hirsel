@@ -517,6 +517,7 @@ pkg_v1.Package(
             ("store_crash_sim_oracle.hirsel", "store"),
             ("store_crash_sim_oracle_laws.hirsel", "store"),
             ("store_sector_tear_laws.hirsel", "store"),
+            ("store_split_slot_laws.hirsel", "store"),
             ("store_retention_trace_laws.hirsel", "store"),
             ("store_tiered_backup_laws.hirsel", "store"),
             ("store_manifest_page_laws.hirsel", "store"),
@@ -716,6 +717,7 @@ pkg_v1.Package(
             ("store@1/store/test_store_sector_tear_oversized_pinned", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_sector_tear_oversized_forked", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_name_subset_checkpoint", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_store_split_slot_recovery", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_retention_trace", TestRun(root_limit: Some(536870912), grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
             ("store@1/store/test_l69_random_arm", TestRun(
                 root_limit: Some(268435456),

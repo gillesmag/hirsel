@@ -213,8 +213,8 @@ fn select_page_manifest_repairing(d: Dir, id: StoreId, take page_record: manifes
 }
 
 fn clean_selected_directory(d: Dir, id: StoreId, validated: manifest.ValidatedPageManifest,
-    prefix: DirectoryJournalPrefix, take holds: manifest.CollectedArchiveHolds) -> Result[(),
-    Error] waits {
+    prefix: DirectoryJournalPrefix, take holds: manifest.CollectedArchiveHolds, take mirror: Option[
+    manifest.ManifestMirror]) -> Result[(), Error] waits {
     let mut reservations = manifest.genesis_pack_disk()
     failure_result_from_rep(manifest.seed_direct_packs(mut reservations, prefix.introduced))?
     for place in prefix.introduced {
@@ -222,7 +222,7 @@ fn clean_selected_directory(d: Dir, id: StoreId, validated: manifest.ValidatedPa
             manifest.read_directory_direct(d, store_key_to_rep(id), place, None, false, None))?
     }
     let _ = failure_result_from_rep(
-        manifest.cleanup_page_manifest_with_holds(d, validated.manifest, take holds))?
+        manifest.cleanup_page_manifest_with_holds(d, validated.manifest, take holds, take mirror))?
     Ok(())
 }
 
@@ -301,6 +301,15 @@ fn disk_read_page_manifest(path: String, raw: Bytes) -> Result[(StoreId, manifes
 fn read_page_manifest_file(d: Dir) -> Result[(StoreId, manifest.PageManifest), Error] waits {
     let (id, take decoded) = failure_result_from_rep(manifest.read_page_manifest_file(d))?
     Ok((store_key_from_rep(id), take decoded))
+}
+
+// The writable recovery's selection under LOCK, with the mirror its cleanup
+// owes the other slot when the two slots differ.
+fn select_page_manifest_file(d: Dir) -> Result[(StoreId, manifest.PageManifest, Option[
+    manifest.ManifestMirror]), Error] waits {
+    let (id, take decoded, take mirror) = failure_result_from_rep(
+        manifest.select_page_manifest_file(d))?
+    Ok((store_key_from_rep(id), take decoded, take mirror))
 }
 
 fn seal_page_manifest_file(mut raw: Bytes, context: format.DiskContext, level_number: u32) ->

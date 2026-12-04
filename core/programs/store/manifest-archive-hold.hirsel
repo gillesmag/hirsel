@@ -393,13 +393,20 @@ pub fn carry_historical_packs(mut state: PackDiskState, kept: Map[u64, ()]) -> R
 }
 
 pub fn cleanup_page_manifest_with_holds(d: Dir, current: PageManifest,
-    take holds: CollectedArchiveHolds) -> Result[List[HeldReceipt], types.Failure] waits {
-    let (take kept, _) = cleanup_page_manifest_with_holds_counted(d, current, take holds)?
+    take holds: CollectedArchiveHolds, take mirror: Option[ManifestMirror]) -> Result[List[
+    HeldReceipt], types.Failure] waits {
+    let (take kept, _) = cleanup_page_manifest_with_holds_counted(d, current, take holds,
+        take mirror)?
     Ok(take kept)
 }
 
+// The shared counted cleanup of every writable Directory recovery. The
+// selected MANIFEST occupies both physical slots durably before the first
+// unlink (§3.2 open row): an O1 or mirror error returns before any removal.
 pub fn cleanup_page_manifest_with_holds_counted(d: Dir, current: PageManifest,
-    take holds: CollectedArchiveHolds) -> Result[(List[HeldReceipt], u64), types.Failure] waits {
+    take holds: CollectedArchiveHolds, take mirror: Option[ManifestMirror]) -> Result[(List[
+    HeldReceipt], u64), types.Failure] waits {
+    complete_manifest_mirror(d, take mirror)?
     let CollectedArchiveHolds(kept_receipts: take kept_receipts,
         protected_packs: take protected_packs, stale_files: take stale_files) = take holds
     let mut name = disk_allocation(scoped fn() -> Result[String, types.Failure] {

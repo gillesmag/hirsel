@@ -370,7 +370,7 @@ pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Er
     } else {
         None
     }
-    let limits = selected_directory_limits(o, None, read_page_manifest_file(d))?
+    let limits = selected_directory_limits(o, None, select_page_manifest_file(d))?
     if let Some(take held) = lock {
         failure_result_from_rep(manifest.disk_io(host.close(take held)))?
     }

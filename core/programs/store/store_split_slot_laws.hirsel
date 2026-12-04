@@ -1,0 +1,651 @@
+// Split MANIFEST slots across a writable recovery (STORE-SPEC §3.2, the open
+// row; §3.4 step 2b; §15.7 Unified cleanup). A power cut between a
+// checkpoint's two slot replacements leaves the nominal primary at G+1 and
+// its sibling at G, with G's predecessor segment, its END and G-only packs
+// still on disk. A read-only open changes no name and no byte. A writable
+// recovery, through the serving open or through operator cleanup, puts the
+// selected bytes in both slots durably before its first unlink. Losing only
+// the winner afterwards reopens from its repaired sibling at the same span.
+//
+// The expected values come from the spec, not from the store:
+//   - every acknowledged row survives every cut;
+//   - until the mirror's directory barrier returns, the directory holds the
+//     split image's names and bytes, apart from MANIFEST.tmp and the target
+//     slot, which holds its old bytes or the winner's;
+//   - an I/O error at O1 or in the mirror returns Io, releases LOCK and
+//     removes nothing;
+//   - after a recovery both slots hold the winner's exact bytes, and the
+//     files only G needed are gone.
+const SS_ROWS: u64 = 8
+
+const SS_REWRITTEN: u64 = 4
+
+const SS_FILE_LIMIT: u64 = 16777216
+
+type SsFile {
+    name: String,
+    raw: Bytes
+}
+
+type SsTx {
+    table: Table[u64, u64],
+    edits: List[(u64, u64)]
+}
+
+// The writable recovery entry the guard is exercised through.
+type SsEntry = SsServing | SsOperator
+
+// A mount stopped before its `k`th barrier or rename: the served op count at
+// the stop (its fault site), the image, and whether the entry returned Ok.
+type SsStop {
+    site: u64,
+    image: std.sim.fs.Fs,
+    finished: bool
+}
+
+// The split image and what the law derives from it.
+type SsSplit {
+    image: std.sim.fs.Fs,
+    files: List[SsFile],
+    primary: String,
+    sibling: String,
+    winner: Bytes,
+    // Files the recovery of G+1 removes: G's segment, its END and its packs.
+    gone: List[String]
+}
+
+fn ss_text(what: String, e: Error) -> String {
+    let mut text = string.from("split slot: ")
+    string.push(mut text, what)
+    string.push(mut text, " returned ")
+    string.push(mut text, csim_error_name(e))
+    take text
+}
+
+fn ss_named(what: String, name: String) -> String {
+    let mut text = string.from("split slot: ")
+    string.push(mut text, what)
+    string.push(mut text, " ")
+    string.push(mut text, name)
+    take text
+}
+
+fn ss_at(what: String, k: u64) -> String {
+    let mut text = string.from("split slot: ")
+    string.push(mut text, what)
+    string.push(mut text, " at stop ")
+    string.push_u64(mut text, k)
+    take text
+}
+
+fn ss_schema(mut db: Db) -> Result[Table[u64, u64], Error] waits {
+    let mut d = declare(db, Migrate)?
+    let declared = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = finish(mut d, take declared)?
+    let _ = seal(mut db, take d)?
+    Ok(take t)
+}
+
+// Commits `edits` in one transaction and waits until it is durable.
+fn ss_put(mut db: Db, rows: Table[u64, u64], edits: List[(u64, u64)]) -> Result[(), String] waits {
+    let job = SsTx(table: clone(rows), edits: clone(edits))
+    let ran = run(mut db, None, copy_env(job), fn(mut tx: Tx, env: SsTx) -> Result[(), Error] {
+        for (k, v) in env.edits {
+            put(mut tx, env.table, k, v)?
+        }
+        Ok(())
+    }) ?=> |e| ss_text("a commit", e)
+    let Committed(Done(ticket: t, ..)) = ran else {
+        return Error("split slot: a commit did not land")
+    }
+    durable(mut db, t) ?=> |e| ss_text("durable", e)
+    Ok(())
+}
+
+fn ss_edits(from: u64, to: u64, add: u64) -> List[(u64, u64)] {
+    let mut edits: List[(u64, u64)] = list.new()
+    for k in from .. to {
+        list.push(mut edits, (k, k + add))
+    }
+    take edits
+}
+
+// The acknowledged value of `k`: the rewrite before the split cut, else the
+// first write; `extra` is one later row.
+fn ss_want(k: u64) -> u64 {
+    if k < SS_REWRITTEN {
+        k + 101
+    } else {
+        k + 1
+    }
+}
+
+fn ss_check_rows(db: Db, rows: Table[u64, u64], extra: Option[(u64, u64)], what: String) -> Result[
+    (), String] waits {
+    let rd = reader(db, READER_PIN_MIN) ?=> |e| ss_text(what, e)
+    let s = snapshot(db)
+    for k in 0u64 .. SS_ROWS {
+        if get(rd, s, rows, k) ?=> |e| ss_text(what, e) != Some(ss_want(k)) {
+            return Error(ss_named(what, "lost an acknowledged row"))
+        }
+    }
+    if let Some((k, v)) = extra {
+        if get(rd, s, rows, k) ?=> |e| ss_text(what, e) != Some(v) {
+            return Error(ss_named(what, "lost the row written after the recovery"))
+        }
+    }
+    Ok(())
+}
+
+// Every file in `d` with its bytes, in name order.
+fn ss_files(d: Dir) -> Result[List[SsFile], String] waits {
+    let mut listed: List[std.dir.Entry] = list.new()
+    std.dir.list(d, mut listed, None) ?=> |_| "split slot: listing the store directory failed"
+    let mut out: List[SsFile] = list.new()
+    for e in listed {
+        let raw = failure_result_from_rep(manifest.disk_read_file(d, e.name,
+            SS_FILE_LIMIT)) ?=> |err| ss_text("reading a store file", err)
+        list.push(mut out, SsFile(name: clone(e.name), raw: take raw))
+    }
+    Ok(take out)
+}
+
+fn ss_get(files: List[SsFile], name: String) -> Option[Bytes] {
+    for f in files {
+        if f.name == name {
+            return Some(clone(f.raw))
+        }
+    }
+    None
+}
+
+fn ss_mounted_files(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs) -> Result[List[SsFile],
+    String] waits {
+    let (d, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone"
+    let files = ss_files(dir)
+    let _ = sim_disk_unmount(take d, take server)
+    files
+}
+
+fn ss_generation(raw: Bytes) -> Result[u64, String] {
+    let (_, m) = failure_result_from_rep(manifest.disk_read_page_manifest("MANIFEST",
+        raw)) ?=> |e| ss_text("decoding a slot", e)
+    Ok(m.generation)
+}
+
+// A cut that keeps every pending name change, or none of them.
+fn ss_cut(keep: bool) -> std.sim.world.Plan {
+    if keep {
+        return nc_cut(None, 0)
+    }
+    let mut words: List[u64] = list.new()
+    list.push(mut words, 0xffffffffffffffffu64)
+    list.push(mut words, 0u64)
+    let mut streams: List[List[u64]] = list.new()
+    list.push(mut streams, take words)
+    std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0, streams: take streams), 0)
+}
+
+// A closed store holding SS_ROWS acknowledged rows after `rounds` cuts.
+fn ss_base(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, rounds: u64) -> Result[(
+    std.sim.fs.Fs, Table[u64, u64]), String] waits {
+    let (d, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), CSIM_ROOM)
+    host.mkdir(d, "s") ?=> |_| "split slot: setup mkdir failed"
+    host.sync_dir(d) ?=> |_| "split slot: setup sync_dir failed"
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: setup open_dir failed"
+    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text("setup open", e)
+    let rows = ss_schema(mut db) ?=> |e| ss_text("setup schema", e)
+    for _ in 0u64 .. rounds {
+        ss_put(mut db, rows, ss_edits(0, SS_ROWS, 1))?
+        let _ = checkpoint(mut db) ?=> |e| ss_text("setup checkpoint", e)
+    }
+    close(take db) ?=> |e| ss_text("setup close", e)
+    Ok((sim_disk_unmount(take d, take server), take rows))
+}
+
+// Rewrites SS_REWRITTEN rows durably, then stops the mount before the
+// checkpoint's `k`th sync_dir and cuts power keeping no pending name. The
+// first such image whose nominal primary holds G+1 and whose sibling holds G
+// is the split.
+fn ss_split(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, base: std.sim.fs.Fs, rows: Table[
+    u64, u64]) -> Result[(std.sim.fs.Fs, u64), String] waits {
+    for k in 0u64 .. 64 {
+        let (tap, _taps): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
+            channel.new(CSIM_TAP)
+        let (gates, gated): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) =
+            channel.new(4u64)
+        let counter = latest.new(
+            arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
+        let (d, server) = sim_disk_mount_tapped_gated(tasks, c, clone(base), std.sim.world.plan(2),
+            CSIM_ROOM, take tap, take gated, latest.handle(counter))
+        let dir = host.open_dir(d, "s") ?=> |_| "split slot: fixture open_dir failed"
+        let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text("fixture open",
+            e)
+        ss_put(mut db, rows, ss_edits(0, SS_REWRITTEN, 101))?
+        let (fired, stop): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+        let _ = channel.try_send(gates, ArmStop(after: k, scope: SyncDirs, fired: take fired))
+        let _ = checkpoint(mut db)
+        trust_opt_out("crash-sim/fault", mut db)
+        drop(take db)
+        let mut image = sim_disk_unmount(take d, take server)
+        let Ok(true) = channel.try_receive(stop) else {
+            break
+        }
+        let mut none = ss_cut(false)
+        std.sim.fs.crash(mut image, mut none)
+        let mut torn: List[std.sim.world.Receipt] = list.new()
+        std.sim.fs.torn_writes(image, mut torn)
+        if list.len(torn) != 0 {
+            continue
+        }
+        let files = ss_mounted_files(tasks, c, clone(image))?
+        let (Some(a), Some(b)) = (ss_get(files, manifest.MANIFEST_A), ss_get(files,
+            manifest.MANIFEST_B)) else {
+            continue
+        }
+        let (ga, gb) = (ss_generation(a)?, ss_generation(b)?)
+        let high = order.max(ga, gb)
+        let primary = if high % 2 == 0 {
+            ga
+        } else {
+            gb
+        }
+        if ga != gb && order.min(ga, gb) + 1 == high && primary == high {
+            return Ok((take image, high))
+        }
+    }
+    Error("split slot: no checkpoint cut left the primary one generation ahead of its sibling")
+}
+
+// Runs the entry on `dir`. A serving open is dropped without a close, so no
+// later cut replaces the slots.
+fn ss_enter(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, dir: Dir, entry: SsEntry) ->
+    Result[(), Error] waits {
+    match entry {
+        SsServing => {
+            let mut db = open_funded(tasks, dir, c, r, clone(options))?
+            trust_opt_out("crash-sim/fault", mut db)
+            drop(take db)
+            Ok(())
+        },
+        SsOperator => cleanup_directory(dir, c, default_settings(), None),
+    }
+}
+
+// The entry on a fresh mount of `image`, stopped before its `k`th barrier or
+// rename. None when the entry served fewer than `k + 1` of them.
+fn ss_stop(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: std.sim.fs.Fs,
+    entry: SsEntry, k: u64) -> Result[Option[SsStop], String] waits {
+    let (tap, _taps): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
+        channel.new(CSIM_TAP)
+    let (gates, gated): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) =
+        channel.new(4u64)
+    let counter = latest.new(
+        arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
+    let (d, server) = sim_disk_mount_tapped_gated(tasks, c, take image, std.sim.world.plan(2),
+        CSIM_ROOM, take tap, take gated, latest.handle(counter))
+    let (fired, stop): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let _ = channel.try_send(gates, ArmStop(after: k, scope: BarriersAndRenames, fired: take fired))
+    let entered = match host.open_dir(d, "s") {
+        Ok(dir) => ss_enter(tasks, c, r, options, dir, entry),
+        Error(e) => Error(Io(e)),
+    }
+    let site = latest.read(counter).all
+    let stopped = sim_disk_unmount(take d, take server)
+    let Ok(true) = channel.try_receive(stop) else {
+        return Ok(None)
+    }
+    let finished = if let Ok(()) = entered {
+        true
+    } else {
+        false
+    }
+    Ok(Some(SsStop(site, image: take stopped, finished)))
+}
+
+// Before the mirror's barrier returns: the split image's names and bytes,
+// apart from MANIFEST.tmp and the target slot at either rename image.
+fn ss_untouched(split: SsSplit, now: List[SsFile], what: String) -> Result[(), String] {
+    for f in split.files {
+        if f.name == "MANIFEST.tmp" {
+            continue
+        }
+        let Some(raw) = ss_get(now, f.name) else {
+            return Error(ss_named(what, ss_named("removed", f.name)))
+        }
+        if raw != f.raw && !(f.name == split.sibling && raw == split.winner) {
+            return Error(ss_named(what, ss_named("changed", f.name)))
+        }
+    }
+    for f in now {
+        if f.name != "MANIFEST.tmp" && ss_get(split.files, f.name) == None {
+            return Error(ss_named(what, ss_named("created", f.name)))
+        }
+    }
+    Ok(())
+}
+
+// After a recovery: both slots hold the winner's bytes and G's files are
+// gone.
+fn ss_recovered(split: SsSplit, now: List[SsFile], what: String) -> Result[(), String] {
+    if ss_get(now, split.primary) != Some(clone(split.winner)) || ss_get(now, split.sibling) !=
+        Some(clone(split.winner)) {
+        return Error(ss_named(what, "left a slot without the winner's bytes"))
+    }
+    for name in split.gone {
+        if ss_get(now, name) != None {
+            return Error(ss_named(what, ss_named("kept a file only G needed:", name)))
+        }
+    }
+    Ok(())
+}
+
+// A writable open of `image` recovers every row and the mirrored slots.
+fn ss_reopen(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: std.sim.fs.Fs,
+    rows: Table[u64, u64], split: SsSplit, what: String) -> Result[(), String] waits {
+    let (d, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(4), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone after a cut"
+    let db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text(what, e)
+    ss_check_rows(db, rows, None, what)?
+    ss_recovered(split, ss_files(dir)?, what)?
+    close(take db) ?=> |e| ss_text(what, e)
+    let _ = sim_disk_unmount(take d, take server)
+    Ok(())
+}
+
+// The split image's facts, with the files the operator cleanup of a copy
+// removes.
+fn ss_facts(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, high: u64) -> Result[SsSplit,
+    String] waits {
+    let files = ss_mounted_files(tasks, c, clone(image))?
+    let primary = manifest.manifest_slot_name(high)
+    let sibling = manifest.manifest_sibling_name(high)
+    let Some(winner) = ss_get(files, primary) else {
+        return Error("split slot: the split image has no primary")
+    }
+    let Some(older) = ss_get(files, sibling) else {
+        return Error("split slot: the split image has no sibling")
+    }
+    let (_, older_m) = failure_result_from_rep(manifest.disk_read_page_manifest(sibling,
+        older)) ?=> |e| ss_text("decoding the sibling", e)
+    let segment = failure_result_from_rep(manifest.journal_path(older_m.first_live,
+        "")) ?=> |e| ss_text("naming G's segment", e)
+    let end = failure_result_from_rep(manifest.journal_path(older_m.first_live,
+        ".end")) ?=> |e| ss_text("naming G's END", e)
+    let (d, server) = sim_disk_mount(tasks, c, clone(image), std.sim.world.plan(5), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone"
+    cleanup_directory(dir, c, default_settings(), None) ?=> |e| ss_text("operator cleanup", e)
+    let cleaned = ss_files(dir)?
+    let _ = sim_disk_unmount(take d, take server)
+    let mut gone: List[String] = list.new()
+    let mut packs = 0u64
+    for f in files {
+        if f.name != "MANIFEST.tmp" && ss_get(cleaned, f.name) == None {
+            if string.starts_with(f.name, "p-") {
+                packs += 1
+            }
+            list.push(mut gone, clone(f.name))
+        }
+    }
+    if ss_get(files, segment) == None || ss_get(files, end) == None || ss_get(cleaned, segment) !=
+        None || packs == 0 {
+        let mut text = string.from(
+            "split slot: the split image lacks G's segment, its END or a G-only pack; files:")
+        for f in files {
+            string.push(mut text, " ")
+            string.push(mut text, f.name)
+        }
+        return Error(take text)
+    }
+    Ok(SsSplit(image: take image, files: take files, primary, sibling, winner: take winner,
+        gone: take gone))
+}
+
+// Read-only open of the split image: every row, and no name or byte changed.
+fn ss_read_only(tasks: Tasks, c: Clock, options: OpenPlan, split: SsSplit, rows: Table[u64, u64]) ->
+    Result[(), String] waits {
+    let (d, server) = sim_disk_mount(tasks, c, clone(split.image), std.sim.world.plan(6), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone"
+    let source = open_read_only_funded(dir, c, clone(options)) ?=> |e| ss_text("read-only open", e)
+    for k in 0u64 .. SS_ROWS {
+        if read_only_get(source, rows, k) ?=> |e| ss_text("read-only get", e) != Some(ss_want(k)) {
+            return Error("split slot: the read-only open lost an acknowledged row")
+        }
+    }
+    drop(take source)
+    let after = ss_files(dir)?
+    let _ = sim_disk_unmount(take d, take server)
+    if list.len(after) != list.len(split.files) {
+        return Error("split slot: the read-only open created or removed a file")
+    }
+    for i in 0u64 .. list.len(after) {
+        if after[i].name != split.files[i].name || after[i].raw != split.files[i].raw {
+            return Error(ss_named("the read-only open changed", after[i].name))
+        }
+    }
+    Ok(())
+}
+
+// The guard through one entry. Stops before each barrier and rename locate
+// the mirror's rename (the first stop whose image holds the winner in the
+// target slot is one past it); every stop up to its barrier removed
+// nothing, and each stop, cut with all or none of its pending names,
+// reopens. An I/O error at O1, the temporary's sync, the rename and the
+// barrier then fails the entry with no removal, and a retry on the same
+// mount completes it.
+fn ss_guard(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, split: SsSplit, rows: Table[u64,
+    u64], entry: SsEntry) -> Result[(), String] waits {
+    let mut sites: List[u64] = list.new()
+    let mut images: List[std.sim.fs.Fs] = list.new()
+    let mut mirrored: Option[u64] = None
+    for k in 0u64 .. 64 {
+        let Some(take stop) = ss_stop(tasks, c, r, options, clone(split.image), entry, k)? else {
+            break
+        }
+        let now = ss_mounted_files(tasks, c, clone(stop.image))?
+        if mirrored == None && ss_get(now, split.sibling) == Some(clone(split.winner)) {
+            mirrored = Some(k)
+        }
+        list.push(mut sites, stop.site)
+        list.push(mut images, clone(stop.image))
+        if stop.finished {
+            break
+        }
+    }
+    let Some(past) = mirrored else {
+        return Error("split slot: no stop showed the winner renamed onto the other slot")
+    }
+    if past < 3 || past >= list.len(sites) {
+        return Error(
+            ss_at("the mirror rename has no O1 and sync before it or barrier after it", past))
+    }
+    let rename = past - 1
+    // O1: the last sync_dir served before the temporary's sync.
+    let mut o1: Option[u64] = None
+    let mut probe = rename - 1
+    while probe > 0 limit rename {
+        probe -= 1
+        if ss_probe(tasks, c, r, options, split, entry, sites[probe])? == "sync_dir" {
+            o1 = Some(probe)
+            break
+        }
+    }
+    let Some(selected) = o1 else {
+        return Error("split slot: no sync_dir precedes the mirror")
+    }
+    let mut rename_images = 0u64
+    for k in 0u64 .. list.len(images) {
+        if k <= rename + 1 {
+            let now = ss_mounted_files(tasks, c, clone(images[k]))?
+            ss_untouched(split, now, ss_at("before the mirror barrier", k))?
+        }
+        for keep in [true, false] {
+            let mut crashed: std.sim.fs.Fs = clone(images[k])
+            let mut cut = ss_cut(keep)
+            std.sim.fs.crash(mut crashed, mut cut)
+            if k == rename + 1 {
+                let now = ss_mounted_files(tasks, c, clone(crashed))?
+                rename_images |= if ss_get(now, split.sibling) == Some(clone(split.winner)) {
+                    1u64
+                } else {
+                    2u64
+                }
+            }
+            ss_reopen(tasks, c, r, options, take crashed, rows, split,
+                ss_at("reopen after a cut", k))?
+        }
+    }
+    if rename_images != 3 {
+        return Error("split slot: a cut at the barrier did not leave both rename images")
+    }
+    for (k, op) in [(selected, "sync_dir"), (rename - 1, "sync"), (rename, "rename"), (rename + 1,
+        "sync_dir")] {
+        ss_refuse(tasks, c, r, options, split, rows, entry, sites[k], op)?
+    }
+    Ok(())
+}
+
+// The operation an I/O error at `site` refuses during the entry.
+fn ss_probe(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, split: SsSplit, entry: SsEntry,
+    site: u64) -> Result[String, String] waits {
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
+        CSIM_TAP)
+    let mut plan = std.sim.world.plan(2)
+    std.sim.world.script(mut plan, site, Eio)
+    let (d, server) = sim_disk_mount_tapped(tasks, c, clone(split.image), take plan, CSIM_ROOM,
+        Some(take tx))
+    if let Ok(dir) = host.open_dir(d, "s") {
+        let _ = ss_enter(tasks, c, r, options, dir, entry)
+    }
+    let _ = sim_disk_unmount(take d, take server)
+    let Ok(receipt) = channel.try_receive(rx) else {
+        return Error("split slot: a probe fault did not reach the disk")
+    }
+    Ok(clone(receipt.op))
+}
+
+// An I/O error at `site`, which must be the mirror sequence's `op`, fails
+// the entry with Io and no removal; a retry on the same mount recovers.
+fn ss_refuse(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, split: SsSplit, rows: Table[u64,
+    u64], entry: SsEntry, site: u64, op: String) -> Result[(), String] waits {
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
+        CSIM_TAP)
+    let mut plan = std.sim.world.plan(2)
+    std.sim.world.script(mut plan, site, Eio)
+    let (d, server) = sim_disk_mount_tapped(tasks, c, clone(split.image), take plan, CSIM_ROOM,
+        Some(take tx))
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone"
+    match ss_enter(tasks, c, r, options, dir, entry) {
+        Error(Io(_)) => (),
+        Error(e) => return Error(ss_text(ss_named("the refused", op), e)),
+        Ok(()) => return Error(ss_named("an entry ignored a refused", op)),
+    }
+    let Ok(receipt) = channel.try_receive(rx) else {
+        return Error(ss_named("the fault did not reach the", op))
+    }
+    // The sim names a refused rename "refused", without a path; the sync
+    // names the temporary.
+    let want = if op == "rename" {
+        "refused"
+    } else {
+        clone(op)
+    }
+    if receipt.site != site || receipt.op != want || (op == "sync" && !string.ends_with(
+        receipt.path, "MANIFEST.tmp")) {
+        let mut text = ss_named("the fault hit another operation than the mirror's", op)
+        string.push(mut text, ": ")
+        string.push(mut text, receipt.op)
+        string.push(mut text, " ")
+        string.push(mut text, receipt.path)
+        string.push(mut text, " at ")
+        string.push_u64(mut text, receipt.site)
+        string.push(mut text, ", wanted ")
+        string.push_u64(mut text, site)
+        return Error(take text)
+    }
+    let refused = ss_files(dir)?
+    ss_untouched(split, refused, ss_named("after a refused", op))?
+    if op == "rename" && ss_get(refused, split.sibling) != ss_get(split.files, split.sibling) {
+        return Error("split slot: a refused rename replaced the target slot")
+    }
+    ss_enter(tasks, c, r, options, dir, entry) ?=> |e| ss_text(
+        ss_named("the retry after a refused", op), e)
+    let db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text("the open after a retry",
+        e)
+    ss_check_rows(db, rows, None, ss_named("the open after a refused", op))?
+    ss_recovered(split, ss_files(dir)?, ss_named("the retry after a refused", op))?
+    close(take db) ?=> |e| ss_text("the close after a retry", e)
+    let _ = sim_disk_unmount(take d, take server)
+    Ok(())
+}
+
+// After a recovery and one more acknowledged row, with no cut since, lose
+// only the winner: remove the primary when it is A, corrupt it when it is B.
+// The next open selects the repaired sibling, repairs the primary from it,
+// and recovers every row at the same version, generation and uncovered span.
+fn ss_lose_winner(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, split: SsSplit, rows: Table[
+    u64, u64]) -> Result[(), String] waits {
+    let (d, server) = sim_disk_mount(tasks, c, clone(split.image), std.sim.world.plan(7), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone"
+    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text("recovery", e)
+    let extra = (50u64, 777u64)
+    let mut later: List[(u64, u64)] = list.new()
+    list.push(mut later, extra)
+    ss_put(mut db, rows, later)?
+    let uncovered = queue_accounting(disk_state(db)).uncovered
+    let at = version(snapshot(db))
+    let generation = db.accounting.checkpointed
+    trust_opt_out("crash-sim/fault", mut db)
+    drop(take db)
+    let held = ss_files(dir)?
+    if ss_get(held, split.primary) != Some(clone(split.winner)) || ss_get(held, split.sibling) !=
+        Some(clone(split.winner)) {
+        return Error("split slot: the slots differ from the winner before it is lost")
+    }
+    if split.primary == manifest.MANIFEST_A {
+        host.remove(dir, split.primary) ?=> |_| "split slot: removing the winner failed"
+    } else {
+        let mut bad: Bytes = clone(split.winner)
+        bad[list.len(bad) - 1] ^= 0xffu8
+        failure_result_from_rep(manifest.disk_write_synced(dir, split.primary,
+            bad)) ?=> |e| ss_text("corrupting the winner", e)
+    }
+    host.sync_dir(dir) ?=> |_| "split slot: syncing the lost winner failed"
+    let again = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text(
+        "the open without the winner", e)
+    ss_check_rows(again, rows, Some(extra), "the open without the winner")?
+    if version(snapshot(again)) != at || again.accounting.checkpointed != generation ||
+        queue_accounting(disk_state(again)).uncovered != uncovered {
+        return Error("split slot: the open without the winner replayed another span")
+    }
+    let repaired = ss_files(dir)?
+    if ss_get(repaired, split.primary) != Some(clone(split.winner)) || ss_get(repaired,
+        split.sibling) != Some(clone(split.winner)) {
+        return Error("split slot: the open without the winner did not repair the primary")
+    }
+    close(take again) ?=> |e| ss_text("the close without the winner", e)
+    let _ = sim_disk_unmount(take d, take server)
+    Ok(())
+}
+
+@test
+fn test_store_split_slot_recovery(tasks: Tasks, c: Clock) -> Result[(), String] waits {
+    let r = provide.random(1)
+    let options = st_options(None)
+    let mut parities = 0u64
+    for rounds in 1u64 .. 3 {
+        let (base, rows) = ss_base(tasks, c, r, options, rounds)?
+        let (image, high) = ss_split(tasks, c, r, options, base, rows)?
+        parities |= 1u64 << (high % 2)
+        let split = ss_facts(tasks, c, take image, high)?
+        ss_read_only(tasks, c, options, split, rows)?
+        ss_guard(tasks, c, r, options, split, rows, SsServing)?
+        ss_guard(tasks, c, r, options, split, rows, SsOperator)?
+        ss_lose_winner(tasks, c, r, options, split, rows)?
+    }
+    if parities != 3 {
+        return Error("split slot: the cases did not cover both slot parities")
+    }
+    Ok(())
+}

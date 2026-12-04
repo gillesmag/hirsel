@@ -128,15 +128,15 @@ fn install_dir_archive_plan(mut state: DiskState, take plan: manifest.DirArchive
 
 fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: ArchiveOpenMode) ->
     Result[journal.DiskStartup, Error] waits {
-    disk_start_selected(d, c, r, options, mode, read_page_manifest_file(d), None)
+    disk_start_selected(d, c, r, options, mode, select_page_manifest_file(d), None)
 }
 
 fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: ArchiveOpenMode,
-    take selected: Result[(StoreId, manifest.PageManifest), Error], evolution: Option[
-    EvolutionOpen]) -> Result[journal.DiskStartup, Error] waits {
+    take selected: Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error],
+    evolution: Option[EvolutionOpen]) -> Result[journal.DiskStartup, Error] waits {
     let mut repaired: Map[u64, ()] = map.new()
     let mut loaded_pair = match take selected {
-        Ok((id, take page_record)) => {
+        Ok((id, take page_record, take mirror)) => {
             failure_result_from_rep(manifest.check_expected_store(
                 optional_store_key_to_rep(options.expect), store_key_to_rep(id)))?
             check_recorded_open_limits(options, page_record.limits, page_record.streams_max)?
@@ -160,7 +160,7 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
             if bound_id != 0 {
                 match mode {
                     ServingDefault => {
-                        clean_selected_directory(d, id, validated, prefix, take holds)?
+                        clean_selected_directory(d, id, validated, prefix, take holds, take mirror)?
                         return Error(Missing("archive"))
                     },
                     ServingPreview(_) => return Error(PreviewSource),
@@ -178,7 +178,7 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
                 page_layout.count(page_layout.image_of(loaded.lists.deferred)) != 0) {
                 return Error(Missing("cache_bytes"))
             }
-            (take loaded, take prefix, take holds)
+            (take loaded, take prefix, take holds, take mirror)
         },
         Error(Io(NotFound)) => {
             if let ServingPreview(_) = mode {
@@ -213,7 +213,7 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
         },
         Error(take problem) => return Error(take problem),
     }
-    let (take loaded_init, take prefix, take holds) = take loaded_pair
+    let (take loaded_init, take prefix, take holds, take mirror) = take loaded_pair
     let mut loaded = take loaded_init
     let manifested = disk_allocation(scoped fn() -> Result[pages.State, Error] {
         failure_result_from_rep(
@@ -274,7 +274,7 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
         failure_result_from_rep(manifest.mark_pack_damaged(mut page_disk, damaged))?
     }
     let (take kept_receipts, sweep_entries) = failure_result_from_rep(
-        manifest.cleanup_page_manifest_with_holds_counted(d, page_record, take holds))?
+        manifest.cleanup_page_manifest_with_holds_counted(d, page_record, take holds, take mirror))?
     // Fence the removal of an orphan END before making its successor HEADER.
     let orphan_end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
     let _ = failure_result_from_rep(manifest.disk_remove_optional(d, orphan_end))?
@@ -360,7 +360,7 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
     require_writable_directory(d, "Store directory")?
     let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0),
         lock_poll(supplied.journal), check_plan)?
-    let selected = read_page_manifest_file(d)
+    let selected = select_page_manifest_file(d)
     let limits = selected_directory_limits(supplied, expected, selected)?
     let mut options = bind_selected_writer(input, limits)?
     options.repair_sources = take sources
@@ -372,9 +372,10 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
 }
 
 fn selected_directory_limits(supplied: Settings, expected: Option[StoreId], selected: Result[(
-    StoreId, manifest.PageManifest), Error]) -> Result[types.LimitsRep, Error] {
+    StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error]) -> Result[
+    types.LimitsRep, Error] {
     Ok(match selected {
-        Ok((id, record)) => {
+        Ok((id, record, _)) => {
             failure_result_from_rep(manifest.check_expected_store(
                 optional_store_key_to_rep(expected), store_key_to_rep(id)))?
             check_genesis_choice(supplied.limits, supplied.streams_max, record.limits,
@@ -428,8 +429,9 @@ fn open_archive_session(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Open
 
 /// Operator-tool cleanup for a Directory store (STORE-SPEC §15.7): takes LOCK,
 /// durably selects MANIFEST (O1), validates MANIFEST + all matching older `m-<g>`
-/// receipts, removes stale/future receipts, dead packs and obsolete segments,
-/// and stops cleanly without releasing archive holds or opening a writer.
+/// receipts, mirrors the selected MANIFEST onto a differing slot, then removes
+/// stale/future receipts, dead packs and obsolete segments, and stops cleanly
+/// without releasing archive holds or opening a writer.
 pub fn cleanup_directory(d: Dir, c: Clock, supplied: Settings, expected: Option[StoreId]) -> Result[
     (), Error] waits {
     if let Some(key) = invalid_store_setting(Directory, supplied) {
@@ -438,14 +440,14 @@ pub fn cleanup_directory(d: Dir, c: Clock, supplied: Settings, expected: Option[
     require_writable_directory(d, "Store cleanup target")?
     let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0),
         lock_poll(supplied.journal), false)?
-    let (id, take page_record) = read_page_manifest_file(d)?
+    let (id, take page_record, take mirror) = select_page_manifest_file(d)?
     failure_result_from_rep(
         manifest.check_expected_store(optional_store_key_to_rep(expected), store_key_to_rep(id)))?
     check_genesis_choice(supplied.limits, supplied.streams_max, page_record.limits,
         page_record.streams_max)?
     let (take validated, take prefix, take holds) = select_page_manifest_holds(d, id,
         take page_record, c, lock_poll(supplied.journal), None)?
-    clean_selected_directory(d, id, validated, prefix, take holds)?
+    clean_selected_directory(d, id, validated, prefix, take holds, take mirror)?
     drop(take lock)
     Ok(())
 }

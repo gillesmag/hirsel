@@ -445,20 +445,42 @@ fn read_manifest_slot(d: Dir, slot: String) -> Result[ManifestSlotRead, types.Fa
     }
 }
 
-fn select_manifest_slot(d: Dir) -> Result[(Bytes, types.StoreKey, PageManifest),
-    types.Failure] waits {
+// The selected slot and the other physical slot. `mirrored` holds when the
+// other slot already has exactly `raw`.
+type SelectedSlot {
+    raw: Bytes,
+    id: types.StoreKey,
+    manifest: PageManifest,
+    other: String,
+    mirrored: bool,
+}
+
+/// What a writable recovery still owes the unselected slot before its first
+/// unlink (§3.2, §3.4 step 2b): the selected slot's exact bytes, to be
+/// written onto `slot`, the other physical slot.
+pub type ManifestMirror {
+    slot: String,
+    raw: Bytes,
+}
+
+fn select_manifest_slot(d: Dir) -> Result[SelectedSlot, types.Failure] waits {
     let a = read_manifest_slot(d, MANIFEST_A)?
     let b = read_manifest_slot(d, MANIFEST_B)?
     match (take a, take b) {
         (SlotValid(take raw_a, id_a, take m_a), SlotValid(take raw_b, id_b, take m_b)) => {
+            let mirrored = raw_a == raw_b
             if m_b.generation > m_a.generation {
-                Ok((take raw_b, id_b, take m_b))
+                Ok(SelectedSlot(raw: take raw_b, id: id_b, manifest: take m_b, other: MANIFEST_A,
+                    mirrored))
             } else {
-                Ok((take raw_a, id_a, take m_a))
+                Ok(SelectedSlot(raw: take raw_a, id: id_a, manifest: take m_a, other: MANIFEST_B,
+                    mirrored))
             }
         },
-        (SlotValid(take raw_a, id_a, take m_a), _) => Ok((take raw_a, id_a, take m_a)),
-        (_, SlotValid(take raw_b, id_b, take m_b)) => Ok((take raw_b, id_b, take m_b)),
+        (SlotValid(take raw_a, id_a, take m_a), _) => Ok(SelectedSlot(raw: take raw_a, id: id_a,
+            manifest: take m_a, other: MANIFEST_B, mirrored: false)),
+        (_, SlotValid(take raw_b, id_b, take m_b)) => Ok(SelectedSlot(raw: take raw_b, id: id_b,
+            manifest: take m_b, other: MANIFEST_A, mirrored: false)),
         (SlotCorrupt(take err_a), _) => Error(take err_a),
         (SlotAbsent, SlotCorrupt(take err_b)) => Error(take err_b),
         (SlotAbsent, SlotAbsent) => Error(Io(NotFound)),
@@ -466,14 +488,27 @@ fn select_manifest_slot(d: Dir) -> Result[(Bytes, types.StoreKey, PageManifest),
 }
 
 pub fn read_page_manifest_bytes(d: Dir) -> Result[Bytes, types.Failure] waits {
-    let (take raw, _, _) = select_manifest_slot(d)?
+    let SelectedSlot(raw: take raw, ..) = select_manifest_slot(d)?
     Ok(take raw)
 }
 
 pub fn read_page_manifest_file(d: Dir) -> Result[(types.StoreKey, PageManifest),
     types.Failure] waits {
-    let (_, id, take parsed) = select_manifest_slot(d)?
+    let SelectedSlot(id, manifest: take parsed, ..) = select_manifest_slot(d)?
     Ok((id, take parsed))
+}
+
+/// The writable recovery's selection under LOCK: the selected MANIFEST and,
+/// only when the slots differ, the mirror its counted cleanup must complete
+/// before the first unlink.
+pub fn select_page_manifest_file(d: Dir) -> Result[(types.StoreKey, PageManifest, Option[
+    ManifestMirror]), types.Failure] waits {
+    let SelectedSlot(raw: take raw, id, manifest: take parsed, other, mirrored) =
+        select_manifest_slot(d)?
+    if mirrored {
+        return Ok((id, take parsed, None))
+    }
+    Ok((id, take parsed, Some(ManifestMirror(slot: other, raw: take raw))))
 }
 
 fn disk_check_stamp(path: String, at: u64, raw: Bytes, slot_order: u64, next_stamp: u64) -> Result[
@@ -1015,19 +1050,6 @@ pub fn cleanup_dead_packs_keeping_counted(d: Dir, inventory: Map[u64, pages.Page
     Ok(scanned)
 }
 
-pub fn cleanup_page_manifest(d: Dir, validated: ValidatedPageManifest) -> Result[(),
-    types.Failure] waits {
-    let mut name = disk_allocation(scoped fn() -> Result[String, types.Failure] {
-        Ok(string.with_capacity(26))
-    })?
-    let _ = disk_remove_optional(d, "MANIFEST.tmp")?
-    cleanup_dead_packs(d, validated.inventory, mut name)?
-    for old in validated.manifest.prev_first .. validated.manifest.first_live {
-        remove_numbered(d, "j-", old, true, mut name)?
-    }
-    Ok(())
-}
-
 fn manifest_raw_generation(raw: Bytes) -> u64 {
     if list.len(raw) >= 64u64 {
         format.read_le(raw, 56u64, 8u64)
@@ -1042,16 +1064,28 @@ pub fn write_manifest_slots_synced(d: Dir, raw: Bytes) -> Result[(), types.Failu
     disk_write_synced(d, manifest_sibling_name(gen), raw)
 }
 
+// One slot replacement: `raw` under `MANIFEST.tmp`, synced and closed,
+// renamed onto `slot`, then the directory barrier.
+fn replace_manifest_slot(d: Dir, slot: String, raw: Bytes) -> Result[(), types.Failure] waits {
+    disk_write_synced(d, "MANIFEST.tmp", raw)?
+    disk_io(host.rename(d, "MANIFEST.tmp", slot))?
+    disk_io(host.sync_dir(d))
+}
+
+/// Completes a writable recovery's missing mirror (§3.4 step 2b). Until its
+/// barrier returns, both generations' recovery inputs stay on disk.
+pub fn complete_manifest_mirror(d: Dir, mirror: Option[ManifestMirror]) -> Result[(),
+    types.Failure] waits {
+    match mirror {
+        Some(m) => replace_manifest_slot(d, m.slot, m.raw),
+        None => Ok(()),
+    }
+}
+
 pub fn publish_manifest_slots(d: Dir, raw: Bytes) -> Result[(), types.Failure] waits {
     let gen = manifest_raw_generation(raw)
-    let primary = manifest_slot_name(gen)
-    let sibling = manifest_sibling_name(gen)
-    disk_write_synced(d, "MANIFEST.tmp", raw)?
-    disk_io(host.rename(d, "MANIFEST.tmp", primary))?
-    disk_io(host.sync_dir(d))?
-    disk_write_synced(d, "MANIFEST.tmp", raw)?
-    disk_io(host.rename(d, "MANIFEST.tmp", sibling))?
-    disk_io(host.sync_dir(d))
+    replace_manifest_slot(d, manifest_slot_name(gen), raw)?
+    replace_manifest_slot(d, manifest_sibling_name(gen), raw)
 }
 
 pub fn publish_page_manifest_bytes(d: Dir, raw: Bytes) -> Result[(), types.Failure] waits {
