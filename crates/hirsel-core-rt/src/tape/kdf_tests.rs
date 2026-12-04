@@ -478,3 +478,58 @@ fn no_key_in_recording() {
         }
     }
 }
+#[test]
+fn raw_argon2id_recomputes_the_tag_on_replay() {
+    use hirsel_rt_host::argon2id::hirsel_core_argon2id;
+
+    let header = header(REVISION);
+    let mut store = Store::default();
+    for mode in [Mode::Record, Mode::Replay] {
+        in_task(mode == Mode::Record, &mut |context| {
+            // SAFETY: the task pins the tape directory, operands and output.
+            unsafe {
+                let (provider, handle) = store.dir();
+                let dir = Inner { provider, handle };
+                let input = match mode {
+                    Mode::Record => TapeInput::Record {
+                        dir,
+                        name: b"argon",
+                        header: &header,
+                    },
+                    Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"argon").unwrap()),
+                };
+                let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
+                let mut data = [0; 32];
+                let mut out = Buffer {
+                    data: data.as_mut_ptr(),
+                    len: 0,
+                    capacity: data.len(),
+                };
+                let available = (*context).available();
+                let salt = b"somesalt";
+                hirsel_core_argon2id(
+                    context,
+                    PASSWORD.as_ptr(),
+                    PASSWORD.len() as u64,
+                    salt.as_ptr(),
+                    salt.len() as u64,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    256,
+                    2,
+                    2,
+                    32,
+                    &mut out,
+                    0,
+                );
+                assert_eq!(out.len, 32);
+                assert_eq!(data.as_slice(), unhex(ARGON_TAG_HEX));
+                assert_eq!((*context).available(), available);
+                tape.end(&Ending::returned(&[])).unwrap();
+            }
+        });
+    }
+}

@@ -1,7 +1,8 @@
 //! Pool callbacks: the tied scheduler reaches the unit pool only through
 //! these, so an executable that never enables the pool keeps none of it.
-use super::host_calls::{HostCall, run_off_slot};
+use super::host_calls::{HostCall, run_off_slot, run_off_slot_charged};
 use super::{Pool, Ready, SharedMemory, park_unit, reply, wake_unit, yield_unit_if_needed};
+use crate::{run_stop::Stop, unit::ledger::charge::Held};
 use std::sync::{Arc, OnceLock};
 
 pub(super) static POOL: std::sync::Mutex<Option<Arc<Pool>>> = std::sync::Mutex::new(None);
@@ -30,6 +31,8 @@ pub(super) struct PoolHooks {
     pub(super) park: fn(Option<u64>),
     pub(super) maybe_yield: fn(),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
+    pub(super) off_slot_charged: fn(Held, &mut (dyn FnMut() + Send)) -> Result<(), Stop>,
+    pub(super) abandon_charged_call: fn(),
     pub(super) has_ready: fn() -> bool,
     pub(super) take_ready: fn(&mut dyn FnMut(u64, Ready)),
     pub(super) file_poller: fn() -> Option<Arc<hirsel_core_net::Poller>>,
@@ -57,6 +60,15 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
         park: park_unit,
         maybe_yield: yield_unit_if_needed,
         off_slot: run_off_slot,
+        off_slot_charged: run_off_slot_charged,
+        abandon_charged_call: || {
+            // SAFETY: only the current Unit may tear down its guest stacks.
+            if let Some(unit) = unsafe { super::cur().as_ref() }
+                && let Some(call) = unit.take_charged_call()
+            {
+                call.abandon(&self::pool());
+            }
+        },
         has_ready: super::poll::has_ready,
         take_ready: super::poll::take_ready,
         file_poller: reply::current_file_poller,
@@ -103,5 +115,12 @@ impl crate::fiber::stock::PoolStacks for PoolStacks {
     #[inline]
     fn memory() -> Option<Arc<dyn crate::fiber::stock::StackStock>> {
         super::memory().map(|memory| memory as _)
+    }
+}
+
+/// Drain a borrowed helper before releasing the task stacks of a stopped run.
+pub(crate) fn abandon_charged_call() {
+    if super::untied() {
+        (pool_hooks().abandon_charged_call)();
     }
 }

@@ -307,8 +307,8 @@ pub fn id(password: Bytes, salt: Bytes, key: Bytes, data: Bytes, cost: Argon2Cos
 `S`, `key` as the secret value `K`, `data` as the associated data `X`, `memory_kib` as `m`,
 `passes` as `t`, `lanes` as `p` and `len` as the tag length `T`. It appends the `len` tag
 bytes to the spare capacity of `out`. `key` and `data` are empty in ordinary password
-hashing; they are there because RFC 9106's own test vector uses them. Lanes are computed
-one after another on the calling thread, which gives the same tag as parallel lanes. Only
+hashing; they are there because RFC 9106's own test vector uses them. Lanes run serially
+within one hash, which gives the same tag as parallel lanes. Only
 version `0x13` exists here: RFC 9106 specifies no other.
 
 The results, decided in this order:
@@ -324,6 +324,10 @@ The results, decided in this order:
 - The work charge, below. When the current bound has too few steps it raises `OutOfTime` at
   the call, having admitted and computed nothing.
 - `Capacity(c)` when the limit refuses the working memory, below, with nothing computed.
+- A pooled native Unit needs stackful parking and a bounded host helper before it can
+  publish the hash. If it cannot park, it stops with `StackfulUnits`. If no helper can
+  service the call, it stops with `HostThreads`. Both stops refund the working memory and
+  leave the output length unchanged. If both limits refuse, `StackfulUnits` wins.
 - `Ok(())` with the tag appended.
 
 **Charge.** The call takes one step, as every core call does, and then one further step
@@ -339,7 +343,9 @@ initial and final BLAKE2b hashing is bounded by the argument lengths and is cove
 call's own step. The call then admits `1024 × m′` bytes of working memory from the
 current limit ([MEM-24](budgets.md#mem-24-logical-charges)), zeroes it after the tag is
 computed and refunds it before it returns. The tag lands in capacity the caller holds, so
-nothing else is admitted.
+nothing else is admitted from the payer. The pooled Unit parks while the helper computes.
+On generation stop it can remove queued work. It retains the operands and the charge
+until a started helper is finished and only appends a tag on a live completion.
 
 **Determinism and timing.** The tag is a function of the arguments alone. The kernel is a
 pure computation: it passes no replay point and replay computes it again. The engine may

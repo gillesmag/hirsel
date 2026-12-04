@@ -101,15 +101,25 @@ impl Reply {
         }
     }
 
+    pub(super) fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+
     /// Park the running unit until `complete`. Any other wake of the unit
     /// (an arrival) parks it again: its tasks resume only after the call.
     /// The task's thread-locals and binding are put aside across the park, as
     /// at any other park, and restored on whichever thread resumed the unit.
     pub fn wait(&self) {
+        self.wait_with(|| {});
+    }
+
+    /// Check for cancellation on the waiting Unit before every park.
+    pub(super) fn wait_with(&self, mut before_park: impl FnMut()) -> bool {
         use crate::tasks::CALLBACK_TASK;
-        if self.done.load(Ordering::Acquire) {
-            return;
+        if self.is_done() {
+            return false;
         }
+        let mut parked = false;
         let task = crate::tasks::current_task();
         // SAFETY: active and callback task descriptors are pinned by the waiting Unit.
         unsafe {
@@ -125,7 +135,11 @@ impl Reply {
         // SAFETY: the parked owner retains its funding handle until this wait returns.
         unsafe {
             crate::funding::preserve_binding(|| {
-                while !self.done.load(Ordering::Acquire) {
+                while {
+                    before_park();
+                    !self.is_done()
+                } {
+                    parked = true;
                     park_unit(None);
                 }
             })
@@ -133,5 +147,6 @@ impl Reply {
         unsafe { crate::fiber::guard_full(guard) };
         CALLBACK_TASK.set(callback);
         unsafe { crate::tasks::running::bind(task.cast()) };
+        parked
     }
 }

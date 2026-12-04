@@ -641,3 +641,6 @@ fn assert_guest_stack_stop(body: hirsel_rt_kernel::tasks::layout::Body) {
     };
     assert!(matches!(result, Err(EndReason::RunStop(stop)) if stop.as_bytes() == b"StackfulUnits"));
 }
+
+#[path = "units_argon2id_law.rs"]
+mod argon2id_law;

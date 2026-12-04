@@ -33,7 +33,7 @@ pub mod hooks;
 #[path = "units_host.rs"]
 pub mod host_calls;
 use host_calls::Helpers;
-pub use host_calls::{HostCall, off_slot};
+pub use host_calls::{HostCall, off_slot, off_slot_charged};
 #[path = "units_launch.rs"]
 pub mod launch;
 #[path = "units_ledger.rs"]
@@ -170,6 +170,7 @@ crate::moved_tls! { static TURN: *const WorkerTurn = ptr::null(); }
 #[derive(Default)]
 pub(crate) struct UnitLocal {
     heap: std::cell::OnceCell<Arc<crate::task_heap::Heap>>,
+    charged_call: Cell<Option<host_calls::ActiveCall>>,
     alone: std::cell::OnceCell<crate::tasks::Alone>,
     stop_fd: Cell<Option<i32>>,
     created_ns: Cell<Option<u64>>,
@@ -852,14 +853,19 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
         if used_fd != stop_fd {
             u.local().stop_fd.set((used_fd != 2).then_some(used_fd));
         }
-        crate::unit::bind(std::ptr::null_mut(), UnitKey::NONE);
-        TURN.set_here(ptr::null());
-        u.execution().exit_on_foreign_stop();
         let after = turn.after.get();
         let after = match after {
             After::Run if u.execution().is_ended() => After::Done(0),
             other => other,
         };
+        if matches!(after, After::Done(_) | After::Vacate(_))
+            && let Some(call) = u.take_charged_call()
+        {
+            call.abandon(p);
+        }
+        crate::unit::bind(std::ptr::null_mut(), UnitKey::NONE);
+        TURN.set_here(ptr::null());
+        u.execution().exit_on_foreign_stop();
         if matches!(after, After::Done(_) | After::Vacate(_)) {
             // The terminal switch of this turn returned to the host stack:
             // nothing can resume the turn's stack, so the stock has it back.

@@ -1,5 +1,6 @@
 use hirsel_core_net::argon2id::{self, Error, Plan};
-use hirsel_rt_kernel::{Context, provider::Buffer};
+use hirsel_rt_kernel::{Context, provider::Buffer, run_stop, unit::ledger::charge::Held, units};
+use std::mem::MaybeUninit;
 
 #[repr(C)]
 #[derive(Default)]
@@ -74,11 +75,10 @@ pub unsafe extern "C" fn hirsel_core_argon2id(
         };
     }
     // SAFETY: the current task still owns context after the step checkpoint.
-    let payer = unsafe { (*context).current.payer() };
-    let charge = plan.memory_bytes();
-    if let Err(c) = payer.admit(Some(charge)) {
-        return Argon2Outcome::capacity(c.requested, c.available);
-    }
+    let charge = match Held::admit(unsafe { &*context }, plan.memory_bytes()) {
+        Ok(charge) => charge,
+        Err(c) => return Argon2Outcome::capacity(c.requested, c.available),
+    };
     let range = |ptr, len| {
         if len == 0 {
             &[]
@@ -90,18 +90,26 @@ pub unsafe extern "C" fn hirsel_core_argon2id(
     let len = len as usize;
     // SAFETY: the proved spare is exclusive, possibly uninitialized storage.
     let tag = unsafe {
-        let tag = out.data.add(out.len);
-        tag.write_bytes(0, len);
-        std::slice::from_raw_parts_mut(tag, len)
+        std::slice::from_raw_parts_mut(out.data.add(out.len).cast::<MaybeUninit<u8>>(), len)
     };
-    let result = plan.hash(
+    let inputs = [
         range(password, password_len),
         range(salt, salt_len),
         range(key, key_len),
         range(data, data_len),
-        tag,
-    );
-    payer.refund(charge);
+    ];
+    let result = units::off_slot_charged(charge, move || {
+        tag.fill(MaybeUninit::new(0));
+        // SAFETY: the helper just initialized every byte of the exclusive spare.
+        let tag = unsafe { std::slice::from_raw_parts_mut(tag.as_mut_ptr().cast(), len) };
+        let [password, salt, key, data] = inputs;
+        plan.hash(password, salt, key, data, tag)
+    });
+    let result = match result {
+        Ok(Some(result)) => result,
+        Ok(None) => run_stop::leave_on_ended(),
+        Err(stop) => run_stop::raise(stop),
+    };
     match result {
         Ok(()) => {
             out.len += len;

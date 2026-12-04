@@ -1,9 +1,13 @@
 //! Blocking calls leave their unit on a Reply while the call runs on a host thread.
-use super::{Pool, Reply, in_unit, pool, pool_hooks, untied, wake_slot, xstats_enabled};
+use super::{Pool, Reply, cur, in_unit, pool, pool_hooks, untied, wake_slot, xstats_enabled};
+use crate::{
+    run_stop::{self, Stop},
+    unit::ledger::charge::Held,
+};
 use std::{
     collections::VecDeque,
     io,
-    sync::{Condvar, Mutex, atomic::Ordering},
+    sync::{Arc, Condvar, Mutex, atomic::Ordering},
     thread,
     time::Duration,
 };
@@ -29,12 +33,91 @@ pub fn off_slot<T: Send>(class: HostCall, call: impl FnOnce() -> T + Send) -> T 
     answer.unwrap()
 }
 
-pub struct HostJob {
-    call: *mut (dyn FnMut() + Send),
-    reply: *const Reply,
+/// Like `off_slot`, with a payer charge and stackful admission before work
+/// becomes visible. A generation end discards the result. The bounded call
+/// must finish without waiting for another Unit's host call.
+pub fn off_slot_charged<T: Send>(
+    charge: Held,
+    call: impl FnOnce() -> T + Send,
+) -> Result<Option<T>, Stop> {
+    let mut call = Some(call);
+    let mut answer = None;
+    let mut run = || answer = Some((call.take().unwrap())());
+    if untied() {
+        (pool_hooks().off_slot_charged)(charge, &mut run)?;
+    } else {
+        run_while_live(charge, &mut run);
+    }
+    Ok(if run_stop::is_ended() { None } else { answer })
 }
-// SAFETY: the parked unit pins the call and reply until completion.
+
+fn run_while_live(charge: Held, call: &mut (dyn FnMut() + Send)) {
+    if !run_stop::is_ended() {
+        call();
+    }
+    drop(charge);
+}
+
+type Call = *mut (dyn FnMut() + Send);
+
+pub struct HostJob(JobKind);
+
+enum JobKind {
+    Borrowed { call: Call, reply: *const Reply },
+    Charged(Arc<ChargedJob>),
+}
+// SAFETY: the Unit's wait pins the borrowed call. An admitted charged call
+// also has a Unit-owned cleanup record that drains it before stack retirement.
 unsafe impl Send for HostJob {}
+
+struct ChargedJob {
+    call: Call,
+    reply: Reply,
+    finished: Mutex<bool>,
+    drained: Condvar,
+}
+// SAFETY: one helper runs the call or the queue owner removes it. No access
+// to the call is allowed after publication through `finish`.
+unsafe impl Send for ChargedJob {}
+// SAFETY: shared observers synchronize through the reply or completion lock.
+unsafe impl Sync for ChargedJob {}
+
+impl ChargedJob {
+    fn finish(&self) {
+        *self.finished.lock().unwrap() = true;
+        self.drained.notify_one();
+        // SAFETY: the caller holds an Arc and finishes this job only once.
+        unsafe { Reply::complete(&raw const self.reply) };
+    }
+}
+
+pub(super) struct ActiveCall {
+    job: Arc<ChargedJob>,
+    _charge: Held,
+}
+
+impl super::Unit {
+    pub(super) fn take_charged_call(&self) -> Option<ActiveCall> {
+        let extensions = self.installed_extensions()?;
+        // SAFETY: this is the current Unit or the worker owns its retired turn.
+        unsafe { (*extensions.local.get()).charged_call.take() }
+    }
+}
+
+impl ActiveCall {
+    pub(super) fn abandon(self, pool: &Pool) {
+        pool.helpers.cancel_queued(&self.job);
+        // An abandoned Unit cannot park on its Reply. Before returning its
+        // stack or dropping its charge, join any helper that took the call.
+        let finished = self.job.finished.lock().unwrap();
+        drop(
+            self.job
+                .drained
+                .wait_while(finished, |finished| !*finished)
+                .unwrap(),
+        );
+    }
+}
 
 #[derive(Default)]
 pub struct Lane {
@@ -178,6 +261,22 @@ impl Helpers {
         Ok(())
     }
 
+    fn cancel_queued(&self, job: &ChargedJob) {
+        if job.reply.is_done() {
+            return;
+        }
+        let removed = {
+            let mut s = self.state.lock().unwrap();
+            let jobs = &mut s.lanes[0].jobs;
+            jobs.iter()
+                .position(|queued| matches!(&queued.0, JobKind::Charged(held) if std::ptr::eq(held.as_ref(), job)))
+                .and_then(|index| jobs.remove(index))
+        };
+        if let Some(removed) = removed {
+            complete(removed);
+        }
+    }
+
     /// A peer serves calls until it idles out. The only idle peer stays, so
     /// a wake's peer call starts no thread and discards no stack.
     fn peer(p: &Pool, mut job: HostJob) {
@@ -265,13 +364,28 @@ fn transient(error: &io::Error) -> bool {
 }
 
 fn execute(job: &HostJob) {
-    // SAFETY: the job's unit does not resume before completion.
-    unsafe { (*job.call)() };
+    let call = match &job.0 {
+        JobKind::Borrowed { call, .. } => *call,
+        JobKind::Charged(job) => job.call,
+    };
+    // SAFETY: the job's Unit pins the call through helper completion.
+    unsafe { (*call)() };
 }
 
 fn complete(job: HostJob) {
-    // SAFETY: the parked unit outlives this job's only completion.
-    unsafe { Reply::complete(job.reply) };
+    match job.0 {
+        JobKind::Borrowed { reply, .. } => {
+            // SAFETY: the parked Unit outlives this job's only completion.
+            unsafe { Reply::complete(reply) };
+        }
+        JobKind::Charged(job) => job.finish(),
+    }
+}
+
+fn erase_call_lifetime(call: &mut (dyn FnMut() + Send)) -> Call {
+    // SAFETY: only the lifetime is erased. Jobs pin the borrowed operation
+    // until the helper leaves it, including on charged-call retirement.
+    unsafe { std::mem::transmute(call as *mut (dyn FnMut() + Send + '_)) }
 }
 
 pub(super) fn run_off_slot(class: HostCall, call: &mut (dyn FnMut() + Send)) -> bool {
@@ -279,23 +393,94 @@ pub(super) fn run_off_slot(class: HostCall, call: &mut (dyn FnMut() + Send)) -> 
         return false;
     }
     let reply = Reply::new();
-    // SAFETY: only the lifetime is erased. The unit pins the call and reply
-    // while it waits, and the host thread never touches them after completion.
-    let call: *mut (dyn FnMut() + Send + 'static) =
-        unsafe { std::mem::transmute(call as *mut (dyn FnMut() + Send + '_)) };
     let issued = Helpers::try_enqueue(
         &pool(),
         class,
-        HostJob {
-            call,
+        HostJob(JobKind::Borrowed {
+            call: erase_call_lifetime(call),
             reply: &reply,
-        },
+        }),
     );
     if let Err(stop) = issued {
-        crate::run_stop::raise(stop);
+        run_stop::raise(stop);
     }
     reply.wait();
     true
+}
+
+pub(super) fn run_off_slot_charged(
+    charge: Held,
+    call: &mut (dyn FnMut() + Send),
+) -> Result<(), Stop> {
+    if !in_unit() {
+        run_while_live(charge, call);
+        return Ok(());
+    }
+    if run_stop::is_ended() {
+        return Ok(());
+    }
+    let p = pool();
+    // SAFETY: this is the current Unit. Its local custody follows its stack
+    // across workers and is drained before an abandoned stack is reclaimed.
+    let (unit, local) = unsafe {
+        let unit = &*cur();
+        (unit, unit.local())
+    };
+    let new_seat = !unit.active_turn().stackful.get();
+    if new_seat {
+        if !p.memory.admit_stackful(false) {
+            return Err(Stop::from_static(b"StackfulUnits"));
+        }
+        unit.active_turn().stackful.set(true);
+    }
+    let job = Arc::new(ChargedJob {
+        call: erase_call_lifetime(call),
+        reply: Reply::new(),
+        finished: Mutex::new(false),
+        drained: Condvar::new(),
+    });
+    let issued = if run_stop::is_ended() {
+        Ok(false)
+    } else {
+        Helpers::try_enqueue(
+            &p,
+            HostCall::Bounded,
+            HostJob(JobKind::Charged(Arc::clone(&job))),
+        )
+        .map(|()| true)
+    };
+    if !matches!(issued, Ok(true)) {
+        if new_seat {
+            unit.active_turn().stackful.set(false);
+            p.memory.release_stackful();
+        }
+        return issued.map(|_| ());
+    }
+    let pointer = Arc::as_ptr(&job);
+    assert!(
+        local
+            .charged_call
+            .replace(Some(ActiveCall {
+                job,
+                _charge: charge
+            }))
+            .is_none()
+    );
+    // SAFETY: the Unit owns the Arc until this wait returns or its stack is
+    // abandoned. A cancelled queued call completes without borrowing `call`.
+    let job = unsafe { &*pointer };
+    drop(p);
+    let parked = job.reply.wait_with(|| {
+        if run_stop::is_ended() {
+            pool().helpers.cancel_queued(job);
+        }
+    });
+    if new_seat && !parked {
+        unit.active_turn().stackful.set(false);
+        pool().memory.release_stackful();
+    }
+    drop(local.charged_call.take());
+    Ok(())
 }
 
 pub(super) fn stop_pool(p: &Pool) {
