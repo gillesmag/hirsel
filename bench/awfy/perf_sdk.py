@@ -5,7 +5,6 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
-import tempfile
 
 from bench_cpus import sibling_cpus, smt_activity
 import build
@@ -16,7 +15,7 @@ from perf_producer import metric, row, utc
 import sdk_package
 
 ROOT = build.ROOT
-FIXTURE = ROOT / "sdk/client/tests/packed_consumer.hirsel"
+FIXTURE = ROOT / "crates/hirsel-sdk/client/tests/packed_consumer.hirsel"
 COLD = 9007199254740993
 EDIT = COLD + 1
 CALL = "await api.call.packed_consumer.packed_reply(undefined)"
@@ -27,7 +26,7 @@ def catalog():
                          "relinks": metric("links", integer=True)}
     return {f"compile/sdk/packed/{mode}": row(("hirsel",), metrics,
             ["release Place build with shipped std", "fresh SDK emission", "strict NodeNext JS emission",
-             "locked packed client", mode, checksum, "verify consumer reply and native SDK identity"])
+             "standalone generated client", mode, checksum, "verify consumer reply and native SDK identity"])
             for mode, checksum in (("cold", COLD), ("edit", EDIT))}
 
 
@@ -49,9 +48,7 @@ def stage(out, node_dist, archives):
     consumer = sdk / "consumer"
     consumer.mkdir()
     (consumer / "package.json").write_text('{"private":true,"type":"module"}\n')
-    env = build.capped_env(sdk)
-    with tempfile.TemporaryDirectory(dir=sdk) as prep:
-        sdk_package.install_client(ROOT, node, archives, Path(prep), consumer, env=env)
+    sdk_package.stage_typescript(consumer, archives)
     shutil.copy2(node, sdk / "node")
     for name in ("packed_consumer.ts", "subscription-cache.ts"):
         shutil.copyfile(FIXTURE.with_name(name), consumer / name)
@@ -120,14 +117,15 @@ def measure_phase(mode, sdk, kit, clang, raw):
     if counters["status"] != "ok":
         raise ValueError(counters["status"])
     work = build.hirsel_build_evidence(build_report, False, None, image, consumer, stderr=target / "stderr")
-    sdk_package.verify_client(consumer)
+    sdk_package.verify_client(ROOT, consumer)
     emitted = (generated / "manifest.json").read_bytes()
     cap = ROOT / "tools/capped"
     expected = subprocess.check_output([cap, compiler, "sdk", "json", image], cwd=consumer, env=env)
     for name in ("generated", "client"):
         shutil.copytree(consumer / name, output / name)
     (output / "payload.bin").write_bytes(subprocess.check_output([cap, image], cwd=consumer, env=env))
-    result = verify_output([*node, output / "packed_consumer.js"], output, env)
+    client = sdk_package.node_storage_command(sdk / "node", output)
+    result = verify_output([*client, output / "packed_consumer.js"], output, env)
     sdk_sha = sha256(emitted).hexdigest()
     (target / "manifest.json").write_bytes(emitted)
     (target / "described.json").write_bytes(expected)

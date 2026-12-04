@@ -36,7 +36,7 @@ DECLARATIONS = (
     "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
     "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
     "crates/hirsel-core-net/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
-    "sdk/client/client-api.ts",
+    "crates/hirsel-sdk/client/client-api.ts",
 )
 
 
@@ -277,7 +277,7 @@ def client_host_reference():
             r'    /// (.+)\n    public var (\w+): (\w+) = ([0-9_]+)', embed):
         add(f"host.embed.{name}", kind, int(default.replace("_", "")), "The Swift runtime", desc)
 
-    sdk = declaration("sdk/client/client-api.ts")
+    sdk = declaration("crates/hirsel-sdk/client/client-api.ts")
     for desc, key, default, maximum in re.findall(
             r"  // (.+)\n  '((?:host\.sdk|client\.call|client\.queue|client\.images)\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
         add(key, "number", default, "The TypeScript client",

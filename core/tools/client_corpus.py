@@ -69,16 +69,16 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
             protocol = work / 'protocol'
             subprocess.run([compiler, 'sdk', 'ts-protocol', '--output', protocol], cwd=work, check=True)
             for artifact in protocol.iterdir():
-                shipped = root / 'sdk/client/protocol' / artifact.name
+                shipped = root / 'crates/hirsel-sdk/client/protocol' / artifact.name
                 if shipped.read_bytes() != artifact.read_bytes():
-                    raise SystemExit(f'{shipped.name} is stale. Regenerate sdk/client/protocol with hirsel sdk ts-protocol.')
+                    raise SystemExit(f'{shipped.name} is stale. Regenerate crates/hirsel-sdk/client/protocol with hirsel sdk ts-protocol.')
             (work / 'corpus.json').write_bytes(corpus)
             program = (f'import {{Frame}} from {json.dumps((protocol / "frame.js").as_uri())};'
                        f'import {{corpusLaws}} from {json.dumps((tests / "client.mjs").as_uri())};'
                        'await corpusLaws(Frame,process.argv[1],process.argv.slice(2));')
             subprocess.run([node, '--input-type=module', '--eval', program, work / 'corpus.json',
                             *controls], cwd=work, check=True)
-            digests = (json.loads((root / 'sdk/client/package.json').read_text())['clientContractDigest'],
+            digests = (json.loads((root / 'crates/hirsel-sdk/client/protocol/package.json').read_text())['clientContractDigest'],
                        contract_digest(root, (protocol / 'step-schema.json').read_bytes(), corpus))
         return corpus, digests
 

@@ -21,8 +21,8 @@ function submit(id, run) {
   });
 }
 
-submit('login', async () => {
-  const session = await connect(location.origin, byId('token').value.trim());
+async function signIn(token) {
+  const session = await connect(location.origin, token);
   api = session.api;
   byId('token').value = '';
   byId('login').hidden = true;
@@ -43,7 +43,22 @@ submit('login', async () => {
     });
     byId('notes').replaceChildren(...rows);
   });
-});
+}
+
+submit('login', () => signIn(byId('token').value.trim()));
+if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+  const token = new URLSearchParams(location.hash.slice(1)).get('dev-token');
+  if (token) {
+    history.replaceState(null, '', location.pathname + location.search);
+    const button = byId('login').querySelector('button');
+    button.disabled = true;
+    signIn(token).catch(error => {
+      status.textContent = error.message;
+    }).finally(() => {
+      button.disabled = false;
+    });
+  }
+}
 
 submit('edit', async () => {
   const id = byId('number').valueAsNumber;

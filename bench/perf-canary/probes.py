@@ -23,6 +23,7 @@ from omap_bench import (
     OutputReader, PhaseTimeout, counter_command, kill_process_group, measure, remaining, timeout_fields, wait_process,
 )
 from scratch_xdg import scratch_xdg
+from sdk_package import node_storage_command
 
 
 class OracleMismatch(ValueError):
@@ -328,8 +329,7 @@ def packed_sdk(row, bundle, raw, env, deadline_at, expired, event):
     controls = [raw / "control", raw / "ack"]
     for path in controls:
         os.mkfifo(path)
-    argv = [node, "--permission", f"--allow-fs-read={consumer}", f"--allow-fs-write={consumer}",
-            "consumer.ts", "--canary-batch"]
+    argv = [*node_storage_command(node, consumer), "consumer.ts", "--canary-batch"]
     command = ["perf", "stat", "--no-big-num", "--no-scale", "-x,", "-e", event, "-D", "-1",
                "--control=fifo:" + ",".join(map(str, controls)), "-o", perf, "--", *argv]
     (raw / "argv.json").write_text(json.dumps(list(map(str, command))) + "\n")

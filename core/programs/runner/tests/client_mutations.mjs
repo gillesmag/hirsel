@@ -78,7 +78,7 @@ async function reject(codec, name, law, message, corpus) {
   const control = controls[name];
   assert(control, `unknown control ${name}`);
   const target = control[2] ?? 'live';
-  const source = await readFile(new URL(`../../../../sdk/client/${target}.ts`, import.meta.url), 'utf8');
+  const source = await readFile(new URL(`../../../../crates/hirsel-sdk/client/${target}.ts`, import.meta.url), 'utf8');
   const patched = control[1](source);
   let applied = false;
   await assert.rejects(laws(codec, law, (module, text) => {

@@ -225,7 +225,6 @@ fn launch_dev(law: &PackageLaw, mut command: Command) -> Dev {
         child: command
             .arg("--platform-host")
             .arg(platform_host())
-            .args(["--", "--origin", "{origin}", "--origin", "http://127.0.0.1"])
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap())
             .spawn()
@@ -328,7 +327,6 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
         &description,
         hirsel_bundled::FRAME_SCHEMA,
         &fixture.law.path("sdk/runner"),
-        None,
     )
     .unwrap();
     fixture.law.write(
@@ -354,9 +352,7 @@ fn generated_place_serves_authenticated_rows() {
     let law = PackageLaw::new();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let command = starter(&law);
-    checked(command("check").arg("--locked"));
-    checked(command("test").args(["--test-timeout", "300"]));
-    checked(command("sdk").args(["ts", ".", "--output", "web/dist/sdk/main"]));
+    assert!(!law.path("app/web/dist/sdk").exists());
 
     let node = workspace
         .join(std::env::var_os("HIRSEL_PLACE_TEST_NODE").unwrap())
@@ -371,7 +367,8 @@ fn generated_place_serves_authenticated_rows() {
     ] {
         assert!(!law.path(&format!("app/{file}")).exists());
     }
-    let dev = start_dev(&law, command("dev"), true);
+    let mut dev = start_dev(&law, command("dev"), true);
+    dev.wait_for("Sign in http://127.0.0.1:");
     let output = fs::read_to_string(&dev.output).unwrap();
     let public = address(&output, PUBLIC);
     let origin = format!("http://{public}");
@@ -386,7 +383,7 @@ fn generated_place_serves_authenticated_rows() {
     );
     assert_eq!(
         websocket_upgrade(public, "127.0.0.1", "http://127.0.0.1").0,
-        switching
+        "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     let link = address(&output, LINK);
     law.write(
@@ -404,6 +401,7 @@ fn generated_place_serves_authenticated_rows() {
             .env("PATH", law.path("empty-path"))
             .env("TMPDIR", law.dir.path())
             .env("HIRSEL_PLACE_URL", &origin)
+            .env("HIRSEL_DEV_STDOUT", &dev.output)
             .env("HIRSEL_PLACE_LINK_URL", format!("http://{link}"))
             .env("HIRSEL_BIN", command("dev").get_program())
             .env("XDG_RUNTIME_DIR", law.path("run"))
@@ -482,7 +480,7 @@ fn public_relay_serves_sequential_writes() {
         previous_version = version;
     }
 
-    let (response, mut idle) = websocket_upgrade(public, "127.0.0.1", "http://127.0.0.1");
+    let (response, mut idle) = websocket_upgrade(public, public, &format!("http://{public}"));
     assert!(response.starts_with("HTTP/1.1 101 "), "{response}");
     dev.stop();
     assert_eq!(

@@ -602,7 +602,7 @@ A read-set hit re-evaluates the view once regardless of its subscriber count. Co
 
 **Reset** is sent when the base is gone, when coalesced rows cannot fit `budget`, when `look` returns an Error, when a read fails (G4), when a resume token is unknown, or when the writer drops a content unit (§3). A token from an earlier open is always unknown. A `Reset` the release check causes never counts toward the protocol-error close (1008).
 
-- The server mints no resume token, so every `Some(token)` is unknown and is answered with `Reset`. The SDK sends `resume: None` on every Subscribe (sdk/client/README.md).
+- The server mints no resume token, so every `Some(token)` is unknown and is answered with `Reset`. The SDK sends `resume: None` on every Subscribe (crates/hirsel-sdk/client/README.md).
 - On a `Reset` or transport loss, the client clears the public image immediately and issues a data-free invalidation after all affected subscriptions become Pending. It ignores groups for retired ids. A new instance's first `Complete` publishes an image from empty (F11). A repair's `Complete` carries a full image, and the SDK publishes its difference from the current image.
 
 **Rooms.** Rooms carry ephemeral membership, typed state and addressed messages among live sessions. Room traffic has no order relative to Store commits. A Join member can publish one state and send to the room or a peer. A Spoke member holds a seat that only Join members are told. It can send to Join members and can publish no state. A Watch member observes without a seat and sends nothing.

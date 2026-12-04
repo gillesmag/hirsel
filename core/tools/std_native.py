@@ -630,7 +630,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     program = (f'import * as c from {json.dumps(module.resolve().as_uri())};'
                                f'import {{{law}}} from {json.dumps(partner_module.as_uri())};')
                     if frame:
-                        program += f'import * as frame from {json.dumps((root / "sdk/client/protocol/frame.js").as_uri())};'
+                        program += f'import * as frame from {json.dumps((root / "crates/hirsel-sdk/client/protocol/frame.js").as_uri())};'
                         program += f'import * as entries from {json.dumps(module.with_name("entries.js").resolve().as_uri())};'
                     arguments = 'c'
                     if frame:

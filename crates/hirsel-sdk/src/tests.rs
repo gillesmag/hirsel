@@ -223,7 +223,7 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     assert!(files["codec.d.ts"].contains("export type Value1 = undefined"));
     assert!(files["codec.d.ts"].contains("export type RowValue1_1 = number"));
     assert!(!files["codec.js"].contains("require("));
-    assert!(!files.contains_key("package.json"));
+    assert_eq!(files["package.json"], crate::ESM);
 }
 
 #[test]
@@ -528,14 +528,8 @@ fn sdk_event_entry_contract() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
     let place = first.path().join("place");
-    write_with_frame(&extended, frame, &place, Some("place")).unwrap();
-    write_with_frame(
-        &extended,
-        frame,
-        &second.path().join("place"),
-        Some("place"),
-    )
-    .unwrap();
+    write_with_frame(&extended, frame, &place).unwrap();
+    write_with_frame(&extended, frame, &second.path().join("place")).unwrap();
     fn contents(dir: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
         let mut files = BTreeMap::new();
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -573,14 +567,14 @@ fn sdk_event_entry_contract() {
         steps: 1000,
         defaults: vec![],
     });
-    write_with_frame(&extended, frame, &first.path().join("place-http"), None).unwrap();
+    write_with_frame(&extended, frame, &first.path().join("place-http")).unwrap();
     extended.bindings.clear();
     let protocol = place.join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert_eq!(
         contents(&protocol),
-        contents(&repo.join("sdk/client/protocol"))
+        contents(&repo.join("crates/hirsel-sdk/client/protocol"))
     );
     let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
     let status = std::process::Command::new(&node)
@@ -671,7 +665,7 @@ fn sdk_event_entry_contract() {
         &scalar(0),
     ] {
         let absent = first.path().join("bad");
-        assert!(write_with_frame(&extended, bad, &absent, None).is_err());
+        assert!(write_with_frame(&extended, bad, &absent).is_err());
         assert!(!absent.exists());
     }
     assert_eq!(manifest["hooks"][0]["byte_limit"], "8192");

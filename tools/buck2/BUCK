@@ -21,7 +21,7 @@ http_archive(
     visibility = ["PUBLIC"],
 )
 
-# Local inputs to the packed SDK check's offline npm installs.
+# Local inputs to offline SDK type checks.
 http_file(
     name = "sdk-typescript",
     urls = ["https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz"],

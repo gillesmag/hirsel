@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {Agent, get} from 'node:http';
 import {SourceTextModule} from 'node:vm';
 
 const origin = process.env.HIRSEL_PLACE_URL;
@@ -11,14 +13,25 @@ assert.match(html, /<title>Hirsel Place<\/title>/);
 assert.equal((await fetch(new URL('/.dev-issuer.jwk', origin))).status, 404);
 
 const modules = new Map();
+// Match a browser's HTTP/1 connection limit while linking its module graph.
+const assetConnections = new Agent({maxSockets: 6});
+function requestAsset(url) {
+  return new Promise((resolve, reject) => {
+    get(url, {agent: assetConnections}, resolve).once('error', reject);
+  });
+}
+
 function load(url) {
   const id = url.href;
   if (!modules.has(id)) {
     modules.set(id, (async () => {
-      const response = await fetch(url);
-      assert.equal(response.status, 200, id);
-      assert.match(response.headers.get('Content-Type'), /javascript/);
-      return new SourceTextModule(await response.text(), {identifier: id});
+      const response = await requestAsset(url);
+      response.setEncoding('utf8');
+      let source = '';
+      for await (const chunk of response) source += chunk;
+      assert.equal(response.statusCode, 200, id);
+      assert.match(response.headers['content-type'], /javascript/);
+      return new SourceTextModule(source, {identifier: id});
     })());
   }
   return modules.get(id);
@@ -89,15 +102,19 @@ await assert.rejects(connect(origin, 'invalid'), /Unbound/);
 
 const login = () => execFileSync(process.env.HIRSEL_BIN, ['dev', 'token'], {encoding: 'utf8'}).trim();
 const started = performance.now();
-const beforeMint = Math.floor(Date.now() / 1000);
-const credential = login();
-const afterMint = Math.floor(Date.now() / 1000);
+const startup = readFileSync(process.env.HIRSEL_DEV_STDOUT, 'utf8');
+const signIn = new URL(startup.split('\n').find(line => line.startsWith('Sign in ')).slice(8));
+assert.equal(signIn.origin, origin);
+assert.equal(signIn.pathname, '/');
+assert.equal(signIn.search, '');
+const credential = new URLSearchParams(signIn.hash.slice(1)).get('dev-token');
+const now = Math.floor(Date.now() / 1000);
 const [header, payload, signature] = credential.split('.');
 const decode = part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 assert.deepEqual(decode(header), {alg: 'EdDSA', kid: 'local'});
 const {exp, ...identity} = decode(payload);
 assert.deepEqual(identity, {iss: 'https://place.local.invalid', aud: 'place-starter', sub: 'local'});
-assert(Number.isInteger(exp) && exp >= beforeMint + 600 && exp <= afterMint + 600);
+assert(Number.isInteger(exp) && exp > now && exp <= now + 600);
 const tampered = Buffer.from(JSON.stringify({...identity, exp: exp + 1})).toString('base64url');
 await assert.rejects(connect(origin, `${header}.${tampered}.${signature}`), /Unbound/);
 const writer = await connect(origin, credential);

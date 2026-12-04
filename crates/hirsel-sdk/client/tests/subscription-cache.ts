@@ -1,11 +1,11 @@
 import type {bind} from './generated/entries.js';
-import {signals, type Projection} from '@hirsel/client/signals';
+import {signals, type Projection} from './client/signals.js';
 
 type Api = ReturnType<typeof bind>;
 type Items = ReturnType<Api['subscribeDecoded']['packed_consumer']['packed_rows']>;
 type Adapter = ReturnType<typeof signals>;
 type Types = NonNullable<Items['__subscriptionTypes']>;
-type Change = import('@hirsel/client/live').Change<Types['value'], Types['slots']>;
+type Change = import('./client/live.js').Change<Types['value'], Types['slots']>;
 
 export function watchItem(adapter: Adapter, api: Api, id: bigint,
   display: (sub: Items, change: Change, text: string) => void) {

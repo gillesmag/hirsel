@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {Client} from '@hirsel/client/live';
-import {MemoryStorage} from '@hirsel/client/memory';
-import {bind, identity, kind, want} from './entries.js';
+import {Client} from './client/live.js';
+import {MemoryStorage} from './client/memory.js';
+import {bind, identity, kind, want} from './generated/entries.js';
 
 const [portText, accountsText, inflightText] = process.argv.slice(2);
 const port = Number(portText);

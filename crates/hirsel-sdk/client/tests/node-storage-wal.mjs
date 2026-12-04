@@ -5,12 +5,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
-import {NodeStorage} from '../dist/node.js';
+import {NodeStorage} from '../client/node.js';
 
 const wal = 'state.wal';
 const checkpointEvery = 128;
 const queues = [1n, 2n].map(n => n.toString(16).padStart(32, '0'));
-const nodeModule = new URL('../dist/node.js', import.meta.url).href;
+const nodeModule = new URL('../client/node.js', import.meta.url).href;
 const run = promisify(execFile);
 
 const caller = {issuer: 1, subject: Uint8Array.of(7)};

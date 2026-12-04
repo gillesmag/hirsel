@@ -1,7 +1,7 @@
 // The TypeScript partner of codec_frames.hirsel, loaded by std_native.py.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Malformed as ProtocolMalformed} from '../../../../sdk/client/protocol/codec.js';
+import {Malformed as ProtocolMalformed} from '../../../../crates/hirsel-sdk/client/protocol/codec.js';
 import {laws as clientLaws} from './client.mjs';
 const bytes = hex => Uint8Array.from(Buffer.from(hex.replaceAll(' ',''),'hex'));
 const noDemand = {calls: 0, byte_count: 0n, head_bytes: 0};

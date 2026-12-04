@@ -1,5 +1,5 @@
 // Real socket laws. Run against a fresh place for each selector.
-import {Frame, subprotocol} from '../../../sdk/client/protocol/frame.js';
+import {Frame, subprotocol} from '../../../crates/hirsel-sdk/client/protocol/frame.js';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {request} from 'node:http';

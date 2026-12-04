@@ -35,7 +35,7 @@ archives, headers and the symbol reference fixture. These are the qualification 
    - a Hirsel call's decoded result, a call of each entry kind, and a subscription with
      two changes;
    - a room with a state, a mixed-Part message-then-leave, a first-`Full` Part, and a
-     leave, matching `sdk/client/room.ts` / `the SDK specification`;
+     leave, matching `crates/hirsel-sdk/client/room.ts` / `the SDK specification`;
    - host close and the Frame Pipe cases named in the table below;
    - the EMB-7 TLS rows:
      - **on every executing host (simulator, macOS and signed device):** a `Trust.System`

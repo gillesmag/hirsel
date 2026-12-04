@@ -35,4 +35,4 @@ assert.throws(() => Frame.decode(Uint8Array.of(255,255,255,255)));
 assert.throws(() => StepInput.decode(Uint8Array.of(255,255,255,255)));
 // The package metadata and the step module name one qualified contract.
 assert.match(clientContractDigest, /^[0-9a-f]{64}$/);
-assert.equal(JSON.parse(readFileSync('package.json')).clientContractDigest, clientContractDigest);
+assert.equal(JSON.parse(readFileSync('protocol/package.json')).clientContractDigest, clientContractDigest);

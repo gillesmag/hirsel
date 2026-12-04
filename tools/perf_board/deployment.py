@@ -19,7 +19,7 @@ LAW_SHARD_SECONDS = 120
 LAW_PIN_SECONDS = 600
 LANGUAGE_SOURCE = ("bench/awfy", "bench/perf-canary", "bench/structures",
                    "core/core", "core/std", "core/programs", "core/tools", "core/langarena",
-                   "sdk/client", "tools/capped", "tools/lib", "tools/loopback_peer.py", "tools/perf_canary_feed.py",
+                   "crates/hirsel-sdk/client", "tools/capped", "tools/lib", "tools/loopback_peer.py", "tools/perf_canary_feed.py",
                    "tools/perf_canary_runner.py",
                    "tools/perf_canary_state.py", "tools/perf_core_lease.py", "tools/perf_producer.py", "tools/perf_board",
                    "tools/perf_sr.py", "tools/toolchain-dist")

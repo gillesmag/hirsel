@@ -6,16 +6,16 @@ macro_rules! browser_sources {
         const SOURCES: &[(&str, &str)] = &[
             $((
                 $name,
-                include_str!(concat!("../../../sdk/client/browser-dist/", $name)),
+                include_str!(concat!("../client/dist/", $name)),
             ),)*
-            ("http-subscribe.js", include_str!("../../../sdk/client/http-subscribe.js")),
-            ("http-subscribe.d.ts", include_str!("../../../sdk/client/http-subscribe.d.ts")),
-            ("protocol/codec.js", include_str!("../../../sdk/client/protocol/codec.js")),
-            ("protocol/codec.d.ts", include_str!("../../../sdk/client/protocol/codec.d.ts")),
-            ("protocol/frame.js", include_str!("../../../sdk/client/protocol/frame.js")),
-            ("protocol/frame.d.ts", include_str!("../../../sdk/client/protocol/frame.d.ts")),
-            ("protocol/step.js", include_str!("../../../sdk/client/protocol/step.js")),
-            ("protocol/step.d.ts", include_str!("../../../sdk/client/protocol/step.d.ts")),
+            ("http-subscribe.js", include_str!("../client/http-subscribe.js")),
+            ("http-subscribe.d.ts", include_str!("../client/http-subscribe.d.ts")),
+            ("protocol/codec.js", include_str!("../client/protocol/codec.js")),
+            ("protocol/codec.d.ts", include_str!("../client/protocol/codec.d.ts")),
+            ("protocol/frame.js", include_str!("../client/protocol/frame.js")),
+            ("protocol/frame.d.ts", include_str!("../client/protocol/frame.d.ts")),
+            ("protocol/step.js", include_str!("../client/protocol/step.js")),
+            ("protocol/step.d.ts", include_str!("../client/protocol/step.d.ts")),
         ];
     };
 }
@@ -47,6 +47,8 @@ browser_sources!(
     "live.d.ts",
     "memory.js",
     "memory.d.ts",
+    "node.js",
+    "node.d.ts",
     "outcome.js",
     "outcome.d.ts",
     "persistence.js",
@@ -73,6 +75,8 @@ browser_sources!(
     "state.d.ts",
     "subscriptions.js",
     "subscriptions.d.ts",
+    "tap.js",
+    "tap.d.ts",
     "testing.js",
     "testing.d.ts",
 );
@@ -92,11 +96,18 @@ pub(super) fn module_manifest<'a>(names: impl Iterator<Item = &'a str>) -> Resul
 
 pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
     let client = parent.join("client");
-    let mut files = SOURCES
+    let mut files: BTreeMap<String, String> = SOURCES
         .iter()
         .map(|&(name, source)| (name.into(), source.into()))
         .collect();
-    manifest(&mut files)?;
+    files.insert("package.json".into(), crate::ESM.into());
+    let modules = module_manifest(
+        files
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != "node.js"),
+    )?;
+    files.insert("modules.json".into(), modules);
     if !client.try_exists()? {
         fs::create_dir_all(parent)?;
         let stage = tempfile::tempdir_in(parent)?;

@@ -47,7 +47,7 @@ export interface LostRange { from: number; to: number; reason: 'Evicted' | 'Unen
 export interface Redaction { sequence: number; field: 'Completed.Credential' }
 export interface Recording {
   format: typeof recordingFormat;
-  build: {package: '@hirsel/client'; contract: string | null; subprotocol: string};
+  build: {package: 'Hirsel SDK'; contract: string | null; subprotocol: string};
   scope: {place: string; history?: string; principal?: {issuer: number; subject: string}};
   capture: Capture;
   /** The projection after every entry below `sequence`. Absent at metadata capture. */
@@ -347,7 +347,7 @@ export class Tap {
     const {place, history} = this.prior?.identity ?? {}, principal = this.prior?.scope?.principal;
     return structuredClone({
       format: recordingFormat,
-      build: {package: '@hirsel/client', contract: clientContractDigest, subprotocol},
+      build: {package: 'Hirsel SDK', contract: clientContractDigest, subprotocol},
       scope: {place: place ? new TextDecoder().decode(place) : this.options.url, ...(history && {history: hex(history)}),
         ...(principal && {principal: {issuer: principal.issuer, subject: hex(principal.subject)}})},
       capture: this.capture, checkpoint: this.checkpoint, next: this.next,

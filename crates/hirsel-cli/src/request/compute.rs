@@ -110,7 +110,7 @@ fn build_selected(
     let mode = Mode::of_flags(locked, offline, frozen);
     let output = match output {
         Some(path) => path,
-        None if sdk => return Err("sdk ts requires --output DIR".into()),
+        None if sdk => "sdk/compute".into(),
         None => "program.wasm".into(),
     };
     let dir = Path::new(directory.as_deref().unwrap_or("."));

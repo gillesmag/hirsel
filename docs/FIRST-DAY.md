@@ -37,21 +37,13 @@ The built-in route resolves this package through the preview registry. Commit bo
 From the directory containing `hello`, create a second project. A Place keeps durable state and serves an interface over HTTP.
 
 ```sh
-hirsel new notes --place
-cd notes
-hirsel check
-hirsel test
-hirsel sdk ts . --output web/dist/sdk/main
-hirsel dev -- --origin '{origin}'
+hirsel new notes --place && cd notes
+hirsel dev
 ```
 
-Open the loopback address that dev prints. Keep dev running and generate a token in another terminal in `notes`.
-
-```sh
-hirsel dev token
-```
-
-Paste the token into the page and add a note. Dev rebuilds as you save edits and keeps the last working build serving if an edit fails. Press Ctrl-C in the dev terminal to stop it.
+Open the loopback sign-in link that dev prints and add a note. Dev generates the
+web SDK, rebuilds as you save edits and keeps the last working build serving if
+an edit fails. Press Ctrl-C in the dev terminal to stop it.
 
 ## Deploy a Place
 

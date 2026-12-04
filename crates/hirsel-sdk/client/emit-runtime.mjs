@@ -3,9 +3,10 @@ import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const outDir = process.argv[2] ?? 'dist';
 const parsed = ts.parseJsonConfigFileContent({
   extends: './tsconfig.json',
-  compilerOptions: {outDir: process.argv[2] ?? 'browser-dist', types: []},
+  compilerOptions: {outDir, types: []},
   include: [],
   files: ['durable-browser.ts', 'live.ts', 'memory.ts', 'signals.ts', 'testing.ts'],
 }, ts.sys, root);
@@ -138,3 +139,20 @@ const preserveTypes = context => {
 };
 check([...parsed.errors, ...ts.getPreEmitDiagnostics(program)]);
 check(program.emit(undefined, undefined, undefined, false, {before: [preserveTypes]}).diagnostics);
+
+// The Node storage driver and the opt-in Tap entry use their declarations for
+// type checking. Browser runtime JS also preserves annotations for checkJs.
+const extras = ts.parseJsonConfigFileContent({
+  extends: './tsconfig.json',
+  compilerOptions: {outDir, types: ['node'], typeRoots: ['./node_modules/@types']},
+  include: [],
+  files: ['node.ts', 'tap.ts'],
+}, ts.sys, root);
+const extrasProgram = ts.createProgram(extras.fileNames, extras.options);
+check([...extras.errors, ...ts.getPreEmitDiagnostics(extrasProgram)]);
+const extraFiles = new Set(['node.js', 'node.d.ts', 'tap.js', 'tap.d.ts']);
+check(extrasProgram.emit(undefined, (file, contents, bom) => {
+  if (!extraFiles.has(path.basename(file))) return;
+  const source = file.endsWith('.js') ? '// @ts-nocheck\n' + contents : contents;
+  ts.sys.writeFile(file, source, bom);
+}).diagnostics);

@@ -6,7 +6,7 @@ use std::path::Path;
 type Error = Box<dyn std::error::Error>;
 pub const RUNTIME: &str = include_str!("sdk_codec.js");
 const DECLARATIONS: &str = include_str!("sdk_codec.d.ts");
-const CLIENT_PACKAGE: &str = include_str!("../../../sdk/client/package.json");
+const ESM: &str = "{\"type\":\"module\"}\n";
 
 pub mod binding;
 mod browser;
@@ -527,14 +527,12 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
     generate_with_frame(
         describe,
         include_bytes!("../../../core/programs/runner/frame-schema.bin"),
-        None,
     )
 }
 
 fn generate_with_frame(
     describe: &Describe,
     frame_schema: &[u8],
-    package_name: Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
     let ir = BindingIr::from_describe(describe)?;
     let mut js = RUNTIME.to_owned();
@@ -748,19 +746,7 @@ fn generate_with_frame(
     );
     files.insert("manifest.json".into(), manifest::render(&ir)?);
     let schema = contract::ClientSchema::from_frame(frame_schema)?;
-    if let Some(name) = package_name {
-        let package: Value = serde_json::from_str(CLIENT_PACKAGE)?;
-        let digest =
-            contract::CLIENT_CONTRACT_DIGEST.map(|bytes| hirsel_core_ids::hex::encode(&bytes));
-        files.insert(
-            "package.json".into(),
-            format!(
-                "{}\n",
-                json!({"name": name, "type": "module", "clientContractDigest": digest,
-                    "dependencies": {"@hirsel/client": package["version"]}}),
-            ),
-        );
-    }
+    files.insert("package.json".into(), ESM.into());
     protocol::emit_http_outcome(&schema, &mut files)?;
     browser::manifest(&mut files)?;
     Ok(files)
@@ -780,13 +766,8 @@ pub fn write(describe: &Describe, out: &Path) -> Result<(), Error> {
     write_place(&files, out)
 }
 
-pub fn write_with_frame(
-    describe: &Describe,
-    frame_schema: &[u8],
-    out: &Path,
-    package_name: Option<&str>,
-) -> Result<(), Error> {
-    let files = generate_with_frame(describe, frame_schema, package_name)?;
+pub fn write_with_frame(describe: &Describe, frame_schema: &[u8], out: &Path) -> Result<(), Error> {
+    let files = generate_with_frame(describe, frame_schema)?;
     write_place(&files, out)
 }
 
@@ -811,7 +792,7 @@ fn write_place(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     browser::write_client(parent)?;
-    publish::place(out, files, &["http.js", "http.d.ts", "package.json"])
+    publish::place(out, files, &["http.js", "http.d.ts"])
 }
 
 /// Generate a source-only Swift Place binding and its shared kernel from Describe.

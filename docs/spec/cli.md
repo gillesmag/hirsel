@@ -1166,11 +1166,11 @@ name `github.com/sam/json` at version `0.1.0`. An invalid scoped name is refused
 before any files are written. Prefix a relative directory with `./` to use it
 as a directory when its first component contains a dot.
 
-In a fresh Place directory, run `hirsel sdk ts . --output web/dist/sdk/main` and then
-`hirsel dev -- --origin {origin}`, and open the address dev prints.
-The browser loads the generated JavaScript from the dev server. The starter
-requires at least one `--origin`<!-- doc-ref: external --> argument. Repeat it to allow additional
-browser origins.
+In a fresh Place directory, run `hirsel dev` and open the loopback sign-in link
+it prints. Dev generates the starter's web SDK and admits its own public
+address as the browser Origin. The link's
+fragment carries a ten-minute local credential. The browser removes the fragment
+and presents the credential to the Place's normal binding flow.
 The `main.note_edits` event feed publishes each committed edit's note ID and text.
 
 ## Dev loop

@@ -11,7 +11,7 @@ import {realRecoveryLaws} from './client_recovery.mjs';
 import {corpusLaws as corpusTests} from './client_corpus.mjs';
 import {tapLaws, tapLawNames} from './client_tap.mjs';
 
-const source = new URL('../../../../sdk/client/', import.meta.url);
+const source = new URL('../../../../crates/hirsel-sdk/client/', import.meta.url);
 const bytes = (...values) => Uint8Array.of(...values);
 const recovered = {tag:'Some',value:{tag:'Recovered'}};
 const unrecovered = {tag:'Some',value:{tag:'Unrecovered'}};

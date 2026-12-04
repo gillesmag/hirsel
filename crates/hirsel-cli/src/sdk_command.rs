@@ -18,7 +18,6 @@ type Error = Box<dyn std::error::Error>;
 pub struct Options {
     pub program: PathBuf,
     pub out: Option<PathBuf>,
-    pub package: Option<String>,
     pub timeout: Duration,
     pub n_place: u64,
     pub build: Vec<String>,
@@ -37,13 +36,14 @@ impl Options {
             })?
             .into();
         let mut out = None;
-        let mut package = None;
         let mut settings = settings::Assignments::default();
         let mut build = Vec::new();
         for option in invocation.options {
             match option {
                 Opt::Output(text) => out = Some(PathBuf::from(text)),
-                Opt::Package(name) => package = Some(name),
+                Opt::Package(_) => {
+                    return Err("sdk ts --package applies only to Wasm exports".into());
+                }
                 Opt::Setting(value) => settings.insert(&value)?,
                 _ => {
                     let (name, value) = match option {
@@ -75,10 +75,13 @@ impl Options {
         }
         if matches!(
             invocation.command.name,
-            "sdk ts" | "sdk hirsel" | "sdk swift" | "sdk swift-remote" | "sdk rust-remote"
+            "sdk hirsel" | "sdk swift" | "sdk swift-remote" | "sdk rust-remote"
         ) && out.is_none()
         {
             return Err(format!("{} requires --output DIR", invocation.command.name).into());
+        }
+        if invocation.command.name == "sdk ts" && out.is_none() {
+            out = Some(PathBuf::from("sdk/main"));
         }
         let timeout = settings::duration(
             settings::PLACE_TIMEOUT,
@@ -114,7 +117,6 @@ impl Options {
         Ok(Self {
             program,
             out,
-            package,
             timeout,
             n_place,
             build,
@@ -190,13 +192,12 @@ pub(crate) fn describe_at(
 }
 
 fn run_with(
-    mut options: Options,
+    options: Options,
     describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
 ) -> Result<i32, Error> {
-    let package = options.package.take();
     launch_and_generate(options, describe, |description, out| {
         if let Some(out) = out {
-            write_with_frame(&description, FRAME_SCHEMA, &out, package.as_deref())?;
+            write_with_frame(&description, FRAME_SCHEMA, &out)?;
         } else {
             let manifest = manifest_json(&description)?;
             std::io::stdout().lock().write_all(manifest.as_bytes())?;
@@ -298,7 +299,10 @@ mod tests {
             command.extend(extra);
             assert!(parse(&command).is_err(), "{extra:?}");
         }
-        assert!(parse(&["sdk", "ts", "server"]).is_err());
+        assert_eq!(
+            parse(&["sdk", "ts", "server"]).unwrap().out,
+            Some("sdk/main".into())
+        );
         assert!(parse(&["sdk", "js", "server", "--output", "bindings"]).is_err());
         let hirsel_opts = parse(&["sdk", "hirsel", "server", "-o", "place_sdk"]).unwrap();
         assert_eq!(hirsel_opts.out, Some(PathBuf::from("place_sdk")));
@@ -313,7 +317,6 @@ mod tests {
         let options = Options {
             program: server,
             out: Some(output.clone()),
-            package: None,
             timeout: Duration::from_secs(10),
             n_place: 7,
             build: vec![],
@@ -342,7 +345,6 @@ mod tests {
             let options = Options {
                 program: server.clone(),
                 out: Some(output.clone()),
-                package: None,
                 timeout,
                 n_place,
                 build: vec![],

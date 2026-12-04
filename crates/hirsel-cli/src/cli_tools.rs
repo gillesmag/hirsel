@@ -525,15 +525,13 @@ fn print_scaffold_summary(directory: &str, template: Scaffold) {
     if directory != "." && directory != "./" {
         println!("  cd {directory}");
     }
-    println!("  hirsel check");
-    if template != Scaffold::Place {
-        println!("  hirsel run");
-    }
-    println!("  hirsel test");
     if template == Scaffold::Place {
-        println!("  hirsel sdk ts . --output web/dist/sdk/main");
-        println!("  hirsel dev -- --origin '{{origin}}'");
-        println!("  hirsel dev token     # Run in another terminal and paste into the local page");
+        println!("  hirsel dev");
+        println!("  Open the sign-in link printed by dev.");
+    } else {
+        println!("  hirsel check");
+        println!("  hirsel run");
+        println!("  hirsel test");
     }
 }
 

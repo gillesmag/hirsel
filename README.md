@@ -74,13 +74,10 @@ hirsel check && hirsel test && hirsel run
 
 ```sh
 hirsel new app --place && cd app
-hirsel check
-hirsel test
-hirsel sdk ts . --output web/dist/sdk/main   # or hirsel sdk swift for Apple clients
-hirsel dev -- --origin '{origin}'       # open the loopback address dev prints
+hirsel dev
 ```
 
-In another terminal in `app`, run `hirsel dev token` and paste the token into the page.
+Open the loopback sign-in link printed by dev. The browser loads the generated SDK and you can add a note.
 
 `hirsel new mylib --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy .` ([CLI spec](docs/spec/cli.md)).
 

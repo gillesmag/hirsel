@@ -1,4 +1,5 @@
 use super::{Error, LOOPBACK, Options, STOP, control, directory, proxy, serve_place, session};
+use crate::cli_tools::place_starter;
 use hirsel_cli_args::{DevOption as Opt, Request};
 use hirsel_config_schema::pkg_v1::{DevArgument, DevPlace, DevSdk};
 use hirsel_pkg::{package_dir::MANIFEST, package_manifest::Manifest};
@@ -17,10 +18,42 @@ pub(super) struct Output {
 }
 
 impl Output {
+    fn resolve(root: &Path, language: DevSdk, store: Option<&Path>) -> Result<Self, Error> {
+        let (DevSdk::Swift(path) | DevSdk::Ts(path)) = &language;
+        let relative = Path::new(path);
+        if path.is_empty()
+            || !relative
+                .components()
+                .all(|c| matches!(c, Component::Normal(part) if part != ".hirsel-dev"))
+        {
+            return Err(
+                format!("dev SDK output {path:?} must be a workspace-relative directory").into(),
+            );
+        }
+        let supplied = root.join(relative);
+        if supplied.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            return Err(format!("dev SDK output {} is a symlink", supplied.display()).into());
+        }
+        let path = directory::resolve(&supplied)?;
+        if !path.starts_with(root)
+            || path == root
+            || path
+                .strip_prefix(root)?
+                .components()
+                .any(|part| part.as_os_str() == ".hirsel-dev")
+        {
+            return Err(format!("dev SDK output {} leaves its workspace", path.display()).into());
+        }
+        if let Some(store) = store {
+            directory::check_overlap(&path, &directory::resolve(&std::path::absolute(store)?)?)?;
+        }
+        Ok(Self { language, path })
+    }
+
     pub(super) fn write(&self, description: &hirsel_sdk::Describe) -> Result<(), Error> {
         let frame = hirsel_bundled::FRAME_SCHEMA;
         match self.language {
-            DevSdk::Ts(_) => hirsel_sdk::write_with_frame(description, frame, &self.path, None),
+            DevSdk::Ts(_) => hirsel_sdk::write_with_frame(description, frame, &self.path),
             DevSdk::Swift(_) => hirsel_sdk::write_swift_remote(description, frame, &self.path),
         }
         .map_err(|error| format!("{}: {error}", self.path.display()).into())
@@ -80,11 +113,23 @@ fn plan(
             .to_string_lossy()
             .into_owned();
         let launch = hirsel_pkg::package_workspace::launch_settings(&root)?;
+        let starter = launch.deploy.is_some() && place_starter::is_local(&root);
+        let mut options = Options::read(compiler, &invocation, root, name, false, &launch)?;
+        let arguments = if starter {
+            options.sdk.push(Output::resolve(
+                &options.server,
+                DevSdk::Ts(place_starter::SDK_OUTPUT.into()),
+                options.store.as_deref(),
+            )?);
+            vec![
+                DevArgument::Literal("--origin".into()),
+                DevArgument::Origin(options.name.clone()),
+            ]
+        } else {
+            Vec::new()
+        };
         return Ok(Plan {
-            members: vec![Member {
-                options: Options::read(compiler, &invocation, root, name, false, &launch)?,
-                arguments: Vec::new(),
-            }],
+            members: vec![Member { options, arguments }],
             edges: Vec::new(),
         });
     };
@@ -139,45 +184,12 @@ fn plan(
             options.workdir = path;
         }
         for language in sdk.unwrap_or_default() {
-            let (DevSdk::Swift(path) | DevSdk::Ts(path)) = &language;
-            let relative = Path::new(path);
-            if path.is_empty()
-                || !relative
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(part) if part != ".hirsel-dev"))
-            {
-                return Err(format!(
-                    "dev SDK output {path:?} must be a workspace-relative directory"
-                )
-                .into());
-            }
-            let supplied = root.join(relative);
-            if supplied.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                return Err(format!("dev SDK output {} is a symlink", supplied.display()).into());
-            }
-            let path = directory::resolve(&supplied)?;
-            if !path.starts_with(&root)
-                || path == root
-                || path
-                    .strip_prefix(&root)?
-                    .components()
-                    .any(|part| part.as_os_str() == ".hirsel-dev")
-            {
-                return Err(
-                    format!("dev SDK output {} leaves its workspace", path.display()).into(),
-                );
-            }
-            if let Some(store) = &options.store {
-                directory::check_overlap(
-                    &path,
-                    &directory::resolve(&std::path::absolute(store)?)?,
-                )?;
-            }
+            let output = Output::resolve(&root, language, options.store.as_deref())?;
             for existing in &outputs {
-                directory::check_overlap(&path, existing)?;
+                directory::check_overlap(&output.path, existing)?;
             }
-            outputs.push(path.clone());
-            options.sdk.push(Output { language, path });
+            outputs.push(output.path.clone());
+            options.sdk.push(output);
         }
         result.push(Member {
             options,

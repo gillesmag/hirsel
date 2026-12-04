@@ -334,6 +334,17 @@ impl Supervisor<'_> {
                 );
             }
         }
+        if !self.options.json {
+            let origin = format!("http://{}", self.public);
+            println!("Open {origin}/");
+            if self.sdk_image.is_some() {
+                crate::cli_tools::place_starter::announce_sign_in(
+                    &self.options.server,
+                    &origin,
+                    &self.options.arguments,
+                );
+            }
+        }
         io::stdout().flush()?;
         Ok(())
     }

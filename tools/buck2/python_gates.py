@@ -92,10 +92,10 @@ def python_gates(out, reads, root):
                                     "core/tools/*.py", "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
                                     "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
                                     "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
-                                    "core/programs/runner/hirsel.hcfg", "core/vendor/**", "sdk/client/**",
+                                    "core/programs/runner/hirsel.hcfg", "core/vendor/**", "crates/hirsel-sdk/client/**",
                                     "tools/perf_board/*.py",
                                 ],
-                                excludes=["sdk/client/dist/**", "sdk/client/node_modules/**"],
+                                excludes=["crates/hirsel-sdk/client/node_modules/**"],
                                 extras=[
                                     "tools/capped", "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_sr.py",
                                     "tools/perf_canary_feed.py", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
@@ -151,11 +151,11 @@ def python_gates(out, reads, root):
                             visibility=["//bench/perf-canary:"],
                             srcs=bench_sources(
                                 globs=[
-                                    "sdk/client/**", "bench/store-transfer/*.hirsel",
+                                    "crates/hirsel-sdk/client/**", "bench/store-transfer/*.hirsel",
                                     "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel",
                                     "core/vendor/**",
                                 ],
-                                excludes=["sdk/client/dist/**", "sdk/client/node_modules/**"],
+                                excludes=["crates/hirsel-sdk/client/node_modules/**"],
                                 extras=[
                                     "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg",
                                     "bench/store-transfer/producer.py", "bench/store-transfer/symbols.py",

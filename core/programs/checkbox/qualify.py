@@ -83,7 +83,7 @@ const {want, kind} = await import(new URL('entries.js', base));
 const wants = want.filter((_, i) => kind[i] !== 'compute');
 const demand = {calls: 0, byte_count: 0n, head_bytes: 0};
 await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [wants, demand, {tag: 'None'}]}));
-""", sdk, output, ROOT / "sdk/client/protocol/frame.js"], check=True, cwd=ROOT, env=env)
+""", sdk, output, ROOT / "crates/hirsel-sdk/client/protocol/frame.js"], check=True, cwd=ROOT, env=env)
 
 
 def command(executable, listen, args):

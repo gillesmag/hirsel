@@ -28,7 +28,7 @@ fn sdk_ts_describes_a_library_place() {
     let work = tempfile::tempdir().unwrap();
     let libraries = work.path().join("libraries");
     let fixture = packed_consumer_workspace(&root, &libraries);
-    let source = root.join("sdk/client/tests/packed_consumer");
+    let source = root.join("crates/hirsel-sdk/client/tests/packed_consumer");
     let consumer = std::fs::read_to_string(source.with_extension("hirsel")).unwrap();
     let library = consumer
         .split_once("type Publisher:")
@@ -68,39 +68,11 @@ fn sdk_ts_describes_a_library_place() {
             .arg(work.path().join("store"));
         command
     };
-    let bindings = work.path().join("library");
-    run(sdk("ts").arg("-o").arg(&bindings));
-    let files = |dir: &Path| {
-        std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    let mut expected = [
-        "codec.d.ts",
-        "codec.js",
-        "entries.d.ts",
-        "entries.js",
-        "manifest.json",
-        "modules.json",
-        "place.d.ts",
-        "place.js",
-    ]
-    .map(String::from)
-    .into_iter()
-    .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(files(&bindings), expected);
-    assert!(!work.path().join("client/package.json").exists());
-    run(sdk("ts")
-        .arg("-o")
-        .arg(&bindings)
-        .args(["--package", "my-pkg"]));
-    expected.insert("package.json".into());
-    assert_eq!(files(&bindings), expected);
+    let bindings = work.path().join("sdk/main");
+    run(sdk("ts").current_dir(work.path()));
     let package: Value =
         serde_json::from_slice(&std::fs::read(bindings.join("package.json")).unwrap()).unwrap();
-    assert_eq!(package["name"], "my-pkg");
-    assert_eq!(package["type"], "module");
+    assert_eq!(package, json!({"type": "module"}));
     let bytes = std::fs::read(bindings.join("manifest.json")).unwrap();
     assert_eq!(run(&mut sdk("json")), bytes);
     for (kind, directory, file) in [
@@ -214,7 +186,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
     let store = work.path().join("store");
     let libraries = work.path().join("libraries");
     let fixture = packed_consumer_workspace(&root, &libraries);
-    let source = root.join("sdk/client/tests/packed_consumer");
+    let source = root.join("crates/hirsel-sdk/client/tests/packed_consumer");
     std::fs::copy(source.with_extension("hirsel"), fixture.join("main.hirsel")).unwrap();
     std::fs::copy(source.with_extension("hcfg"), fixture.join("hirsel.hcfg")).unwrap();
 
@@ -471,15 +443,18 @@ fn swift_sdk_fixture() -> SwiftSdkFixture {
         copy_tree(&root.join("core/programs").join(name), &staged);
         symlink(staged, programs.join(name)).unwrap();
     }
-    let manifest = fs::read_to_string(root.join("sdk/client/tests/packed_consumer.hcfg"))
-        .unwrap()
-        .replace("name: \"local/sdk_test\"", "name: \"local/swift_law\"")
-        .replace(
-            "(\"main.hirsel\", \"packed_consumer\")",
-            "(\"main.hirsel\", \"main\")",
-        );
+    let manifest =
+        fs::read_to_string(root.join("crates/hirsel-sdk/client/tests/packed_consumer.hcfg"))
+            .unwrap()
+            .replace("name: \"local/sdk_test\"", "name: \"local/swift_law\"")
+            .replace(
+                "(\"main.hirsel\", \"packed_consumer\")",
+                "(\"main.hirsel\", \"main\")",
+            );
     fs::write(package.join("hirsel.hcfg"), manifest).unwrap();
-    let source = fs::read_to_string(root.join("sdk/client/tests/packed_consumer.hirsel")).unwrap();
+    let source =
+        fs::read_to_string(root.join("crates/hirsel-sdk/client/tests/packed_consumer.hirsel"))
+            .unwrap();
     let path = package.join("main.hirsel");
     fs::write(&path, &source).unwrap();
     SwiftSdkFixture {

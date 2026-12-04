@@ -1,4 +1,4 @@
-// Laws of the Tap build (`@hirsel/client/tap`) on the scripted peer. Expected values come from
+// Laws of the Tap build (`client/tap.js`) on the scripted peer. Expected values come from
 // DESIGN step 4 and CAP-9: what a recording may hold, what an Observe handle may read, and which
 // repro grade a capture supports.
 import assert from 'node:assert/strict';

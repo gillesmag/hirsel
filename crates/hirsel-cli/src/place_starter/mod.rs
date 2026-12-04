@@ -14,6 +14,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const TOKEN_LIFETIME: u64 = 600;
+const WEB_INDEX: &str = "web/dist/index.html";
+pub(crate) const SDK_OUTPUT: &str = "web/dist/sdk/main";
 pub(super) const ISSUER_KEY: &str = ".dev-issuer.jwk";
 pub(super) const GITIGNORE: &str =
     "program\n.hirsel-debug/\n.hirsel-dev/\nweb/dist/sdk/\n.dev-issuer.jwk\n";
@@ -77,7 +80,7 @@ impl Starter {
             ("main.hirsel", include_str!("main.hirsel")),
             ("auth.hirsel", self.auth.as_str()),
             ("tests.hirsel", include_str!("tests.hirsel")),
-            ("web/dist/index.html", include_str!("web/index.html")),
+            (WEB_INDEX, include_str!("web/index.html")),
             ("web/dist/session.js", include_str!("web/session.js")),
             ("web/dist/app.js", include_str!("web/app.js")),
         ]
@@ -106,9 +109,45 @@ pub(crate) fn print_token(request: Request<DevTokenOption>) -> io::Result<()> {
                     "--lifetime must be a whole number from 1 to 3600 seconds",
                 )
             })?,
-        None => 600,
+        None => TOKEN_LIFETIME,
     };
-    let path = Path::new(request.positional.as_deref().unwrap_or(".")).join(ISSUER_KEY);
+    let directory = Path::new(request.positional.as_deref().unwrap_or("."));
+    writeln!(io::stdout().lock(), "{}", mint_token(directory, lifetime)?)
+}
+
+pub(crate) fn is_local(directory: &Path) -> bool {
+    directory
+        .join(ISSUER_KEY)
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file())
+        && directory.join(WEB_INDEX).is_file()
+}
+
+pub(crate) fn announce_sign_in(directory: &Path, origin: &str, arguments: &[String]) {
+    if !arguments
+        .windows(2)
+        .any(|pair| pair[0] == "--origin" && pair[1] == origin)
+    {
+        return;
+    }
+    match dev_token(directory) {
+        Ok(Some(token)) => println!("Sign in {origin}/#dev-token={token}"),
+        Ok(None) => {}
+        Err(error) => eprintln!("hirsel dev: could not mint a local sign-in: {error}"),
+    }
+}
+
+fn dev_token(directory: &Path) -> io::Result<Option<String>> {
+    match fs::symlink_metadata(directory.join(ISSUER_KEY)) {
+        Ok(meta) if meta.is_file() => mint_token(directory, TOKEN_LIFETIME).map(Some),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn mint_token(directory: &Path, lifetime: u64) -> io::Result<String> {
+    let path = directory.join(ISSUER_KEY);
     let bytes = fs::read(&path)
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
     let invalid_key = || {
@@ -139,5 +178,5 @@ pub(crate) fn print_token(request: Request<DevTokenOption>) -> io::Result<()> {
     }))?);
     let message = format!("{header}.{claims}");
     let signature = URL_SAFE_NO_PAD.encode(pair.sign(message.as_bytes()).as_ref());
-    writeln!(io::stdout().lock(), "{message}.{signature}")
+    Ok(format!("{message}.{signature}"))
 }

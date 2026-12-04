@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
-import {Client, type Installation, type Socket, type Storage, type Subscription} from '@hirsel/client/live';
-import {MemoryStorage} from '@hirsel/client/memory';
-import {NodeStorage} from '@hirsel/client/durable/node';
-import {Frame, type Part} from '@hirsel/client/frame';
-import {signals, type Projection} from '@hirsel/client/signals';
+import {Client, type Installation, type Socket, type Storage, type Subscription} from './client/live.js';
+import {MemoryStorage} from './client/memory.js';
+import {NodeStorage} from './client/node.js';
+import {Frame, type Part} from './client/protocol/frame.js';
+import {signals, type Projection} from './client/signals.js';
 import {reopenItem, watchItem} from './subscription-cache.ts';
 
 // The generated codecs are frozen at module initialization. Observe their real methods

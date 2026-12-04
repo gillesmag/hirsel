@@ -1,20 +1,18 @@
 # Generated client bindings
 
-`hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
+`hirsel sdk ts <program>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
 browsers. The output type-checks in projects that enable `strict`, `allowJs`,
 and `checkJs` with bundler module resolution. Bindings carry JSDoc types; the
-shared codec and compute runtimes take their types from their `.d.ts`
-declarations and opt out of JavaScript checking.
-The generator writes the browser client and its declarations once in
-the sibling `client/` directory. Outputs under the same parent import that
-client at the same URL. For example, generate into `web/dist/sdk/board` and
-`web/dist/sdk/chat` to use `web/dist/sdk/client` for both. If the existing client files
-differ from those in the toolchain, generate all of the page's SDKs under a fresh
-parent. By default the generator writes native ES modules without a
-`package.json`. Pass `--package NAME` to write a `package.json` with that name,
-`"type": "module"`, the client version, and the contract digest. The output also
-contains `manifest.json` from the same Describe response.
+shared codec, compute, Node storage and Tap modules use their `.d.ts`
+declarations for type checking.
+The native bindings default to `sdk/main/`. Use `--output DIR` to choose another
+directory. The generator writes the shared client and declarations in the sibling
+`client/` directory. For example, `web/dist/sdk/board` and `web/dist/sdk/chat`
+both use `web/dist/sdk/client`. If the existing client files differ from those
+in the toolchain, generate the SDKs under a fresh parent. A minimal
+`package.json` marks the emitted JavaScript as ES modules for Node.
+The output contains `manifest.json` from the same Describe response.
 Each generated directory has a `modules.json` array of its public asset paths.
 Paths are relative to that directory. `std.wsock.Site` with `sdk: true` serves
 those paths from the `sdk/` directory under `Site.path`.
@@ -449,7 +447,7 @@ then keeps its link serviced, and the render thread only samples.
 `RoomHandlers.onPeerState(peer, encoded, arrivalUs)` hands the worker each peer
 state still encoded, with its arrival time on the worker's clock (`encoded` is
 undefined when the peer cleared its state). `RoomPlayouts`, exported from
-`@hirsel/client/live`, is the Room's playout buffer as a class of its own, and
+`client/live.js`, is the Room's playout buffer as a class of its own, and
 `room.sample` is the same class inside the Room. The worker posts each state to
 the render thread, which owns a `RoomPlayouts`, decodes there and samples each
 frame:
@@ -468,7 +466,7 @@ api.room.game.arena(undefined, {
 });
 
 // main.ts: owns playout and reads it from requestAnimationFrame.
-import {RoomPlayouts} from '@hirsel/client/live';
+import {RoomPlayouts} from './sdk/client/live.js';
 import {State0} from './hirsel/codec.js';
 const origin = Math.round(performance.timeOrigin * 1000);
 const playouts = new RoomPlayouts(raw => State0.decode(raw), {tick: s => s.tick, rate: 30, minDelayUs: 0});
@@ -546,7 +544,7 @@ publishes from its own frame clock.
 
 ### L3 reconciliation
 
-Use the `@hirsel/client/signals` adapter to project pending intents over a
+Use the `client/signals.js` adapter to project pending intents over a
 subscription. Track the committed handle with `signals(client, options).track(handle,
 listener)`. Register one synchronous preview per transact entry in
 `options.previews`, keyed by the entry's stub path:
@@ -620,7 +618,7 @@ fingerprints the full Result for Transact, so changing E changes result_fp too.
 The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
-`@hirsel/client/frame` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
+`client/protocol/frame.js` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
 and BadKind number tables, and `subprotocol = "hirsel.11"`. CallItem, LocalItem and Subscribe carry an optional trace context. A client with no context sends None. Frame is a protocol
 type shared by every executable. The schema that `std.codec.schema(of[runner.Frame](), mut out)` appends
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
@@ -753,15 +751,13 @@ A type expression is an array starting with its codec schema opcode.
 
 ## Shared client runtime
 
-Serve the output directory and import its ES modules directly. Applications
-that use a package manager can share one `@hirsel/client` instance across
-their Place bindings. Use `--package NAME` to record the client version in the
-generated `package.json`.
+Serve the generated bindings and the sibling `client/` directory. Import the
+ES modules directly.
 
 ```ts
-import {Client} from './generated/client/live.js';
-import {BrowserStorage} from './generated/client/durable-browser.js';
-import {bind, identity, kind, want} from './generated/entries.js';
+import {Client} from './sdk/client/live.js';
+import {BrowserStorage} from './sdk/client/durable-browser.js';
+import {bind, identity, kind, want} from './sdk/main/entries.js';
 
 const client = await Client.open({
   url: 'wss://example.test/hirsel',
@@ -776,10 +772,9 @@ const api = bind(client);
 ```
 
 Use `client/memory.js` for session-memory recovery or
-`@hirsel/client/durable/node` for Node crash-durable recovery. Node clients
-sharing a state directory must share a PID namespace. The root import contains
-the step and its codecs. Live adds the transport and clock. Durable imports
-provide disk-backed storage.
+`client/node.js` for Node crash-durable recovery. Node clients sharing a state
+directory must share a PID namespace. `client/kernel.js` exports the client
+step and its codecs. `client/live.js` adds transport and clock drivers.
 
 The optional `credential` source on `Client.open` and `openPlace` supplies opaque
 bytes for each Hello, including reconnects. A durable device can return the same
@@ -788,14 +783,13 @@ bytes each time. A source can renew on every connection over its lifetime. The o
 read the same ordered stream. A recovered call's Fate arrives there like any
 other. `client.observeState` reports each connection state with the latest
 peer Close code. The plain build has no diagnostic, timing or recovery
-callback. `@hirsel/client/tap` is the separate Tap build
+callback. `client/tap.js` is the separate Tap build
 ([CAP-9](capabilities.md#cap-9-recording-is-outside-the-program)): its `open` returns the same client
 with a recorder that holds diagnostics, call timings, a bounded recording,
 filtered Observe reads and repro export. A listener that throws never
 interrupts delivery. Its error reaches the host as an uncaught error.
 
-For latency tests, import `delayingSocketForTest` from `@hirsel/client/testing`
-or the standalone `client/testing.js`. Pass the returned factory as `socket`
+For latency tests, import `delayingSocketForTest` from `client/testing.js`. Pass the returned factory as `socket`
 to `Client.open` or `openPlace`. It opens the platform WebSocket, or the socket
 returned by the optional `createSocket` factory. `sendMs` and `receiveMs` each
 default to zero. Set either to a nonnegative integer in milliseconds that
@@ -1412,14 +1406,15 @@ added, less that of the storage it freed.
 ## Freestanding compute bindings
 
 `hirsel sdk ts DIR --target wasm32-unknown-unknown --entry DEFINITION --output OUT`
-writes an ESM package and `compute.wasm`. The build and SDK commands use the same
-checked exports, including the package's `compute_exports` when no `--entry`
-options are given, state type, codecs, fixed memory profile and linker inputs. The generator
-publishes the directory after all files have been produced.
-The directory contains `compute.wasm`, `index.js`, `codec.js`,
-`index.d.ts`, `codec.d.ts` and `modules.json`. Pass `--package NAME` to also
-emit `package.json` with the package name and ES module exports. The compiler generates the entry-specific
-companion from the module descriptor and uses the shared SEM-10 JavaScript codec.
+writes ES modules and `compute.wasm`. The default output is `sdk/compute/`.
+The build and SDK commands use the same checked exports, including the package's
+`compute_exports` when no `--entry` options are given, state type, codecs, fixed
+memory profile and linker inputs. The generator publishes the directory after
+all files have been produced. The directory contains `compute.wasm`, `index.js`,
+`codec.js`, `index.d.ts`, `codec.d.ts` and `modules.json`. For freestanding Wasm
+exports, `--package NAME` also emits `package.json` with the package name and ES
+module exports. The compiler generates the entry-specific companion from the
+module descriptor and uses the shared SEM-10 JavaScript codec.
 TypeScript signatures label arguments with their source names in call order.
 Names reserved by TypeScript or the generated `limits` argument gain a `$`
 prefix. Unnamed arguments use `$arg` followed by their zero-based position.

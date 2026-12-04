@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/tools"))
 from store_tests import inputs as runner_inputs, place_fixture
 from omap_bench import OutputReader, PhaseTimeout, counter_command, remaining, wait_process
-from sdk_package import install_client
+from sdk_package import node_environment, stage_typescript
 
 from symbols import stack_switch_symbols, write_symbols
 
@@ -107,25 +107,23 @@ def build_place(args, out, *, directory_grant=None, linker=None, listen_ports="0
 
 def build_client(args, place, out):
     source = out / "client-source"
-    checked([args.compiler, "sdk", "ts", place, "--output", source, "--package", "store-transfer-client"],
+    checked([args.compiler, "sdk", "ts", place, "--output", source / "generated"],
             stdout=(out / "sdk-build.log").open("w"))
+    (source / "package.json").write_text('{"type":"module"}\n')
     shutil.copyfile(ROOT / "bench/store-transfer/transfer-client.ts", source / "transfer-client.ts")
     node = args.node.resolve()
     tarballs = [archive.resolve() for archive in (args.typescript, args.node_types, args.undici_types)]
-    with tempfile.TemporaryDirectory(prefix="client-package-", dir=out) as directory:
-        env, *_ = install_client(ROOT, node, tarballs, Path(directory), source, stdout=sys.stderr)
+    tsc = stage_typescript(source, tarballs)
+    env = node_environment()
     compiled = out / "client-compiled"
-    tsc = source / "node_modules/typescript/bin/tsc"
     checked([node, tsc, "--strict", "--module", "NodeNext", "--moduleResolution", "NodeNext",
              "--target", "ES2022", "--lib", "ES2022,DOM", "--skipLibCheck",
              "--types", "node", "--typeRoots", source / "node_modules/@types",
              "--rootDir", source, "--outDir", compiled, source / "transfer-client.ts"],
             cwd=out, stdout=(out / "client-build.log").open("w"), env=env)
-    for name in ("codec.js", "entries.js", "package.json"):
-        shutil.copyfile(source / name, compiled / name)
-    client = Path("node_modules/@hirsel/client")
-    (compiled / client.parent).mkdir(parents=True)
-    (source / client).rename(compiled / client)
+    shutil.copyfile(source / "package.json", compiled / "package.json")
+    for name in ("generated", "client"):
+        shutil.copytree(source / name, compiled / name)
     return compiled / "transfer-client.js"
 
 
