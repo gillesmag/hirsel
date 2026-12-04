@@ -58,14 +58,13 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  registry:
+  marketplace:
     needs: package
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        registry: [marketplace, open-vsx]
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: editors/vscode
@@ -82,14 +81,28 @@ jobs:
           path: ${{ runner.temp }}/vsix
       - run: npm ci --ignore-scripts
       - name: Publish to VS Code Marketplace
-        if: matrix.registry == 'marketplace'
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          : "${VSCE_PAT:?Set the VSCE_PAT repository secret}"
-          ./node_modules/.bin/vsce publish --packagePath "$RUNNER_TEMP"/vsix/*.vsix
+        run: ./node_modules/.bin/vsce publish --oidc --packagePath "$RUNNER_TEMP"/vsix/*.vsix
+
+  open-vsx:
+    needs: package
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hirsel-vsix
+          path: ${{ runner.temp }}/vsix
+      - run: npm ci --ignore-scripts
       - name: Publish to Open VSX
-        if: matrix.registry == 'open-vsx'
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
