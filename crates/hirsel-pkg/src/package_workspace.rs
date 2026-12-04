@@ -80,7 +80,7 @@ type Manifests = BTreeMap<FileId, Option<Captured>>;
 fn refuse_local(id: &Id, manifest: &Path) -> Result<(), String> {
     if crate::package_manifest::name::local(&id.name) {
         return Err(format!(
-            "{}: {} is a local name and is never packed; give it a scoped name to publish it",
+            "{}: {} is a local name. Offline packing requires a scoped name such as example.com/pkg. Registry enrollment is only required to publish.",
             manifest.display(),
             id.name
         ));

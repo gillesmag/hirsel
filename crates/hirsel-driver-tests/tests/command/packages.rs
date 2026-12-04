@@ -99,7 +99,7 @@ fn package_known_roots() {
     law.library("lx", "local/json", "1.0.0", PACKAGE_X_SOURCE, "");
     PackageLaw::refuse(
         law.run(&["pack", "lx", "-o", "lx.hpkg"]),
-        "lx/hirsel.hcfg: local/json is a local name and is never packed; give it a scoped name to publish it",
+        "lx/hirsel.hcfg: local/json is a local name. Offline packing requires a scoped name such as example.com/pkg. Registry enrollment is only required to publish.",
     );
     assert!(!law.path("lx.hpkg").exists());
     // Nor is one that a packed member reaches through a path binding.
@@ -118,7 +118,7 @@ fn package_known_roots() {
         "dependencies: [(\"util\", Path(package: \"local/util\", major: 1, path: \"../util\", authority: []))],");
     PackageLaw::refuse(
         law.run(&["pack", "ws/api", "-o", "api.hpkg"]),
-        "ws/util/hirsel.hcfg: local/util is a local name and is never packed; give it a scoped name to publish it",
+        "ws/util/hirsel.hcfg: local/util is a local name. Offline packing requires a scoped name such as example.com/pkg. Registry enrollment is only required to publish.",
     );
     assert!(!law.path("api.hpkg").exists());
 }
@@ -208,7 +208,7 @@ fn package_l40_pack_checks_before_publishing() {
     );
     PackageLaw::refuse(
         law.run(&["pack", "local", "--output", "local.hpkg"]),
-        "local/hirsel.hcfg: local/lib is a local name and is never packed; give it a scoped name to publish it",
+        "local/hirsel.hcfg: local/lib is a local name. Offline packing requires a scoped name such as example.com/pkg. Registry enrollment is only required to publish.",
     );
     assert!(!law.path("local.hpkg").exists());
 
