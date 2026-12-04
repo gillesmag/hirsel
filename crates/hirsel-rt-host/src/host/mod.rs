@@ -9,6 +9,9 @@ mod darwin;
 pub mod exec_helper;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod exec_supervisor;
+/// The direct Front entry reserves descriptor zero for its reload wake.
+#[cfg(target_os = "linux")]
+mod front_reload;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod pty;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

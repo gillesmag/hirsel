@@ -161,6 +161,9 @@ pub(crate) struct Plan<'a> {
     /// `build.workers`: absent from the executable's identity, recipe and pass keys.
     #[serde(skip)]
     pub(super) workers: Option<u32>,
+    /// The private Linux Front service reserves its Stdin grant for HUP.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    front_reload_stdin: bool,
     grant_mask: u64,
     net_rules: &'a [hirsel_core_net::GrantRule],
     unix_roots: &'a std::collections::BTreeMap<String, String>,
@@ -429,6 +432,7 @@ impl<'a> Plan<'a> {
         Ok(Self {
             manifest: None,
             symbol,
+            front_reload_stdin: launch_config::front_reload_stdin(&identity, launch, options),
             identity,
             layout,
             exit_offset: binding.exit_offset,

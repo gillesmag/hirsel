@@ -34,6 +34,46 @@ pub fn services(plan: &hirsel_core_net::LaunchPlan) -> Services {
     }
 }
 
+/// Only the direct service build can claim the reload input. Grant labels and
+/// a program argument alone must never change another image's HUP disposition.
+pub(super) fn front_reload_stdin(
+    identity: &str,
+    launch: &hirsel_core_net::LaunchPlan,
+    options: &NativeOptions,
+) -> bool {
+    use hirsel_core_net::{GrantRule, UnixDirection};
+    if identity != "hirsel.ai/front@1/main/main"
+        || !options.standalone
+        || options.output_kind != hirsel_core_layout::OutputKind::Executable
+        || options.replay.is_some()
+        || !targets_linux(&options.target)
+    {
+        return false;
+    }
+    let granted = |kind: &str, name: Option<&str>| {
+        let kind = grant_kind(kind).unwrap();
+        launch.grant_mask & (1 << kind) != 0
+            && launch
+                .parameters
+                .iter()
+                .any(|p| p.kind == kind && name.is_none_or(|name| p.name == name))
+    };
+    granted("Stdin", Some("reload_wake")) && granted("Process", None) && granted("Net", None)
+        && launch.net_rules.iter().any(|rule| matches!(rule, GrantRule::Unix(rule)
+            if rule.direction == UnixDirection::Listen && rule.endpoint() == Some(("control", "reload.sock"))))
+}
+
+/// The reload input follows the target table, never a host `cfg`.
+fn targets_linux(triple: &str) -> bool {
+    match Target::from_triple(triple) {
+        Some(target) => match target.os() {
+            hirsel_core_layout::Os::Linux => true,
+            hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => false,
+        },
+        None => false,
+    }
+}
+
 fn designates_compiler(grant_mask: u64, parameters: &[hirsel_core_net::LaunchParameter]) -> bool {
     let compiler_kind = grant_kind("Compiler").unwrap();
     grant_mask & (1 << compiler_kind) != 0

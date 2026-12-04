@@ -17,6 +17,9 @@ mod entry_show;
 pub mod exec_launch;
 pub mod foreign_archive;
 pub mod foreign_header;
+#[cfg(test)]
+#[path = "host/front_reload_fixture.rs"]
+mod front_reload_fixture;
 pub mod image;
 mod image_index;
 mod image_unit;

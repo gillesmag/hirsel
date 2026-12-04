@@ -30,6 +30,14 @@ pub(super) fn emit(
     f.b.append_block_params_for_function_params(start);
     f.b.switch_to_block(start);
     let parameters = f.b.block_params(start).to_vec();
+    if plan.front_reload_stdin {
+        let status = f.value_call("hirsel_core_front_reload_stdin", I8, &parameters)?;
+        let (failed, ready) = f.if_nonzero(status);
+        f.b.switch_to_block(failed);
+        let status = f.b.ins().uextend(I32, status);
+        f.b.ins().return_(&[status]);
+        f.b.switch_to_block(ready);
+    }
     match target.arch() {
         hirsel_core_layout::Arch::X86_64 => f.void_call("hirsel_core_init_isa", &[])?,
         hirsel_core_layout::Arch::Aarch64 => {}

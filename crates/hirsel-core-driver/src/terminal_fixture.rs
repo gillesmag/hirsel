@@ -56,9 +56,22 @@ None => string.push(mut s, "none"),
 "#;
 
 pub(crate) fn product_of(dir: &Path, source: &str) -> Arc<CheckProduct> {
+    product_in_package(
+        dir,
+        source,
+        &crate::DefPath::from_full("app@1/main/main").unwrap(),
+    )
+}
+
+pub(crate) fn product_in_package(
+    dir: &Path,
+    source: &str,
+    entry: &crate::DefPath,
+) -> Arc<CheckProduct> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = crate::tests::request(source, dir);
-    request.entry = Some(crate::DefPath::from_full("app@1/main/main").unwrap());
+    request.inputs.packages[0].package = entry.0.package.clone();
+    request.entry = Some(entry.clone());
     request.inputs.packages[0]
         .dependencies
         .push(package("core"));
