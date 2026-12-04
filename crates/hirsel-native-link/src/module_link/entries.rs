@@ -2,8 +2,8 @@
 //! binding table.
 use super::*;
 
-pub(super) fn finish_bindings(
-    image: &mut Image,
+pub(super) fn finish_bindings<Text>(
+    image: &mut Image<Text>,
     activation: bool,
     binding: Option<Binding>,
 ) -> Result<(), String> {
@@ -71,8 +71,8 @@ pub(super) fn finish_bindings(
 
 /// The private entry has the checked Serve identity, a revision carrier and a
 /// code distance to the Install wrapper. No ordinary callable names this row.
-fn append_private_descriptor(
-    image: &mut Image,
+fn append_private_descriptor<Text>(
+    image: &mut Image<Text>,
     role: hirsel_mod::EntryRole,
     pin: &hirsel_mod::PinnedDescriptor,
 ) -> Result<(), String> {

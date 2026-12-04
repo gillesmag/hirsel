@@ -11,6 +11,7 @@ mod read;
 mod rows;
 pub mod slab;
 mod write;
+pub use write::TextBand;
 
 pub use read::{
     ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Handoff, InstallEntry,
@@ -335,9 +336,9 @@ pub struct Span {
 /// A module to write. `data` excludes the import slots, which [`Image::encode`] puts
 /// first; every data offset in a fixup or entry counts them.
 #[derive(Clone, Debug)]
-pub struct Image {
+pub struct Image<Text = Vec<u8>> {
     pub header: Header,
-    pub text: Vec<u8>,
+    pub text: Text,
     pub data: Vec<u8>,
     pub imports: Vec<Import>,
     pub text_fixups: Vec<Fixup>,
@@ -347,4 +348,36 @@ pub struct Image {
     pub cfi: Vec<u8>,
     pub sites: Vec<u8>,
     pub names: Vec<String>,
+}
+
+impl<Text> Image<Text> {
+    /// Replace the storage of the image's text band, keeping its other sections.
+    pub fn map_text<T>(self, map: impl FnOnce(Text) -> T) -> Image<T> {
+        let Self {
+            header,
+            text,
+            data,
+            imports,
+            text_fixups,
+            data_fixups,
+            entries,
+            spans,
+            cfi,
+            sites,
+            names,
+        } = self;
+        Image {
+            header,
+            text: map(text),
+            data,
+            imports,
+            text_fixups,
+            data_fixups,
+            entries,
+            spans,
+            cfi,
+            sites,
+            names,
+        }
+    }
 }

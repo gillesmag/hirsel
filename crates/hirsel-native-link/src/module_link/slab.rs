@@ -48,7 +48,7 @@ pub fn link_slab(
         text_align: image.header.text_align,
         data_align: image.header.data_align,
         entry: image.entries[0].text,
-        text: image.text,
+        text: image.text.into_owned(),
         data: image.data,
         imports: hosts,
         words,

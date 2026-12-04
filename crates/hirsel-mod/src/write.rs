@@ -11,7 +11,24 @@ struct Layout {
     total_len: usize,
 }
 
-impl Image {
+/// Text bytes supplied to the canonical module writer. The writer emits exactly
+/// `byte_len` bytes of text before the other sections.
+pub trait TextBand {
+    fn byte_len(&self) -> usize;
+    fn write_to(self, out: &mut impl Write) -> io::Result<()>;
+}
+
+impl TextBand for Vec<u8> {
+    fn byte_len(&self) -> usize {
+        self.len()
+    }
+
+    fn write_to(self, out: &mut impl Write) -> io::Result<()> {
+        out.write_all(&self)
+    }
+}
+
+impl<Text: TextBand> Image<Text> {
     fn prepare(&mut self) -> Layout {
         self.text_fixups.sort_by_key(|f| f.site);
         self.data_fixups.sort_by_key(|f| f.site);
@@ -35,7 +52,7 @@ impl Image {
         let ends_len = 4 * order.len() + names_bytes;
 
         let lengths: [usize; SECTIONS] = [
-            self.text.len(),
+            self.text.byte_len(),
             data_len,
             imports_len,
             text_fixups_len,
@@ -98,10 +115,8 @@ impl Image {
         };
 
         // 0: text
-        let text = std::mem::take(&mut self.text);
-        out.write_all(&text)?;
-        pad(out, text.len())?;
-        drop(text);
+        self.text.write_to(out)?;
+        pad(out, lengths[0])?;
 
         // 1: data (import slots zero prefix followed by self.data)
         let mut zeros = import_slots;

@@ -723,7 +723,7 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
         Some(&mut layout),
     )
     .unwrap();
-    for value in [2, 3] {
+    for value in [2, 3, 1, 3] {
         let replacement = relocated(value);
         let members = [Arc::new(LinkMember::read(&replacement).unwrap())];
         assert!(layout.edit(h, &members, &root()).is_ok());

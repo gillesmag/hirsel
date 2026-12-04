@@ -1,5 +1,64 @@
 use super::*;
+use std::io::{self, Write};
 use std::ops::Range;
+
+/// The relocated text owned by a full link. An edit shares that text and
+/// supplies the changed sections to the canonical writer in offset order.
+#[derive(Clone, Debug)]
+pub struct Text(TextStorage);
+
+#[derive(Clone, Debug)]
+enum TextStorage {
+    Owned(Vec<u8>),
+    Shared {
+        base: Arc<Vec<u8>>,
+        patches: Vec<(usize, Vec<u8>)>,
+    },
+}
+
+impl Text {
+    pub(super) fn owned(bytes: Vec<u8>) -> Self {
+        Self(TextStorage::Owned(bytes))
+    }
+
+    pub(super) fn shared(bytes: Vec<u8>) -> Self {
+        Self(TextStorage::Shared {
+            base: Arc::new(bytes),
+            patches: Vec::new(),
+        })
+    }
+
+    pub(super) fn into_owned(self) -> Vec<u8> {
+        let TextStorage::Owned(bytes) = self.0 else {
+            unreachable!("an unretained link owns its text")
+        };
+        bytes
+    }
+}
+
+impl hirsel_mod::TextBand for Text {
+    fn byte_len(&self) -> usize {
+        match &self.0 {
+            TextStorage::Owned(bytes) => bytes.len(),
+            TextStorage::Shared { base, .. } => base.len(),
+        }
+    }
+
+    fn write_to(self, out: &mut impl Write) -> io::Result<()> {
+        match self.0 {
+            TextStorage::Owned(bytes) => out.write_all(&bytes),
+            TextStorage::Shared { base, patches } => {
+                let mut end = 0;
+                for (start, bytes) in patches {
+                    out.write_all(&base[end..start])?;
+                    out.write_all(&bytes)?;
+                    end = start + bytes.len();
+                }
+                out.write_all(&base[end..])
+            }
+        }
+    }
+}
 
 /// Section ranges from the last full link. The retained members provide the
 /// original section bytes and keep the range directory's keys valid.
@@ -48,7 +107,7 @@ pub(super) struct Names {
 
 struct Linked {
     roots: Vec<RootSpec>,
-    image: Image,
+    image: Image<Text>,
     at: Placement,
     applied: FxHashMap<Part, Applied>,
     names: Names,
@@ -81,7 +140,7 @@ impl Layout {
     pub(super) fn remember(
         &mut self,
         roots: &[Root<'_>],
-        image: &Image,
+        image: &Image<Text>,
         at: Placement,
         applied: FxHashMap<Part, Applied>,
         names: Names,
@@ -98,10 +157,10 @@ impl Layout {
     /// An equal-sized edit with the same symbols and relocations leaves every
     /// address, displacement and descriptor in place. Compare the complete
     /// symbol and relocation inputs of each replacement before copying its
-    /// bytes into a clone of the relocated image. A replaced section with
-    /// relocations takes them again at the retained placement, and its
-    /// fixups replace the ones it had. Roots and binding tables come from the
-    /// new verified publication.
+    /// bytes. The writer streams changed text sections over the retained text.
+    /// A replacement takes its relocations again at the retained placement,
+    /// and its fixups replace the ones it had. Roots and binding tables come
+    /// from the new verified publication.
     ///
     /// A replacement may rename a symbol it defines (an emitter names an
     /// object's statics and code sections by the object's key). A local name
@@ -113,7 +172,7 @@ impl Layout {
         header: Header,
         members: &[Arc<LinkMember>],
         roots: &[Root<'_>],
-    ) -> Result<Image, &'static str> {
+    ) -> Result<Image<Text>, &'static str> {
         let linked = self.linked.as_ref().ok_or("no retained link")?;
         if linked.image.header.target != header.target
             || roots.len() != linked.roots.len()
@@ -258,7 +317,14 @@ impl Layout {
             ..header
         };
         let slots = 8 * u64::from(linked.at.row_count);
-        let text_len = image.text.len() as u64;
+        let text_len = hirsel_mod::TextBand::byte_len(&image.text) as u64;
+        let TextStorage::Shared {
+            patches: text_patches,
+            ..
+        } = &mut image.text.0
+        else {
+            unreachable!("the retained image shares its text")
+        };
         let data_len = image.data.len() as u64;
         let mut text_align = u64::from(image.header.text_align);
         // The compared relocations name the prior link's symbols, so resolve them
@@ -272,11 +338,17 @@ impl Layout {
                 .map(|&(object, index)| (object, SymbolIndex(index)))
         };
         for (band, range, raw, relocated) in patches {
-            let bytes = match band {
-                Band::Text => &mut image.text[range],
-                Band::Data => &mut image.data[range],
+            let bytes: &mut [u8] = match band {
+                Band::Text => {
+                    text_patches.push((range.start, raw.to_vec()));
+                    &mut text_patches.last_mut().expect("added text patch").1
+                }
+                Band::Data => {
+                    let slot = &mut image.data[range];
+                    slot.copy_from_slice(raw);
+                    slot
+                }
             };
-            bytes.copy_from_slice(raw);
             let Some((object, pos, section, applied)) = relocated else {
                 continue;
             };
@@ -329,6 +401,7 @@ impl Layout {
             image.text_fixups[applied.text_fixups.clone()].copy_from_slice(&text_fixups);
             image.data_fixups[applied.data_fixups.clone()].copy_from_slice(&data_fixups);
         }
+        text_patches.sort_unstable_by_key(|(start, _)| *start);
         if text_align != u64::from(image.header.text_align) {
             return Err("the text alignment changed");
         }

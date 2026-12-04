@@ -56,7 +56,7 @@ pub struct BindingTable {
     pub align: u32,
 }
 
-impl Image {
+impl<Text> Image<Text> {
     /// Write the directory once the linker has assigned final text offsets.
     pub fn append_bindings(
         &mut self,

@@ -31,7 +31,7 @@ use tables::{
     fx_hash_bytes, parallel_in_order, resolve_symbol,
 };
 mod layout;
-pub use layout::Layout;
+pub use layout::{Layout, Text};
 mod entries;
 use entries::{finish_bindings, identity, local_callables};
 mod slab;
@@ -145,6 +145,7 @@ pub fn link(
     let shared: Vec<Arc<[u8]>> = objects.iter().map(|bytes| Arc::from(*bytes)).collect();
     let members = LinkMember::read_all_shared(shared)?;
     link_members(header, &members, roots, sites, binding, None)
+        .map(|image| image.map_text(Text::into_owned))
 }
 
 /// Link predecoded members. A retained layout supplies unmodified section ranges
@@ -156,7 +157,7 @@ pub fn link_members(
     sites: Vec<u8>,
     binding: Option<Binding>,
     layout: Option<&mut Layout>,
-) -> Result<Image, String> {
+) -> Result<Image<Text>, String> {
     let linked = link_core(
         header,
         objects,
@@ -180,7 +181,7 @@ pub fn link_streaming<B, F>(
     roots: &[Root<'_>],
     sites: Vec<u8>,
     binding: Option<Binding>,
-) -> Result<Image, String>
+) -> Result<Image<Text>, String>
 where
     B: AsRef<[u8]>,
     F: Fn(usize) -> Result<B, String> + Sync,
@@ -204,7 +205,7 @@ where
 }
 
 struct Linked {
-    image: Image,
+    image: Image<Text>,
     /// A slab link's host import names, by slot.
     hosts: Vec<String>,
     words: Vec<hirsel_mod::slab::Word>,
@@ -289,7 +290,7 @@ fn link_core(
     roots: &[Root<'_>],
     sites: Vec<u8>,
     binding: Option<Binding>,
-    layout: Option<&mut Layout>,
+    mut layout: Option<&mut Layout>,
     imports: Imports,
 ) -> Result<Linked, String> {
     let activation_root = roots
@@ -317,6 +318,11 @@ fn link_core(
     let expected = expected_arch(header.target.arch());
     for member in objects {
         check_member_target(&member.header, header.target, expected)?;
+    }
+    if let Some(prior) = layout.as_deref_mut() {
+        // A full link no longer needs the predecessor's relocated bands and
+        // placement tables. Drop them before allocating their replacement.
+        *prior = Layout::default();
     }
     let store = HeaderStore::Loaded(objects);
     let no_loader: Option<&fn(usize) -> Result<&'static [u8], String>> = None;
@@ -824,6 +830,13 @@ where
             host_names[slot as usize] = String::from_utf8_lossy(name.bytes).into_owned();
         }
     }
+    let mut image = image.map_text(|text| {
+        if retain_layout {
+            Text::shared(text)
+        } else {
+            Text::owned(text)
+        }
+    });
     if let Some(next) = &mut next_layout {
         let names = layout::Names {
             defined: resolved
