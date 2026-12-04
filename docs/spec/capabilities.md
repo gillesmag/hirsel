@@ -293,13 +293,22 @@ replay point and no value depends on it or on the placement salts and strong pla
 A capability can be narrowed by its module's functions: a `Dir` to a subdirectory or to
 read-only access, a `Net` to a subset of its rules (including its `Tls` rules,
 [TLS-3](tls.md#tls-3-authority)), a `Secret` to fewer destination names, an `Env` to fewer
-variable names ([env](../../core/std/api/env.md)), a `Tasks` to a
-child limit, an `Exec` to fewer profiles, argument forms, environment keys or cwd labels
+variable names ([env](../../core/std/api/env.md)), an `Exec` to fewer profiles,
+argument forms, environment keys or cwd labels
 ([EXEC-2](exec.md#exec-2-launch-profiles-and-narrowing)). A narrowed
 capability never permits more than its source. No operation widens a capability or
 combines two into more than either.
 
 `host.read_only(d: Dir) -> Dir` narrows a directory to read-only access without a host effect.
+
+`Tasks` authorizes `task.spawn`, `task.try_spawn` and `task.spawn_unit`. Each call
+takes a `bytes n` argument. Spawn charges the reservation and task overhead
+against the spawner's current limit and sets the child's root byte limit to `n`.
+The unused reservation returns when the child ends. `spawn` raises `Capacity` on
+refusal. `try_spawn` and `spawn_unit` return the capacity error with the spawn
+input. These limits apply at each spawn. The `task` module has no operation to
+narrow a `Tasks` value by child count.
+See [CONC-3](tasks.md#conc-3-spawn) and [CONC-15](tasks.md#conc-15-units).
 
 A `Places` narrows in three ways. `ensure_only` drops `remove`, which then answers
 `Error(Denied)` without a host effect. `within` keeps only application keys that
