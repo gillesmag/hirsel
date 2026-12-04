@@ -25,6 +25,7 @@ struct Piece {
     kind: Option<NodeKind>,
     delimited: Option<(Doc, Doc)>,
     chain: Option<Chain>,
+    composite_result: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +46,7 @@ impl Piece {
             kind: None,
             delimited: None,
             chain: None,
+            composite_result: false,
         }
     }
 }
@@ -56,7 +58,7 @@ pub(super) fn document(file: &SyntaxFile) -> (Arena<'_>, Doc) {
         source: &file.source,
         nodes: vec![None; file.tree.nodes.len()],
     };
-    let eof = file.tree.tokens.len() as u32 - 1;
+    let eof = (file.tree.tokens.len() - 1) as u32;
     let mut docs = Vec::new();
     let mut previous = None;
     let mut cursor = 0;
@@ -237,7 +239,13 @@ impl Lower<'_> {
         }
 
         let mut piece = if let Some(list) = delimiters(tree, id) {
-            self.delimited(id, &mut parts, list, root && node.kind == Call)
+            self.delimited(
+                id,
+                &mut parts,
+                list,
+                root && node.kind == Call,
+                node.kind == Generics && parent == Some(Function),
+            )
         } else if node.kind == Binary {
             let operator = tree.tokens[node.token.unwrap().0 as usize].symbol;
             let Some(grammar::Continuation::Binary(precedence, _)) =
@@ -265,6 +273,19 @@ impl Lower<'_> {
             Piece::new(doc, first, last)
         };
         piece.kind = Some(node.kind);
+        piece.composite_result = node.kind == ResultType
+            && matches!(
+                parts.last().unwrap().kind,
+                Some(
+                    TypeArguments
+                        | GroupType
+                        | TupleType
+                        | CallableType
+                        | OwnCallableType
+                        | ScopedCallableType
+                        | Anchor
+                )
+            );
         piece.left = match node.kind {
             Parameters => Spacing::Tight,
             Array | RepeatArray => Spacing::Array,
@@ -291,6 +312,9 @@ impl Lower<'_> {
             let space = self.space(left, right);
             let previous = self.tree.tokens[left.last as usize].symbol;
             let continuation = matches!(right.kind, Some(Outlives))
+                || matches!(kind, Function | Closure | ScopedClosure)
+                    && right.kind == Some(ResultType)
+                    && !right.composite_result
                 || matches!(kind, Assign | Let | LetMut | Constant | Arm)
                     && (grammar::ASSIGN.contains(&previous) || previous == sym::FATARROW)
                     && matches!(right.kind, Some(Literal | Path));
@@ -412,6 +436,7 @@ impl Lower<'_> {
         parts: &mut [Piece],
         list: Delimiters,
         root_data: bool,
+        prefer_later_break: bool,
     ) -> Piece {
         use NodeKind::*;
         let start = parts.iter().position(|p| p.first == list.open).unwrap();
@@ -513,6 +538,8 @@ impl Lower<'_> {
         };
         let doc = if empty || vertical {
             body
+        } else if prefer_later_break {
+            self.arena.group_before_break(body)
         } else {
             self.arena.group(body, hug)
         };

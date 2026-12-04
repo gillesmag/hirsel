@@ -28,16 +28,13 @@ anchors adapt the old front end. Grammar, nodes and token vocabulary belong to t
 language. Goose, Zig and rustc informed the flat arenas and symbols; the lane's
 PRIOR-ART.md records choices and tradeoffs. There are no old semantic dependencies.
 
-`format(&ParseOutput)` formats a successful complete parse, retaining every literal,
-comment and semicolon. Blocks, fields, match arms and statements use four-space structural
-layout; declarations have one blank line between them. Parenthesized and bracketed
-lists with a trailing comma put one entry on each line.
-Other lines wrap at a target width of 100 columns, using syntax boundaries
-such as list entries and operands. Continuation lines add one indentation
-level. Long literals, identifiers and comments can exceed the target.
-`format_verified` checks changed output by reparsing in the original mode and
-comparing the normalized AST, token spellings and comment ownership. Tests also
-check item-relative anchors, recovery and idempotence.
+With the formatter feature, `format(&ParseOutput)` prints a successful owned parse.
+The document renderer preserves literals, comments and required punctuation. It uses
+four-space indentation and a target of 100 Unicode scalars per line. Optional final
+commas follow the chosen list layout. See [Syntax](../../docs/spec/syntax.md) for the
+formatting rules. `format_anchored` also returns matching source and output byte ranges
+for verbatim fragments. `format_verified` reparses changed output in the original mode
+and compares syntax paths, token spellings and comment ownership.
 
 `hirsel-core-syntax FILE` writes canonical text to stdout. Invalid source
 prints located rule diagnostics and exits unsuccessfully without formatted output.

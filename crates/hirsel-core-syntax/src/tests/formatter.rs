@@ -3,9 +3,11 @@ use super::*;
 #[test]
 fn formatter_wraps_at_syntax_boundaries() {
     let first = "a".repeat(42);
+    let below = "b".repeat(45);
     let fits = "b".repeat(46);
     let over = "b".repeat(47);
     for (second, call) in [
+        (&below, format!("    call({first}, {below})")),
         (&fits, format!("    call({first}, {fits})")),
         (
             &over,
@@ -318,4 +320,58 @@ fn formatter_anchors_verbatim_bytes_around_generated_whitespace_and_commas() {
         previous_output = anchor.output.end;
     }
     assert!(formatted.text.contains("f(\"{ 123 }\", \"🚲\")"));
+}
+
+#[test]
+fn formatter_uses_the_header_suffix_to_choose_parameter_layout() {
+    let name = "n".repeat(70);
+    let input = format!("pub fn make[T,](value: {name}, next: T) -> Result[T, Failure] waits");
+    assert_eq!(
+        formatted(&input, ParseMode::Signatures),
+        format!(
+            "pub fn make[T](\n    value: {name},\n    next: T,\n) -> Result[T, Failure] waits\n"
+        )
+    );
+
+    let result = "R".repeat(87);
+    let input = format!("pub fn long_name() -> {result} waits");
+    assert_eq!(
+        formatted(&input, ParseMode::Foreign),
+        format!("pub fn long_name()\n    -> {result} waits\n")
+    );
+}
+
+#[test]
+fn formatter_uses_legal_binary_and_postfix_continuations() {
+    let left = "l".repeat(55);
+    let right = "r".repeat(45);
+    let text = format!("fn f(){{ {left} - {right} + third + fourth; {left}.{right}.value }}");
+    assert_eq!(
+        formatted(&text, ParseMode::Source),
+        format!(
+            "fn f() {{\n    {left} -\n        {right}\n        + third\n        + fourth;\n    {left}\n        .{right}\n        .value\n}}\n"
+        )
+    );
+    let text = format!("fn f() {{ {left}() ?=> pkg.mapper | {right} }}");
+    let result = formatted(&text, ParseMode::Source);
+    assert!(result.contains(&format!("    {left}() ?=> pkg.mapper\n        | {right}\n")));
+}
+
+#[test]
+fn formatter_preserves_comma_line_and_comment_boundaries() {
+    let source = "fn f(){ g(value\n,\n// closer\n) }";
+    assert_eq!(
+        formatted(source, ParseMode::Source),
+        "fn f() {\n    g(\n        value,\n        // closer\n    )\n}\n"
+    );
+
+    let original = parse(
+        "fn f(){match x { X => 0, // attached\n Y => 1 }}",
+        ParseMode::Source,
+    );
+    let moved = "fn f(){match x { X => 0,\n // attached\n Y => 1 }}";
+    assert!(
+        crate::format::verify_format(&original, moved, ParseMode::Source, &mut Symbols::default())
+            .is_err()
+    );
 }

@@ -65,6 +65,7 @@ enum Layout {
     Group {
         body: Doc,
         hug: Option<Hug>,
+        prefer_later_break: bool,
     },
 }
 
@@ -72,6 +73,7 @@ struct Entry {
     layout: Layout,
     flat: LineHead,
     broken: LineHead,
+    first_break: LineHead,
 }
 
 pub(super) struct Arena<'a> {
@@ -88,6 +90,7 @@ impl<'a> Arena<'a> {
                 layout: Layout::Empty,
                 flat: LineHead::default(),
                 broken: LineHead::default(),
+                first_break: LineHead::default(),
             }],
             children: Vec::new(),
         }
@@ -99,6 +102,7 @@ impl<'a> Arena<'a> {
             layout,
             flat,
             broken,
+            first_break: broken,
         });
         id
     }
@@ -131,17 +135,24 @@ impl<'a> Arena<'a> {
         }
         let mut flat = LineHead::default();
         let mut broken = LineHead::default();
+        let mut first_break = LineHead::default();
         for doc in &self.children[start..] {
             let entry = &self.entries[doc.0];
             flat = flat.then(entry.flat);
             broken = broken.then(entry.broken);
+            first_break = first_break.then(entry.first_break);
         }
-        self.push(Layout::Concat(start..self.children.len()), flat, broken)
+        let doc = self.push(Layout::Concat(start..self.children.len()), flat, broken);
+        self.entries[doc.0].first_break = first_break;
+        doc
     }
 
     pub fn nest(&mut self, doc: Doc) -> Doc {
         let entry = &self.entries[doc.0];
-        self.push(Layout::Nest(doc), entry.flat, entry.broken)
+        let first_break = entry.first_break;
+        let nest = self.push(Layout::Nest(doc), entry.flat, entry.broken);
+        self.entries[nest.0].first_break = first_break;
+        nest
     }
 
     pub fn soft(&mut self, flat: &'static str) -> Doc {
@@ -190,8 +201,30 @@ impl<'a> Arena<'a> {
     }
 
     pub fn group(&mut self, body: Doc, hug: Option<Hug>) -> Doc {
-        let flat = self.entries[body.0].flat;
-        self.push(Layout::Group { body, hug }, flat, flat)
+        self.choice(body, hug, false)
+    }
+
+    /// Keep a fitting prefix if a later group can legally split the suffix.
+    /// Function generics use this to give parameters the first chance to wrap.
+    pub fn group_before_break(&mut self, body: Doc) -> Doc {
+        self.choice(body, None, true)
+    }
+
+    fn choice(&mut self, body: Doc, hug: Option<Hug>, prefer_later_break: bool) -> Doc {
+        let entry = &self.entries[body.0];
+        let flat = entry.flat;
+        let first_break = entry.first_break;
+        let doc = self.push(
+            Layout::Group {
+                body,
+                hug,
+                prefer_later_break,
+            },
+            flat,
+            flat,
+        );
+        self.entries[doc.0].first_break = first_break;
+        doc
     }
 
     pub fn render(&self, root: Doc, anchors: bool) -> Formatted {
@@ -238,6 +271,7 @@ struct Task {
     indent: usize,
     flat: bool,
     head: LineHead,
+    first_break: LineHead,
 }
 
 struct Renderer<'a> {
@@ -256,20 +290,30 @@ struct Renderer<'a> {
 impl Renderer<'_> {
     fn push(&mut self, doc: Doc, indent: usize, flat: bool) {
         let entry = &self.arena.entries[doc.0];
-        let head = if flat { entry.flat } else { entry.broken };
-        let head = head.then(self.suffix_head());
+        let (head, first_break) = if flat {
+            (entry.flat, entry.flat)
+        } else {
+            (entry.broken, entry.first_break)
+        };
+        let head = head.then(self.suffix_head(false));
+        let first_break = first_break.then(self.suffix_head(true));
         self.stack.push(Task {
             doc,
             indent,
             flat,
             head,
+            first_break,
         });
     }
 
-    fn suffix_head(&self) -> LineHead {
-        self.stack
-            .last()
-            .map_or_else(LineHead::default, |task| task.head)
+    fn suffix_head(&self, first_break: bool) -> LineHead {
+        self.stack.last().map_or_else(LineHead::default, |task| {
+            if first_break {
+                task.first_break
+            } else {
+                task.head
+            }
+        })
     }
 
     fn probe(&mut self) -> bool {
@@ -325,7 +369,11 @@ impl Renderer<'_> {
                     debug_assert!(self.suffix.is_none());
                     self.suffix = Some(*span);
                 }
-                Layout::Group { body, hug } => {
+                Layout::Group {
+                    body,
+                    hug,
+                    prefer_later_break,
+                } => {
                     if flat {
                         self.push(*body, indent, true);
                         continue;
@@ -335,12 +383,13 @@ impl Renderer<'_> {
                     } else {
                         self.column + usize::from(self.space)
                     };
-                    let suffix = self.suffix_head();
+                    let suffix = self.suffix_head(*prefer_later_break);
                     let head = self.arena.entries[body.0].flat;
                     if !head.stops && self.probe() && head.then(suffix).fits(column) {
                         self.push(*body, indent, true);
                     } else if let Some(hug) = hug
                         && self.probe()
+                        && !self.arena.entries[hug.opening.0].flat.stops
                         && self.arena.entries[hug.opening.0].flat.fits(column)
                         && self.arena.entries[hug.closing.0]
                             .flat
