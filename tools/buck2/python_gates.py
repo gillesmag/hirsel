@@ -222,7 +222,7 @@ def python_gates(out, reads, root):
                            data=list(dict.fromkeys(perf_page + perf_scheduler)), files_env=perf_test_git))
     out.append("\n" + call("hirsel_script_test", name="test-perf-schedule", needs_llvm=False,
                            script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw"],
-                           data=perf_scheduler + perf_feed + [freshness_fixture], files_env=perf_test_git))
+                           data=perf_scheduler + perf_feed + check_jobs + [freshness_fixture], files_env=perf_test_git))
     out.append("\n" + call("hirsel_script_test", name="test-perf-board-page",
                            script="tools/tests/test_board_freshness.py", args=["PerfBoardPageTest"],
                            data=perf_page, needs_llvm=False))
@@ -231,7 +231,8 @@ def python_gates(out, reads, root):
                        "tools/perf_canary_feed.py", "tools/perf_producer.py",
                        "tools/perf_schedule.py", "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
                        "tools/perf_core_lease.py", "tools/boat-dispatch", "tools/perf_board_guest.py",
-                       "core/tools/bench_cpus.py"]}
+                       "core/tools/bench_cpus.py"] + perf_page}
+    canary["data"] = list(dict.fromkeys(canary["data"]))
     out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary", args=["CanaryLaw"], **canary))
     out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary-host", host=True,
                            args=["CanaryHostLaw"], **canary))
