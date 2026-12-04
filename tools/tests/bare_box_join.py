@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from bare_box_up import STATE, UNITS, run
-from fleet_deploy_delivery import assignment_key, link_identity, process, seal_writer, staging_catalog, until
+from fleet_deploy_delivery import assignment_key, link_identity, listening, process, seal_writer, staging_catalog, until
 from store_archive_server import KEYS
 
 
@@ -54,6 +54,8 @@ def exercise(hirsel):
             up(invite(), refused='run hirsel fleet bucket')
             assert [(n['node'], n['incarnation']) for n in roster()] == [
                 (n['node'], n['incarnation']) for n in before]
+        until('previous Fleet controller still owns its sockets',
+              lambda: not any(listening(control / name) for name in ('fleet.sock', 'placement.sock')))
 
         with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
                      env, control / 'fleet.sock'):
