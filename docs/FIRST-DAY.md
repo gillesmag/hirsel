@@ -2,13 +2,13 @@
 
 ## Install
 
-Run the [installer](https://hirsel.ai/install.sh) with `curl -fsSL https://hirsel.ai/install.sh | sh`. Open a new terminal so your shell picks up its PATH change. Confirm that the CLI is on your PATH.
+These examples use `v0.4.4-pre` or later. Follow the [Linux install steps](../README.md#install), then open a new terminal and check the installed version.
 
 ```sh
 hirsel version
 ```
 
-On Windows 11, follow the [Ubuntu WSL2 setup](FAQ.md#ubuntu-on-wsl2). WSL2 is pending a desktop smoke test. Use the first-day instructions that match the release you install.
+On Windows 11, follow the [Ubuntu WSL2 setup](FAQ.md#ubuntu-on-wsl2). WSL2 is pending a desktop smoke test.
 
 ## Run an application
 
@@ -24,10 +24,10 @@ You should see `Hello, Hirsel!`. Edit `main.hirsel` and run the same checks to t
 
 ## Add a library
 
-From `hello`, add the JSON library and review the resulting authority.
+From `hello`, add the decimal library and review the resulting authority.
 
 ```sh
-hirsel add hirsel.ai/json@1
+hirsel add hirsel.ai/decimal@1
 hirsel audit
 hirsel test
 ```
