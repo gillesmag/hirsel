@@ -56,6 +56,8 @@ pub struct NativeOptions {
     pub capture: bool,
     /// A test worker: its entry installs the law board's worker timing.
     pub law_timing: bool,
+    /// Render startup grant hints for tests configured in hirsel.hcfg.
+    pub manifest_test_grants: bool,
     /// Keep the linked image in a link slot for the next request of the same
     /// link key (`build`, `run`). A test's image is never kept: it is linked
     /// into its session's scratch directory, which the session removes.
@@ -125,6 +127,7 @@ impl NativeOptions {
         let mut options = self.clone();
         options.root_limit = limit;
         options.default_place_root = None;
+        options.manifest_test_grants = runs.from_manifest();
         options.apply_grants(grants);
         options
     }
@@ -236,6 +239,7 @@ impl NativeOptions {
             store_teardown: false,
             capture: false,
             law_timing: false,
+            manifest_test_grants: false,
             keep_image: true,
             coverage: None,
             replay: None,

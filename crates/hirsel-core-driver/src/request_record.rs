@@ -113,6 +113,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         store_teardown,
         capture,
         law_timing,
+        manifest_test_grants: _,
         // Whether the image is kept in a link slot does not change it.
         keep_image: _,
         coverage,

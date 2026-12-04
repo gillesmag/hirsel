@@ -33,11 +33,15 @@ impl Env {
             .filter_map(|(name, value)| {
                 let name = name.into_string().ok()?;
                 use hirsel_core_ids::launch::{
-                    TEST_ADMISSION_ORDINAL_ENV, TEST_ADMISSION_REPORT_ENV, TEST_SCHEDULE_ENV,
+                    TEST_ADMISSION_ORDINAL_ENV, TEST_ADMISSION_REPORT_ENV,
+                    TEST_MANIFEST_GRANTS_ENV, TEST_SCHEDULE_ENV,
                 };
                 if matches!(
                     name.as_str(),
-                    TEST_ADMISSION_ORDINAL_ENV | TEST_ADMISSION_REPORT_ENV | TEST_SCHEDULE_ENV
+                    TEST_ADMISSION_ORDINAL_ENV
+                        | TEST_ADMISSION_REPORT_ENV
+                        | TEST_MANIFEST_GRANTS_ENV
+                        | TEST_SCHEDULE_ENV
                 ) {
                     return None;
                 }

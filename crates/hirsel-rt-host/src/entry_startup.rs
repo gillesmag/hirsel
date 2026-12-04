@@ -7,8 +7,8 @@ use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::{
     host_op::DIR_READ_ONLY,
     launch::{
-        FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, XDG_FORMS, path_grant_refusal,
-        xdg_slot,
+        FIRST_INHERITED_FD, GRANT_NAMES, INHERITED_SLOT, READ_ONLY_DIR_PREFIX,
+        TEST_MANIFEST_GRANTS_ENV, XDG_FORMS, path_grant_refusal, xdg_slot,
     },
 };
 use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
@@ -310,15 +310,29 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
         StartupError::Missing(missing) => {
             // One line per missing grant, each with the `not started: ` prefix.
             line.clear();
+            let manifest =
+                std::env::var_os(TEST_MANIFEST_GRANTS_ENV).is_some_and(|value| value == "1");
             for missing in missing {
-                line.extend_from_slice(b"not started: grant `");
+                line.extend_from_slice(b"not started: grant ");
                 // SAFETY: emitter supplies one valid UTF-8 name per main parameter.
                 let name = unsafe { bytes(*names.add(missing.index())) };
+                if let Missing::Grant { kind, .. } = missing
+                    && let Some(capability) = GRANT_NAMES.get(usize::from(kind))
+                {
+                    let _ = write!(line, "`{capability}` for parameter ");
+                }
+                line.push(b'`');
                 line.extend_from_slice(name);
                 line.push(b'`');
                 match missing {
                     Missing::Grant { kind, .. } => {
                         line.extend_from_slice(b" is not in the run's configuration");
+                        if manifest && !matches!(kind, super::EXEC | super::FOREIGN) {
+                            line.extend_from_slice(
+                                b". Add it to `tests.grants` in `hirsel.hcfg` or to the test's grant override.\n",
+                            );
+                            continue;
+                        }
                         match kind {
                             super::DIR => line.extend_from_slice(b"; pass --dir PATH"),
                             NET => line.extend_from_slice(

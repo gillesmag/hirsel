@@ -174,6 +174,7 @@ impl Runner {
             coverage::ENV,
             SEED_ENV,
             hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
+            hirsel_core_ids::launch::TEST_MANIFEST_GRANTS_ENV,
             hirsel_core_ids::launch::TEST_ADMISSION_REPORT_ENV,
             hirsel_core_ids::launch::TEST_ADMISSION_ORDINAL_ENV,
             hirsel_core_ids::launch::TEST_IO_REPORT_ENV,
@@ -438,6 +439,9 @@ fn finish_test_launch(
 ) -> Result<TestLaunch, NativeStop> {
     let executable = std::fs::canonicalize(&built.executable)?;
     let mut command = runner.test_command(&executable);
+    if options.manifest_test_grants {
+        command.env(hirsel_core_ids::launch::TEST_MANIFEST_GRANTS_ENV, "1");
+    }
     if key.is_some()
         && matches!(runner, Runner::Native)
         && let Some(level) = isa

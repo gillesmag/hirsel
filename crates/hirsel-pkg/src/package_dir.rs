@@ -174,6 +174,8 @@ struct Run {
 /// test is granted only what its parameters take; the launch masks the rest.
 #[derive(serde::Serialize)]
 pub struct TestRuns {
+    #[serde(skip)]
+    from_manifest: bool,
     package: Run,
     named: BTreeMap<DefPath, Run>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -184,6 +186,7 @@ impl TestRuns {
     /// The command line's configuration, for a package that declares none.
     pub fn given(limit: u64, grants: Grants) -> Self {
         Self {
+            from_manifest: false,
             package: Run {
                 limit,
                 grants,
@@ -193,6 +196,10 @@ impl TestRuns {
             named: BTreeMap::new(),
             fixtures: BTreeMap::new(),
         }
+    }
+
+    pub fn from_manifest(&self) -> bool {
+        self.from_manifest
     }
 
     pub fn for_test(&self, test: &DefPath) -> (u64, &Grants) {
@@ -378,6 +385,7 @@ impl TestRuns {
             );
         }
         Ok(Self {
+            from_manifest: true,
             package,
             named,
             fixtures: BTreeMap::new(),

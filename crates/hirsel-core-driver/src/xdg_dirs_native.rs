@@ -111,7 +111,9 @@ fn xdg_directory_is_not_created_for_a_run_that_does_not_start() {
     let (status, _, stderr) = PackageLaw::output(run);
     assert_eq!(status, Some(103), "{stderr}");
     assert!(
-        stderr.contains("not started: grant `clock` is not in the run's configuration"),
+        stderr.contains(
+            "not started: grant `Clock` for parameter `clock` is not in the run's configuration"
+        ),
         "{stderr}"
     );
     assert!(!config.exists(), "{stderr}");

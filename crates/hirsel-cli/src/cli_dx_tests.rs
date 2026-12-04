@@ -219,6 +219,49 @@ fn inspect_reads_a_local_toolchain_package_archive() {
 }
 
 #[test]
+fn manifest_test_startup_guides_grant_configuration() {
+    use hirsel_native_fixtures::PackageLaw;
+
+    let law = PackageLaw::new();
+    let config = |grants: &str| {
+        law.manifest(
+            ".",
+            "example.com/demo",
+            "1.0.0",
+            &format!(
+                r#"sources: [("demo.hirsel", "demo")], dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [{grants}], runs: [])),"#
+            ),
+        );
+    };
+    law.write(
+        "demo.hirsel",
+        r#"
+@test
+fn hello(out: Stdout) -> Result[(), ()] waits {
+    result.unwrap(stdout.write(out, "hello\n"))
+    Ok(())
+}
+"#,
+    );
+    config("");
+    let args = ["test", ".", "--exact", "example.com/demo@1/demo/hello"];
+    let (status, stdout, stderr) = law.run(&args);
+    let output = format!("{stdout}\n{stderr}");
+    assert_eq!(status, Some(1), "{output}");
+    assert!(
+        output.contains("grant `Stdout` for parameter `out` is not in the run's configuration"),
+        "{output}"
+    );
+    assert!(
+        output.contains("`tests.grants` in `hirsel.hcfg`"),
+        "{output}"
+    );
+    assert!(!output.contains("--grant Stdout"), "{output}");
+    config("Stdout");
+    PackageLaw::pass(law.run(&args));
+}
+
+#[test]
 fn inspect_interface_and_empty_audit_use_current_package() {
     use hirsel_native_fixtures::PackageLaw;
 

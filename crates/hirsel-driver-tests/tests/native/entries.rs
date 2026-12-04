@@ -36,7 +36,9 @@ fn capability_entry(backend: Backend, kind: &str, expected_kind: u8) {
         };
         assert_not_started(
             &Command::new(refused.executable).output().unwrap(),
-            &format!("not started: grant `cap` is not in the run's configuration; {hint}\n"),
+            &format!(
+                "not started: grant `{kind}` for parameter `cap` is not in the run's configuration; {hint}\n"
+            ),
         );
     }
     // Numbers come from hirsel_core_rt_host.h, independently of grant_kind.
@@ -297,7 +299,7 @@ fn exercise(backend: Backend) {
     let refused = product.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(refused.executable).output().unwrap(),
-        "not started: grant `out` is not in the run's configuration; pass --grant Stdout\n",
+        "not started: grant `Stdout` for parameter `out` is not in the run's configuration; pass --grant Stdout\n",
     );
     options.grant_mask = 1 << grant_kind("Stdout").unwrap();
     let granted = product.build(&entry, &options).unwrap();
@@ -332,7 +334,7 @@ fn exercise(backend: Backend) {
     let refused = product.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(refused.executable).output().unwrap(),
-        "not started: grant `other` is not in the run's configuration; pass --dir PATH\n",
+        "not started: grant `Dir` for parameter `other` is not in the run's configuration; pass --dir PATH\n",
     );
     // The entries below take no parameters, and a grant without a
     // matching parameter is refused, so they run with no grants.

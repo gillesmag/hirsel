@@ -404,7 +404,7 @@ fn missing_grant_is_a_named_not_started_refusal() {
     );
     assert_eq!(
         fixture.stderr(),
-        b"not started: grant `scratch` is not in the run's configuration; pass --dir PATH\n"
+        b"not started: grant `Dir` for parameter `scratch` is not in the run's configuration; pass --dir PATH\n"
     );
     assert!(!fixture.root.path().join("main-ran").exists());
 }

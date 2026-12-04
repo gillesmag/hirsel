@@ -49,8 +49,35 @@ pub const COMPILER_WORKER_ENV: &str = "HIRSEL_LAUNCH_COMPILER";
 /// The platform host's `places` stream: the decimal number of an inherited
 /// descriptor, a connected Unix stream socket (launch.md "Launcher services").
 pub const PLACES_ENV: &str = "HIRSEL_PLACES";
+/// CAP-4 grant names in runtime ABI order.
+pub const GRANT_NAMES: [&str; 21] = [
+    "Dir",
+    "Net",
+    "Clock",
+    "Random",
+    "Stdout",
+    "Stderr",
+    "Stdin",
+    "Env",
+    "Process",
+    "Tasks",
+    "Args",
+    "Secret",
+    "Foreign",
+    "Exec",
+    "Cred",
+    "Compiler",
+    "Loader",
+    "Places",
+    "Seed",
+    "Telemetry",
+    "TelemetrySource",
+];
+
 /// Presence selects the test runner's versioned fair dispatch of closed units.
 pub const TEST_SCHEDULE_ENV: &str = "HIRSEL_TEST_SCHEDULE_V1";
+/// Private diagnostic context for native tests configured in hirsel.hcfg.
+pub const TEST_MANIFEST_GRANTS_ENV: &str = "HIRSEL_TEST_MANIFEST_GRANTS";
 pub const TEST_ADMISSION_REPORT_ENV: &str = "HIRSEL_TEST_ADMISSION_REPORT_V1";
 pub const TEST_ADMISSION_ORDINAL_ENV: &str = "HIRSEL_TEST_ADMISSION_ORDINAL_V1";
 pub const TEST_IO_REPORT_ENV: &str = "HIRSEL_TEST_IO_REPORT_V1";

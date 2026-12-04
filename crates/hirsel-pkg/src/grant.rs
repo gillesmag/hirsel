@@ -1,26 +1,4 @@
-pub const GRANT_NAMES: [&str; 21] = [
-    "Dir",
-    "Net",
-    "Clock",
-    "Random",
-    "Stdout",
-    "Stderr",
-    "Stdin",
-    "Env",
-    "Process",
-    "Tasks",
-    "Args",
-    "Secret",
-    "Foreign",
-    "Exec",
-    "Cred",
-    "Compiler",
-    "Loader",
-    "Places",
-    "Seed",
-    "Telemetry",
-    "TelemetrySource",
-];
+pub use hirsel_core_ids::launch::GRANT_NAMES;
 
 /// Runtime CAP-4 kind numbers. Args is always supplied by the process constructor, and
 /// so is TelemetrySource, which only the Telemetry Unit's entry may declare (CAP-11).
