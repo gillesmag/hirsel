@@ -29,8 +29,8 @@ from frame_vectors import frame_module
 from runner_host import runner_idle_stop
 from runner_host_laws import HOST_LAWS, host_law, install_child_law
 from runner_rest import (
-    ADMISSION_PART_GROUPS, ALL_PARTS, EVAL_ONLY_PARTS, NATIVE_ENGINES, R1_CRASH_LAWS,
-    build_partitions, crash_part, no_jwt_at_rest, no_secret_at_rest, split_eval_calls, split_subs,
+    ADMISSION_PART_GROUPS, ALL_PARTS, EVAL_CALL_PARTS, EVAL_ONLY_PARTS, NATIVE_ENGINES, R1_CRASH_LAWS,
+    build_partitions, crash_part, no_jwt_at_rest, no_secret_at_rest, split_subs,
 )
 from std_native import ROOT, simulation_support
 from store_crash_tests import checked, run_crashes
@@ -677,7 +677,7 @@ def matched_launch(args, root, work, engine, inputs, name, label):
 
 # Exact coverage partitions for Buck2 targets (verified by tools/tests/runner_partition.py).
 R0_PARTITION, R1_PARTITION = build_partitions(
-    SESSION_LAWS, LAWS, SUBS, CALLS, NATIVE_ONLY_CALLS, PERSISTENT_PLACE_CALLS, COUNTS, PLACEMENT_OBSERVERS,
+    SESSION_LAWS, LAWS, SUBS, CALLS, PERSISTENT_PLACE_CALLS, COUNTS, PLACEMENT_OBSERVERS,
 )
 
 
@@ -738,8 +738,7 @@ def main():
     do_r1_mint = r1_all or part in ('r1-admission', 'r1-admission-state')
     subs_shards = split_subs(SUBS)
     do_r1_subs = r1_all or part == 'r1-admission' or part == 'r1-subs' or part in subs_shards
-    eval_call_shards = split_eval_calls(CALLS, NATIVE_ONLY_CALLS, PERSISTENT_PLACE_CALLS)
-    do_r1_calls_eval = r1_all or part in ('calls', 'r1-calls-eval') or part in eval_call_shards
+    do_r1_calls_eval = r1_all or part in ('calls', 'r1-calls-eval') or part in EVAL_CALL_PARTS
     do_r1_calls_persistent = r1_all or part in ('calls', 'r1-calls-native', 'r1-calls-persistent')
     do_r1_calls_counts = r1_all or part in ('calls', 'r1-calls-native', 'r1-calls-counts')
     do_r1_calls_placement = r1_all or part in ('calls', 'r1-calls-native', 'r1-calls-placement')
@@ -758,7 +757,7 @@ def main():
                   or ('evaluator' in engines and (do_r1_calls_persistent or part == 'shared-views')))
     if needs_eval and not args.evaluator:
         p.error('--evaluator is required')
-    selected_calls = args.call_law or (eval_call_shards[part] if part in eval_call_shards else CALLS)
+    selected_calls = args.call_law or EVAL_CALL_PARTS.get(part, CALLS)
     root = args.root.resolve()
     evaluator = args.evaluator.resolve() if args.evaluator else None
     if engines == ['evaluator'] and NATIVE_ONLY_CALLS.intersection(args.call_law or ()):

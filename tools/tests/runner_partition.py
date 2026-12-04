@@ -138,6 +138,20 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(dupes, [], f"duplicate R1 laws across sub-parts: {dupes}")
         self.assertEqual(set(flattened), set(expected), "R1 partition does not match full R1 law set")
 
+    def test_r1_evaluator_calls_keep_fast_laws_and_singleton_floods(self):
+        parts = runner_tests.EVAL_CALL_PARTS
+        fast_parts = [f"r1-calls-eval-{i}" for i in range(1, 9)]
+        floods = {"r1-calls-eval-charge": ("calls_session_charge",),
+                  "r1-calls-eval-refusals": ("calls_refusals",)}
+        self.assertEqual(parts.keys(), set(fast_parts) | floods.keys())
+        self.assertEqual({name: parts[name] for name in floods}, floods)
+        self.assertTrue(all(parts[name] for name in fast_parts))
+        specs = {part: (name, backends, host, compiler, evaluator, files, extra)
+                 for name, part, backends, host, compiler, evaluator, files, extra in runner_gates.RUNNER_R1_SPLITS
+                 if part in parts}
+        self.assertEqual(specs, {part: (f"core-runner-{part}", (), False, False, True, {}, ())
+                                 for part in parts})
+
     def test_r1_buck_targets_match_r1_partition_exactly(self):
         covered = []
         for name, part, backends, _host, _comp, _ev, _env, extra in runner_gates.RUNNER_R1_SPLITS:

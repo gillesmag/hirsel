@@ -69,7 +69,7 @@ RUNNER_R1_SPLITS = (
     ("core-runner-r1-subs-b", "r1-subs-b", (), False, False, True, {}, ()),
     *(
         (f"core-runner-{part}", part, (), False, False, True, {}, ())
-        for part in ("r1-calls-eval-1", "r1-calls-eval-2", "r1-calls-eval-3", "r1-calls-eval-4",
+        for part in (*(f"r1-calls-eval-{i}" for i in range(1, 9)),
                      "r1-calls-eval-refusals", "r1-calls-eval-charge")
     ),
     ("core-runner-r1-calls-persistent", "r1-calls-persistent", ("evaluator", "cranelift"), True, True, True,

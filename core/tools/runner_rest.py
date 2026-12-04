@@ -160,10 +160,23 @@ ADMISSION_PART_GROUPS = {
     'r1-admission-release': ('dropped_keeps_outcomes', 'removal_waits_for_writer',
                              'repair_coalesced', 'repair_one_unsent', 'join_waits'),
 }
-HEAVY_EVAL_CALLS = ('calls_refusals', 'calls_session_charge')
 SUBS_PART_NAMES = ('r1-subs-a', 'r1-subs-b')
-EVAL_CALL_PART_NAMES = ('r1-calls-eval-1', 'r1-calls-eval-2', 'r1-calls-eval-3', 'r1-calls-eval-4',
-                        'r1-calls-eval-refusals', 'r1-calls-eval-charge')
+# Fixed groups balanced by measured release evaluator time per law.
+FAST_EVAL_CALL_GROUPS = (
+    ('duplicate_own_reply', 'repair_delivered'),
+    ('query_as_caller', 'release_digest', 'subs_wired'),
+    ('calls_held_head', 'granted_copied', 'publisher_never_blocks'),
+    ('bind_granted', 'calls_runs_once', 'drain_answers_once'),
+    ('anonymous_fresh', 'calls_deadline_held', 'calls_duplicate'),
+    ('calls_group_version', 'calls_joiners', 'serve_bounded_and_settled'),
+    ('calls_one_outcome_per_send', 'calls_retired_head', 'calls_store_refusal'),
+    ('calls_deadline_hung', 'calls_session_mismatch', 'calls_two_streams'),
+)
+EVAL_CALL_PARTS = {
+    **{f'r1-calls-eval-{index}': laws for index, laws in enumerate(FAST_EVAL_CALL_GROUPS, 1)},
+    'r1-calls-eval-refusals': ('calls_refusals',),
+    'r1-calls-eval-charge': ('calls_session_charge',),
+}
 R1_CRASH_LAWS = {
     'deadline': 'one_drain_deadline',
     'activation': 'atomic_activation',
@@ -174,7 +187,7 @@ R1_CRASH_LAWS = {
 EVAL_ONLY_PARTS = frozenset({
     'r0-eval', 'r0-eval-session', 'r0-eval-laws', 'r0-eval-l12', 'r0-eval-l10',
     'r1-admission', *ADMISSION_PART_GROUPS, 'r1-subs', *SUBS_PART_NAMES,
-    'r1-calls-eval', *EVAL_CALL_PART_NAMES,
+    'r1-calls-eval', *EVAL_CALL_PARTS,
 })
 ALL_PARTS = (
     'r0', 'r1', 'wire', 'session', 'admission', 'socket', 'calls', 'deadline', 'activation',
@@ -186,7 +199,7 @@ ALL_PARTS = (
     'r0-rss', 'r0-l20', 'r0-l20-cover', 'r0-l20-tail',
     'r0-crash', 'r0-crash-cross', 'r0-crash-order',
     'r1-admission', *ADMISSION_PART_GROUPS, 'r1-subs', *SUBS_PART_NAMES,
-    'r1-calls-eval', *EVAL_CALL_PART_NAMES,
+    'r1-calls-eval', *EVAL_CALL_PARTS,
     'r1-calls-persistent', 'r1-calls-counts', 'r1-calls-placement', 'r1-calls-native', 'r1-crash',
 )
 
@@ -196,16 +209,7 @@ def split_subs(subs):
     return {'r1-subs-a': subs[:mid], 'r1-subs-b': subs[mid:]}
 
 
-def split_eval_calls(calls, native_only_calls, persistent_calls):
-    fast = tuple(n for n in calls if n not in native_only_calls
-                 and n not in persistent_calls and n not in HEAVY_EVAL_CALLS)
-    shards = {f'r1-calls-eval-{i}': fast[i - 1::4] for i in range(1, 5)}
-    shards['r1-calls-eval-refusals'] = ('calls_refusals',)
-    shards['r1-calls-eval-charge'] = ('calls_session_charge',)
-    return shards
-
-
-def build_partitions(session_laws, laws, subs, calls, native_only_calls, persistent_calls, counts, placement_observers):
+def build_partitions(session_laws, laws, subs, calls, persistent_calls, counts, placement_observers):
     r0_eval_session = ('shared_view_once', *session_laws, 'frame_vectors_current', 'frame_vectors', 'live_byte_grant')
     r0_eval_laws = (*laws, 'p19_place_twice')
     r0_native = {
@@ -227,7 +231,6 @@ def build_partitions(session_laws, laws, subs, calls, native_only_calls, persist
         **{part: tuple((eng, item) for eng in NATIVE_ENGINES for item in items)
            for part, items in r0_native.items()},
     }
-    eval_call_parts = split_eval_calls(calls, native_only_calls, persistent_calls)
     subs_parts = split_subs(subs)
     r1_persistent = tuple(n for n in calls if n in persistent_calls)
     r1_counts = tuple(n for n in calls if n in counts)
@@ -238,7 +241,7 @@ def build_partitions(session_laws, laws, subs, calls, native_only_calls, persist
         **{part: tuple(('evaluator', n) for n in names)
            for part, names in ADMISSION_PART_GROUPS.items() if part != 'r1-admission-state'},
         **{part: tuple(('evaluator', name) for name in names) for part, names in subs_parts.items()},
-        **{part: tuple(('evaluator', name) for name in names) for part, names in eval_call_parts.items()},
+        **{part: tuple(('evaluator', name) for name in names) for part, names in EVAL_CALL_PARTS.items()},
         'r1-calls-persistent': (*(('evaluator', name) for name in r1_persistent),
                                 *(('cranelift', name) for name in r1_persistent if name in placement_observers)),
         'r1-calls-counts': tuple((eng, name) for eng in NATIVE_ENGINES for name in r1_counts),
