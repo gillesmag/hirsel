@@ -62,7 +62,7 @@ fn source_value(b: Bytes, peer: Ip, trusted: List[std.net.Prefix],
 
 fn ingress_ok(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder, _state: ()) ->
     Result[std.http.Outcome, std.http.HandlerError] {
-    let status: u16 = if std.http.peer_ip(req) == std.net.LOCALHOST_V4 {
+    let status: u16 = if std.http.transport_peer(req) == IpPeer(std.net.LOCALHOST_V4) {
         204
     } else {
         500
@@ -508,7 +508,7 @@ fn fly_echo(take handover: std.upgrade.Taken) waits {
 // A plain GET on the upgrade route answers 204, so a leaked route or source claim shows as 503.
 fn fly_upgrade_route(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
     _state: ()) -> Result[std.http.Outcome, std.http.HandlerError] {
-    if std.http.peer_ip(req) != std.net.LOCALHOST_V4 {
+    if std.http.transport_peer(req) != IpPeer(std.net.LOCALHOST_V4) {
         return std.http.empty_reply(500, false)
     }
     if option.is_none(std.http.field(req, b"upgrade")) {

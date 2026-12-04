@@ -7,7 +7,7 @@ type ConnectionSignal: send =
     | ReleaseRoute(u64)
     | EndNotice
     | Refused(u64)
-    | Accepted(Socket, Ip, u64, Option[ExchangeTarget])
+    | Accepted(Socket, TransportPeer, u64, Option[ExchangeTarget])
     | ListenerFailed(NetError)
     | PromoteUpgrade(UpgradeRequest)
     | PromoteStream(StreamRequest)
@@ -252,7 +252,7 @@ type ConnectionStart[S: send]: send {
     c: Clock,
     cfg: Arc[Config],
     source: Option[Arc[SourcePolicy]],
-    peer: Ip,
+    peer: TransportPeer,
     charged: Option[Ip],
     at: u64,
     target: Option[ExchangeTarget],
@@ -354,9 +354,9 @@ fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64,
 }
 
 fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Arc[Config],
-    source: Option[Arc[SourcePolicy]], peer: Ip, charged: Option[Ip], accepted: u64, routes: Arc[
-    router.Router[S]], take initial_state: E, inbox: Sender[ConnectionSignal], slot: u64,
-    signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits],
+    source: Option[Arc[SourcePolicy]], peer: TransportPeer, charged: Option[Ip], accepted: u64,
+    routes: Arc[router.Router[S]], take initial_state: E, inbox: Sender[ConnectionSignal],
+    slot: u64, signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits],
     take exchange_target: Option[ExchangeTarget], tasks: Tasks, reports: Sender[
     http_diagnostics.Note], invoke: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
     notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits, finish_route: fn(fn(S), E)) ->
@@ -590,24 +590,38 @@ pub type ServeError: send = Configuration | Capacity(Capacity) | Network(NetErro
 /// Resolves the source to charge for each parsed head. An error is an HTTP status.
 pub type SourcePolicy: shareable + send {
     prefixes: List[net.Prefix],
-    /// Pending first heads from trusted immediate peers share this bound.
-    /// None charges each transport peer immediately as for direct connections.
+    /// Bounds pending first heads on a Unix listener or from trusted IP prefixes.
+    /// None uses conns_max on Unix and charges each IP peer immediately.
     trusted_pre_head_max: Option[u64],
-    resolve: fn(Bytes, http1.Head, Ip, List[net.Prefix]) -> Result[Ip, u16] noalloc,
+    resolve: fn(Bytes, http1.Head, TransportPeer, List[net.Prefix]) -> Result[Ip, u16] noalloc,
 }
 
-fn trusted_pending(policy: Option[Arc[SourcePolicy]], peer: Ip, canonical: Ip) -> Option[
-    u64] noalloc {
-    let Some(source) = policy else {
-        return None
+// None reserves a pending first head until the resolver claims an IP.
+fn initial_charge(policy: Option[Arc[SourcePolicy]], peer: TransportPeer, cfg: Config) -> (Option[
+    Ip], u64) noalloc {
+    let pending_max = match policy {
+        Some(source) => source.trusted_pre_head_max,
+        None => None,
     }
-    let max = source.trusted_pre_head_max?
-    for prefix in source.prefixes {
-        if net.contains(prefix, peer) || net.contains(prefix, canonical) {
-            return Some(max)
-        }
+    match peer {
+        UnixPeer => (None, match pending_max {
+            Some(max) => max,
+            None => cfg.conns_max,
+        }),
+        IpPeer(ip) => {
+            let canonical = net.unmap_v4(ip)
+            if let Some(max) = pending_max {
+                if let Some(source) = policy {
+                    for prefix in source.prefixes {
+                        if net.contains(prefix, ip) || net.contains(prefix, canonical) {
+                            return (None, max)
+                        }
+                    }
+                }
+            }
+            (Some(canonical), cfg.ip_sockets_max)
+        },
     }
-    None
 }
 
 /// Completion reported to the producer of a single-exchange stream.
@@ -641,6 +655,7 @@ pub type Exchange: send {
 /// before accepting streams. Each intake can supply a per-head source policy.
 pub type Ingress: send =
     Listeners(List[Listener], Option[Arc[SourcePolicy]])
+    | UnixIngress(UnixListener, Arc[SourcePolicy])
     | TlsListeners(List[Listener], https.Terminator, Option[Arc[SourcePolicy]])
     | Exchanges(Sender[List[(String, String)]], Receiver[Exchange], Option[Arc[SourcePolicy]])
 
@@ -655,15 +670,35 @@ fn receive_exchanges(take job: ExchangesJob) waits noalloc {
         let Exchange(peer, target: take exchange_target, stream: take stream, accepted_ns) =
             take exchange
         if let Error(_) = channel.send(inbox,
-            Accepted(take stream, peer.ip, accepted_ns, Some(take exchange_target))) {
+            Accepted(take stream, IpPeer(peer.ip), accepted_ns, Some(take exchange_target))) {
             return
         }
     }
     let _ = channel.send(inbox, ListenerFailed(Reset))
 }
 
+type HttpListener: send = Tcp(Listener) | LocalSocket(UnixListener)
+
+fn accept_peer(mut listener: HttpListener) -> Result[(Socket, TransportPeer), NetError] waits {
+    match listener {
+        Tcp(mut l) => {
+            let (take socket, addr) = host.accept(mut l, Never)?
+            Ok((take socket, IpPeer(addr.ip)))
+        },
+        LocalSocket(mut l) => {
+            // NET-12 has no named Unix sockets on iOS. TCP remains available there.
+            if target.os == (Ios : target.Os) {
+                Error(Denied)
+            } else {
+                let socket = host.accept_unix(mut l, Never)?
+                Ok((take socket, UnixPeer))
+            }
+        },
+    }
+}
+
 type AcceptorJob: send {
-    listener: Listener,
+    listener: HttpListener,
     c: Clock,
     inbox: Sender[ConnectionSignal]
 }
@@ -672,10 +707,10 @@ fn acceptor(take job: AcceptorJob) waits {
     let AcceptorJob(listener: take listener, c, inbox: take inbox) = take job
     let mut l = take listener
     loop {
-        match host.accept(mut l, Never) {
+        match accept_peer(mut l) {
             Ok((take socket, peer)) => {
                 let at = host.mono_ns(c)
-                if let Error(_) = channel.send(inbox, Accepted(take socket, peer.ip, at, None)) {
+                if let Error(_) = channel.send(inbox, Accepted(take socket, peer, at, None)) {
                     return
                 }
             },
@@ -1118,13 +1153,10 @@ fn has_sockets(group: ServerTasks) -> bool noalloc {
 
 fn discard_socket(take socket: Socket) noalloc {}
 
-fn accept_on(mut acceptors: List[Task[()]], take listeners: List[Listener], c: Clock, tasks: Tasks,
+fn accept_on(mut acceptors: List[Task[()]], take listener: HttpListener, c: Clock, tasks: Tasks,
     inbox: Sender[ConnectionSignal]) {
-    for take listener in take listeners {
-        let job = AcceptorJob(listener: take listener, c, inbox: channel.sender(inbox))
-        let child = task.spawn(tasks, bytes 64, take job, acceptor)
-        list.push(mut acceptors, take child)
-    }
+    let job = AcceptorJob(listener: take listener, c, inbox: channel.sender(inbox))
+    list.push(mut acceptors, task.spawn(tasks, bytes 64, take job, acceptor))
 }
 
 /// Serves an ingress with an immutable router and shared handler state.
@@ -1352,6 +1384,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
             }
             list.len(held)
         },
+        UnixIngress(_, _) => 1u64,
         Exchanges(_, _, _) => 1u64,
     }
     if sources == 0u64 {
@@ -1424,13 +1457,21 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
     let mut tls: Option[https.Terminator] = None
     let source = match take ingress {
         Listeners(take listeners, take policy) => {
-            accept_on(mut group.acceptors, take listeners, c, tasks, tx)
+            for take listener in take listeners {
+                accept_on(mut group.acceptors, Tcp(take listener), c, tasks, tx)
+            }
             take policy
         },
         TlsListeners(take listeners, take terminator, take policy) => {
-            accept_on(mut group.acceptors, take listeners, c, tasks, tx)
+            for take listener in take listeners {
+                accept_on(mut group.acceptors, Tcp(take listener), c, tasks, tx)
+            }
             tls = Some(take terminator)
             take policy
+        },
+        UnixIngress(take listener, take policy) => {
+            accept_on(mut group.acceptors, LocalSocket(take listener), c, tasks, tx)
+            Some(take policy)
         },
         Exchanges(take publication, take exchanges, take policy) => {
             if let Error(_) = channel.send(publication, router.published_routes(routing)) {
@@ -1449,15 +1490,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
     while let Ok(take event) = channel.receive(rx) {
         match take event {
             Accepted(take socket, peer, at, take exchange_target) => {
-                let ip = net.unmap_v4(peer)
-                let pre_head_max = trusted_pending(source, peer, ip)
-                let charged = if pre_head_max == None {
-                    Some(ip)
-                } else {
-                    None
-                }
-                let mut pending: u64 = 0
-                let mut from_ip: u64 = 0
+                let (charged, source_max) = initial_charge(source, peer, settings)
+                let mut from_source: u64 = 0
                 let mut admitted: u64 = 0
                 let mut vacant = http_slots
                 for i in 0u64 .. http_slots {
@@ -1465,11 +1499,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                         Some(s) => {
                             if !s.promoted {
                                 admitted += 1
-                                if s.ip == Some(ip) {
-                                    from_ip += 1
-                                }
-                                if s.ip == None && !s.retiring {
-                                    pending += 1
+                                if s.ip == charged && (charged != None || !s.retiring) {
+                                    from_source += 1
                                 }
                             }
                         },
@@ -1483,19 +1514,15 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                 for active in group.promoted {
                     if let Some(s) = active {
                         admitted += 1
-                        if s.ip == Some(ip) {
-                            from_ip += 1
+                        if charged != None && s.ip == charged {
+                            from_source += 1
                         }
                     }
                 }
-                let full_source = match pre_head_max {
-                    Some(max) => pending >= max,
-                    None => from_ip >= settings.ip_sockets_max,
-                }
                 if stopping {
                     discard_socket(take socket)
-                } else if vacant == http_slots || admitted >= settings.sockets_max || full_source ||
-                    in_first_phase >= settings.conns_max {
+                } else if vacant == http_slots || admitted >= settings.sockets_max || from_source >=
+                    source_max || in_first_phase >= settings.conns_max {
                     refuse(mut group.refusals, take socket, at)
                 } else {
                     let owned_state = match make_state() {

@@ -1,20 +1,22 @@
 type AdmissionServer: send {
-    listener: Listener,
+    ingress: http.Ingress,
     clock: Clock,
     tasks: Tasks,
     config: http.Config,
     routes: router.Router[()],
-    source: Option[Arc[http.SourcePolicy]]
+    stop: Option[Receiver[u64]]
 }
 
 fn start(take server: AdmissionServer) waits {
-    let AdmissionServer(listener: take listener, clock, tasks, config: take config,
-        routes: take routes, source: take source) = take server
-    let mut listeners: List[Listener] = list.with_capacity(1)
-    list.push(mut listeners, take listener)
+    let AdmissionServer(ingress: take ingress, clock, tasks, config: take config,
+        routes: take routes, stop: take stop) = take server
     let (log, _) = provide.stderr(bytes 0, None)
-    result.unwrap(http.serve(Listeners(take listeners, take source), clock, tasks, log, take config,
-        take routes, ()))
+    match take stop {
+        Some(take closing) => result.unwrap(http.serve_with_stop(take ingress, clock, tasks, log,
+            take config, take routes, (), take closing)),
+        None => result.unwrap(
+            http.serve(take ingress, clock, tasks, log, take config, take routes, ())),
+    }
 }
 
 fn reply(_req: http.Request, _region: Region, mut _out: http.Responder, _state: ()) -> Result[
@@ -52,8 +54,11 @@ fn status(mut input: ReadHalf, until: Until) -> u16 waits {
 fn listen(n: Net, c: Clock, tasks: Tasks, take config: http.Config, take routes: router.Router[()],
     take source: Option[Arc[http.SourcePolicy]]) -> (Task[()], Addr) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let server = task.spawn(tasks, bytes 1048576u64, AdmissionServer(listener: take listener,
-        clock: c, tasks, config: take config, routes: take routes, source: take source), start)
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let server = task.spawn(tasks, bytes 1048576u64, AdmissionServer(
+        ingress: Listeners(take listeners, take source), clock: c, tasks, config: take config,
+        routes: take routes, stop: None), start)
     (take server, addr)
 }
 
@@ -67,9 +72,12 @@ fn admission_config() -> http.Config {
     config
 }
 
-fn trust(_bytes: Bytes, _head: http1.Head, peer: Ip, _prefixes: List[net.Prefix]) -> Result[Ip,
-    u16] noalloc {
-    Ok(peer)
+fn trust(_bytes: Bytes, _head: http1.Head, peer: http.TransportPeer, _prefixes: List[net.Prefix]) ->
+    Result[Ip, u16] noalloc {
+    match peer {
+        IpPeer(ip) => Ok(ip),
+        UnixPeer => Error(400),
+    }
 }
 
 // expect: run trusted_pending_heads_have_a_bound_and_claim_the_first_source(network) = true
@@ -127,4 +135,85 @@ fn a_route_limit_applies_to_the_matched_route(n: Net, c: Clock, tasks: Tasks) ->
     assert(status(mut r, until) == 503)
     let _ = task.cancel_join(take server)
     true
+}
+
+fn unix_source(raw: Bytes, head: http1.Head, peer: http.TransportPeer, _prefixes: List[
+    net.Prefix]) -> Result[Ip, u16] noalloc {
+    let UnixPeer = peer else {
+        return Error(403)
+    }
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if http1.equal_ascii(list.slice(raw, f.name.start, f.name.end),
+            string.as_bytes("x-test-client")) {
+            if let Some(ip) = net.parse_canonical_ip(list.slice(raw, f.value.start, f.value.end)) {
+                return Ok(ip)
+            }
+        }
+    }
+    Error(400)
+}
+
+fn unix_reply(req: http.Request, _region: Region, mut _out: http.Responder, _state: ()) -> Result[
+    http.Outcome, http.ResponseError] {
+    assert(http.transport_peer(req) == UnixPeer)
+    http.empty_reply(204, false)
+}
+
+// test-native-only: host-capability: binds and retires a real filesystem socket.
+// test-net: UnixRoot origin .
+// test-net: UnixListen origin origin.sock
+// test-net: UnixConnect origin origin.sock
+// expect: run unix_http_admission_and_stop(network) = true
+fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let listener = result.unwrap(host.listen_unix(n, "origin", "origin.sock", 8))
+    let source = arc.new(http.SourcePolicy(prefixes: list.new(), trusted_pre_head_max: Some(2),
+        resolve: unix_source))
+    let mut builder: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/origin", router.raw(unix_reply)))
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(tasks, bytes 1048576u64, AdmissionServer(
+        ingress: UnixIngress(take listener, take source), clock: c, tasks,
+        config: admission_config(), routes: result.unwrap(router.build(take builder)),
+        stop: Some(take stop)), start)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take first_in, take first_out) = net.split(
+        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let (take second_in, take second_out) = net.split(
+        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let (take extra_in, take _extra_out) = net.split(
+        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let mut excess = take extra_in
+    assert(status(mut excess, until) == 503)
+    let mut left = take first_in
+    let mut to_left = take first_out
+    let mut right = take second_in
+    let mut to_right = take second_out
+    let a = b"GET /origin HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.1\r\n\r\n"
+    let b = b"GET /origin HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.2\r\n\r\n"
+    send_request(mut to_left, a, until)
+    assert(status(mut left, until) == 204)
+    send_request(mut to_left,
+        b"GET /missing HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.1\r\n\r\n", until)
+    assert(status(mut left, until) == 404)
+    send_request(mut to_right, b, until)
+    assert(status(mut right, until) == 204)
+    send_request(mut to_right, a, until)
+    assert(status(mut right, until) == 503)
+    let (take fresh_in, take fresh_out) = net.split(
+        result.unwrap(host.connect_unix(n, "origin", "origin.sock", until)))
+    let mut fresh = take fresh_in
+    let mut to_fresh = take fresh_out
+    send_request(mut to_fresh, b"GET /origin HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    assert(status(mut fresh, until) == 400)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    assert(match host.connect_unix(n, "origin", "origin.sock", until) {
+        Error(Refused) => true,
+        _ => false,
+    })
+    match host.listen_unix(n, "origin", "origin.sock", 8) {
+        Error(InUse) => true,
+        _ => false,
+    }
 }

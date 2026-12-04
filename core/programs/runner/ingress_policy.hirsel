@@ -8,8 +8,8 @@ pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader, pre_hea
     if list.len(prefixes) == 0 {
         return None
     }
-    let resolve: fn(Bytes, std.http1.Head, Ip, List[std.net.Prefix]) -> Result[Ip, u16] noalloc =
-        match header {
+    let resolve: fn(Bytes, std.http1.Head, std.http.TransportPeer, List[std.net.Prefix]) -> Result[
+        Ip, u16] noalloc = match header {
         ForwardedFor => forwarded_for_head,
         FlyClientIp => fly_client_head,
     }
@@ -17,14 +17,20 @@ pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader, pre_hea
         std.http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: pre_head_max, resolve)))
 }
 
-fn forwarded_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) ->
-    Result[Ip, u16] noalloc {
-    source_for_head(b, h, peer, ingress, ForwardedFor)
+fn forwarded_for_head(b: Bytes, h: std.http1.Head, peer: std.http.TransportPeer, ingress: List[
+    std.net.Prefix]) -> Result[Ip, u16] noalloc {
+    let IpPeer(ip) = peer else {
+        return Error(400)
+    }
+    source_for_head(b, h, ip, ingress, ForwardedFor)
 }
 
-fn fly_client_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) -> Result[
-    Ip, u16] noalloc {
-    source_for_head(b, h, peer, ingress, FlyClientIp)
+fn fly_client_head(b: Bytes, h: std.http1.Head, peer: std.http.TransportPeer, ingress: List[
+    std.net.Prefix]) -> Result[Ip, u16] noalloc {
+    let IpPeer(ip) = peer else {
+        return Error(400)
+    }
+    source_for_head(b, h, ip, ingress, FlyClientIp)
 }
 
 pub fn parse_ip(s: String) -> Option[Ip] noalloc {

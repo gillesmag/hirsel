@@ -50,7 +50,7 @@ bounds or policies.
 | Setting or bound | Runner or owning profile | std default | Meaning |
 |---|---:|---:|---|
 | `SourcePolicy` | optional resolver | transport peer | Selects the source IP to charge for each request head |
-| `SourcePolicy.trusted_pre_head_max` | optional | none | Bounds sockets from trusted immediate peers while their first source head is unresolved |
+| `SourcePolicy.trusted_pre_head_max` | optional | none | Bounds unresolved first heads on a Unix listener or from trusted IP prefixes |
 | `sockets_max` | 4096 | 512 | Admitted sockets across all phases |
 | `http_max` | 1024 | 512 | Connection tasks, including keep-alive |
 | `upgrades_max` | 3072 | 0 | Upgraded protocols |
@@ -149,7 +149,7 @@ therefore tunnels over TLS through `serve_connection_ingress`. There is no separ
 entry point. A `TlsListeners` ingress uses TLS 1.3 and offers `http/1.1`. Each accepted
 socket completes the handshake in its own connection task before its first request.
 The handshake runs through the share that `https.terminator` binds. A server over
-`Listeners` or `Exchanges` never reaches a TLS key or `Secret`. The handshake
+`Listeners`, `UnixIngress` or `Exchanges` never reaches a TLS key or `Secret`. The handshake
 selects the identity matching the
 client's SNI, ignoring ASCII case, or the first identity for an unmatched name, absent name
 or IP literal. The handshake shares the first-head deadline. Failure closes without a
@@ -163,7 +163,15 @@ verify dNSName and iPAddress SANs exclusively, including when the common name ma
 One acceptor per listener stops accepting while the supervisor inbox is full. The kernel
 backlog holds later connections. The accept queue order applies among accepted sockets. It
 refuses a socket if admission would exceed any socket, HTTP, first-phase or per-source cap,
-or if spawning its connection returns `Capacity`. Initially the source is the transport peer.
+or if spawning its connection returns `Capacity`.
+
+IP listeners and Front exchanges supply `IpPeer(ip)`. Outside a trusted pending
+pool, the server charges this IP immediately. `UnixIngress` takes one owned
+`UnixListener` and its source policy. It supplies `UnixPeer` to the resolver
+and the handler. Each accepted Unix socket reserves a pending first head
+under `trusted_pre_head_max`, or `conns_max` when unset, until the resolver
+claims a client IP. IP prefixes apply only to IP peers. Stop closes the
+listener. The caller retires the socket node under [NET-13](net.md#net-13-unix-streams).
 When the source policy returns an address with a different normalized key, the server checks
 the per-IP cap and moves the count before starting the handler. A move above the cap
 receives 503. The policy can refuse the head with an HTTP status. Runner's trusted-proxy

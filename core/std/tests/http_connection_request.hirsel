@@ -161,7 +161,8 @@ fn request_relay_reply(req: http.Request, scratch: Region, mut out: http.Respond
     list.push(mut expected, (b"X-Forwarded-For", b"192.0.2.1"))
     list.push(mut expected, (b"x-repeat", b"two"))
     list.push(mut expected, (b"Content-Type", b"application/octet-stream"))
-    let status: u16 = if http.peer_ip(req) == net.LOCALHOST_V4 && fields == expected {
+    let status: u16 = if http.transport_peer(req) == IpPeer(net.LOCALHOST_V4) && fields ==
+        expected {
         204
     } else {
         500

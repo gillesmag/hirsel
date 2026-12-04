@@ -254,6 +254,9 @@ pub fn defaults() -> Config noalloc {
         lease: stream.DEFAULT_LEASE)
 }
 
+/// Immediate IP peer (including a Front exchange), or an owned Unix listener.
+pub type TransportPeer: key = IpPeer(Ip) | UnixPeer
+
 pub opaque scoped type Request {
     input: View[Bytes],
     head: View[http1.Head],
@@ -261,7 +264,7 @@ pub opaque scoped type Request {
     segments: List[String],
     route: View[router.Pattern],
     route_tag: u64,
-    peer: Ip,
+    peer: TransportPeer,
     inline_body: Option[View[Bytes]],
     deadline: u64,
     stop: Option[DrainSignal],
@@ -278,8 +281,8 @@ pub fn route_tag(r: Request) -> u64 noalloc {
     r.route_tag
 }
 
-/// Returns the transport peer's IP before applying any forwarded fields.
-pub fn peer_ip(r: Request) -> Ip noalloc {
+/// Identifies the transport before the per-head source policy runs.
+pub fn transport_peer(r: Request) -> TransportPeer noalloc {
     r.peer
 }
 

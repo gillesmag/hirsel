@@ -1321,8 +1321,8 @@ fn http_trusted_source_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
     cfg.ip_sockets_max = 1
     let source = arc.new(http.SourcePolicy(prefixes: list.new(), trusted_pre_head_max: None,
-        resolve: fn(_input: Bytes, _head: http1.Head, _peer: Ip, _prefixes: List[net.Prefix]) ->
-        Result[Ip, u16] noalloc {
+        resolve: fn(_input: Bytes, _head: http1.Head, _peer: http.TransportPeer, _prefixes: List[
+        net.Prefix]) -> Result[Ip, u16] noalloc {
         Ok(V4(192, 0, 2, 1))
     }))
     let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 262144, Some(take source))

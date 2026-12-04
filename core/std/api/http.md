@@ -14,13 +14,23 @@ exchanges, source)` publishes the router's method and path patterns on
 `routes` and takes one request stream at a time from the producer. The
 producer supplies the expected method and target and a completion callback.
 
-Set `source` to `None` to charge the transport peer or provide a shared
+For TCP, TLS and exchanges, set `source` to `None` to charge the transport peer or provide a shared
 `SourcePolicy` to classify each parsed head. An error from the policy is the
 HTTP refusal status. Set `trusted_pre_head_max` to reserve a shared pool of
 pending first heads from peers in the policy's trusted prefixes. The server
 counts those sockets against its global limits and moves each reservation to
 the resolved IP before dispatch. `serve_ingress` accepts the same
 `PromotionConfig` as `serve_with_promotion_context`.
+
+`UnixIngress(take listener, take source)` takes one owned `UnixListener` and an
+`Arc[SourcePolicy]`. Bind the listener with `host.listen_unix` under the socket's
+named grant. The resolver receives `UnixPeer` on each head. TCP, TLS and
+exchanges supply `IpPeer(ip)`. Attach a connector's header policy to its
+restricted listener. Socket access and forwarded fields are caller policy.
+On Unix, `trusted_pre_head_max` applies before attribution regardless of
+`prefixes`. With `None`, `conns_max` bounds those heads. Stopping closes the
+listener. The caller owns retirement of its socket node under
+[NET-13](../../../docs/spec/net.md#net-13-unix-streams).
 
 Pass a `Stderr` grant after `Tasks` at each serving entry. The connection closes after a failed handler. If the final head has yet to start, the client receives an empty 500. Admission refusal before route selection gets an empty 503. The server reports the registered method and pattern, ordered cause kinds and sites, and budget counts on the diagnostic stream after closing the socket.
 
@@ -149,12 +159,11 @@ Values of unrelated parameters are skipped.
 zero-based index in receipt order. Repeated fields retain their own positions.
 
 ```
-pub fn http.peer_ip(r: Request) -> Ip
+pub fn http.transport_peer(r: Request) -> TransportPeer
 pub fn http.relay_fields(r: Request, mut out: List[(Bytes, Bytes)])
 ```
 
-`peer_ip` returns the transport peer's address before trusted ingress
-applies any forwarded field. `relay_fields` appends end-to-end request fields
+`transport_peer` returns `IpPeer(ip)` or `UnixPeer` before source attribution. `relay_fields` appends end-to-end request fields
 in receipt order and preserves repetitions. It removes hop-by-hop fields,
 names nominated by any `Connection` field and fields owned by the upstream
 request writer, including `Host`, `Content-Length` and `Expect`.

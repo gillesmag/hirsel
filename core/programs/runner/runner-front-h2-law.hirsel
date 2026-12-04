@@ -1057,7 +1057,8 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
             Some(_) => true,
             None => false
         }
-        if cookie_seen || source_seen || std.http.peer_ip(req) == V4(192u8, 0u8, 2u8, 99u8) {
+        if cookie_seen || source_seen || std.http.transport_peer(req) == IpPeer(
+            V4(192u8, 0u8, 2u8, 99u8)) {
             return std.http.empty_reply(403u16, false)
         }
         let mut rep = std.http.response(200u16, b"runner asset", false)?
@@ -1072,7 +1073,10 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
         req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
         std.http.Outcome, std.http.HandlerError] {
         let mut text = string.new()
-        std.net.push_ip(mut text, std.http.peer_ip(req))
+        let IpPeer(ip) = std.http.transport_peer(req) else {
+            return std.http.empty_reply(403u16, false)
+        }
+        std.net.push_ip(mut text, ip)
         Ok(Reply(std.http.response(200u16, clone(string.as_bytes(text)), false)?))
     })))
     let routes = result.unwrap(std.router.build(take router_builder))
