@@ -6,7 +6,10 @@ files, and the execution configuration.
     prepare.py --local   every action on this host (`hirsel.execution = local`)
 
 Sets up the client and remote execution, then generates config projections
-and stale build files on RE before installing LLVM. The remote-execution
+and stale build files on RE before installing LLVM. Each step runs only when
+its own fingerprint says it is stale: the pinned tools' receipts, the
+generated build inputs' stamp (generated.py) and the projections' stamp
+(project_config.Stamp), so a current checkout sends nothing to RE. The remote-execution
 hook is the executable named by `$HIRSEL_BUCK2_REMOTE_CONFIG`, or
 `~/.config/hirsel/buck2-remote-config` when that exists, called with the
 checkout's root. The hook writes the gitignored `.buckconfig.local` for a
@@ -32,6 +35,7 @@ import bootstrap
 import generated
 import merging
 import project_config
+import remote_prepare
 import rust_environment
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,6 +60,10 @@ def is_remote(config):
     return '[buck2_re_client]' in text and 'execution = local' not in text
 
 
+def test_executor_setting(root):
+    return f'v2_test_executor = {root.resolve() / "tools/buck2/test_executor.py"}\n'
+
+
 def configure_test_executor(root):
     """Pin the executor to this checkout after either setup entry point.
 
@@ -67,7 +75,7 @@ def configure_test_executor(root):
         return False
     before = local.read_text()
     text = re.sub(r'(?m)^[ \t]*v2_test_executor\s*=.*\n?', '', before)
-    setting = f'v2_test_executor = {root.resolve() / "tools/buck2/test_executor.py"}\n'
+    setting = test_executor_setting(root)
     if re.search(r'(?m)^\[test\][ \t]*(?:\n|$)', text):
         text = re.sub(r'(?m)^\[test\][ \t]*(?:\n|$)', lambda m: '[test]\n' + setting, text, count=1)
     else:
@@ -111,23 +119,28 @@ def configure(state, lock_fd, local_execution, projection_output):
     rust_replaced = bootstrap.prepare_tool('bootstrap_rust_toolchain.py', lock_fd, env)
     full = projection_output is None
     destination = ROOT / project_config.PROJECTIONS if full else projection_output
-    sync = ['--if-stale'] if full and generated.stale(ROOT) else None
-    if sync is not None or local_execution:
+    needs_sync = full and not generated.current(ROOT)
+    sync = ['--if-stale'] if needs_sync else None
+    if full:
         bootstrap.prepare_tool('bootstrap_reindeer.py', lock_fd, env)
-    if local_execution:
-        from bootstrap_config_exporter import write_projections
+    identity = remote_prepare.projection_identity(env, local_execution)
+    projections = project_config.Stamp(ROOT, destination, identity)
+    if sync is not None or not projections.current():
+        if local_execution:
+            from bootstrap_config_exporter import write_projections
 
-        write_projections(destination)
-    else:
-        import remote_prepare
-
-        remote_prepare.run(executable, env, destination=destination, sync=sync)
+            write_projections(destination)
+        else:
+            remote_prepare.run(executable, env, destination=destination, sync=sync)
+        if remote_prepare.projection_identity(env, local_execution) != identity:
+            raise ValueError('config projection inputs changed during preparation. Run prepare.py again.')
+        projections.record()
     if not full:
         return
     env.pop('HIRSEL_CONFIG_EXPORTER', None)
     env['HIRSEL_CONFIG_PROJECTIONS'] = str(destination)
     llvm_replaced = bootstrap.prepare_tool('bootstrap_llvm.py', lock_fd, env)
-    if local_execution:
+    if local_execution and needs_sync:
         subprocess.run([sys.executable, str(HERE / 'sync.py'), '--if-stale'], check=True, cwd=ROOT,
                        env=env, pass_fds=(lock_fd,))
     if rust_replaced or llvm_replaced:
@@ -138,8 +151,7 @@ def configure(state, lock_fd, local_execution, projection_output):
 
 def configure_execution(local, local_execution, env):
     if local_execution:
-        if not local.is_file() or local.read_text() != LOCAL_CONFIG:
-            local.write_text(LOCAL_CONFIG)
+        generated.write(local, LOCAL_CONFIG + '\n[test]\n' + test_executor_setting(ROOT))
         print('prepare: every action runs on this host (--local)', file=sys.stderr)
         return
     hook = remote_hook()

@@ -15,12 +15,15 @@ that was sent by name only.
 """
 
 from fnmatch import fnmatch
+import hashlib
 import io
 import json
 import os
+import platform
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
+import sys
 import tarfile
 import tomllib
 
@@ -130,10 +133,42 @@ def rust_files():
     ] if path.is_file()}
 
 
-def write_exporter(scratch, env, lock):
+def exporter_sources():
+    """The checkout files the exporter action is sent: its crate closure and the build script."""
     sources = {os.path.relpath(path, ROOT): path
                for path in bootstrap_config_exporter.exporter_sources(ROOT)}
     sources['tools/buck2/bootstrap_config_exporter.py'] = HERE / 'bootstrap_config_exporter.py'
+    return sources
+
+
+def projection_identity(env, local_execution):
+    """The digest of everything the projections are computed from: the exporter's sources (whose
+    Cargo.lock names the registry inputs), the actions' own code, the pinned Rust toolchain, Cargo,
+    the manifests, and the execution configuration with the pool's worker fingerprint."""
+    digest = project_config.file_digest
+    override = env.get('HIRSEL_CONFIG_EXPORTER')
+    code = [*HERE.glob('preparation/*'), HERE / 'project_config.py', HERE / 'remote_prepare.py',
+            HERE / 'pool_execution.bzl', ROOT / 'tools/lib/hcfg.py',
+            RUST / '.hirsel-toolchain.json', ROOT / '.buckconfig', ROOT / '.buckconfig.local']
+    rust = {}
+    for name, path in rust_files().items():
+        stat = path.stat()
+        rust[name] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns)
+    return hashlib.sha256(json.dumps({
+        'execution': 'local' if local_execution else 'remote',
+        'host': (sys.platform, platform.machine(), sys.version),
+        'buck2': bootstrap.PIN['executable_sha256'],
+        'exporter': {name: digest(path) for name, path in exporter_sources().items()},
+        'exporter_override': digest(override) if override else None,
+        'cargo': digest(env['CARGO']),
+        'rust': rust,
+        'code': {os.path.relpath(path, ROOT): digest(path) for path in code if path.is_file()},
+        'manifests': sorted(project_config.inputs(ROOT)),
+    }, sort_keys=True).encode()).hexdigest()
+
+
+def write_exporter(scratch, env, lock):
+    sources = exporter_sources()
     closure, packages = locked_closure(lock, bootstrap_config_exporter.EXPORTER)
     sources['Cargo.lock'] = closure.encode()
     archive(scratch / 'exporter/source.tar', sources)

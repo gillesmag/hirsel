@@ -116,9 +116,12 @@ def prepare_client(state, lock_fd):
         if stale.name not in (executable.name, 'buck2-wrapper'):
             stale.unlink()
     wrapper = destination / 'buck2'
+    target = '../../tools/buck2/client.py'
+    if wrapper.is_symlink() and os.readlink(wrapper) == target:
+        return executable
     pending = destination / 'buck2-wrapper'
     pending.unlink(missing_ok=True)
-    pending.symlink_to('../../tools/buck2/client.py')
+    pending.symlink_to(target)
     os.replace(pending, wrapper)
     return executable
 

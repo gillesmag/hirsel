@@ -57,6 +57,31 @@ class ExecutorConfiguration(unittest.TestCase):
         self.assertIn(f'v2_test_executor = {self.root}/tools/buck2/test_executor.py', self.local.read_text())
 
 
+class ProjectionStamp(unittest.TestCase):
+    """prepare.py skips the projection actions only for a file that still holds what they wrote."""
+
+    def test_a_missing_or_edited_output_or_a_new_identity_is_not_current(self):
+        import project_config
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first, second = root / 'first.json', root / 'second.json'
+            first.write_text('{"a": 1}\n')
+            stamp = project_config.Stamp(root, first, 'identity-1')
+            self.assertFalse(stamp.current())
+            stamp.record()
+            self.assertTrue(stamp.current())
+            self.assertFalse(project_config.Stamp(root, first, 'identity-2').current())
+            second.write_text('{"b": 2}\n')
+            project_config.Stamp(root, second, 'identity-2').record()
+            self.assertTrue(stamp.current(), 'a second destination keeps its own entry')
+            first.write_text('{"a": 2}\n')
+            self.assertFalse(stamp.current())
+            stamp.record()
+            first.unlink()
+            self.assertFalse(stamp.current())
+
+
 class AppleTargetRecords(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
