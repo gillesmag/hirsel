@@ -435,6 +435,7 @@ class NativeProvenance(unittest.TestCase):
             directory = Path(temp)
             source = directory / "core/langarena"
             source.mkdir(parents=True)
+            (source.parent / "std").symlink_to(arena.ROOT / "core/std", target_is_directory=True)
             for module in ("sort", "clbg", "harness", "helper"):
                 (source / f"{module}.hirsel").write_text(f"// {module}\n")
             config = directory / "one-iteration.json"
