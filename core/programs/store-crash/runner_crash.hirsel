@@ -1076,10 +1076,50 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     result.unwrap(store.close(take db))
 }
 
+// The W2 provider supplies consecutive entropy bytes. Keep its Random and
+// positioned file requests active from different Units in the same child.
+fn draw_provider_bytes(take seed: (Random, core.Client[()])) -> () waits {
+    let (random, take ready) = take seed
+    result.unwrap(conn.send(ready, ()))
+    for _ in 0u64 .. 128u64 {
+        let mut drawn: Bytes = list.with_capacity(16u64)
+        host.random(random, mut drawn)
+        let first: u64 = int.widen(drawn[0u64])
+        for i in 1u64 .. 16u64 {
+            want(int.widen(drawn[i]) == ((first + i) & 255u64), "provider returned mixed entropy")
+        }
+    }
+}
+
+fn concurrent_provider(d: Dir, r: Random, tasks: Tasks) -> () waits {
+    let mut file = result.unwrap(host.open(d, "provider-rpc", ReadWrite))
+    let (ready, started): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0))
+    let worker = result.unwrap(
+        task.spawn_unit(tasks, bytes 65536u64, (r, take ready), draw_provider_bytes))
+    result.unwrap(conn.receive(started))
+    for i in 0u64 .. 128u64 {
+        let payload = u64_bytes(i)
+        let at = i * 8u64
+        result.unwrap(host.write_at(mut file, at, payload))
+        let mut actual: Bytes = list.with_capacity(list.len(payload))
+        let _ = result.unwrap(host.read_at(mut file, at, mut actual))
+        want(actual == payload, "provider returned the wrong file bytes")
+    }
+    result.unwrap(task.join(take worker))
+    result.unwrap(host.close(take file))
+}
+
 pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net,
     trace_sink: Telemetry) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
+    if scenario == "provider-concurrent" {
+        if phase == "write" {
+            concurrent_provider(d, r, tasks)
+            result.unwrap(stdout.write(out, "DONE"))
+        }
+        return Ok(())
+    }
     if scenario == "runner-activation" || scenario == "runner-activation-genesis" {
         activation_pairs(d, c, r, tasks, n, out, string.from(phase),
             option.unwrap(args.get(argv, 2u64)) == "new", scenario == "runner-activation-genesis",

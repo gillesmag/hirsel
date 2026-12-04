@@ -361,7 +361,8 @@ def crashes(args, root, work, engine, name, scenarios=CRASHES, include_poison=Tr
                        entry='hirsel.ai/store_crash@1/runner_crash/main', scenarios=scenarios, environment=env,
                        adapter='runner_crash.c')
     if include_poison:
-        checked([str(build / (engine + '-crash') / 'store'), POISON, 'count'], env, engine=engine)
+        for scenario in (POISON, 'provider-concurrent'):
+            checked([str(build / (engine + '-crash') / 'store'), scenario, 'count'], env, engine=engine)
     return rows
 
 def drain_deadline(args, root, work, engine, name, runner=None, part='deadline'):

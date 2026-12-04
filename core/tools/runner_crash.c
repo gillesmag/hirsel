@@ -5,6 +5,8 @@
 #include "hirsel_core_rt_sites.h"
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,10 +33,14 @@ typedef struct { uint64_t handle,path_len,len,capacity; uint8_t op,mode; } Reque
 typedef struct { HirselCoreHostOutcome out; uint64_t bytes; uint8_t crash; } Response;
 typedef struct { pid_t pid; int fd,finished,status; } Child;
 static int rpc;
+/* Units in this child share one byte stream. The request, reply and both
+ * payloads belong to one callback until the complete exchange ends. */
+static pthread_mutex_t rpc_lock=PTHREAD_MUTEX_INITIALIZER;
 static unsigned port;
 static char saved_token[33]="-";
 static char saved_birth[32]="0";
-static int freeze_write, write_parked, use_units;
+static _Atomic int freeze_write, write_parked;
+static int use_units;
 static void transfer(int fd,void *data,size_t len,int writing) {
     uint8_t *p=data;
     while(len) {
@@ -63,6 +69,7 @@ static HirselCoreStep issue(void *s,HirselCoreHostRequest *r,uint64_t token) {
     if(r->operation==12 && r->buffer.len==7 && !memcmp(r->buffer.data,"FROZEN?",7) && !write_parked)
         return (HirselCoreStep){.outcome.error.tag=1};
     Request q={r->handle,r->path_len,r->buffer.len,r->buffer.capacity,r->operation,r->mode};
+    pthread_mutex_lock(&rpc_lock);
     transfer(rpc,&q,sizeof q,1);
     transfer(rpc,(void *)r->path,r->path_len,1);
     transfer(rpc,r->buffer.data,r->buffer.len,1);
@@ -74,6 +81,7 @@ static HirselCoreStep issue(void *s,HirselCoreHostRequest *r,uint64_t token) {
         transfer(rpc,r->buffer.data+r->buffer.len,response.bytes,0);
         r->buffer.len+=response.bytes;
     }
+    pthread_mutex_unlock(&rpc_lock);
     return (HirselCoreStep){.outcome=response.out};
 }
 static HirselCoreStep resume(void *s,HirselCoreHostRequest *r,uint64_t token) {
