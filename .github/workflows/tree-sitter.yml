@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - editors/tree-sitter-hirsel/**
+      - editors/zed/**
+      - editors/nvim/**
+      - editors/vscode/test/mock-lsp.py
       - core/**
       - docs/spec/**
       - docs/PRIMER.md
@@ -72,6 +75,22 @@ jobs:
         run: ./check-corpus --parser "$RUNNER_TEMP/tree-sitter/hirsel.so"
       - name: Check editor queries
         run: ts_query_ls check -f queries/ data/queries/ --config "{\"parser_install_directories\":[\"$RUNNER_TEMP/tree-sitter\"]}"
+      - name: Check Zed queries
+        working-directory: .
+        run: editors/zed/scripts/stage-queries.sh --check
+      - name: Test Neovim editor integration
+        working-directory: .
+        env:
+          NVIM_VERSION: v0.11.6
+          NVIM_SHA256: 2fc90b962327f73a78afbfb8203fd19db8db9cdf4ee5e2bef84704339add89cc
+        run: |
+          nvim_archive="$RUNNER_TEMP/nvim-linux-x86_64.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$nvim_archive" \
+            "https://github.com/neovim/neovim/releases/download/$NVIM_VERSION/nvim-linux-x86_64.tar.gz"
+          echo "$NVIM_SHA256  $nvim_archive" | sha256sum --check
+          tar -xzf "$nvim_archive" -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/nvim-linux-x86_64/bin:$PATH"
+          editors/nvim/scripts/test-editor.sh
       - name: Check README hero SVGs
         working-directory: .
         run: python3 tools/render_code_svg.py --check

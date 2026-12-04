@@ -12,10 +12,10 @@ languages = ["Hirsel", "Hirsel Config"]
 
 [grammars.hirsel]
 repository = "https://github.com/hirsel-lang/hirsel"
-rev = "bb9e70c8d52012b83938d9154919f69ad3982d4d"
+rev = "83687eee7724001a6697a1dc27272681049ff61b"
 path = "editors/tree-sitter-hirsel"
 
 [grammars.hirsel_data]
 repository = "https://github.com/hirsel-lang/hirsel"
-rev = "15d6e6ffe3051b9b2d80e07b6c41ec0f3f0d8197"
+rev = "83687eee7724001a6697a1dc27272681049ff61b"
 path = "editors/tree-sitter-hirsel/data"
