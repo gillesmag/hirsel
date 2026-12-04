@@ -15,6 +15,10 @@ type SeatFleet {
     provider: Task[()]
 }
 
+const SEAT_CONTROLLER_IP: Ip = V4(127, 0, 0, 1)
+
+const SEAT_DESTINATION_IP: Ip = V4(127, 0, 0, 3)
+
 fn invite_seat_node(mut db: store.Db, roster: store.Cell[fleet_kernel.roster.Roster], node: u64,
     key: quic.handshake.Identity, address: Addr) waits {
     let _ = result.unwrap(host_links.commit(mut db, roster, 64, Invite(node,
@@ -24,13 +28,23 @@ fn invite_seat_node(mut db: store.Db, roster: store.Cell[fleet_kernel.roster.Ros
 }
 
 fn open_seat_fleet(tasks: Tasks, take world: std.sim.world.World, time: Clock, inc_a: u64,
-    inc_b: u64) -> SeatFleet waits {
-    let script = std.sim.world.Script(tail_seed: 9272, streams: list.new())
-    let (udp, take provider) = std.sim.udp.start(tasks, std.sim.udp.defaults(),
-        std.sim.world.plan_from(script, 1), take world, time, list.new(), 1048576)
-    let (take root_socket, root_address) = bind_host(udp, V4(127, 0, 0, 1))
+    inc_b: u64, udp_stats: Option[Latest[std.sim.udp.LinkStats]]) -> SeatFleet waits {
+    let mut streams: List[List[u64]] = list.new()
+    let mut observer: Option[std.sim.udp.LinkObserver] = None
+    if let Some(stats) = udp_stats {
+        // After the ephemeral-port draw, drop the first impaired send, delay the
+        // second, and pass the third without delay. Each survivor is duplicated.
+        let high = 0xffffffffffffffffu64
+        streams = [list.new(), [0u64, 0u64, high, 0u64, high, high]]
+        observer = Some(std.sim.udp.LinkObserver(from: SEAT_CONTROLLER_IP, to: SEAT_DESTINATION_IP,
+            stats: latest.handle(stats)))
+    }
+    let script = std.sim.world.Script(tail_seed: 9272, streams: take streams)
+    let (udp, take provider) = std.sim.udp.start_observed(tasks, std.sim.udp.defaults(),
+        std.sim.world.plan_from(script, 1), take world, time, list.new(), 1048576, take observer)
+    let (take root_socket, root_address) = bind_host(udp, SEAT_CONTROLLER_IP)
     let (take a_socket, a_address) = bind_host(udp, V4(127, 0, 0, 2))
-    let (take b_socket, b_address) = bind_host(udp, V4(127, 0, 0, 3))
+    let (take b_socket, b_address) = bind_host(udp, SEAT_DESTINATION_IP)
     let root_random = provide.random(9300)
     let a_random = provide.random(9301)
     let b_random = provide.random(9302)
@@ -199,6 +213,30 @@ fn move_by_link(mut f: SeatFleet, mut b: platform.Host) -> (List[platform.launch
     }
 }
 
+fn impair_seat_move(f: SeatFleet) waits {
+    result.unwrap(std.sim.udp.link(f.udp, SEAT_CONTROLLER_IP, SEAT_DESTINATION_IP, Impaired(
+        std.sim.udp.Impairment(loss: 100000, delay_ns: 0, jitter_ns: 0, reorder: 500000,
+        reorder_ns: 125000000, duplicate: 1000000))))
+}
+
+fn witness_seat_udp(mut f: SeatFleet, stats: Latest[std.sim.udp.LinkStats], out: Option[
+    Stdout]) waits {
+    let mut bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bound,
+        "waiting for directed Fleet UDP loss, reordering and duplication")
+    loop {
+        let count = latest.read(stats)
+        if count.lost > 0 && count.reordered > 0 && count.duplicated > 0 {
+            seat_witness(out,
+                "Fleet UDP controller to B: lost \(count.lost) reordered \(count.reordered) duplicated \(count.duplicated)")
+            break
+        }
+        result.unwrap(live.move_pump(mut f.deliveries, f.control, mut f.root.hub, f.time))
+        seat_link_tick(mut f, mut bound)
+    }
+    result.unwrap(std.sim.udp.restore(f.udp, SEAT_CONTROLLER_IP, SEAT_DESTINATION_IP))
+}
+
 fn cut_incumbent(f: SeatFleet, env: SeatWorld, serving: Addr) waits {
     let root = V4(127, 0, 0, 1)
     let incumbent = serving.ip
@@ -261,4 +299,16 @@ fn rejoin_destination(mut f: SeatFleet, incarnation: u64) waits {
             return
         }
     }
+}
+
+/// bug: Lost, out-of-order or duplicate UDP datagrams break the authenticated move to B.
+/// oracle: The provider drops a controller-to-B datagram, queues a later original before an
+/// earlier one and queues a duplicate. B recovers the applied signed Permit, serves A's
+/// acknowledged Wire result, and A's old writer is fenced.
+@test
+fn signed_move_survives_directed_udp_faults(tasks: Tasks, tel: Telemetry, out: Stdout) -> Result[(),
+    ()] waits {
+    let n = run_move_seats(tasks, tel, None, DirectedUdp, Some(out))
+    assert(run_move_seats(tasks, tel, Some(n), DirectedUdp, Some(out)) == n)
+    Ok(())
 }

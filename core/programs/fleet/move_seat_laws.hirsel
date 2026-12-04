@@ -431,7 +431,7 @@ fn stop_seat(take live_child: RunningSeat) waits {
     let _ = task.cancel_join(take ingress)
 }
 
-type SeatSchedule = MoveOnly | RetainOldInventory | PendingDeploy
+type SeatSchedule = MoveOnly | RetainOldInventory | PendingDeploy | DirectedUdp
 
 fn run_move_seats(tasks: Tasks, tel: Telemetry, target: Option[u64], schedule: SeatSchedule,
     out: Option[Stdout]) -> u64 waits {
@@ -459,8 +459,13 @@ fn run_move_seats(tasks: Tasks, tel: Telemetry, target: Option[u64], schedule: S
     let catalog_id = store.identity(opened_b)
     let mut a = seat_catalog(take opened_a, 1, time, tasks)
     let mut b = seat_catalog(take opened_b, 2, time, tasks)
+    let udp_stats = if let DirectedUdp = schedule {
+        Some(latest.new(arc.new(std.sim.udp.LinkStats(lost: 0, reordered: 0, duplicated: 0))))
+    } else {
+        None
+    }
     let mut fleet = open_seat_fleet(tasks, take world, fleet_time,
-        platform.host_incarnation(a.catalog), platform.host_incarnation(b.catalog))
+        platform.host_incarnation(a.catalog), platform.host_incarnation(b.catalog), udp_stats)
     let env = SeatWorld(address: V4(127, 0, 0, 2), endpoint, network, scratch: a_disk.root, time,
         tasks, telemetry: tel)
     let commands = place_by_link(mut fleet, mut a.catalog, b.catalog)
@@ -492,7 +497,13 @@ fn run_move_seats(tasks: Tasks, tel: Telemetry, target: Option[u64], schedule: S
     result.unwrap(s3.sim_node.join(s3.sim.endpoint_network(endpoint), std.net.localhost(8082)))
     result.unwrap(
         live.control_attach(mut fleet.control, CLAIM_PLACE, claim_client(endpoint, time, tasks, 0)))
+    if option.is_some(udp_stats) {
+        impair_seat_move(fleet)
+    }
     let (take m, raw_order) = move_by_link(mut fleet, mut b.catalog)
+    if let Some(stats) = udp_stats {
+        witness_seat_udp(mut fleet, stats, out)
+    }
     let Some((_, order, claim, signature)) = live.move_order(0, 0, raw_order) else {
         fail("missing signed move")
     }

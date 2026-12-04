@@ -59,3 +59,9 @@ a value outside that range returns `Error(Denied)`. `restore` returns the link
 to the configuration. A change affects datagrams sent after it; datagrams
 already in flight still arrive. Each direction is set separately, so a
 one-way cut is one call.
+
+`start_observed` can publish cumulative `LinkStats` for one direction to a
+`Latest[LinkStats]` supplied in a `LinkObserver`. The counters cover drops by
+the impairment loss rule, original datagrams queued after a later send,
+and duplicate copies queued at the receiver. Observation consumes no plan
+draws.

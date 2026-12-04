@@ -139,7 +139,7 @@ pub type Record: send {
     capture: Capture
 }
 
-type InFlight: send = Packet(Datagram) | Captured(Record)
+type InFlight: send = Packet(Datagram, bool) | Captured(Record)
 
 type Arrival: ordered {
     at: u64,
@@ -177,6 +177,27 @@ const LINK_PATH: String = "sim-udp-link"
 
 const ALARM_PATH: String = "sim-udp-alarm"
 
+/// Drops by the directed loss rule, original datagrams queued out of send
+/// order, and duplicate copies queued at the receiver.
+pub type LinkStats: shareable + send {
+    lost: u64,
+    reordered: u64,
+    duplicated: u64
+}
+
+/// Publishes outcomes for one direction without changing the provider's plan.
+pub type LinkObserver: send {
+    from: Ip,
+    to: Ip,
+    stats: Latest[LinkStats]
+}
+
+type Observation {
+    observer: LinkObserver,
+    stats: LinkStats,
+    newest: u64
+}
+
 type State {
     next_id: u64,
     ephemeral: u64,
@@ -187,7 +208,33 @@ type State {
     rules: List[Rule],
     arrivals: Heap[Arrival],
     flight: Map[u64, InFlight],
-    pending: Map[u64, Call[NetOp]]
+    pending: Map[u64, Call[NetOp]],
+    observation: Option[Observation]
+}
+
+fn observe_loss(mut state: State, from: Ip, to: Ip) {
+    if let Some(mut o) = state.observation {
+        if o.observer.from == from && o.observer.to == to {
+            o.stats.lost += 1
+            latest.publish(o.observer.stats, arc.new(clone(o.stats)))
+        }
+    }
+}
+
+fn observe_arrival(mut state: State, from: Ip, to: Ip, serial: u64, is_duplicate: bool) {
+    if let Some(mut o) = state.observation {
+        if o.observer.from == from && o.observer.to == to {
+            if is_duplicate {
+                o.stats.duplicated += 1
+            } else if serial < o.newest {
+                o.stats.reordered += 1
+            } else {
+                o.newest = serial
+                return
+            }
+            latest.publish(o.observer.stats, arc.new(clone(o.stats)))
+        }
+    }
 }
 
 fn target(state: State, to: Addr) -> Option[u64] noalloc {
@@ -388,6 +435,7 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
             Some(Cut) => continue,
             Some(Impaired(rate)) => {
                 if chance(mut plan, rate.loss) {
+                    observe_loss(mut state, peer_ip, to.ip)
                     continue
                 }
                 let jitter = if rate.jitter_ns == 0 {
@@ -416,9 +464,9 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
         let len: u64 = list.word_le(packets, at + 27)
         let payload = list.slice(data, begin, begin + len)
         let ecn = packets[at + 35] & 3u8
-        schedule(mut state, arrive, Packet(Datagram(peer, to, ecn, data: clone(payload))))
+        schedule(mut state, arrive, Packet(Datagram(peer, to, ecn, data: clone(payload)), false))
         if chance(mut plan, duplicate) {
-            schedule(mut state, arrive, Packet(Datagram(peer, to, ecn, data: clone(payload))))
+            schedule(mut state, arrive, Packet(Datagram(peer, to, ecn, data: clone(payload)), true))
         }
     }
 }
@@ -470,7 +518,7 @@ fn stage(socket: Socket, room: u64, entries: u64, mut port: Served[NetOp], mut c
     provide.fill_packets(mut port, mut call, take records)
 }
 
-fn enqueue(mut state: State, first: u64, take datagram: Datagram) {
+fn enqueue(mut state: State, first: u64, take datagram: Datagram) -> bool {
     let binding = option.unwrap(map.get(state.bindings, first))
     let member: u64 = int.widen(
         steer_member(binding.steer, binding.members, datagram.peer, datagram.data))
@@ -484,6 +532,7 @@ fn enqueue(mut state: State, first: u64, take datagram: Datagram) {
         list.push(mut current.queue, take datagram)
         map.insert(mut state.sockets, id, take current)
     }
+    space
 }
 
 fn capture(mut state: State, r: Record) {
@@ -500,8 +549,10 @@ fn capture(mut state: State, r: Record) {
     }
     let size = list.len(r.payload)
     match r.capture {
-        Ordinary if size <= limit => enqueue(mut state, first,
-            Datagram(peer: r.source, to: r.destination, ecn: r.ecn, data: clone(r.payload))),
+        Ordinary if size <= limit => {
+            let _ = enqueue(mut state, first,
+                Datagram(peer: r.source, to: r.destination, ecn: r.ecn, data: clone(r.payload)))
+        },
         Gro(stride, captured) if stride != 0 && stride <= limit => {
             let room: u64 = option.unwrap(map.get(state.bindings, first)).room
             let end = order.min(order.min(captured, room), size)
@@ -512,7 +563,7 @@ fn capture(mut state: State, r: Record) {
                     break
                 }
                 let payload: Bytes = clone(list.slice(r.payload, at, next))
-                enqueue(mut state, first,
+                let _ = enqueue(mut state, first,
                     Datagram(peer: r.source, to: r.destination, ecn: r.ecn, data: take payload))
                 at = next
             }
@@ -537,9 +588,12 @@ fn drain(mut state: State, now: u64, mut port: Served[NetOp]) {
         let arrival = option.unwrap(heap.pop(mut state.arrivals))
         let item = option.unwrap(map.remove(mut state.flight, arrival.serial))
         match take item {
-            Packet(take datagram) => {
+            Packet(take datagram, is_duplicate) => {
                 if let Some(first) = target(state, datagram.to) {
-                    enqueue(mut state, first, take datagram)
+                    let (from, to) = (datagram.peer.ip, datagram.to.ip)
+                    if enqueue(mut state, first, take datagram) {
+                        observe_arrival(mut state, from, to, arrival.serial, is_duplicate)
+                    }
                 }
             },
             Captured(take record) => capture(mut state, record),
@@ -673,27 +727,36 @@ fn advance(mut world: sim.world.World, tasks: Tasks, clock: Clock, arrivals: Hea
 /// Runs the UDP provider and drives its virtual clock when the run is idle.
 pub fn serve(take server: Server) waits {
     assert(!sim.world.driven(server.world))
-    run(take server, None)
+    run(take server, None, None)
 }
 
 type Started: send {
     server: Server,
-    network: Net
+    network: Net,
+    observer: Option[LinkObserver]
 }
 
 fn run_started(take started: Started) waits {
-    let Started(server: take server, network) = take started
-    run(take server, Some(network))
+    let Started(server: take server, network, observer: take observer) = take started
+    run(take server, Some(network), take observer)
 }
 
 /// Starts the UDP provider on its own Net. Its next arrival is a timer on
 /// `clock`, so the provider also runs on a clock that sim.world.drive owns.
 pub fn start(tasks: Tasks, config: Config, take plan: sim.world.Plan, take world: sim.world.World,
     clock: Clock, take captures: List[Record], queue_bytes: u64) -> (Net, Task[()]) {
+    start_observed(tasks, config, take plan, take world, clock, take captures, queue_bytes, None)
+}
+
+/// Starts the same provider as `start`, with optional directed outcome counts.
+pub fn start_observed(tasks: Tasks, config: Config, take plan: sim.world.Plan,
+    take world: sim.world.World, clock: Clock, take captures: List[Record], queue_bytes: u64,
+    take observer: Option[LinkObserver]) -> (Net, Task[()]) {
     let (network, take port) = provide.net(bytes queue_bytes)
     let server = Server(config, plan: take plan, world: take world, clock, tasks, port: take port,
         captures: take captures)
-    (network, task.spawn(tasks, bytes 8388608, Started(server: take server, network), run_started))
+    (network, task.spawn(tasks, bytes 8388608,
+        Started(server: take server, network, observer: take observer), run_started))
 }
 
 /// Sets the directed link from `from` to `to` on the provider serving `n`.
@@ -719,7 +782,7 @@ pub fn restore(n: Net, from: Ip, to: Ip) -> Result[(), NetError] waits {
     sim.control.send_change(n, LINK_PATH, "0", from, to, list.new())
 }
 
-fn run(take server: Server, network: Option[Net]) waits {
+fn run(take server: Server, network: Option[Net], take observer: Option[LinkObserver]) waits {
     let Server(config, plan: take initial, world: take driver, clock, tasks, port: take served,
         captures: take records) = take server
     assert(config.loss.good_to_bad <= ppm)
@@ -738,9 +801,14 @@ fn run(take server: Server, network: Option[Net]) waits {
     let mut plan = take initial
     let mut world = take driver
     let origin = sim.world.pick(mut plan, 64512)
+    let observation = match take observer {
+        Some(take o) => Some(Observation(observer: take o,
+            stats: LinkStats(lost: 0, reordered: 0, duplicated: 0), newest: 0)),
+        None => None
+    }
     let mut state = State(next_id: 1, ephemeral: origin, serial: 0, bindings: map.new(),
         sockets: map.new(), links: map.new(), rules: list.new(), arrivals: heap.new(),
-        flight: map.new(), pending: map.new())
+        flight: map.new(), pending: map.new(), observation: take observation)
     for record in records {
         schedule(mut state, record.at, Captured(clone(record)))
     }
