@@ -2,9 +2,9 @@
   <a href="https://hirsel.ai"><img src="docs/assets/banner.png" alt="Hirsel" width="720"></a>
 </p>
 
-**Good fences make fast systems.**
+**A compiled programming system with built-in durability, explicit capabilities, and deterministic testing — from a single binary to a distributed Fleet, with no GC and no cloud lock-in.**
 
-Hirsel unifies the language, database, actor runtime, deterministic simulator and deployment fleet under one compiler and one capability model. It compiles fast, runs at Rust-class speed and frees memory without a garbage collector.
+Hirsel unifies the language, database, actor runtime, deterministic simulator and deployment fleet under one compiler and one capability model. Good fences make fast systems.
 
 [Install](#install) · [Primer](docs/PRIMER.md) · [Cookbook](docs/COOKBOOK.md) · [Docs](docs/index.md) · [Spec](docs/spec/index.md)
 
@@ -15,47 +15,106 @@ Hirsel unifies the language, database, actor runtime, deterministic simulator an
 - Deploy Places across hosts and cut over to new builds with Fleet. Generate self-contained TypeScript and Swift SDKs for clients. Find versioned packages at [pkg.hirsel.ai](https://pkg.hirsel.ai). [Fleet](docs/spec/fleet.md) · [SDKs](docs/spec/sdk.md)
 - Hirsel is for humans and coding agents. Complete signatures let both read a function on its own. Run `hirsel explain primer` for the rules your installed compiler uses. [Signatures](docs/spec/language.md#lang-8-signatures) · [Agent tools](#for-agents)
 
-## A Place that saves notes
+## From one binary to a Fleet
 
-Runner registers `save` as a recoverable call with byte and step limits. The test writes to the same table schema using an in-memory Store, a fixed clock and seeded randomness.
+A Place is a durable service written in ordinary Hirsel: typed tables, transactions and live queries, kept in a local directory by one native process. You build and test it on your own machine, then run it on any server you control or across a Fleet, with no separate database and no cloud service behind it.
+
+### Standalone CLI
+
+This program counts the files below the current directory and their bytes on disk.
 
 ```hirsel
-pub type Notes = store.Table[u32, String]
+// Counts the files below the current directory and their bytes on disk.
+const FAILED: Exit = Exit(status: 1u8)
 
-fn schema(mut d: store.Declare) -> Result[Notes, store.Error] {
-    let value: std.codec.Codec[String] = std.codec.of()
-    let table = store.declare_table(mut d, "notes", std.codec.key_u32(), value)?
-    store.finish(mut d, take table)
+pub fn main(out: Stdout, here: Dir) -> Result[(), Exit] waits {
+    let mut walk = std.dir.walk(here, None)
+    let mut files = 0u64
+    let mut size = 0u64
+    while let Some(entry) = std.dir.next(mut walk) ?=> |_| FAILED {
+        if let File = entry.kind {
+            files += 1u64
+            size += (host.stat(here, entry.name) ?=> |_| FAILED).size
+        }
+    }
+    Ok(stdout.write(out, "\(files) files, \(size) bytes\n") ?=> |_| FAILED)
+}
+```
+
+`hirsel build --release` makes this a 1.9 MB (1,897,488 byte) static-pie executable with no garbage collector. It can reach only what `hirsel.hcfg` grants: standard output and the current directory.
+
+### Durable Place
+
+A typed table, a transaction through `store.Tx`, and a live query.
+
+```hirsel
+type Note: codec + send {
+    text: String,
+    until_ms: u64,
 }
 
-fn save(mut tx: store.Tx, notes: Notes, _who: runner.Caller, take note: (u32, String)) -> Result[(),
-    String] {
-    Ok(store.put(mut tx, notes, note.0, note.1) ?=> |_| "could not save note")
+pub type Notes = store.Table[u32, Note]
+
+pub fn save(mut tx: store.Tx, notes: Notes, _who: runner.Caller, take note: (u32, Note)) -> Result[
+    (), String] {
+    Ok(store.put(mut tx, notes, note.0, note.1) ?=> |_| "could not save the note")
+}
+
+fn all_notes(_tx: store.Tx, notes: Notes, take _input: ()) -> Result[runner.Answer[()], Capacity] {
+    runner.table_answer("notes", notes, Unbounded, Unbounded)
 }
 
 pub fn place(mut reg: runner.Registry[(), Notes]) -> Result[(), runner.RegisterError] {
-    runner.transact_recovered(mut reg, code.describe(save), 65536u64, runner.DEFAULT_STEPS)
-}
-
-@test
-fn saves_a_note() -> Result[(), store.Error] waits {
-    let (clock, take _clock_hand) = provide.clock(0u64, 0u64)
-    let options = store.writer_opening(Memory, 16777216u64, store.default_settings())
-    let mut db = store.memory(clock, provide.random(7u64), options)?
-    let notes = store.bind_declaration(mut db, Migrate, schema)?
-    let saved = store.run(mut db, None, notes, fn(mut tx, t) -> Result[Option[String],
-        store.Error] {
-        let caller = store.Caller(issuer: 2u8, subject: b"local")
-        let _ = result.unwrap(save(mut tx, t, caller, (1u32, "buy milk")))
-        store.fetch(tx, t, 1u32)
-    })?
-    let Committed(done) = saved else {
-        fail("note transaction did not commit")
-    }
-    assert(done.value == Some("buy milk"))
-    store.close(take db)
+    runner.transact_recovered(mut reg, code.describe(save), 65536u64, runner.DEFAULT_STEPS)?
+    let slots = runner.table_slot("notes", code.describe(notes_table))?
+    runner.query(mut reg, code.describe(all_notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
 }
 ```
+
+A deterministic test that saves a note, survives a power cut, and watches it expire.
+
+```hirsel
+@test
+fn a_note_survives_a_power_cut_then_expires(tasks: Tasks) -> Result[(), store.Error] waits {
+    let (time, take control) = provide.clock(0u64, 1000u64)
+    let mut hand = take control
+    let (d, disk) = sim_disk.mount(tasks, time, std.sim.fs.new())
+    save_and_sync(tasks, d, time, Note(text: "buy milk", until_ms: 61000u64))?
+    let (root, _server) = sim_disk.mount(tasks, time, sim_disk.power_cut(take d, take disk, 42u64))
+    let (take db, notes) = open(tasks, root, time, Open)?
+    let mut after = take db
+    assert(text(after, notes)? == Some("buy milk"))
+    clock.set_wall(mut hand, 61000u64)
+    let swept = store.sweep_expired(mut after, store.Limits(rows: 10u64, byte_limit: 65536u64))?
+    assert(swept.rows == 1u64)
+    assert(text(after, notes)? == None)
+    store.close(take after)
+}
+```
+
+The test saves a note and waits until it is on disk, cuts power to a simulated disk at a seeded point, reopens the store, then moves a simulated clock past the note’s expiry. Same seed, same result, every run.
+
+### Know what a dependency can reach
+
+`hirsel audit` reads the locked dependency graph and lists, for every function a package exports, the kinds of authority it can reach: files, network, clocks, processes. For `hirsel.ai/decimal@1.0.0` every list is empty, so the verdict is pure: it computes, and can do nothing else.
+
+```text
+  carried authority
+  reached kinds
+    decimal/Fixed: []
+  verdict: pure
+```
+
+The other 13 reached kinds are each `[]` as well. A reviewer, or an agent choosing a library, can accept a pure package without reading its source, and a package that reaches authority names exactly which. The answer comes from the compiled code, not from a description someone wrote.
+
+### The Verification Loop
+
+1. `hirsel check` — 0.14 s for the CLI example, 0.60 s for the Place. Types, ownership and capabilities, checked before anything runs.
+2. `hirsel audit` — 0.25 s for the Decimal example. The authority each locked dependency can reach.
+3. `hirsel test` — 0.26 s for the CLI example, 4.7 s for the Place. Deterministic simulation: a seeded power cut, and a clock that moves only when the test moves it. The Place test itself runs in 0.06 s; the rest builds its test binary.
+4. `hirsel build` / `hirsel deploy` — 0.34 s for the CLI example. `hirsel build --release` gives a native binary to run anywhere. A Place ships through Fleet: `hirsel host` runs an installed platform host, and `hirsel deploy` rolls the release out to a pinned group.
+
+> Wall time, median of 7 runs with a source edit before each, hirsel 0.4.4-pre on an AMD Ryzen 9 5950X (16 cores, Linux 7.0, load average about 7, warm shared Hirsel cache), 2026-12-04.
 
 ## Install
 
