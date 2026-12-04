@@ -78,8 +78,6 @@ class DocGateTests(GitRepoMixin, unittest.TestCase):
         root = self.make_repo()
         self.write(root, "docs/gated-documents.txt", "docs/guide.md fences\n")
         self.write(root, "docs/guide.md", "# Guide\n\n```hirsel\nfn main() {}\n```\n")
-        self.write(root, "tools/buck2/test_inputs.py",
-                   'INPUTS = {\n    "hirsel-core-program-tests-unittest": [\n        "docs/guide.md",\n    ],\n}\n')
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "init")
         return root

@@ -29,6 +29,7 @@ import bootstrap_config_exporter
 import generated
 import project_config
 import rust_environment
+from test_inputs import DOC_REGISTRY
 
 ROOT = bootstrap.ROOT
 HERE = Path(__file__).resolve().parent
@@ -63,7 +64,7 @@ def reads_contents(name):
     third-party fixups and notices, and the tools' own code, pins and
     measurements. It only tests whether any other file exists."""
     path = PurePosixPath(name)
-    return (path.name in CARGO_FILES or path.suffix in ('.rs', '.hcfg')
+    return (name == DOC_REGISTRY or path.name in CARGO_FILES or path.suffix in ('.rs', '.hcfg')
             or name.startswith(('.cargo/', 'third-party/'))
             or name.startswith('tools/') and path.suffix in ('.py', '.json', '.lock', '.bzl')
             or '/' not in name and fnmatch(name, 'NOTICES*.md'))

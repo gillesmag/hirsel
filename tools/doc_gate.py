@@ -3,9 +3,8 @@
 
 Each tracked or untracked Markdown file with a `hirsel` or untagged fence must be listed, as gated or
 exempt with a reason; docs/spec/*.md and core/std/api/*.md are gated as directories. A
-listed file must exist, and an exempt one must still have such a fence. Each gated file
-must be a Buck input of the fence harness, which reads the same registry for its
-`fences` and `commands` gates. A `max-bytes=N` gate caps the file at N bytes. The
+listed file must exist, and an exempt one must still have such a fence. The Buck fence
+harness derives its inputs from this registry. A `max-bytes=N` gate caps the file at N bytes. The
 limits and defaults the Store, search, vector and doc specs quote must equal the
 constants that define them (tools/doc_constants.py).
 """
@@ -22,7 +21,6 @@ REGISTRY = 'docs/gated-documents.txt'
 DIRECTORIES = ('docs/spec/', 'core/std/api/')
 GATES = ('fences', 'fences-std', 'commands')
 CAP = re.compile(r'max-bytes=([1-9][0-9]*)')
-HARNESS_TARGET = 'hirsel-core-program-tests-unittest'
 FENCE = re.compile(r'^\s*```(hirsel\b.*)?\s*$')
 
 
@@ -63,22 +61,11 @@ def fenced(text):
     return False
 
 
-def harness_inputs(root):
-    source = (root / 'tools/buck2/test_inputs.py').read_text(encoding='utf-8')
-    block = source.split(f'"{HARNESS_TARGET}": [', 1)[1].split('\n    ],', 1)[0]
-    return re.findall(r'"([^"]+)"', block)
-
-
-def covered(path, patterns):
-    return any(path == p or (p.endswith('/**') and path.startswith(p[:-2])) for p in patterns)
-
-
 def check(root):
     entries = registry(root)
     files = subprocess.run(
         ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.md'],
         cwd=root, check=True, capture_output=True, text=True).stdout.split('\0')
-    inputs = harness_inputs(root)
     for path in sorted(set(files)):
         if not path or path.startswith(DIRECTORIES) or path in entries or not (root / path).is_file():
             continue
@@ -91,8 +78,6 @@ def check(root):
         elif gates is None and not fenced(file.read_text(encoding='utf-8')):
             yield f'{REGISTRY}: {path} has no hirsel or untagged fence; drop its exempt entry'
             continue
-        elif gates is not None and not covered(path, inputs):
-            yield f'{path}: gated but not a {HARNESS_TARGET} input in tools/buck2/test_inputs.py'
         for gate in gates or ():
             cap = CAP.fullmatch(gate)
             size = file.stat().st_size if file.is_file() else 0

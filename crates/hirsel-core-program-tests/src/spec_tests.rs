@@ -200,17 +200,32 @@ const LIBRARIES: [&str; 4] = ["std", "store", "runner", "rtp_jitter"];
 /// The registry of gated documents; `tools/doc_gate.py` checks that it is complete.
 const REGISTRY: &str = "docs/gated-documents.txt";
 
-/// The registry's entries for existing files: each path with its gates.
+/// Registry entries that the harness checks. Exempt and size-only entries are
+/// handled by the checkout's doc gate.
 fn registry() -> Vec<(PathBuf, Vec<String>)> {
     let registry = fs::read_to_string(repo().join(REGISTRY)).unwrap();
     registry
         .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .filter_map(|line| {
             let mut words = line.split_whitespace();
-            let path = repo().join(words.next().unwrap());
-            path.is_file()
-                .then(|| (path, words.map(str::to_owned).collect()))
+            let entry = words.next()?;
+            if entry.starts_with('#') {
+                return None;
+            }
+            let gates: Vec<_> = words.collect();
+            if gates.first() == Some(&"exempt:")
+                || !gates
+                    .iter()
+                    .any(|gate| matches!(*gate, "fences" | "fences-std" | "commands"))
+            {
+                return None;
+            }
+            let path = repo().join(entry);
+            assert!(
+                path.is_file(),
+                "{REGISTRY}: required document {entry} is missing"
+            );
+            Some((path, gates.into_iter().map(str::to_owned).collect()))
         })
         .collect()
 }

@@ -73,7 +73,7 @@ from starlark_emit import (
     std_schema_vector_expr,
     third_party_manifest,
 )
-from test_inputs import RUNTIME_DATA, TEST_DATA, TEST_FILES_ENV
+from test_inputs import DOC_CHECK_HARNESS, DOC_REGISTRY, RUNTIME_DATA, TEST_DATA, TEST_FILES_ENV, gated_doc_inputs
 from build_script_inputs import workspace_inputs
 from core_gates import NATIVE_RUNTIME_FIXTURES, core_gates, native_host, runtime_fixtures
 from test_sizes_from_usage import requests_bzl
@@ -318,6 +318,9 @@ def test_data(binary: str, package: str, package_dir: pathlib.Path, src: pathlib
     The package manifest keeps the directory the test runs from in its inputs."""
     paths = RUNTIME_DATA.get(package, []) + TEST_DATA.get(binary, []) + [relative(package_dir / "Cargo.toml")]
     expression = f"glob({starlark(paths, 4)})"
+    if binary == DOC_CHECK_HARNESS:
+        docs = gated_doc_inputs(READS.text(ROOT / DOC_REGISTRY))
+        expression += f" + {starlark(docs, 4)}"
     if binary == "hirsel-core-driver-test-layering":
         expression += ' + ["//tools/buck2:workspace-metadata.json"]'
     own = target_dir(package_dir, src)

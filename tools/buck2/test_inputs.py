@@ -120,6 +120,24 @@ RUNTIME_DATA = {
 # files: editing one binary's tests, or a crate's library source, must not
 # invalidate another binary's passing verdicts. A source change still reruns
 # every test whose harness it changes.
+DOC_REGISTRY = "docs/gated-documents.txt"
+DOC_CHECK_HARNESS = "hirsel-core-program-tests-unittest"
+
+
+def gated_doc_inputs(registry):
+    """Literal sources for the fence and command checks."""
+    paths = [DOC_REGISTRY]
+    checkable = {"fences", "fences-std", "commands"}
+    for line in registry.splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        path, *gates = words
+        if gates and gates[0] != "exempt:" and checkable.intersection(gates):
+            paths.append(path)
+    return paths
+
+
 TEST_DATA = {
     "hirsel-test-runner-test-admission": ["core/core/**", "core/std/**"],
     "hirsel-test-runner-test-io_sweep": ["core/core/**", "core/std/**"],
@@ -155,13 +173,7 @@ TEST_DATA = {
         "core/programs/**/*.a", "core/programs/**/*.wasm",
         "crates/hirsel-core-front/src/testdata/**", "crates/hirsel-core-rt/fixtures/order/step-bounds.hirsel",
         "crates/hirsel-config-schema/schemas/**", "crates/hirsel-config-schema/fixtures/**",
-        "docs/gated-documents.txt", "skills/hirsel/SKILL.md", "crates/hirsel-cli/src/scaffold/AGENTS.md", "docs/building.md",
-        "README.md", "docs/COOKBOOK.md", "docs/FIRST-DAY.md", "docs/PRIMER.md", "docs/spec/**", "docs/examples.md",
-        "docs/WHY.md", "docs/PLACES.md", "docs/DEPLOY.md", "docs/FAQ.md",
-        "docs/coverage.md", "docs/implementation/containment-generator.md",
-        "crates/hirsel-cli/src/package_add/VERIFICATION.md",
-        "core/programs/runner/RUNNER-SPEC.md",
-        "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
+        "docs/spec/**",
     ],
     "hirsel-core-program-tests-test-cranelift_source": ["core/front/**", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-core-program-tests-test-cranelift_source_aarch64": [
