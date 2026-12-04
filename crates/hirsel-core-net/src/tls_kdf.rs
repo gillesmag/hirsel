@@ -373,15 +373,43 @@ impl Tls13Handshake {
         shared: &[u8; 32],
         hello_hash: &[u8],
     ) -> Option<Self> {
+        Self::without_psk(hash, labels, shared, hello_hash)
+    }
+
+    /// TLS 1.3 without a PSK, for the 32-byte ML-KEM-1024 or 64-byte
+    /// X25519MLKEM768 contribution from the host provider.
+    pub fn from_pq_exchange(labels: Tls13Labels, shared: &[u8], hello_hash: &[u8]) -> Option<Self> {
+        if !matches!(shared.len(), 32 | 64) || labels == Tls13Labels::Dtls {
+            return None;
+        }
+        Self::without_psk(TlsHash::Sha384, labels, shared, hello_hash)
+    }
+
+    fn without_psk(
+        hash: TlsHash,
+        labels: Tls13Labels,
+        shared: &[u8],
+        hello_hash: &[u8],
+    ) -> Option<Self> {
         let zero = &[0; MAX_HASH_LEN][..hash.output_len()];
         let early = DigestSecret::extract(hash, zero, zero);
-        Self::with_early(hash, labels, shared, hello_hash, early.as_bytes())
+        Self::derive(hash, labels, shared, hello_hash, early.as_bytes())
     }
 
     pub fn with_early(
         hash: TlsHash,
         labels: Tls13Labels,
         shared: &[u8; 32],
+        hello_hash: &[u8],
+        early: &[u8],
+    ) -> Option<Self> {
+        Self::derive(hash, labels, shared, hello_hash, early)
+    }
+
+    fn derive(
+        hash: TlsHash,
+        labels: Tls13Labels,
+        shared: &[u8],
         hello_hash: &[u8],
         early: &[u8],
     ) -> Option<Self> {
