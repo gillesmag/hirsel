@@ -203,11 +203,45 @@ fn inspect_reads_a_local_toolchain_package_archive() {
         )]),
     )
     .unwrap();
-    law.write("runner.hpkg", archive);
+    law.write("runner.hpkg", &archive);
+    law.write("runner.download", &archive);
+    law.write("broken.download", &archive[..8]);
 
+    for path in ["runner.hpkg", "runner.download"] {
+        assert_eq!(
+            PackageLaw::pass(law.run(&["inspect", path])),
+            "runner@1/example/answer\tpub fn answer() -> u64\n",
+        );
+    }
+    let (status, _, stderr) = law.run(&["inspect", "broken.download"]);
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(stderr.starts_with("hirsel: broken.download: "), "{stderr}");
+}
+
+#[test]
+fn inspect_interface_and_empty_audit_use_current_package() {
+    use hirsel_native_fixtures::PackageLaw;
+
+    let law = PackageLaw::new();
+    law.library(
+        ".",
+        "example.com/demo",
+        "1.0.0",
+        "pub fn answer() -> u64 { 42u64 }",
+        "",
+    );
+    let implicit = PackageLaw::pass(law.run(&["inspect", "--interface"]));
+    let explicit = PackageLaw::pass(law.run(&["inspect", ".", "--interface"]));
+    assert_eq!(implicit, explicit);
+    assert!(implicit.contains("pub fn answer() -> u64"), "{implicit}");
     assert_eq!(
-        PackageLaw::pass(law.run(&["inspect", "runner.hpkg"])),
-        "runner@1/example/answer\tpub fn answer() -> u64\n",
+        PackageLaw::pass(law.run(&["audit"])),
+        "Audit complete, 0 dependency rows reported.\n"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&PackageLaw::pass(law.run(&["audit", "--json"])))
+            .unwrap(),
+        serde_json::json!({"packages": []})
     );
 }
 

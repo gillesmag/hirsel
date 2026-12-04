@@ -120,10 +120,16 @@ impl Inspection {
             && !matches!(query, Query::Foreign(..))
             && invocation.positional.is_none()
         {
-            return Err(
-                "inspect requires a package directory, archive, dependency name, --core or --std"
-                    .into(),
-            );
+            if matches!(query, Query::Interface)
+                && std::path::Path::new(hirsel_pkg::package_dir::MANIFEST).is_file()
+            {
+                invocation.positional = Some(".".into());
+            } else {
+                return Err(
+                    "inspect requires a package directory, archive, dependency name, --core or --std"
+                        .into(),
+                );
+            }
         }
         Ok(Self {
             query,

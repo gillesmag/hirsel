@@ -12,6 +12,42 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(super) fn archive_path(
+    path: Option<&Path>,
+    inspecting: bool,
+) -> std::io::Result<Option<&Path>> {
+    use hirsel_pkg::publication_closure::MAGIC;
+    use std::io::{ErrorKind, Read};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let Some(path) = path.filter(|_| inspecting) else {
+        return Ok(None);
+    };
+    let named_archive = path.extension().is_some_and(|ext| ext == "hpkg");
+    match path.metadata() {
+        Ok(metadata) if !metadata.is_file() => return Ok(None),
+        Ok(_) if named_archive => return Ok(Some(path)),
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(named_archive.then_some(path));
+        }
+        Err(error) => return Err(error),
+    }
+    let mut magic = [0; MAGIC.len()];
+    let mut input = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !input.metadata()?.is_file() {
+        return Ok(None);
+    }
+    match input.read_exact(&mut magic) {
+        Ok(()) => Ok((&magic == MAGIC).then_some(path)),
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn app_directory(
     dir: Option<&Path>,
     archive: Option<&Path>,

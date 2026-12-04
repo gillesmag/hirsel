@@ -146,9 +146,7 @@ fn run_compiler_request(
     use hirsel_core_driver::installation::Flavour;
     let test_coverage = coverage.on();
     let (test_sim, seed_base) = test_command::rounds(test_sim, test_seed, test_seeds, seed_base)?;
-    let archive = dir.as_deref().filter(|path| {
-        inspection.is_some() && path.extension().is_some_and(|ext| ext == "hpkg") && !path.is_dir()
-    });
+    let archive = packages::archive_path(dir.as_deref(), inspection.is_some())?;
     let dependency = dir
         .as_deref()
         .filter(|_| inspection.is_some())

@@ -507,6 +507,7 @@ pub(crate) fn run(
     );
     let mut bindings = bindings(&resolution, &audited);
     let mut packages = Vec::new();
+    let mut printed = false;
     for id in audited {
         let row = &rows[id];
         let (Some(version), Some(bindings)) = (row.version(), bindings.remove(id)) else {
@@ -530,6 +531,7 @@ pub(crate) fn run(
                 "registry": finding, "bindings": bindings, "tested": tested, "card": card.as_ref().map(card_json),
             }));
         } else {
+            printed = true;
             println!(
                 "{id} {version} {} ({})",
                 root.as_deref().unwrap_or("member"),
@@ -555,17 +557,16 @@ pub(crate) fn run(
             }
         }
     }
+    let passed = !affected && checked.authority.is_empty();
     if json {
         println!("{}", serde_json::json!({"packages": packages}));
+    } else if passed && !printed {
+        println!("Audit complete, 0 dependency rows reported.");
     }
     for error in &checked.authority {
         eprintln!("hirsel: {error}");
     }
-    Ok(if !affected && checked.authority.is_empty() {
-        0
-    } else {
-        2
-    })
+    Ok(if passed { 0 } else { 2 })
 }
 
 pub(crate) mod registry;
