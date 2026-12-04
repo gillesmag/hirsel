@@ -3,8 +3,9 @@ use super::retirement_law::{notice, order, reply};
 use super::*;
 use crate::launcher::admit::check_open_place_grants;
 use crate::launcher::session::Failure;
-use hirsel_core_driver::native::recipe_build::{packed_module, parse_root};
-use hirsel_core_driver::native::recipe_grants::grant_units;
+use hirsel_core_driver::native::recipe_build::{packed_module, parse_root, read_serve_bindings};
+use hirsel_core_driver::native::recipe_grants::{EntryBinding, grant_units};
+use hirsel_core_ir::release_recipe::GrantKind;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::fd::AsRawFd;
@@ -14,9 +15,15 @@ use std::time::Duration;
 
 #[test]
 fn packed_template_refuses_a_parent_directory_binding() {
-    let grants = ["Dir=../escape".to_owned()];
+    let bindings = [EntryBinding {
+        kind: GrantKind::Dir,
+        slot: 0,
+        param: "store".into(),
+        values: vec!["../escape".into()],
+        policy: None,
+    }];
     assert!(matches!(
-        check_open_place_grants(&grants, &grants, &["../escape".to_owned()]),
+        check_open_place_grants(&[], &bindings, &["../escape".to_owned()]),
         Err(Failure::Denied(why)) if why.contains("Dir=.")
     ));
 }
@@ -134,7 +141,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             grants,
             BTreeSet::from(["Clock", "Dir=.", "Random", "Tasks"].map(String::from))
         );
-        let bindings: Vec<_> = grants.into_iter().collect();
+        let bindings = read_serve_bindings(&CodeStore::new(&code), release.recipe()).unwrap();
         let requested = ["Clock", "Random", "Tasks"].map(String::from);
         check_open_place_grants(&requested, &bindings, &plan.directories).unwrap();
         assert!(matches!(
