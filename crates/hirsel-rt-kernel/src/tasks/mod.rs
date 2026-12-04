@@ -510,10 +510,11 @@ impl Scheduler {
                 // SAFETY: each entry points to its pinned provider operation.
                 || self.parked.providers().filter_map(|&key| self.tasks.resolve(key)).any(|task| unsafe {
                     let task = task.as_ptr();
-                    let provider = &(*(*task).operation).provider;
-                    !provider.is_served()
+                    let op = &*(*task).operation;
+                    !op.provider.is_served()
                         && !(*task).running.group
-                            .is_some_and(|group| provider.driven_by(group))
+                            .is_some_and(|group| op.provider.driven_by(group))
+                        && op.provider.clock_source(&*op.request).is_none()
                 })
         }
         #[cfg(not(feature = "record"))]

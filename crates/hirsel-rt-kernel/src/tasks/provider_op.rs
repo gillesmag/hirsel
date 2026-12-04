@@ -108,8 +108,20 @@ impl Scheduler {
                             provider_callback!(token, Abort, p.abort(request, token, ABORT_CANCEL));
                         }
                         #[cfg(feature = "record")]
-                        if let Some(group) = (*task).running.group {
-                            group.cancel_wait(request);
+                        {
+                            if let Some((source, handle)) = p.clock_source(&*request) {
+                                let original = (*request).handle;
+                                (*request).handle = handle;
+                                provider_callback!(
+                                    token,
+                                    Abort,
+                                    (source.abort)(source.state, request, token, ABORT_CANCEL)
+                                );
+                                (*request).handle = original;
+                            }
+                            if let Some(group) = (*task).running.group {
+                                group.cancel_wait(request);
+                            }
                         }
                         self.runnable(
                             task,

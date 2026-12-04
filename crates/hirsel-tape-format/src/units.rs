@@ -1,6 +1,38 @@
 //! The format-14 bodies carried by helper headers, TAKE and helper END.
 use super::{Corrupt, Cursor, PAYLOAD_CHUNK, put_payload, put_varint};
 
+/// Capability snapshot carrying a home stream and object ordinal.
+pub const HOMED_CAPABILITY: u8 = 13;
+const CLOCK_KIND: u8 = 2;
+
+/// The stream and ordinal assigned to a virtual Clock at construction.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ClockHome {
+    pub stream: u32,
+    pub ordinal: u32,
+}
+
+impl ClockHome {
+    /// Read the body after the receiver-assigned ordinal.
+    pub fn read(c: &mut Cursor<'_>) -> Result<Self, Corrupt> {
+        if c.u8()? != CLOCK_KIND {
+            return Err(Corrupt);
+        }
+        let stream = c.u32()?;
+        let ordinal = u32::try_from(c.varint()?).map_err(|_| Corrupt)?;
+        if ordinal == 0 {
+            return Err(Corrupt);
+        }
+        Ok(Self { stream, ordinal })
+    }
+
+    pub fn put(self, out: &mut Vec<u8>) {
+        out.push(CLOCK_KIND);
+        out.extend_from_slice(&self.stream.to_le_bytes());
+        put_varint(out, u64::from(self.ordinal));
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TakePoint {
     Operation,
@@ -526,6 +558,9 @@ fn snapshot(c: &mut Cursor<'_>, kind: u8) -> Result<bool, Corrupt> {
                 }
                 _ => {}
             }
+        }
+        HOMED_CAPABILITY => {
+            ClockHome::read(c)?;
         }
         _ => return Err(Corrupt),
     }

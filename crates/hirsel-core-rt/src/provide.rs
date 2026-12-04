@@ -13,6 +13,8 @@ mod net;
 pub(crate) mod payload;
 mod quiet;
 use calls::{Calls, PortCall, collect, settle};
+#[cfg(feature = "record")]
+pub(crate) use cells::live_clock;
 use cells::{Cells, cell, live};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
@@ -25,7 +27,10 @@ mod wake;
 pub(crate) use clock::next_call_id;
 use clock::{ClockCell, call_until, deadline};
 #[cfg(test)]
-pub(crate) use clock::{first_channel_arm, hirsel_core_clock_advance_to};
+pub(crate) use clock::{
+    first_channel_arm, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
+    hirsel_core_provide_clock,
+};
 use hirsel_core_ids::dir_port::DirOp;
 use hirsel_core_layout::charge::PROVIDE_CELL;
 use hirsel_core_net::{
@@ -908,40 +913,6 @@ unsafe fn held<'a>(context: *mut Context, key: u64) -> Option<(&'a Cell, *mut u8
     }
 }
 
-/// `provide.clock(start_mono_ns, start_wall_ms) -> (Clock, ClockHand)`.
-/// # Safety
-/// Context is running.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_provide_clock(
-    context: *mut Context,
-    mono: u64,
-    wall: u64,
-    _site: u64,
-) -> Outcome {
-    // SAFETY: forwarded.
-    let files = unsafe { files(context) };
-    // SAFETY: forwarded.
-    let (cells, provider) = match unsafe {
-        Cells::add(
-            files.registry.run_grants(),
-            context,
-            || {
-                Cell::Clock(Mutex::new(ClockCell {
-                    mono,
-                    boot: mono,
-                    wall,
-                    ..ClockCell::default()
-                }))
-            },
-            PROVIDE_CELL,
-        )
-    } {
-        Ok(provider) => provider,
-        Err(refused) => return refused,
-    };
-    cells.designate(files, provider, Some(CLOSE_CELL))
-}
-
 /// `provide.random(seed) -> Random`.
 /// # Safety
 /// Context is running.
@@ -988,36 +959,6 @@ pub unsafe extern "C" fn hirsel_core_provide_process(context: *mut Context, _sit
         Err(refused) => return refused,
     };
     cells.designate(files, provider, Some(CLOSE_CELL))
-}
-
-/// `clock.idle(mut h) -> Option[u64] waits`: parks until the run is quiescent,
-/// then answers the earliest deadline still waited on (`written` 1), or none.
-/// # Safety
-/// Context is running and `hand` is a live ClockHand.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_clock_idle(
-    context: *mut Context,
-    hand: u64,
-    site: u64,
-) -> Outcome {
-    // SAFETY: forwarded; the hand's provider is pinned for the run.
-    unsafe {
-        let (provider, handle) = files(context).registry.resolve(hand);
-        let mut request = Request {
-            operation: CLOCK_IDLE,
-            mode: 0,
-            handle,
-            path: ptr::null(),
-            path_len: 0,
-            buffer: Buffer {
-                data: ptr::null_mut(),
-                len: 0,
-                capacity: 0,
-            },
-            site,
-        };
-        drive(context, &provider, &mut request, None)
-    }
 }
 
 /// `process.trigger(take t)`: the process is stopped from now on, and every

@@ -380,16 +380,14 @@ pub(in crate::tape) fn due(
     layout: impl Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
     registry: Option<&hirsel_rt_host::host_file::Registry>,
 ) -> Option<Due> {
-    if !group?.due_before_turn() {
-        return None;
-    }
-    let into = group.map(|g| Receiver {
-        registry,
-        provider: g.cell().provider,
-        generation: g.generation,
-    });
-    replaying(group, |live| {
-        let into = into.unwrap();
+    let group = group.filter(|group| group.due_before_turn())?;
+    replaying(Some(group), |live| {
+        let into = Receiver {
+            registry,
+            stream: super::stream(live),
+            provider: group.cell().provider,
+            generation: group.generation,
+        };
         if !take_at(live, pump) {
             return None;
         }

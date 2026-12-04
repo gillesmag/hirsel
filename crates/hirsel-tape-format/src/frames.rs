@@ -464,6 +464,7 @@ impl Decoder {
                             | op::UNIT_CANCEL
                             | op::PORT_REPLY
                             | op::PORT_FILL
+                            | op::CLOCK_IDLE
                     ) || call_part(op)
                         || (op == op::CONN_SEND && args.recorded_spare().is_some())
                     {

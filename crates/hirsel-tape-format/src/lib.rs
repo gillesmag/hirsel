@@ -32,15 +32,15 @@ pub use frames::{Decoder, Encoder};
 pub use index::{Index, StreamBlocks};
 pub use payload::{carries_payload, tls_accept_payload, tls_connect_payload, tls_hello_payload};
 pub use units::{
-    Arrival, CanonicalValue, Cause, CauseDetail, Credit, Entry, EntryBody, HelperEnding,
-    HelperOutcome, Sent, Settlement, Survivor, SurvivorKind, SurvivorName, TakeBody, TakePoint,
-    Taken, Value,
+    Arrival, CanonicalValue, Cause, CauseDetail, ClockHome, Credit, Entry, EntryBody,
+    HOMED_CAPABILITY, HelperEnding, HelperOutcome, Sent, Settlement, Survivor, SurvivorKind,
+    SurvivorName, TakeBody, TakePoint, Taken, Value,
 };
 
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 25;
+pub const FORMAT: u16 = 26;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -288,7 +288,7 @@ pub fn put_data(out: &mut Vec<u8>, chunk: &[u8]) {
     put_bytes(out, chunk);
 }
 
-/// Whether the operation encodes an extra byte count in its outcome.
+/// Whether the operation encodes an extra count or presence bit in its outcome.
 pub fn writes(op: u8) -> bool {
     use crate::op::*;
     matches!(
@@ -303,6 +303,7 @@ pub fn writes(op: u8) -> bool {
             | UDP_RECV
             | UDP_TRY_RECV
             | PORT_NEXT
+            | CLOCK_IDLE
     )
 }
 
@@ -403,6 +404,15 @@ impl Out {
         } else {
             0
         };
+        if op == op::CLOCK_IDLE
+            && match (status, written) {
+                (OK, 1) => false,
+                (OK, 0) | (ERROR, 0) => value != 0,
+                _ => true,
+            }
+        {
+            return Err(Corrupt);
+        }
         let port_total = (op == op::PORT_NEXT)
             .then(|| usize::try_from(c.varint()?).map_err(|_| Corrupt))
             .transpose()?;

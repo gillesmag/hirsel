@@ -23,6 +23,9 @@ pub(super) struct Takes {
     /// In-operation take points reached since the unit's last event.
     pub(super) count: u64,
     events: u64,
+    pub(super) virtual_clocks: BTreeMap<clock_grants::Home, clock_grants::Binding>,
+    pub(super) clock_hands: BTreeMap<(usize, u64), usize>,
+    pub(super) local_clock_sources: BTreeMap<usize, Inner>,
     /// Client ordinal by handle address.
     pub(super) clients: HashMap<usize, u64>,
     /// `Shared` ordinal by node address: its `shared.new`, or its latest
@@ -853,7 +856,7 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
                     let mut ordinals = Vec::with_capacity(end.handles.len());
                     let at = cell_at(group);
                     for &(kind, word) in &end.handles {
-                        if let Err(why) = arrive(
+                        let snapshot = match arrive(
                             live,
                             at,
                             generation,
@@ -863,9 +866,14 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
                             kind,
                             word,
                         ) {
-                            return live.cut(why);
-                        }
-                        ordinals.push(live.objects.len() as u64);
+                            Ok(snapshot) => snapshot,
+                            Err(why) => return live.cut(why),
+                        };
+                        // A returning Clock can already have an ordinal here.
+                        let ordinal = format::Cursor::new(&snapshot[1..])
+                            .varint()
+                            .expect("an arrived snapshot's ordinal");
+                        ordinals.push(ordinal);
                     }
                     let written = format::Value::decode(written).expect("a written result");
                     value = written.with_ordinals(&ordinals);

@@ -79,6 +79,20 @@ pub(super) fn live(state: *mut u8, handle: u64) -> bool {
     unsafe { slot(state) }.generation.load(Ordering::Relaxed) == handle
 }
 
+/// Validate the exact cell generation before a Clock crosses Units.
+#[cfg(feature = "record")]
+pub(crate) fn live_clock(provider: &Provider, generation: u64) -> bool {
+    if !hirsel_rt_kernel::cell::owns(provider) || generation == 0 {
+        return false;
+    }
+    // SAFETY: the cell provider's slot is pinned for the run.
+    let Cell::Clock(clock) = (unsafe { cell(provider.state) }) else {
+        return false;
+    };
+    let _locked = lock(clock);
+    live(provider.state, generation)
+}
+
 impl Cells {
     pub(super) fn for_run(run: &hirsel_rt_host::host_file::RunGrants) -> &Self {
         let state: &dyn std::any::Any = &**run.cells.get_or_init(|| Box::<Self>::default());

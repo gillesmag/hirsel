@@ -14,6 +14,7 @@
 //! A process slot table holds tape state (section 8). Ending or dropping a tape advances
 //! its cell's generation. Every handle from that tape then fails before issue.
 mod arguments;
+pub(crate) mod clock_grants;
 mod close_replay;
 mod dispatch;
 mod error;

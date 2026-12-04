@@ -163,6 +163,7 @@ unsafe fn open(
     let registry = unsafe { &(*host_file::files(context)).registry };
     let at = Receiver {
         registry: Some(registry),
+        stream,
         provider: cell.provider,
         generation,
     };

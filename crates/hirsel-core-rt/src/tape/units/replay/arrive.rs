@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 #[derive(Clone, Copy)]
 pub(in crate::tape) struct Receiver<'a> {
     pub(in crate::tape) registry: Option<&'a Registry>,
+    pub(in crate::tape) stream: u32,
     pub(in crate::tape) provider: Provider,
     pub(in crate::tape) generation: u32,
 }
@@ -89,6 +90,7 @@ fn capability(
     match c.u8()? {
         5 => {}
         6 => return Err(Unpacked::Unsupported(VIRTUAL)),
+        format::HOMED_CAPABILITY => return virtual_clock(live, at, c),
         _ => return Err(Unpacked::Layout),
     }
     let ordinal = c.varint()?;
@@ -119,6 +121,30 @@ fn capability(
     let grant = super::super::item_grants::CrossGrant::granted(kind, stored);
     live.grants.insert(ordinal as usize, grant);
     Ok(registry.grant(at.provider, handle(at.generation, ordinal as usize)))
+}
+
+fn virtual_clock(
+    live: &mut Live,
+    at: Receiver<'_>,
+    c: &mut format::Cursor<'_>,
+) -> Result<u64, Unpacked> {
+    let ordinal = c.varint()?;
+    let home = format::ClockHome::read(c)?;
+    if let Some(binding) = live.takes.virtual_clocks.get(&home) {
+        return (ordinal == binding.ordinal as u64)
+            .then_some(binding.word)
+            .ok_or(Unpacked::Layout);
+    }
+    // A home Unit can only receive back a Clock it has already created. Other
+    // Units may replay alone, with no tape for the clock's home.
+    if home.stream == at.stream || ordinal != live.objects.len() as u64 + 1 {
+        return Err(Unpacked::Layout);
+    }
+    let registry = at.registry.ok_or(Unpacked::Unsupported(NO_FILES))?;
+    let ordinal = live.unit_object() as usize;
+    let word = registry.grant(at.provider, handle(at.generation, ordinal));
+    clock_grants::bind(live, home, clock_grants::Binding { ordinal, word }, None);
+    Ok(word)
 }
 
 /// Whether this replay reads a tape of another revision (`--diagnose`).

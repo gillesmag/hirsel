@@ -1348,7 +1348,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 25 (`u16`, `0x0019`) and holds the
+root's header block payload starts with the format word 26 (`u16`, `0x001a`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1413,7 +1413,7 @@ out, at every depth. The sender cannot know the ordinals the receiving stream al
 the arguments of `UNIT_SPAWN`, `CONN_SEND` and `CONN_TRY_SEND` hash the canonical form, and
 stream-agreement checks compare a sent item with the canonical form of the item taken.
 
-**Snapshots.** A snapshot is its kind tag `u8` (above), its new object ordinal in the
+**Snapshots.** A snapshot is its kind tag `u8` (above), its object ordinal in the
 receiving stream as a `varint`, then:
 
 | tag | body |
@@ -1431,6 +1431,7 @@ receiving stream as a `varint`, then:
 | 10 `Sealer` | media origin; profile; space `u8`; domain `u64`; `floor` `u64`; sealed `u8` 0, or 1 followed by the highest sealed counter `u64` |
 | 11 `Opener` | media origin; profile; space `u8` |
 | 12 `HeaderMask` | media origin; profile; space `u8`; `local` `u8` |
+| 13 homed capability | grant kind `u8`, currently 2 (`Clock`); home stream `u32`; nonzero home object ordinal `varint` bounded by `u32` |
 
 A **profile** is two bytes: the family `u8` (`Quic` 0, `Dtls13` 1, `Tls13` 2,
 `QuicMultipath` 3, `dtls12` 4, SRTP 5, `quic_initial` 6, SFrame 7), then the suite `u8`, the case's
@@ -1467,8 +1468,22 @@ recording unit that takes it gets its profile from the cell that recorded the na
 so its spawns and further narrowings there are checked against the narrowed profile; a
 `SPAWN` through it is an issue and a delivery as through any `Exec`. A narrowing is
 recomputed, not written, and tag 6 holds no profile, so replay refuses an arriving
-capability of virtual construction. A value holding any other capability of virtual
-construction still ends the stream at that value.
+capability of virtual construction.
+
+Each successful `provide.clock` assigns a home object ordinal to the cell generation
+it created. Capture checks that generation before the Clock crosses. The first
+arrival of that home identity in a Unit assigns its next object ordinal. Later
+arrivals of the same identity reuse that binding, including a return to the
+home Unit. The snapshot contains neither clock values nor timer tokens. During
+capture every alias uses the same cell and its registration order. A replay
+binds arrivals to the receiving Unit's tape provider. Reads, sleeps, channel
+deadlines and the home hand's idle query use their local stream's outcomes and
+ordered wakes. An uncrossed served operation with a clock made in its own Unit
+recomputes its deadline arm from the local hand's advances. A wait already
+parked when an alias crosses stays registered with its original task and
+follows that task's stream. The snapshot grants no
+`ClockHand`, OS clock or other live provider. A value holding any other
+unsupported capability of virtual construction ends the stream at that value.
 
 **`TAKE` frames.** Kind 14 uses the pump bit for the take-point kind and clears the
 task bit. The head is followed by these fields in order:
@@ -1588,6 +1603,10 @@ operation codes 164, 165, 166 and 167 of `ISSUE`, `DONE` and `OP`, in
 | 165 | `CONN_SEND` | `OP`, or `ISSUE` for a send that waits | client ordinal | `Args` over the item in canonical form | 0 `Accepted`, 1 `Closed` |
 | 166 | `CONN_TRY_SEND` | `OP` | client ordinal | as 165 | 0 `Accepted`, 1 `Full`, 2 `Closed` |
 | 167 | `UNIT_CANCEL` | `OP` | the helper handle's ordinal | the empty literal | 0 |
+
+A virtual clock's `CLOCK_IDLE` follows a wait for quiescence. Its `OP` outcome
+stores `written` as a presence `varint`: 0 for `None` with `value` 0, or 1 for
+`Some(value)` with the next monotonic deadline. A failed operation has no deadline.
 
 A served port's `PORT_NEXT` is always an `ISSUE` and a `DONE`. Its `DONE` holds status `OK`
 and `written` `varint`: 0 for a `next` answered `None` at quiescence, with `value` 0 and

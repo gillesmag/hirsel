@@ -1,4 +1,4 @@
-"""Independent oracle for the tape laws (REPLAY-SPEC sections 4 and 5, tape format 25).
+"""Independent oracle for the tape laws (REPLAY-SPEC sections 4 and 5, tape format 26).
 
 Imports no compiler or runtime code: it encodes the spec's byte format by hand
 and checks blocks with the system libxxhash. Run from anywhere:
@@ -45,7 +45,7 @@ def lb(b): return vi(len(b)) + b
 
 TAPE_ID = bytes(range(0x10, 0x20))
 BUILD = bytes(range(0x20, 0x40))
-FORMAT = 25
+FORMAT = 26
 def block(seq, flags, payload):
     head = bytes([flags]) + b'HTB' + struct.pack('<IQI', 0, seq, len(payload))
     return head + payload + struct.pack('<Q', xxh3(TAPE_ID + head + payload))

@@ -52,6 +52,8 @@ pub(in crate::tape) enum CrossGrant {
     /// Tag 6: a narrowed `Exec`, of virtual construction, whose profile no
     /// snapshot holds; it names the stream it was narrowed in.
     Homed { stream: u32 },
+    /// Tag 13: read-only access to the Clock created at the named home.
+    VirtualClock(clock_grants::Home),
 }
 
 impl CrossGrant {
@@ -205,7 +207,11 @@ unsafe fn grant(
         .filter(|_| state.generation == generation_of(h))
         .ok_or(UNGRANTED)?;
     let o = ordinal_of(h);
-    let inner = live.objects[o - 1].inner;
+    let inner = live
+        .objects
+        .get(o.checked_sub(1).ok_or(UNGRANTED)?)
+        .ok_or(UNGRANTED)?
+        .inner;
     // On replay a Net has no source; its rules are the ones replay pinned.
     let replay_net = inner
         .is_none()
@@ -213,6 +219,17 @@ unsafe fn grant(
         .flatten();
     let grant = match live.grants.get(&o).cloned() {
         Some(grant @ CrossGrant::Homed { .. }) => grant,
+        Some(grant @ CrossGrant::VirtualClock(_)) => {
+            if read_only
+                || (live.mode == Mode::Record
+                    && !inner.is_some_and(|source| {
+                        crate::provide::live_clock(&source.provider, source.handle)
+                    }))
+            {
+                return Err(UNGRANTED);
+            }
+            grant
+        }
         Some(CrossGrant::Granted { kind, stored }) => CrossGrant::Granted {
             kind,
             stored: match kind {
@@ -301,6 +318,11 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
                 out.push(hirsel_rt_host::entry::EXEC);
                 out.extend_from_slice(&stream.to_le_bytes());
             }
+            CrossGrant::VirtualClock(home) => {
+                out.push(format::HOMED_CAPABILITY);
+                put_varint(&mut out, ordinal);
+                home.put(&mut out);
+            }
             CrossGrant::Granted { kind, stored } => granted(&mut out, ordinal, *kind, stored),
             CrossGrant::Cred { stored, .. } => {
                 granted(&mut out, ordinal, hirsel_rt_host::entry::CRED, stored);
@@ -365,6 +387,21 @@ pub(in crate::tape) fn arrived(
         let ordinal = live.unit_object();
         return Ok(snapshot(ordinal, held));
     };
+    if let CrossGrant::VirtualClock(home) = g.grant {
+        let ordinal = if let Some(binding) = live.takes.virtual_clocks.get(&home) {
+            binding.ordinal
+        } else {
+            let ordinal = live.unit_object() as usize;
+            clock_grants::bind(live, home, clock_grants::Binding { ordinal, word }, g.inner);
+            designations.push(Designation {
+                word,
+                handle: handle(generation, ordinal),
+                cred: None,
+            });
+            ordinal
+        };
+        return Ok(snapshot(ordinal as u64, held));
+    }
     live.objects.push(Object {
         inner: g.inner,
         open_resource: false,

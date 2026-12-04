@@ -63,7 +63,12 @@ fn call_part(opcode: u8) -> bool {
 fn op_only(opcode: u8) -> bool {
     matches!(
         opcode,
-        op::UNIT_SPAWN | op::CONN_TRY_SEND | op::UNIT_CANCEL | op::PORT_REPLY | op::PORT_FILL
+        op::UNIT_SPAWN
+            | op::CONN_TRY_SEND
+            | op::UNIT_CANCEL
+            | op::PORT_REPLY
+            | op::PORT_FILL
+            | op::CLOCK_IDLE
     )
 }
 
@@ -140,6 +145,17 @@ fn udp_receive_out(opcode: u8, size: usize, entropy: &[u8]) -> Out {
 fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
     if opcode == op::PORT_NEXT {
         return port_next_out(size, entropy);
+    }
+    if opcode == op::CLOCK_IDLE {
+        return if size == 0 {
+            Out::default()
+        } else {
+            Out {
+                value: size as u64,
+                written: 1,
+                ..Out::default()
+            }
+        };
     }
     if matches!(opcode, op::UDP_RECV | op::UDP_TRY_RECV) {
         return udp_receive_out(opcode, size, entropy);
@@ -707,4 +723,57 @@ fn every_byte_flip_is_damage_corruption_or_the_same_sealed_tape() {
             TapeReading::Other(stop) => panic!("byte {index} gave {stop:?}"),
         }
     }
+}
+
+#[test]
+fn homed_clock_snapshots_keep_identity_and_reject_other_kinds() {
+    // Two snapshots share home (stream 7, object 300). Receiving ordinals
+    // are 2 and 2, and the canonical sender's form drops only those two bytes.
+    let arrived = [
+        0, 2, 1, 13, 2, 2, 7, 0, 0, 0, 0xac, 2, 1, 13, 2, 2, 7, 0, 0, 0, 0xac, 2,
+    ];
+    let expected = [
+        0, 2, 1, 13, 2, 7, 0, 0, 0, 0xac, 2, 1, 13, 2, 7, 0, 0, 0, 0xac, 2,
+    ];
+    assert_eq!(Value::decode(&arrived).unwrap().canonical(), expected);
+    assert!(CanonicalValue::decode(&expected).is_ok());
+
+    let mut served_dir = arrived;
+    served_dir[5] = 0;
+    assert!(Value::decode(&served_dir).is_err());
+    let mut empty_home = Vec::from(&arrived[..10]);
+    empty_home.push(0);
+    empty_home[1] = 1;
+    assert!(Value::decode(&empty_home).is_err());
+    let mut wide_home = Vec::from(&arrived[..10]);
+    put_varint(&mut wide_home, u64::from(u32::MAX) + 1);
+    wide_home[1] = 1;
+    assert!(Value::decode(&wide_home).is_err());
+}
+
+#[test]
+fn clock_idle_distinguishes_none_from_deadline_zero() {
+    fn idle(written: u64, value: u64) -> Result<Vec<Frame>, Corrupt> {
+        roundtrip(
+            &[Frame::Op {
+                task: 0,
+                op: op::CLOCK_IDLE,
+                object: 1,
+                args: Args::of(&[]),
+                out: Out {
+                    written,
+                    value,
+                    ..Out::default()
+                },
+            }],
+            false,
+            false,
+        )
+    }
+    let none = idle(0, 0).unwrap();
+    let zero = idle(1, 0).unwrap();
+    assert_ne!(none, zero);
+    assert!(matches!(&zero[..], [Frame::Op { out, .. }] if out.written == 1 && out.value == 0));
+    assert!(idle(0, 1).is_err());
+    assert!(idle(2, 0).is_err());
 }

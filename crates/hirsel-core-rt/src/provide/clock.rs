@@ -38,7 +38,7 @@ pub(super) fn deadline(request: &Request) -> u64 {
 /// `request` is a pinned call on a port of this vocabulary.
 pub(super) unsafe fn call_until(vocab: Vocab, request: &Request) -> Option<(Provider, u64, u64)> {
     // SAFETY: the adapters pin the request type selected by the operation.
-    unsafe {
+    let until = unsafe {
         match (vocab, request.operation) {
             (Vocab::Exec, EXEC_WAIT) => (*request.path.cast::<Call<ProcCall>>()).data.until,
             (Vocab::Net, op) if unix_operation(op) => (*request.path.cast::<UnixRequest>()).until,
@@ -50,6 +50,87 @@ pub(super) unsafe fn call_until(vocab: Vocab, request: &Request) -> Option<(Prov
             }
             _ => None,
         }
+    };
+    #[cfg(feature = "record")]
+    let until = until.map(|(provider, handle, at)| {
+        let (provider, handle) = crate::tape::clock_grants::local_source(&provider, handle)
+            .unwrap_or((provider, handle));
+        (provider, handle, at)
+    });
+    until
+}
+
+/// `provide.clock(start_mono_ns, start_wall_ms) -> (Clock, ClockHand)`.
+/// # Safety
+/// Context is running.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_provide_clock(
+    context: *mut Context,
+    mono: u64,
+    wall: u64,
+    _site: u64,
+) -> Outcome {
+    // SAFETY: forwarded.
+    let files = unsafe { files(context) };
+    // SAFETY: forwarded.
+    let (cells, provider) = match unsafe {
+        Cells::add(
+            files.registry.run_grants(),
+            context,
+            || {
+                Cell::Clock(Mutex::new(ClockCell {
+                    mono,
+                    boot: mono,
+                    wall,
+                    ..ClockCell::default()
+                }))
+            },
+            PROVIDE_CELL,
+        )
+    } {
+        Ok(provider) => provider,
+        Err(refused) => return refused,
+    };
+    let grants = cells.designate(files, provider, Some(CLOSE_CELL));
+    #[cfg(feature = "record")]
+    {
+        // SAFETY: this task owns its Unit's files. The cell and its grant were
+        // admitted above, and no shared borrow of the registry remains.
+        let registry = unsafe { &mut (*host_file::files(context)).registry };
+        crate::tape::clock_grants::created(registry, grants.value, provider);
+    }
+    grants
+}
+
+/// `clock.idle(mut h) -> Option[u64] waits`: parks until the run is quiescent,
+/// then answers the earliest deadline still waited on (`written` 1), or none.
+/// # Safety
+/// Context is running and `hand` is a live ClockHand.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_clock_idle(
+    context: *mut Context,
+    hand: u64,
+    site: u64,
+) -> Outcome {
+    // SAFETY: forwarded; the hand's provider is pinned for the run.
+    unsafe {
+        let (provider, handle) = files(context).registry.resolve(hand);
+        #[cfg(feature = "record")]
+        let (provider, handle) = crate::tape::clock_grants::idle_source(provider, handle);
+        let mut request = Request {
+            operation: CLOCK_IDLE,
+            mode: 0,
+            handle,
+            path: ptr::null(),
+            path_len: 0,
+            buffer: Buffer {
+                data: ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+            },
+            site,
+        };
+        drive(context, &provider, &mut request, None)
     }
 }
 
