@@ -62,8 +62,8 @@ impl super::Image {
         let (release, plan) =
             admit_packed(identity, &code, root).map_err(|error| error.to_string())?;
         let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
-        if services.resolver.needed() {
-            return Err("the release needs the launcher's resolver in its own process".into());
+        if let Some(why) = dev_pack_service_refusal(&services) {
+            return Err(why.into());
         }
         let recipe = release
             .serving_recipe()
@@ -83,6 +83,16 @@ impl super::Image {
         };
         Ok((image, recipe.factory.revision.0.to_vec(), plan.target))
     }
+}
+
+pub(crate) fn dev_pack_service_refusal(services: &hirsel_launch::Services) -> Option<&'static str> {
+    if services.resolver.needed() {
+        return Some("the release needs the launcher's resolver in its own process");
+    }
+    if services.needs_places() {
+        return Some("the Place takes the places stream");
+    }
+    None
 }
 
 /// The pack host's end of the launcher's order stream.

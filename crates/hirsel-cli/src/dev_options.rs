@@ -236,8 +236,8 @@ impl Options {
         self.args(directory, output, inputs, &[])
     }
 
-    /// Build the Place module that dev's pack host serves, its release in dev's code
-    /// store. A program that is not a Place answers `Program` instead.
+    /// Ask for a Place module in dev's code store. A program that needs its
+    /// own process answers `Executable` instead.
     pub(super) fn module_args(
         &self,
         directory: &directory::Directory,

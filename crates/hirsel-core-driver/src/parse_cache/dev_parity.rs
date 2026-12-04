@@ -126,7 +126,7 @@ fn dev_workspace_edits_match_clean_checks() {
             Some(&request_key),
             None,
         ) {
-            Ok(crate::checked::Checked::Unchanged) => active_answer.clone().unwrap(),
+            Ok(crate::checked::Checked::DevInputMatch(true)) => active_answer.clone().unwrap(),
             checked => {
                 let product = checked.and_then(|checked| checked.product());
                 if source == arity {

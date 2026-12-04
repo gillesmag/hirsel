@@ -84,8 +84,8 @@ pub struct Build<'a> {
     active: Option<ContentHash>,
     candidate: Option<ContentHash>,
     unchanged: bool,
-    /// A module was asked for a program that is not a Place: it runs as an executable.
-    program: bool,
+    probe: bool,
+    executable: bool,
 }
 
 impl<'a> Build<'a> {
@@ -95,8 +95,21 @@ impl<'a> Build<'a> {
             active,
             candidate: None,
             unchanged: false,
-            program: false,
+            probe: false,
+            executable: false,
         }
+    }
+
+    /// Compare the current build inputs with the serving artifact before checking.
+    pub fn probe(session: &'a mut Session, active: ContentHash) -> Self {
+        Self {
+            probe: true,
+            ..Self::new(session, Some(active))
+        }
+    }
+
+    pub fn probing(&self) -> bool {
+        self.probe
     }
     pub fn discover_workspace(
         &mut self,
@@ -131,17 +144,29 @@ impl<'a> Build<'a> {
         self.unchanged
     }
 
-    /// Record that the module this request asked for names no Place, so the
-    /// program must be built as an executable.
-    pub fn not_a_place(&mut self) {
-        self.program = true;
+    /// The requested program runs in its own process.
+    pub fn require_executable(&mut self) {
+        self.executable = true;
     }
 
-    pub fn program(&self) -> bool {
-        self.program
+    pub fn executable_required(&self) -> bool {
+        self.executable
     }
 
-    pub(crate) fn matches_active(
+    pub(crate) fn compare_inputs(
+        &mut self,
+        request: Option<&request_record::Request>,
+        inputs: &CorpusManifest,
+        layout: impl FnOnce() -> io::Result<ContentHash>,
+    ) -> io::Result<Option<bool>> {
+        let unchanged = match request {
+            Some(request) => self.matches_active(request, layout()?, inputs)?,
+            None => false,
+        };
+        Ok((unchanged || self.probe).then_some(unchanged))
+    }
+
+    fn matches_active(
         &mut self,
         request: &request_record::Request,
         snapshot: ContentHash,

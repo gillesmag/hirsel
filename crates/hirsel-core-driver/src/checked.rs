@@ -148,13 +148,13 @@ pub(super) enum CheckReuse<'a, 'cache> {
 pub enum Checked {
     Product(Arc<CheckProduct>, Option<ContentHash>),
     Hit(request_record::Hit),
-    Unchanged,
+    DevInputMatch(bool),
 }
 impl Checked {
     pub fn product(self) -> io::Result<Arc<CheckProduct>> {
         match self {
             Self::Product(product, _) => Ok(product),
-            Self::Hit(_) | Self::Unchanged => Err(io::Error::other(
+            Self::Hit(_) | Self::DevInputMatch(_) => Err(io::Error::other(
                 "internal error: this request did not produce a check product",
             )),
         }

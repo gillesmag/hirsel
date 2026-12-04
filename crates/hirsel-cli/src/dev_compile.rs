@@ -19,11 +19,18 @@ use std::{
 pub(crate) const WORKER: &str = "--dev-build-worker";
 
 #[derive(Serialize, Deserialize)]
+pub(super) enum RequestKind {
+    Build(Option<ContentHash>),
+    Probe(ContentHash),
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) enum ResultKind {
     Built(Option<ContentHash>),
-    /// The program names no Place: it is built again as an executable.
-    Program,
+    /// The program runs in a process of its own.
+    Executable,
     Unchanged,
+    Changed,
     Failed,
 }
 
@@ -50,12 +57,8 @@ impl Compiler {
         })
     }
 
-    pub(super) fn build(
-        &mut self,
-        args: &[String],
-        active: Option<ContentHash>,
-    ) -> io::Result<ResultKind> {
-        let mut request = serde_json::to_vec(&(args, active))?;
+    pub(super) fn request(&mut self, args: &[String], kind: RequestKind) -> io::Result<ResultKind> {
+        let mut request = serde_json::to_vec(&(args, kind))?;
         request.push(b'\n');
         self.channel.get_ref().write_all(&request)?;
         let mut line = Vec::new();
@@ -133,9 +136,12 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     let mut session = Session::default();
     let tracing = trace::enabled();
     while channel.read_until(b'\n', &mut line)? != 0 {
-        let (args, active) = serde_json::from_slice(&line)?;
+        let (args, kind) = serde_json::from_slice(&line)?;
         line.clear();
-        let mut build = Build::new(&mut session, active);
+        let mut build = match kind {
+            RequestKind::Build(active) => Build::new(&mut session, active),
+            RequestKind::Probe(active) => Build::probe(&mut session, active),
+        };
         if tracing {
             trace::begin();
         }
@@ -144,7 +150,8 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         });
         let answer = match result {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
-            Ok(Outcome::Exit(0)) if build.program() => ResultKind::Program,
+            Ok(Outcome::Exit(0)) if build.probing() => ResultKind::Changed,
+            Ok(Outcome::Exit(0)) if build.executable_required() => ResultKind::Executable,
             Ok(Outcome::Exit(0)) => ResultKind::Built(build.candidate()),
             Ok(_) => ResultKind::Failed,
             Err(error) => {
@@ -165,3 +172,17 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
 }
 
 use hirsel_core_driver::dev_build::{Build, Session};
+
+impl super::Supervisor<'_> {
+    pub(super) fn compile(&mut self, args: &[String], kind: RequestKind) -> io::Result<ResultKind> {
+        let answer = self
+            .compiler
+            .as_mut()
+            .expect("started compiler")
+            .request(args, kind);
+        if answer.is_err() {
+            self.compiler = None;
+        }
+        answer
+    }
+}

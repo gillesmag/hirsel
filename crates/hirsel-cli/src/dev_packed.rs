@@ -48,9 +48,9 @@ impl Image {
                 number,
                 identity,
                 root_limit,
+                build: None,
             },
             describe,
-            build: None,
             packed: None,
         })
     }
@@ -60,8 +60,10 @@ impl Image {
     }
 
     pub(super) fn same_executable(&self, candidate: &Self) -> bool {
-        if let (Some(active), Some(next)) = (&self.packed, &candidate.packed) {
-            return active.digest == next.digest;
+        match (&self.packed, &candidate.packed) {
+            (Some(active), Some(next)) => return active.digest == next.digest,
+            (None, None) => {}
+            _ => return false,
         }
         match (&self.describe, &candidate.describe) {
             (Some(active), Some(next)) => active.digest == next.digest,
@@ -83,9 +85,6 @@ impl Image {
     ) -> Result<Self, String> {
         let (image, revision, target) =
             crate::launcher::Image::packed(compiler, code.to_path_buf(), path.to_path_buf())?;
-        if image.needs_places() {
-            return Err("the Place takes the places stream".into());
-        }
         let packed = Stageable {
             digest: image.digest,
             revision,
@@ -97,9 +96,9 @@ impl Image {
                 number,
                 identity: UNREPORTED,
                 root_limit,
+                build: None,
             },
             describe: None,
-            build: None,
             packed: Some(packed),
         })
     }
@@ -326,37 +325,42 @@ impl Supervisor<'_> {
         path: &Path,
         program_args: &[String],
         root_limit: u64,
+        mut build: Option<ContentHash>,
     ) -> Result<Image, Error> {
         let file = fs::File::open(path)?;
-        if hirsel_launch::is_executable(&file) || hirsel_launch::is_place(&file) {
-            return Image::read(path, self.options, number, root_limit);
-        }
+        let executable = hirsel_launch::is_executable(&file) || hirsel_launch::is_place(&file);
         drop(file);
-        match Image::module(
-            self.options.compiler,
-            path,
-            &self.directory.code(),
-            number,
-            root_limit,
-        ) {
-            Ok(image) => Ok(image),
-            Err(why) => {
-                eprintln!("hirsel dev: the Place serves in its own process: {why}");
-                self.compile_executable(program_args)?;
-                Image::read(path, self.options, number, root_limit)
+        if !executable {
+            match Image::module(
+                self.options.compiler,
+                path,
+                &self.directory.code(),
+                number,
+                root_limit,
+            ) {
+                Ok(mut image) => {
+                    image.reference.build = build;
+                    return Ok(image);
+                }
+                Err(why) => {
+                    eprintln!("hirsel dev: the Place serves in its own process: {why}");
+                    build = self.compile_executable(program_args)?;
+                }
             }
         }
+        let mut image = Image::read(path, self.options, number, root_limit)?;
+        image.reference.build = build;
+        Ok(image)
     }
 
     /// Build the cycle's sources as an executable with `args`.
-    pub(super) fn compile_executable(&mut self, args: &[String]) -> Result<(), Error> {
-        use compiler::ResultKind;
-        let compiler = match &mut self.compiler {
-            Some(compiler) => compiler,
-            slot => slot.insert(compiler::Compiler::start(self.options.timing)?),
-        };
-        match compiler.build(args, None)? {
-            ResultKind::Built(_) => Ok(()),
+    pub(super) fn compile_executable(
+        &mut self,
+        args: &[String],
+    ) -> Result<Option<ContentHash>, Error> {
+        use compiler::{RequestKind, ResultKind};
+        match self.compile(args, RequestKind::Build(None))? {
+            ResultKind::Built(key) => Ok(key),
             _ => Err("the compiler did not build the executable".into()),
         }
     }

@@ -1,7 +1,7 @@
 //! The watch loop: the first observed change starts a cycle, and a newer
 //! save supersedes a cycle that has not reached Swapping.
 use super::{
-    Error, Sources, Supervisor, control, fallback_sources, image_ref_json, notifications,
+    Error, Sources, Supervisor, compiler, control, fallback_sources, image_ref_json, notifications,
     source_state, sources, stopped,
 };
 use std::path::PathBuf;
@@ -130,4 +130,133 @@ pub(super) fn watch(
         event = watcher.wait(wake.saturating_duration_since(std::time::Instant::now()))?;
     }
     Ok(())
+}
+
+impl Supervisor<'_> {
+    /// One cycle over `inputs`. A cycle whose sources `changed` since its
+    /// capture ends before Swapping, so a newer save never waits behind it.
+    fn build(&mut self, inputs: &Sources, changed: &dyn Fn() -> bool) -> Result<Cycle, Error> {
+        use compiler::{RequestKind, ResultKind};
+        if let Err(error) = self.directory.verify(&inputs.protected) {
+            self.broken("store refused", error);
+            return Ok(Cycle::Settled);
+        }
+        if let Some(pending) = self.locator.pending {
+            self.recover(pending, None)?;
+            return Ok(Cycle::Settled);
+        }
+        let (number, path) = self.directory.allocate()?;
+        // The module request selects packed or dedicated execution. A probe
+        // compares an active executable using the inputs that built it.
+        let args = self.options.module_args(self.directory, &path, inputs)?;
+        let program_args = self.options.build_args(self.directory, &path, inputs)?;
+        self.executable_args =
+            self.options
+                .build_args(self.directory, &self.directory.executable(number), inputs)?;
+        if self.compiler.is_none() {
+            self.compiler = Some(compiler::Compiler::start(self.options.timing)?);
+        }
+        let active = self
+            .active
+            .as_ref()
+            .and_then(|active| active.image.reference.build);
+        let mut answer = match active {
+            Some(key)
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|s| s.image.packed.is_none()) =>
+            {
+                self.compile(&program_args, RequestKind::Probe(key))
+            }
+            _ => self.compile(&args, RequestKind::Build(active)),
+        };
+        if stopped() {
+            return Ok(Cycle::Settled);
+        }
+        self.reap()?;
+        if matches!(answer, Ok(ResultKind::Changed))
+            || matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none()
+        {
+            if changed() {
+                self.directory.discard(number)?;
+                return Ok(Cycle::Superseded);
+            }
+            // An executable probe miss reselects the serving mode. An image
+            // that exited during capture can no longer answer Unchanged.
+            answer = self.compile(&args, RequestKind::Build(None));
+            if stopped() {
+                return Ok(Cycle::Settled);
+            }
+        }
+        if matches!(answer, Ok(ResultKind::Executable)) {
+            answer = self.compile(&program_args, RequestKind::Build(None));
+            if stopped() {
+                return Ok(Cycle::Settled);
+            }
+        }
+        if answer.is_ok() && changed() {
+            self.directory.discard(number)?;
+            return Ok(Cycle::Superseded);
+        }
+        match answer {
+            Ok(ResultKind::Built(build)) => {
+                use hirsel_core_driver::meter::trace;
+                let image = {
+                    let _phase = trace::span("assemble/admit");
+                    let root_limit = self
+                        .options
+                        .build_root
+                        .or(inputs.root_limit)
+                        .unwrap_or(crate::launch_settings::DEV_PLACE_ROOT);
+                    self.candidate(number, &path, &program_args, root_limit, build)
+                };
+                if stopped() {
+                    return Ok(Cycle::Settled);
+                }
+                match image {
+                    Ok(_) if changed() => {
+                        self.directory.discard(number)?;
+                        Ok(Cycle::Superseded)
+                    }
+                    Ok(candidate) => {
+                        let _phase = trace::span("activate");
+                        Ok(if self.activate(candidate)? {
+                            Cycle::Unchanged
+                        } else {
+                            Cycle::Settled
+                        })
+                    }
+                    Err(error) => {
+                        self.directory.discard(number)?;
+                        self.broken("identity refusal", error);
+                        Ok(Cycle::Settled)
+                    }
+                }
+            }
+            Ok(ResultKind::Executable | ResultKind::Changed) => {
+                self.directory.discard(number)?;
+                self.broken(
+                    "build failed",
+                    "the program built as neither module nor executable",
+                );
+                Ok(Cycle::Settled)
+            }
+            Ok(ResultKind::Unchanged) => {
+                self.directory.discard(number)?;
+                self.publish_sdk()?;
+                Ok(Cycle::Unchanged)
+            }
+            Ok(ResultKind::Failed) => {
+                self.directory.discard(number)?;
+                self.broken("build failed", "the compiler refused the package");
+                Ok(Cycle::Settled)
+            }
+            Err(error) => {
+                self.directory.discard(number)?;
+                self.broken("build failed", error);
+                Ok(Cycle::Settled)
+            }
+        }
+    }
 }

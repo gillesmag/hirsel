@@ -25,6 +25,21 @@ impl CheckProduct {
     }
 }
 impl Publication {
+    /// Select a serving executor from this publication's launch requirements
+    /// before assembling the Place module.
+    pub fn serving_plan(
+        &self,
+        options: &NativeOptions,
+    ) -> Result<(hirsel_core_net::LaunchPlan, ServingExecutor), NativeStop> {
+        let main = self.recipe().serve().expect("published Serve");
+        let plan = launch_plan(self.recipe(), &self.units[&main.identity].annex, options)?;
+        let executor = serving_executor(
+            matches!(main.role, Role::Serve(wire::Serve::Place(_))),
+            &plan,
+        );
+        Ok((plan, executor))
+    }
+
     pub fn assemble_place(
         self,
         store: &CodeStore,

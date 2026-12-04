@@ -448,6 +448,7 @@ mod tests {
             root_limit: 65536,
             number: u64::MAX,
             identity: [0xff; 32],
+            build: None,
         };
         let directory = Directory::open(&server, Some(&store), false, None).unwrap();
         directory

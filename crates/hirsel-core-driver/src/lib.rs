@@ -231,16 +231,17 @@ impl Driver {
             &request.entry,
             &program_exports,
         ))?;
-        let snapshot = checked::snapshot(&parts, &sources, |s| s.3)?;
         // Dev's Unchanged key reads each source's tokens and their positions.
-        if let Some((build, Some(key))) = &mut dev
-            && let layout = checked::snapshot(&parts, &sources, |s| {
-                dev_build::source_layout(s.1, &s.2, s.3)
+        if let Some((build, key)) = &mut dev
+            && let Some(same) = build.compare_inputs(*key, &resolution_inputs, || {
+                checked::snapshot(&parts, &sources, |s| {
+                    dev_build::source_layout(s.1, &s.2, s.3)
+                })
             })?
-            && build.matches_active(key, layout, &resolution_inputs)?
         {
-            return Ok(Checked::Unchanged);
+            return Ok(Checked::DevInputMatch(same));
         }
+        let snapshot = checked::snapshot(&parts, &sources, |s| s.3)?;
         let store = self.check_store(&request.store, produce)?;
         meter.finish("load/request identity and store");
         let record = record.map(|record| (record, record.key(snapshot)));

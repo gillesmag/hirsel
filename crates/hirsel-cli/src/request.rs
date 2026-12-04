@@ -790,10 +790,12 @@ fn run_compiler_request(
     let request_setup = hirsel_core_driver::meter::law_report::span("request_setup");
     let (product, key) = match checked {
         hirsel_core_driver::checked::Checked::Product(product, key) => (product, key),
-        hirsel_core_driver::checked::Checked::Unchanged if !historical => {
+        hirsel_core_driver::checked::Checked::DevInputMatch(true) if !historical => {
             return launch::conclude_unchanged_build(remote.as_deref());
         }
-        hirsel_core_driver::checked::Checked::Unchanged => return conclude(Outcome::Exit(0)),
+        hirsel_core_driver::checked::Checked::DevInputMatch(_) => {
+            return conclude(Outcome::Exit(0));
+        }
         hirsel_core_driver::checked::Checked::Hit(hit) => {
             let native = prepared.as_ref().and_then(|p| p.as_ref().ok());
             return output::answer_hit(
@@ -825,7 +827,7 @@ fn run_compiler_request(
         && !place_module
         && let Some(build) = dev.as_deref_mut()
     {
-        build.not_a_place();
+        build.require_executable();
         return conclude(Outcome::Exit(0));
     }
     let use_recipe = place_module
@@ -946,6 +948,24 @@ fn run_compiler_request(
             conclude(outcome?)
         };
     }
+    let finish_build = |output: &Output<'_>, meter: &mut Meter, metrics| {
+        finish(
+            output,
+            command,
+            json,
+            &sources,
+            &runner,
+            run_args,
+            record_path.as_deref(),
+            &replay_view,
+            profile.as_ref(),
+            streams.as_ref(),
+            temporary_output,
+            meter,
+            metrics,
+            remote.as_deref(),
+        )
+    };
     let mut stopped = None;
     let mut module_unsupported = None;
     // A stored build whose output write failed (D3).
@@ -974,6 +994,14 @@ fn run_compiler_request(
                         release::published(root, json, &meter, metrics)?;
                         return conclude(Outcome::Exit(0));
                     }
+                    if place_module
+                        && let Some(build) = dev.as_deref_mut()
+                        && let Some(why) = release::dev_dedicated_reason(&publication, options)
+                    {
+                        eprintln!("hirsel dev: the Place serves in its own process: {why}");
+                        build.require_executable();
+                        return conclude(Outcome::Exit(0));
+                    }
                     if options.llvm_release() || place_module {
                         let mut report = release::Report::new(&product, reached, key, json);
                         let counters = reached.counters;
@@ -998,22 +1026,7 @@ fn run_compiler_request(
                             bundle.clear();
                         }
                         let output = output?;
-                        return finish(
-                            &output,
-                            command,
-                            json,
-                            &sources,
-                            &runner,
-                            run_args,
-                            record_path.as_deref(),
-                            &replay_view,
-                            profile.as_ref(),
-                            streams.as_ref(),
-                            temporary_output,
-                            &mut meter,
-                            metrics,
-                            remote.as_deref(),
-                        );
+                        return finish_build(&output, &mut meter, metrics);
                     }
                     let recipe = (release_manifest.is_some() || grant_lines)
                         .then(|| publication.recipe().clone());
@@ -1083,22 +1096,7 @@ fn run_compiler_request(
         undelivered.as_ref(),
         &mut meter,
     )?;
-    finish(
-        &output,
-        command,
-        json,
-        &sources,
-        &runner,
-        run_args,
-        record_path.as_deref(),
-        &replay_view,
-        profile.as_ref(),
-        streams.as_ref(),
-        temporary_output,
-        &mut meter,
-        metrics,
-        remote.as_deref(),
-    )
+    finish_build(&output, &mut meter, metrics)
 }
 #[path = "request_launch.rs"]
 pub(crate) mod launch;

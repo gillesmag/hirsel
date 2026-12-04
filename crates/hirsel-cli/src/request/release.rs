@@ -10,6 +10,19 @@ use hirsel_core_driver::{
 use hirsel_core_ids::ContentHash;
 use std::time::Duration;
 
+pub(super) fn dev_dedicated_reason(
+    publication: &Publication,
+    options: &NativeOptions,
+) -> Option<&'static str> {
+    use hirsel_core_driver::native::recipe_build::ServingExecutor;
+    let (plan, executor) = publication.serving_plan(options).ok()?;
+    if executor == ServingExecutor::Dedicated {
+        return Some("the release serves in a dedicated process");
+    }
+    let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
+    crate::launcher::pack_host::dev_pack_service_refusal(&services)
+}
+
 pub(super) fn open_recipe(
     compiler: hirsel_core_ids::CompilerIdentity,
     path: PathBuf,

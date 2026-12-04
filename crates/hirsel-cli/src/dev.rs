@@ -44,7 +44,7 @@ mod transport;
 mod cycle;
 #[path = "dev_watch.rs"]
 pub(crate) mod notifications;
-use cycle::{Cycle, watch};
+use cycle::watch;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -91,12 +91,14 @@ struct ImageRef {
     root_limit: u64,
     number: u64,
     identity: [u8; 32],
+    /// The serving artifact's build inputs, known within this dev session.
+    #[serde(skip)]
+    build: Option<ContentHash>,
 }
 
 struct Image {
     reference: ImageRef,
     describe: Option<Arc<Describe>>,
-    build: Option<ContentHash>,
     /// A Place that dev's pack host serves.
     packed: Option<Stageable>,
 }
@@ -398,6 +400,7 @@ impl Supervisor<'_> {
         } else if found.reference.identity != image.identity {
             return Err("retained executable has another release identity".into());
         }
+        found.reference.build = image.build;
         Ok(found)
     }
 
@@ -623,12 +626,14 @@ impl Supervisor<'_> {
         Ok(())
     }
 
+    /// Returns whether the candidate and the serving image are the same.
     fn activate(&mut self, mut candidate: Image) -> Result<bool, Error> {
         self.reap()?;
         if let Some(active) = &mut self.active {
             if active.image.same_executable(&candidate) {
                 self.directory.discard(candidate.reference.number)?;
-                active.image.build = candidate.build;
+                active.image.reference.build = candidate.reference.build;
+                self.locator.active = Some(active.image.reference);
                 return Ok(true);
             }
         }
@@ -725,116 +730,6 @@ impl Supervisor<'_> {
             }
         }?;
         Ok(false)
-    }
-
-    /// Returns whether the candidate and the serving image are the same.
-    /// One cycle over `inputs`. A cycle whose sources `changed` since its
-    /// capture ends before Swapping, so a newer save never waits behind it.
-    fn build(&mut self, inputs: &Sources, changed: &dyn Fn() -> bool) -> Result<Cycle, Error> {
-        use compiler::ResultKind;
-        if let Err(error) = self.directory.verify(&inputs.protected) {
-            self.broken("store refused", error);
-            return Ok(Cycle::Settled);
-        }
-        if let Some(pending) = self.locator.pending {
-            self.recover(pending, None)?;
-            return Ok(Cycle::Settled);
-        }
-        let (number, path) = self.directory.allocate()?;
-        // A Place builds as a module dev's pack host serves; a program builds as an
-        // executable it starts.
-        let args = self.options.module_args(self.directory, &path, inputs)?;
-        let program_args = self.options.build_args(self.directory, &path, inputs)?;
-        self.executable_args =
-            self.options
-                .build_args(self.directory, &self.directory.executable(number), inputs)?;
-        if self.compiler.is_none() {
-            self.compiler = Some(compiler::Compiler::start(self.options.timing)?);
-        }
-        let active = self.active.as_ref().and_then(|active| active.image.build);
-        let mut answer = self.compiler.as_mut().unwrap().build(&args, active);
-        if stopped() {
-            return Ok(Cycle::Settled);
-        }
-        self.reap()?;
-        if matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none() {
-            // The image may have exited while the compiler captured inputs.
-            answer = self.compiler.as_mut().unwrap().build(&args, None);
-            if stopped() {
-                return Ok(Cycle::Settled);
-            }
-        }
-        if matches!(answer, Ok(ResultKind::Program)) {
-            answer = self.compiler.as_mut().unwrap().build(&program_args, active);
-            if stopped() {
-                return Ok(Cycle::Settled);
-            }
-        }
-        if answer.is_ok() && changed() {
-            self.directory.discard(number)?;
-            return Ok(Cycle::Superseded);
-        }
-        match answer {
-            Ok(ResultKind::Built(build)) => {
-                use hirsel_core_driver::meter::trace;
-                let image = {
-                    let _phase = trace::span("assemble/admit");
-                    let root_limit = self
-                        .options
-                        .build_root
-                        .or(inputs.root_limit)
-                        .unwrap_or(crate::launch_settings::DEV_PLACE_ROOT);
-                    self.candidate(number, &path, &program_args, root_limit)
-                };
-                match image {
-                    Ok(_) if changed() => {
-                        self.directory.discard(number)?;
-                        Ok(Cycle::Superseded)
-                    }
-                    Ok(mut candidate) => {
-                        let _phase = trace::span("activate");
-                        // A dedicated Place came from a separate executable build.
-                        if candidate.packed.is_some() || !candidate.is_place() {
-                            candidate.build = build;
-                        }
-                        Ok(if self.activate(candidate)? {
-                            Cycle::Unchanged
-                        } else {
-                            Cycle::Settled
-                        })
-                    }
-                    Err(error) => {
-                        self.directory.discard(number)?;
-                        self.broken("identity refusal", error);
-                        Ok(Cycle::Settled)
-                    }
-                }
-            }
-            Ok(ResultKind::Program) => {
-                self.directory.discard(number)?;
-                self.broken(
-                    "build failed",
-                    "the program built as neither module nor executable",
-                );
-                Ok(Cycle::Settled)
-            }
-            Ok(ResultKind::Unchanged) => {
-                self.directory.discard(number)?;
-                self.publish_sdk()?;
-                Ok(Cycle::Unchanged)
-            }
-            Ok(ResultKind::Failed) => {
-                self.directory.discard(number)?;
-                self.broken("build failed", "the compiler refused the package");
-                Ok(Cycle::Settled)
-            }
-            Err(error) => {
-                self.compiler = None;
-                self.directory.discard(number)?;
-                self.broken("build failed", error);
-                Ok(Cycle::Settled)
-            }
-        }
     }
 }
 
