@@ -47,6 +47,18 @@ pub fn refused_wait() -> u64 waits {
     let _ = clock.idle(mut hand)
     1
 }
+pub fn traffic_input(take secret: Secret) -> Result[schedule.Schedule, (schedule.ScheduleError, Option[Secret])] {
+    schedule.import_traffic(Tls13(Aes128GcmSha256), take secret)
+}
+pub fn sealer_input(sealer: packet.Sealer) -> u64 { 0 }
+pub fn opener_input(opener: packet.Opener) -> u64 { 0 }
+pub fn mask_input(mask: packet.HeaderMask) -> u64 { 0 }
+pub fn initial_schedule() -> u64 {
+    match schedule.quic_initial(Client, b"public dcid") {
+        Ok(_) => 1,
+        Error(_) => 0,
+    }
+}
 
 pub fn expected() -> Bytes {
     let mut postings: List[LedgerPosting] = list.new()
@@ -252,6 +264,7 @@ def check_dx(compiler, scratch, node, tsc):
     symbols = report['retained_symbols']
     assert any(row['name'] == 'hc_run' and row['section'] == 'code' for row in symbols)
     assert any(row['section'] == 'data' and row['bytes'] > 0 for row in symbols)
+    assert all(not row['name'].startswith('hirsel_core_packet_') for row in symbols)
     definitions = {row.get('definition') for row in symbols}
     assert f'{identity}/ledger/batch' in definitions
     assert f'{identity}/ledger/native_limit' not in definitions
@@ -282,6 +295,11 @@ def check_dx(compiler, scratch, node, tsc):
         (['ledger.refused_host'], f'{identity}/ledger/refused_host -> {identity}/ledger/native_relay -> '
                                   f'{identity}/ledger/native_limit'),
         (['ledger.refused_wait'], 'compute requires a closed synchronous function'),
+        (['ledger.traffic_input'], 'boundary carries a capability'),
+        (['ledger.sealer_input'], 'resource or borrowed boundary type'),
+        (['ledger.opener_input'], 'resource or borrowed boundary type'),
+        (['ledger.mask_input'], 'resource or borrowed boundary type'),
+        (['ledger.initial_schedule'], 'unavailable runtime operation schedule.quic_initial'),
         (['ledger.hidden'], 'compute requires a public function'),
         (['ledger.generic'], 'compute requires a closed synchronous function'),
         (['ledger.echo', 'ledger.echo'], 'duplicate compute export'),

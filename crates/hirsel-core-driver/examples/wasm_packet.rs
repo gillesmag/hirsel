@@ -837,21 +837,24 @@ fn capacity(w: &mut Wasm) {
     );
 }
 
-/// Two instances of one module share nothing: handles, counters and keys are per
-/// instance.
+/// Separate instances own their keys and counters even when their handle numbers match.
 fn isolation(a: &mut Wasm, b: &mut Wasm) {
-    let secret = [0x44; 32];
+    let first = [0x44; 32];
+    let second = [0x45; 32];
     let body = Packet {
-        header: &[],
+        header: b"header!",
         extra: &[],
         body: b"isolated",
     };
-    let (_, schedule) = a.import(TLS13, AES128_GCM, SEND, &secret);
-    let (_, sealer) = a.sealer(schedule, APPLICATION, 0, 0);
+    let (import, schedule) = a.import(TLS13, AES128_GCM, SEND, &first);
+    let (issue, sealer) = a.sealer(schedule, APPLICATION, 0, 0);
+    assert_eq!((import, issue), (Answer::OK, Answer::OK));
     assert_eq!(b.sealer(schedule, APPLICATION, 0, 0).0.tag, FAULT);
     assert_eq!(b.seal(sealer, 1, &body, 64).0.tag, FAULT);
-    let (_, schedule_b) = b.import(TLS13, AES128_GCM, SEND, &secret);
-    let (_, sealer_b) = b.sealer(schedule_b, APPLICATION, 0, 0);
+    let (import, schedule_b) = b.import(TLS13, AES128_GCM, SEND, &second);
+    let (issue, sealer_b) = b.sealer(schedule_b, APPLICATION, 0, 0);
+    assert_eq!((import, issue), (Answer::OK, Answer::OK));
+    assert_eq!([schedule, sealer], [schedule_b, sealer_b]);
     let (x, one) = a.seal(sealer, 1, &body, 64);
     let (y, two) = b.seal(sealer_b, 1, &body, 64);
     assert_eq!(
@@ -859,7 +862,16 @@ fn isolation(a: &mut Wasm, b: &mut Wasm) {
         (OK, OK),
         "each instance has its own counter"
     );
-    assert_eq!(one, two);
+    let native = |secret: &[u8; 32]| {
+        let mut schedule = native_import(ImportUse::TrafficSend, secret).unwrap();
+        native_sealer(&mut schedule, APPLICATION, 0, 0)
+            .unwrap()
+            .seal(1, &body, 64)
+            .1
+    };
+    assert_eq!(one, native(&first));
+    assert_eq!(two, native(&second));
+    assert_ne!(one, two);
 }
 
 /// After every resource is released, linear memory below the scratch region
