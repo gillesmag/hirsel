@@ -1,6 +1,13 @@
 name: Release macOS
 on:
   workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: Release version for an artifact-only build before publication
+        type: string
+      candidate_commit:
+        description: Exact source commit for the artifact-only build
+        type: string
 permissions:
   contents: read
 jobs:
@@ -8,26 +15,39 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.tag.outputs.version }}
+      source_commit: ${{ steps.tag.outputs.source_commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - id: tag
-        name: Require an existing tagged Linux release
+        name: Resolve release version and exact source
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
         run: |
-          test "$GITHUB_REF_TYPE" = tag
-          version=$GITHUB_REF_NAME
+          if [[ -n "$CANDIDATE_TAG" || -n "$CANDIDATE_COMMIT" ]]; then
+            [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+            version=$CANDIDATE_TAG
+            source_commit=$CANDIDATE_COMMIT
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$source_commit" --jq .sha)
+            test "$actual" = "$source_commit"
+          else
+            test "$GITHUB_REF_TYPE" = tag
+            version=$GITHUB_REF_NAME
+            source_commit=$GITHUB_SHA
+            gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -Fx false
+          fi
           python3 tools/toolchain-dist/release_version.py "$version"
-          gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -Fx false
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\nsource_commit=%s\n' "$version" "$source_commit" >> "$GITHUB_OUTPUT"
 
   test:
     needs: plan
     uses: ./.github/workflows/mac-ci.yml
     with:
       release_cut: true
+      source_commit: ${{ needs.plan.outputs.source_commit }}
 
   build-darwin:
     needs: [plan, test]
@@ -39,10 +59,12 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.version }}
       TARGET: aarch64-apple-darwin
+      SOURCE_COMMIT: ${{ needs.plan.outputs.source_commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.source_commit }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -71,7 +93,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/build-work/target
-          key: darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-${{ github.sha }}
+          key: darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-${{ needs.plan.outputs.source_commit }}
           restore-keys: |
             darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-
             darwin-release-target-v1-
@@ -135,7 +157,7 @@ jobs:
           export HIRSEL_CONFIG_EXPORTER
           python3 "$source/product.py" installer "$RELEASE_TAG" "$release" --macos > "$release/install-macos.sh"
           (cd "$release" && shasum -a 256 -- hirsel-* install-macos.sh > SHA256SUMS)
-          python3 "$source/candidate" build --host "$TARGET" "$RELEASE_TAG" "$GITHUB_SHA" "$release" "$qualifier" "$candidate"
+          python3 "$source/candidate" build --host "$TARGET" "$RELEASE_TAG" "$SOURCE_COMMIT" "$release" "$qualifier" "$candidate"
           python3 "$source/candidate" stage "$TARGET" "$release" "$qualifier" "$candidate"
           /bin/sh "$source/check-installer" --qualify "$RELEASE_TAG" "$release" "$candidate"
           HOME="$RUNNER_TEMP/native-home"
