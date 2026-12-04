@@ -1,0 +1,58 @@
+// test-runner: crates/hirsel-core-driver/src/native/tests/store_recovery.rs
+// The native fixture gives only the copied Log Unit a one-shot fault at
+// the successor END buffer reservation. Both MANIFEST slots exist at genesis.
+fn rotation_manifests(d: Dir) -> Result[(Bytes, Bytes), Error] waits {
+    Ok((failure_result_from_rep(
+        manifest.disk_read_file(d, manifest.MANIFEST_A, manifest.PAGE_MANIFEST_FILE_LIMIT))?,
+        failure_result_from_rep(
+        manifest.disk_read_file(d, manifest.MANIFEST_B, manifest.PAGE_MANIFEST_FILE_LIMIT))?))
+}
+
+@test
+fn test_directory_rotation_refusal(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
+    let (root, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(30282),
+        CSIM_ROOM)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut options = csim_publication_options()
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let rows = csim_schema(mut db)?
+    recovery_commit(mut db, rows, 1, 11)?
+    recovery_commit(mut db, rows, 2, 12)?
+    let acknowledged = version(snapshot(db))
+    let before = rotation_manifests(dir)?
+    let marker = host.open(dir, "REFUSE-END", Durable) ?=> Io
+    host.close(take marker) ?=> Io
+    let Error(Poisoned(Closed)) = checkpoint(mut db) else {
+        return Error(Missing("checkpoint lost the terminal rotation cause"))
+    }
+    if failure_result_from_rep(journal.disk_exists(dir, "REFUSE-END"))? {
+        return Error(Missing("the Log Unit never attempted the successor END allocation"))
+    }
+    if rotation_manifests(dir)? != before {
+        return Error(Missing("failed rotation published a MANIFEST"))
+    }
+    let Error(Poisoned(Closed)) = checkpoint(mut db) else {
+        return Error(Missing("the next checkpoint lost the first cause"))
+    }
+    // The test teardown expects a healthy queue. Only this verified poison is intentional.
+    trust_opt_out("journal/poison", mut db)
+    let Error(Poisoned(Closed)) = close(take db) else {
+        return Error(Missing("close lost the first cause"))
+    }
+    if rotation_manifests(dir)? != before {
+        return Error(Missing("closing the poisoned Store published a MANIFEST"))
+    }
+    options.create = false
+    options.lock_wait_ms = 0
+    let reopened = open_funded(tasks, dir, c, r, options)?
+    let head = snapshot(reopened)
+    let rd = reader(reopened, 0)?
+    if version(head) != acknowledged || get(rd, head, rows, 1)? != Some(csim_value(1, 11)) || get(
+        rd, head, rows, 2)? != Some(csim_value(2, 12)) {
+        return Error(Missing("recovery lost an acknowledged frame"))
+    }
+    drop(take rd)
+    close(take reopened)?
+    let _ = sim_disk_unmount(take root, take server)
+    Ok(())
+}

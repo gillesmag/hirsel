@@ -4,18 +4,29 @@ use std::{fs, path::Path, process::Command};
 
 const SWEEP: &str = "store@1/store/test_directory_recovery_allocation_sweep";
 
-#[test]
-fn allocation_sweep() {
-    let law = PackageLaw::new();
+fn store_overlay(law: &PackageLaw) -> std::path::PathBuf {
     let source = law.libraries.join("programs/store");
     let overlay = law.path("store");
     fs::create_dir(&overlay).unwrap();
     for item in fs::read_dir(&source).unwrap() {
         let item = item.unwrap();
         if item.path().extension().is_some_and(|ext| ext == "hirsel") {
-            fs::copy(item.path(), overlay.join(item.file_name())).unwrap();
+            // Remote execution supplies read-only inputs. Create a writable fixture copy.
+            fs::write(
+                overlay.join(item.file_name()),
+                fs::read(item.path()).unwrap(),
+            )
+            .unwrap();
         }
     }
+    overlay
+}
+
+#[test]
+fn allocation_sweep() {
+    let law = PackageLaw::new();
+    let overlay = store_overlay(&law);
+    let source = law.libraries.join("programs/store");
     law.write(
         "store/recovery_admission.hirsel",
         r#"
@@ -150,4 +161,59 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     assert_eq!(tests.len(), 1, "{stdout}");
     assert_eq!(tests[0]["definition"], SWEEP);
     print!("{}", tests[0]["stdout"].as_str().unwrap());
+}
+
+#[test]
+fn rotation_refusal() {
+    const EXACT: &str = "store@1/store/test_directory_rotation_refusal";
+    let law = PackageLaw::new();
+    let overlay = store_overlay(&law);
+    let worker_path = overlay.join("store-dir-journal-worker.hirsel");
+    let worker = fs::read_to_string(&worker_path).unwrap();
+    // Only the copied worker consumes the one-shot marker. Increase the real
+    // successor END payload reservation beyond its grant inside disk_allocation.
+    let worker = worker.replace(
+        "let (take path, take end_path, take journal, take end_bytes) =",
+        r#"let payload_room = if disk_exists(d, "REFUSE-END")? {
+        manifest.disk_io(host.remove(d, "REFUSE-END"))?
+        1073741824u64
+    } else {
+        8u64
+    }
+    let (take path, take end_path, take journal, take end_bytes) ="#,
+    );
+    fs::write(
+        worker_path,
+        worker.replace(
+            "let mut payload: Bytes = list.with_capacity(8)",
+            "let mut payload: Bytes = list.with_capacity(payload_room)",
+        ),
+    )
+    .unwrap();
+    let manifest = fs::read_to_string(law.libraries.join("programs/store/hirsel.hcfg")).unwrap()
+        .replacen("tests: Some(Tests(\n        sources: [",
+            "tests: Some(Tests(\n        sources: [(\"store_rotation_refusal_laws.hirsel\", \"store\"),", 1)
+        .replacen("runs: [", &format!("runs: [({EXACT:?}, TestRun(root_limit: Some(536870912))),"), 1);
+    fs::write(overlay.join("hirsel.hcfg"), manifest).unwrap();
+    let options = native_options(Backend::Cranelift, law.dir.path());
+    let Link::Driver(cc) = options.link else {
+        unreachable!()
+    };
+    let stdout = PackageLaw::pass(law.run(&[
+        "test",
+        overlay.to_str().unwrap(),
+        "--cc",
+        cc.to_str().unwrap(),
+        "--exact",
+        EXACT,
+        "--test-timeout",
+        "300",
+        "--rerun",
+        "--json",
+    ]));
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let tests = report["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 1, "{stdout}");
+    assert_eq!(tests[0]["definition"], EXACT, "{stdout}");
+    assert_eq!(tests[0]["status"], 0, "{stdout}");
 }
