@@ -38,7 +38,6 @@ case "${1:-}" in
     (( $# == 0 )) || usage
     printf '%q --unpack DIR\n' "$here/install"
     assets=(bootstrap_llvm static_lld engine_llvm bolt_tools)
-    [[ "$suffix" == _aarch64 ]] || assets+=(wasm_lld)
     for key in "${assets[@]}"; do
       read -r _ _ asset <<< "$(lock_value "$key$suffix")"
       echo "# $(lock_value asset_pool)/$asset"

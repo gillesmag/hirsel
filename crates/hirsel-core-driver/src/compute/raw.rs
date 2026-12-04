@@ -107,36 +107,54 @@ impl Units {
 #[derive(Clone)]
 pub struct ComputeKit {
     root: PathBuf,
+    prefix: PathBuf,
 }
 
 impl ComputeKit {
     pub fn open(directory: &Path) -> io::Result<Self> {
-        Ok(Self {
-            root: directory.canonicalize()?,
-        })
+        let root = directory.canonicalize()?;
+        let prefix = directory
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .canonicalize()?;
+        if !root.starts_with(&prefix) {
+            return Err(io::Error::other(format!(
+                "compute kit {} escapes the installation",
+                directory.display()
+            )));
+        }
+        Ok(Self { root, prefix })
     }
 
     pub fn directory(&self) -> &Path {
         &self.root
     }
 
-    fn input(&self, name: &str) -> io::Result<PathBuf> {
-        let path = self.root.join(name);
+    fn contained_input(root: &Path, name: &str) -> io::Result<PathBuf> {
+        let path = root.join(name);
         let resolved = path.canonicalize().map_err(|error| {
             io::Error::new(error.kind(), format!("{}: {error}", path.display()))
         })?;
-        if !resolved.starts_with(&self.root) {
+        if !resolved.starts_with(root) {
             return Err(io::Error::other(format!(
-                "compute input {} escapes the target kit",
+                "compute input {} escapes the target kit or installation",
                 path.display()
             )));
         }
-        // The linker selects its port from argv[0].
         Ok(path)
     }
 
+    fn input(&self, name: &str) -> io::Result<PathBuf> {
+        Self::contained_input(&self.root, name)
+    }
+
+    fn linker(&self) -> io::Result<PathBuf> {
+        Self::contained_input(&self.prefix, crate::tool_inputs::INSTALLED_LINKER)
+    }
+
     pub(super) fn identity(&self) -> io::Result<hirsel_core_ids::ContentHash> {
-        let mut inputs = vec!["bin/clang", "bin/wasm-ld", "compute-rt.a"];
+        let mut inputs = vec!["bin/clang", "compute-rt.a"];
         inputs.extend(self.frontend_libraries());
         let mut files = inputs
             .into_iter()
@@ -148,11 +166,16 @@ impl ComputeKit {
             files.push(self.input(&format!("include/{}", name.to_string_lossy()))?);
         }
         files.sort_unstable();
-        let digests = files
+        let digest = |path: &Path| crate::tool_inputs::recipe_file(path).map(|file| file.content);
+        let kit = files
             .iter()
-            .map(|path| crate::tool_inputs::recipe_file(path).map(|file| file.content))
+            .map(|path| digest(path))
             .collect::<io::Result<Vec<_>>>()?;
-        crate::native::key("hirsel.compute.kit.v1", &digests)
+        let linker = digest(&self.linker()?)?;
+        let library = hirsel_host_tools::INSTALLED_LINKER_LIBRARY
+            .map(|name| Self::contained_input(&self.prefix, name).and_then(|path| digest(&path)))
+            .transpose()?;
+        crate::native::key("hirsel.compute.kit.v2", &(kit, linker, library))
     }
 
     fn command(&self, program: &Path) -> Command {
@@ -322,7 +345,7 @@ pub(super) fn link(
             .arg("-o")
             .arg(&bitcode),
     )?;
-    let linker = kit.input("bin/wasm-ld")?;
+    let linker = kit.linker()?;
     let exports: &[&str] = match boundary {
         Boundary::Words => &["raw_words", "raw_call"],
         Boundary::Frame { .. } => emit::ABI_FUNCTIONS,
@@ -330,6 +353,7 @@ pub(super) fn link(
     execute(
         &linker,
         kit.command(&linker)
+            .args(["-flavor", "wasm"])
             .args(LINK_PROFILE)
             .args(exports.iter().map(|name| format!("--export={name}")))
             .arg(format!("--initial-memory={bytes}"))

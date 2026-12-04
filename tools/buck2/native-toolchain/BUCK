@@ -1,4 +1,4 @@
-load("//tools/native-toolchain:pins.bzl", "BOOTSTRAP_LLVM", "DARWIN_HEADERS", "DIST_SYSROOT", "LINK_KIT", "LLVM_SOURCE", "NATIVE", "STATIC_LLD", "VALGRIND_DEBS", "WASM_LLD")
+load("//tools/native-toolchain:pins.bzl", "BOOTSTRAP_LLVM", "DARWIN_HEADERS", "DIST_SYSROOT", "LINK_KIT", "LLVM_SOURCE", "NATIVE", "STATIC_LLD", "VALGRIND_DEBS")
 load(":defs.bzl", "darwin_sysroots", "link_kit", "toolchain_proof", "unpack_toolchain")
 
 http_file(name = "darwin-headers-archive", urls = [DARWIN_HEADERS["url"]], sha256 = DARWIN_HEADERS["sha256"], size_bytes = DARWIN_HEADERS["size"], visibility = ["root//:"])
@@ -18,7 +18,6 @@ http_file(name = "llvm-bootstrap", urls = [BOOTSTRAP_LLVM["url"]], sha256 = BOOT
 
 # The image's bin/ld.lld: the static PIE that build-static-lld makes (llvm-23.lock).
 http_file(name = "static-lld", urls = [STATIC_LLD["url"]], sha256 = STATIC_LLD["sha256"], size_bytes = STATIC_LLD["size"])
-http_file(name = "wasm-lld", urls = [WASM_LLD["url"]], sha256 = WASM_LLD["sha256"], size_bytes = WASM_LLD["size"], visibility = ["root//:"])
 http_file(name = "llvm-source", urls = [LLVM_SOURCE["url"]], sha256 = LLVM_SOURCE["sha256"], visibility = ["root//:"])
 
 unpack_toolchain(

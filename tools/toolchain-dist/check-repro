@@ -191,7 +191,7 @@ def check_std_jobs(source, work, llvm, llvm_source=None, compute_archive=None):
         else:
             runtime_archive.verify(llvm_source, digest)
         extracted = scratch / 'source'
-        runtime_archive.extract_source(llvm_source, extracted, full=False)
+        runtime_archive.extract_source(llvm_source, extracted)
         llvm_tree, = extracted.iterdir()
         def build_at(arm):
             jobs, run = arm

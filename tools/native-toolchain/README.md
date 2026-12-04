@@ -28,24 +28,16 @@ https://github.com/hirsel-lang/hirsel/releases/tag/toolchain-llvm-23.1.5.
 
 ## Freestanding compute compiler tools
 
-The distribution build installs Clang, wasm-ld, headers and runtime bitcode
-under `PREFIX/compute`. The linker includes the LLVM WebAssembly backend.
-The `wasm_lld` record pins the Linux x86-64 host bundle's linker. The
-`linker()` recipe in `build-compute-kit` uses Bazel 8.7.0 to build
-`@llvm-project//lld:wasm-ld --config=hermetic-toolchain -c opt` from the
-locked LLVM source. Buck2 builds the runtime from the same source and checks
-the installed kit with `test-wasm32-compute-dx`.
+The distribution build installs Clang, headers and runtime bitcode under
+`PREFIX/compute`. Compute uses the installation's `bin/ld.lld -flavor wasm`.
+The native and Compute links share the pinned executable. On Darwin its
+installed libLLVM dylib also contributes to the Compute toolchain identity.
 
-To stage the same kit for the raw Wasm laws, run
-`tools/native-toolchain/build-compute-kit HOST LLVM_PREFIX PREFIX WORK`.
+To stage the Compute inputs in a prefix that already contains the native
+linker, run `tools/native-toolchain/build-compute-kit HOST LLVM_PREFIX PREFIX WORK`.
 Choose `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` or
-`aarch64-apple-darwin` for HOST. On Linux AArch64 the recipe verifies
-`static_lld_aarch64` and installs that linker's Wasm port as `compute/bin/wasm-ld`.
-The AArch64 compute Clang, headers and stock shared libraries come from
-`bootstrap_llvm_aarch64`. Hosts that build the linker with Bazel verify the
-LLVM source and Bazel pins first. Use the Kiln configuration from `tools/buck2/prepare.py`
-or pass `--local` on a release runner. The Darwin linker targets the deployment
-floor recorded in the link kit.
+`aarch64-apple-darwin` for HOST. Buck2 builds the runtime from the locked LLVM
+source and checks the installed kit with `test-wasm32-compute-dx`.
 
 ## Static ld.lld
 

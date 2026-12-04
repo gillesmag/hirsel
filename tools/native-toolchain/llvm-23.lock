@@ -9,10 +9,6 @@
 #   bolt_tools_aarch64, engine_llvm_aarch64: the ARM64 builds of those two records, by the same scripts
 #   static_lld <sha256> <size> <asset>   the image's bin/ld.lld, built from source_url
 #                                        by build-static-lld (README.md)
-#   wasm_lld <sha256> <size> <asset>   the Linux x86-64 compute kit's bin/wasm-ld,
-#                                        built from source_url by linker() in build-compute-kit
-#                                        with Bazel 8.7.0 and the target and flags below
-#                                        @llvm-project//lld:wasm-ld --config=hermetic-toolchain -c opt
 #   engine_llvm <sha256> <size> <asset>  the compiler's libLLVM.so.23.1 (the tree's engine/),
 #                                        built from source_url by build-libllvm (README.md)
 #   darwin_llvm <sha256> <size> <asset>  a Mac host's tree: libLLVM.23.1.dylib, the ld.lld that
@@ -42,12 +38,11 @@ bootstrap_llvm 54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4 
 bootstrap_llvm_aarch64 5f8619381bb7bb462c533cb80b6efdbc5c9a0245a1dbd7970a86e63d39f71ce5 38138256 llvm-23.1.5-bootstrap-manylinux_2_28-aarch64.tar.xz
 bolt_tools b108a9575324c8989c9ba5ca85796feeb8f26b59c08ac4b7f4f04a3817ab8311 12513160 llvm-bolt-23.1.5-manylinux_2_28-x86_64.tar.xz
 bolt_tools_aarch64 bf713f46ae076821648e2040d9b24ec831cb79f07994e9df90efe207bfe75d04 10652152 llvm-bolt-23.1.5-manylinux_2_28-aarch64.tar.xz
-static_lld b4b18b795ed21524950815860c7351ebbaf0ce4fd0ef4599d75b25ccc96904df 80753904 ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x86_64
+static_lld 9866951352cf7a1cf3d4690908e630f4aaa0afdef26bbbdbf9b0b717f8093090 82716624 ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-x86_64
 static_lld_aarch64 4279f5e42ec9b812293c8dbc144540665247318000e0dd0da90f8a4770ff03cb 73169672 ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-aarch64-armgnu14
-wasm_lld e3e306e6ff83a6e79b2391f2e748d100121bfe3d5c6a6fa2d1559191f4efde60 81792568 wasm-ld-23.1.5-manylinux_2_28-x86_64
 engine_llvm 79f22f6dfa99adb6681e5850356e64d48f7f7d5c8e4a1f7c0d73ba7d3db87ad5 137286992 libLLVM-23.1.5-engine-bolt-manylinux_2_28-x86_64.so
 engine_llvm_aarch64 f87f165e94e61696801ba562f49f1d96d4cac5aa9bfc5e2b0584958925ea1b08 157396832 libLLVM-23.1.5-engine-bolt-manylinux_2_28-aarch64.so
-darwin_llvm 0b85435bf6a88dd1763a6fac6d5f04d5158c8e6d96558e78b6bdecb767160a6a 22061236 llvm-23.1.5-darwin-tools-macos26.0-arm64-objcopy.tar.xz
+darwin_llvm 74e707d954698089a37c610e3d8f7c1fb7ceb2cb3130bda609f4cef74e107625 22388904 llvm-23.1.5-darwin-tools-macos26.0-arm64-objcopy-elf-macho-wasm.tar.xz
 darwin_clang aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff 1569733272 https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.xz
 engine_llvm_guard 0.6470
 engine_llvm_guard_aarch64 0.6591

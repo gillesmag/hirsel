@@ -96,29 +96,34 @@ b0(v0: f64, v1: f64, v2: f64):
     wf::module(&module).map_err(|e| format!("{e:?}"))?;
     let roots = [module.identity(module.functions[0].instance)];
     let dir = tempfile::tempdir()?;
+    let compute = dir.path().join("compute");
+    let source_prefix = kit.directory().parent().expect("installed compute prefix");
+    std::fs::create_dir(&compute)?;
     for family in ["bin", "include", "lib"] {
         let source = kit.directory().join(family);
         if source.is_dir() {
-            std::fs::create_dir(dir.path().join(family))?;
+            std::fs::create_dir(compute.join(family))?;
             for entry in std::fs::read_dir(source)? {
                 let entry = entry?;
-                std::fs::copy(
-                    entry.path(),
-                    dir.path().join(family).join(entry.file_name()),
-                )?;
+                std::fs::copy(entry.path(), compute.join(family).join(entry.file_name()))?;
             }
         }
     }
+    for path in std::iter::once("bin/ld.lld").chain(hirsel_host_tools::INSTALLED_LINKER_LIBRARY) {
+        let destination = dir.path().join(path);
+        std::fs::create_dir_all(destination.parent().unwrap())?;
+        std::fs::copy(source_prefix.join(path), destination)?;
+    }
     // An empty ar archive lets the true linker diagnose a reached, absent symbol.
-    std::fs::write(dir.path().join("compute-rt.a"), b"!<arch>\n")?;
-    let broken = ComputeKit::open(dir.path())?;
+    std::fs::write(compute.join("compute-rt.a"), b"!<arch>\n")?;
+    let broken = ComputeKit::open(&compute)?;
     let link =
         |k: &ComputeKit| hirsel_core_driver::compute::link_module(&module, &roots, k, PROFILE);
     let error = link(&broken)
         .expect_err("linked a missing FMA runtime")
         .to_string();
     assert!(error.contains("undefined symbol: fma"), "{error}");
-    let clang = dir.path().join("bin/clang");
+    let clang = compute.join("bin/clang");
     std::fs::remove_file(&clang)?;
     std::os::unix::fs::symlink(kit.directory().join("bin/clang"), &clang)?;
     let error = link(&broken)

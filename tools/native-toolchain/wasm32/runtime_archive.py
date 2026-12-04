@@ -40,13 +40,9 @@ def verify(path, checksum, size=None):
             raise SystemExit(f"{path}: SHA-256 differs from the pinned build input")
 
 
-def extract_source(archive, extracted, *, full):
-    """Extract the full LLVM tree (for Bazel wasm-ld builds) or only the ~28 MiB
-    guest-runtime headers, builtins and licenses needed when wasm-ld is pinned."""
+def extract_source(archive, extracted):
+    """Extract the guest-runtime headers, builtins and licenses."""
     with tarfile.open(archive) as tar:
-        if full:
-            tar.extractall(extracted, filter="tar")
-            return
         for member in tar:
             parts = member.name.split("/", 1)
             relative = parts[1] if len(parts) > 1 else ""

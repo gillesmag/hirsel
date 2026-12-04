@@ -1,87 +1,17 @@
 #!/usr/bin/env python3
 """Install the pinned compiler tools and runtime for freestanding Wasm."""
 import argparse
-import configparser
 from pathlib import Path
-import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 
 from llvm_lock import parse_lock
 from wasm32.runtime_archive import build as build_guest_runtime, extract_source, fetch, verify
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-HOSTS = {
-    "x86_64-unknown-linux-gnu": "linux_x86_64",
-    "aarch64-unknown-linux-gnu": "linux_aarch64",
-    "aarch64-apple-darwin": "macos_aarch64",
-}
-LINUX_LINKERS = {"x86_64-unknown-linux-gnu": "wasm_lld", "aarch64-unknown-linux-gnu": "static_lld_aarch64"}
-BAZEL = {
-    "Linux": ("linux-x86_64", "d7606e679b78067c811096fb3d6cf135225b528835ca396e3a4dddf957859544"),
-    "Darwin": ("darwin-arm64", "575f20fb23955e02f73519befd180df635b4ed0960c60f0e70fcc8d74014a713"),
-}
-
-
-def kiln_config(path):
-    config = configparser.ConfigParser(interpolation=None)
-    config.read(ROOT / ".buckconfig.local")
-    re = config["buck2_re_client"]
-    properties = next(row["remote_properties"] for row in config.values() if "remote_properties" in row)
-    path.write_text("\n".join([
-        "build --spawn_strategy=remote",
-        "build --remote_download_outputs=toplevel",
-        "build --remote_executor=grpcs://" + re["engine_address"],
-        "build --remote_instance_name=" + re["instance_name"],
-        "build --tls_certificate=" + re["tls_ca_certs"],
-        "build --tls_client_certificate=" + re["tls_client_cert"],
-        "build --tls_client_key=" + re["tls_client_cert"],
-        "build --remote_default_exec_properties=" + properties,
-    ]) + "\n")
-
-
-def linker(tree, host, work, local, jobs):
-    workspace = tree / "utils/bazel"
-    version = (workspace / ".bazelversion").read_text().strip()
-    if version != "8.7.0":
-        raise SystemExit("the LLVM source needs a new Bazel pin")
-    machine, sha256 = BAZEL[platform.system()]
-    name = f"bazel-{version}-{machine}"
-    executable = work / name
-    fetch(executable, f"https://releases.bazel.build/{version}/release/{name}", sha256)
-    executable.chmod(0o755)
-    manifest = workspace / "MODULE.bazel"
-    invocation = 'llvm_configure(name = "llvm-project")'
-    text = manifest.read_text()
-    if text.count(invocation) != 1:
-        raise SystemExit("expected one LLVM target configuration")
-    manifest.write_text(text.replace(
-        invocation, 'llvm_configure(name = "llvm-project", targets = ["WebAssembly", "AArch64", "X86"])'))
-    bazel = [executable, "--output_user_root=" + str(work / "bazel-cache"), "--nosystem_rc", "--nohome_rc"]
-    if not local:
-        rc = tree.parent / "kiln.bazelrc"
-        kiln_config(rc)
-        bazel.append("--bazelrc=" + str(rc))
-    options = ["--config=hermetic-toolchain", "-c", "opt", "--platforms=@llvm//platforms:" + HOSTS[host]]
-    if jobs is not None:
-        options.append(f"--jobs={jobs}")
-    if host == "aarch64-apple-darwin":
-        floor = subprocess.check_output(
-            [sys.executable, ROOT / "tools/buck2/apple_records.py", "macos", "floor"], text=True).strip()
-        options.append("--macos_minimum_os=" + floor)
-    target = "@llvm-project//lld:wasm-ld"
-    try:
-        subprocess.run([*bazel, "build", *options, target], cwd=workspace, check=True)
-        files = subprocess.check_output(
-            [*bazel, "cquery", *options, "--output=files", target], cwd=workspace, text=True).splitlines()
-        artifact, = (workspace / file for file in files if Path(file).name == "wasm-ld")
-        return artifact
-    except BaseException:
-        subprocess.run([*bazel, "shutdown"], cwd=workspace, check=False)
-        raise
+LINUX = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
+HOSTS = (*LINUX, "aarch64-apple-darwin")
 
 
 def install(args):
@@ -98,14 +28,8 @@ def install(args):
         fetch(archive, source_url, source_sha256)
     else:
         verify(archive, source_sha256)
-    wasm_ld = args.wasm_ld
-    if wasm_ld is None and LINUX_LINKERS.get(args.host) == "static_lld_aarch64":
-        wasm_ld = llvm / "bin/ld.lld"
-    if wasm_ld is not None:
-        digest, size, _ = lock[LINUX_LINKERS[args.host]]
-        verify(wasm_ld, digest, int(size))
     with tempfile.TemporaryDirectory(dir=work) as extracted, tempfile.TemporaryDirectory(dir=destination.parent) as staging:
-        extract_source(archive, extracted, full=wasm_ld is None)
+        extract_source(archive, extracted)
         tree, = Path(extracted).iterdir()
         kit = Path(staging) / "compute"
         for directory in ("bin", "include"):
@@ -118,7 +42,7 @@ def install(args):
             shutil.copyfile(path, kit / "include" / path.name)
         clang = kit / "bin/clang"
         shutil.copy2(llvm / "bin/clang", clang)
-        if args.host in LINUX_LINKERS:
+        if args.host in LINUX:
             (kit / "lib").mkdir()
             for name in ("libLLVM.so.23.1", "libclang-cpp.so.23.1"):
                 shutil.copy2(library / name, kit / "lib" / name)
@@ -127,17 +51,6 @@ def install(args):
             subprocess.run(["install_name_tool", "-delete_rpath", "@loader_path/../lib", clang], check=True)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", clang], check=True)
         build_guest_runtime(tree, build_llvm / "bin", kit / "compute-rt.a", args.jobs or 1)
-        if wasm_ld is not None:
-            shutil.copyfile(wasm_ld, kit / "bin/wasm-ld")
-            (kit / "bin/wasm-ld").chmod(0o755)
-        else:
-            src = linker(tree, args.host, work, args.local, args.jobs)
-            try:
-                shutil.copy2(src, kit / "bin/wasm-ld")
-            finally:
-                bazel = next(work.glob("bazel-8.7.0-*"))
-                subprocess.run([bazel, "--output_user_root=" + str(work / "bazel-cache"), "shutdown"],
-                               cwd=tree / "utils/bazel", check=True)
         shutil.copyfile(tree / "llvm/LICENSE.TXT", kit / "LICENSE-LLVM.txt")
         shutil.copyfile(tree / "lld/LICENSE.TXT", kit / "LICENSE-LLD.txt")
         shutil.copyfile(tree / "libc/LICENSE.TXT", kit / "LICENSE-libc.txt")
@@ -151,14 +64,10 @@ def main():
     parser.add_argument("llvm", type=Path)
     parser.add_argument("prefix", type=Path)
     parser.add_argument("work", type=Path)
-    parser.add_argument("--local", action="store_true")
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--source-archive", type=Path)
-    parser.add_argument("--wasm-ld", type=Path)
     parser.add_argument("--build-llvm", type=Path, help="host LLVM tree when the shipped tools are cross-built")
     args = parser.parse_args()
-    if args.wasm_ld is not None and args.host not in LINUX_LINKERS:
-        parser.error("the pinned wasm-ld requires a Linux host")
     install(args)
 
 

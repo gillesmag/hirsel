@@ -48,18 +48,16 @@ def compute_kit_gate(out, call, Raw, host):
     kit = "//:wasm32-compute-kit"
     clang = '$(location toolchains//:clang)'
     arm = "aarch64-unknown-linux-gnu"
-    for name, triple, shipped, linker in (
-        ("wasm32-compute-kit", host, clang, "$(location //tools/buck2/native-toolchain:wasm-lld)"),
-        ("wasm32-compute-kit-arm64", arm, "$(location toolchains//:dist-arm-tools)",
-         "$(location toolchains//:dist-arm-tools)/bin/ld.lld"),
+    for name, triple, shipped in (
+        ("wasm32-compute-kit", host, clang),
+        ("wasm32-compute-kit-arm64", arm, "$(location toolchains//:dist-arm-tools)"),
     ):
         out.append("\n" + call(
             "genrule", name=name, out="compute",
             srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py"]'),
             cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {triple} '
                 f'{shipped} "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" --build-llvm {clang} '
-                '--source-archive $(location //tools/buck2/native-toolchain:llvm-source) '
-                f'--wasm-ld {linker}'))
+                '--source-archive $(location //tools/buck2/native-toolchain:llvm-source)'))
     out.append("\n" + call("hirsel_script_test", name="test-wasm32-compute-dx",
                             script="//tools/toolchain-dist:compute_smoke.py",
                             data=["//tools/toolchain-dist:compute_smoke.py", "crates/hirsel-sdk/src/compute_loader_bytes",
@@ -199,7 +197,6 @@ def native_toolchain_pins(reads, header) -> str:
     dist_sysroot = json.loads(reads.text(directory / "dist-sysroot.lock.json"))
     return (header + "BOOTSTRAP_LLVM = " + json.dumps(llvm_asset("bootstrap_llvm_aarch64" if arm else "bootstrap_llvm"), indent=4)
             + "\nSTATIC_LLD = " + json.dumps(llvm_asset("static_lld_aarch64" if arm else "static_lld"), indent=4)
-            + "\nWASM_LLD = " + json.dumps(llvm_asset("static_lld_aarch64" if arm else "wasm_lld"), indent=4)
             + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
