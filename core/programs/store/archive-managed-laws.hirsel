@@ -250,6 +250,49 @@ fn law_serving_open(tasks: Tasks, source: Dir, sim: s3.bucket.Bucket, r: Random,
         refusal.error))
 }
 
+fn law_install_serving_policy(mut db: Db, mut sink_reader: s3.Client,
+    proof: ArchivePolicyDecisionProof, key: Secret, r: Random) -> Result[(), Error] waits {
+    let id = db.store
+    let (take before, _) = preview_head(mut sink_reader, id,
+        s3.deadline_after_ms(sink_reader, DF_OP_MS))?
+    let installed = install_serving_archive_policy(mut db, proof)?
+    let (take after, tag) = preview_head(mut sink_reader, id,
+        s3.deadline_after_ms(sink_reader, DF_OP_MS))?
+    let mut witness: Bytes = list.new()
+    s3.push_tag(mut witness, tag)
+    let Some(record) = view after.protection else {
+        fail("serving installation dropped managed protection")
+    }
+    let Some(raw) = view record.installed else {
+        fail("serving worker returned before installing the decision")
+    }
+    let decision = view proof.decision
+    if installed.decision != decision || installed.head_revision != before.rev + 1 ||
+        installed.head_revision != after.rev || installed.head_etag != witness ||
+        record.installed_rev != after.rev || policy_proof(raw, decision.binding, id)? != decision {
+        fail("serving policy receipt did not witness the archive head CAS")
+    }
+    let mut wrong_lineage: ArchiveBinding = clone(decision.binding)
+    wrong_lineage.attachment_epoch += 1
+    let wrong = law_policy_proof(key, r, wrong_lineage, id, decision.policy.revision + 1, None,
+        decision.committed_at_ms + 1)
+    match install_serving_archive_policy(mut db, wrong) {
+        Error(Foreign) => (),
+        _ => fail("serving worker accepted a Fleet-signed decision for another attachment"),
+    }
+    let retry = install_serving_archive_policy(mut db, proof)?
+    let (take reread, final_tag) = preview_head(mut sink_reader, id,
+        s3.deadline_after_ms(sink_reader, DF_OP_MS))?
+    let Some(preserved) = view reread.protection else {
+        fail("serving worker removed managed protection on refusal or retry")
+    }
+    if retry != installed || final_tag != tag || reread.rev != after.rev || preserved.installed !=
+        record.installed {
+        fail("serving worker changed the installed head on refusal or retry")
+    }
+    Ok(())
+}
+
 fn managed_serving_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks,
     grant: ArchiveBinding, key: Secret) -> Result[(), Error] waits {
     let src = disk_test_directory(d)
@@ -286,7 +329,7 @@ fn managed_serving_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks,
         fail("matched open did not resume the verified binding")
     }
     let decision = law_policy_proof(key, r, selected, id, 11, Some(4u32), 110)
-    let _ = install_archive_policy(mut client, id, decision, DF_OP_MS)?
+    law_install_serving_policy(mut resumed, mut client, decision, key, r)?
     let sample = law_time_proof(key, r, selected.fleet, 115)
     record_archive_time(mut client, id, sample, DF_OP_MS)?
     let _ = archive_hold_table(mut resumed)?
@@ -361,8 +404,8 @@ fn managed_serving_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks,
     }
     let mut selected_bucket: ArchiveBinding = clone(selected)
     selected_bucket.target = Existing(bucket_id)
-    let bucket_decision = law_policy_proof(key, r, selected_bucket, bucket_id, 12, Some(5u32), 110)
-    let _ = install_archive_policy(mut bucket_reader, bucket_id, bucket_decision, DF_OP_MS)?
+    let bucket_decision = law_policy_proof(key, r, selected, bucket_id, 12, Some(5u32), 110)
+    law_install_serving_policy(mut bucket_db, mut bucket_reader, bucket_decision, key, r)?
     record_archive_time(mut bucket_reader, bucket_id, sample, DF_OP_MS)?
     let _ = bucket_law_rows_table(mut bucket_db)?
     bucket_law_commit(mut bucket_db, 1)?

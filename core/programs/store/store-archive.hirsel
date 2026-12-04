@@ -331,6 +331,10 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
                 }
                 let _ = channel.send(probe_reply, take res_checked)
             },
+            ArchiveInstallPolicy(take encoded, take reply_to) => {
+                let res = archive_worker_install_policy(mut sink, store, access_now, encoded, op_ms)
+                let _ = channel.send(reply_to, failure_result_to_rep(take res))
+            },
             ArchiveTickWake => {
                 if stopped {
                     continue

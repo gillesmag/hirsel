@@ -123,6 +123,47 @@ pub fn verify_serving_archive(mut db: Db, mut source_client: s3.Client, requeste
         base_ordinal: floor.base_ordinal, base_digest: floor.digest))
 }
 
+/// Installs a Fleet-signed decision through the open Store's managed archive worker.
+pub fn install_serving_archive_policy(mut db: Db, proof: ArchivePolicyDecisionProof) -> Result[
+    ArchivePolicyReceipt, Error] waits {
+    if !is_disk(db) {
+        return Error(Unsupported(1))
+    }
+    let control = archive_control_sender(db)?
+    let co: std.codec.Codec[ArchivePolicyDecisionProof] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    std.codec.encode(co, mut encoded, proof) ?=> |_| Limit(Manifest)
+    let (reply_tx, reply_rx): (Sender[Result[history.ArchivePolicyInstallWitness, types.Failure]],
+        Receiver[Result[history.ArchivePolicyInstallWitness, types.Failure]]) = channel.new(1)
+    if let Error(_) = channel.send(control, ArchiveInstallPolicy(take encoded, take reply_tx)) {
+        return Error(Io(Closed))
+    }
+    match channel.receive(reply_rx) {
+        Ok(take outcome) => {
+            let history.ArchivePolicyInstallWitness(head_revision, head_etag: take head_etag) =
+                failure_result_from_rep(take outcome)?
+            Ok(ArchivePolicyReceipt(decision: clone(proof.decision), head_revision,
+                head_etag: take head_etag))
+        },
+        Error(_) => Error(Io(Closed)),
+    }
+}
+
+fn archive_worker_install_policy(mut sink: s3.Client, store: types.StoreKey,
+    access: history.ArchiveShipAccess, encoded: Bytes, op_ms: u64) -> Result[
+    history.ArchivePolicyInstallWitness, Error] waits {
+    if let ManagedArchiveIncarnation(..) = access {
+        let co: std.codec.Codec[ArchivePolicyDecisionProof] = std.codec.of()
+        let proof = std.codec.decode(co, encoded) ?=> |_| Lost
+        let ArchivePolicyReceipt(head_revision, head_etag: take head_etag, ..) =
+            install_archive_policy_checked(mut sink, store_key_from_rep(store), proof, op_ms,
+            Some(clone(access)))?
+        Ok(history.ArchivePolicyInstallWitness(head_revision, head_etag: take head_etag))
+    } else {
+        Error(Foreign)
+    }
+}
+
 fn verify_activation_base(mut source_client: s3.Client, head: format.ArchiveHeadRep,
     floor: format.ArchiveBaseRowRep, scratch: Dir, op_ms: u64) -> Result[(), Error] waits {
     let parent = store_key_from_rep(head.store)

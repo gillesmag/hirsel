@@ -90,7 +90,16 @@ fn managed_floor(head: format.ArchiveHeadRep, sink: s3.Client) -> Result[Physica
 
 pub fn install_archive_policy(mut sink: s3.Client, parent: StoreId,
     proof: ArchivePolicyDecisionProof, op_ms: u64) -> Result[ArchivePolicyReceipt, Error] waits {
+    install_archive_policy_checked(mut sink, parent, proof, op_ms, None)
+}
+
+fn install_archive_policy_checked(mut sink: s3.Client, parent: StoreId,
+    proof: ArchivePolicyDecisionProof, op_ms: u64, serving: Option[history.ArchiveShipAccess]) ->
+    Result[ArchivePolicyReceipt, Error] waits {
     let (take observed, tag) = preview_head(mut sink, parent, s3.deadline_after_ms(sink, op_ms))?
+    if let Some(access) = view serving {
+        failure_result_from_rep(history.archive_ship_head_matches(observed, access))?
+    }
     let Some(old) = view observed.protection else {
         return Error(Foreign)
     }

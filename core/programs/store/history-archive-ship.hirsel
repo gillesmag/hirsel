@@ -696,11 +696,17 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
     Ok(empty_step_result(Some(take prev_head)))
 }
 
+pub type ArchivePolicyInstallWitness: send {
+    head_revision: u64,
+    head_etag: Bytes
+}
+
 pub type ArchiveLaneMsg: send =
     ArchiveStepNow(Sender[Result[ArchiveStepResult, types.Failure]])
     | ArchiveTickWake
     | ArchiveSinkHeadProbe(ArchiveHeadProbeReq)
     | ArchiveSinkGet(ArchiveSinkGetReq)
+    | ArchiveInstallPolicy(Bytes, Sender[Result[ArchivePolicyInstallWitness, types.Failure]])
     | ArchiveStop
 
 // =============================================================================
