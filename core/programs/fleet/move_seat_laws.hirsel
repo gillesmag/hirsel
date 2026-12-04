@@ -83,10 +83,16 @@ type SeatAck: codec + send {
 
 fn seat_client(net: Net, tasks: Tasks, time: Clock, address: Addr, seed: u64) ->
     runner.client.Client waits {
+    resume_seat_client(net, tasks, time, address, seed, None)
+}
+
+fn resume_seat_client(net: Net, tasks: Tasks, time: Clock, address: Addr, seed: u64, resume: Option[
+    runner.wire_client.Resume]) -> runner.client.Client waits {
     let keys = result.unwrap(runner.client.entry_keys(code.describe(seat_place)))
-    result.unwrap(runner.client.client_at(tasks, runner.client.worker_cost(SocketWorkers), net,
+    result.unwrap(runner.client.client_at(tasks, runner.client.worker_cost(SocketWithProvider), net,
         time, provide.random(seed), keys, std.wsock.defaults(std.http_origin.native_origin()),
-        address, b"127.0.0.1", Anonymous, None, 5000))
+        address, b"127.0.0.1", runner.credential.fixed(runner.fixture.token(seat_token())), resume,
+        5000))
 }
 
 fn seat_ack(mut client: runner.client.Client, key: u64, value: Bytes) -> SeatAck waits {
@@ -105,6 +111,23 @@ fn seat_read(mut client: runner.client.Client, tasks: Tasks, ack: SeatAck) waits
     let target = runner.client.query_entry(code.describe(seat_value), runner.slots())
     let seen = result.unwrap(runner.client.fence(mut client, target, ack.key, tasks, 5000))
     assert(seen.version >= ack.version && seen.value == Some(clone(ack.value)))
+}
+
+fn seat_token() -> Bytes {
+    b"g18-test-caller!"
+}
+
+fn seat_bound_caller(_grant: (), credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
+    if runner.fixture.presented(credential) != seat_token() {
+        return Error(Rejected)
+    }
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: seat_token()),
+        expires_at_ms: None)))
+}
+
+fn seat_bind_mint(_seed: (), _rows: SeatRows, _input: ()) -> Result[(), Capacity] {
+    Ok(())
 }
 
 type SeatChild: send {
@@ -170,8 +193,11 @@ fn seat_spawn(launch: platform.launcher.Launch, endpoint: s3.sim.Endpoint, net: 
         session: runner.wire_defaults(65536, std.http_origin.native_origin()), max_sessions: 1,
         proxies: list.new(), publisher_bytes: Some(1048576), listen: Network(std.net.localhost(0)),
         net, tasks, clock, random: provide.random(seed), telemetry,
-        stop: runner.Stop(lag_ms: 0, grace_ms: 1000), wire: None, grants: None, triggers: None,
-        idle: None, http: None, members: None)
+        stop: runner.Stop(lag_ms: 0, grace_ms: 1000),
+        wire: Some(runner.wire(code.describe(seat_bound_caller), 4096u64, 65536u64)), grants: Some(
+        runner.Grants(attempt: None, call: None, claim: None, bind: Some(runner.Mint(seed: (),
+        mint: seat_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))),
+        triggers: None, idle: None, http: None, members: None)
     config.session = match runner.place_wire_for_root(config, SEAT_TASK_BYTES) {
         Ok(take resolved) => take resolved,
         Error(why) => fail(runner.start_text(why)),
@@ -612,7 +638,18 @@ fn run_move_seats(tasks: Tasks, tel: Telemetry, target: Option[u64], schedule: S
                 assert(launch.assembly == seat_hash(7u8) && list.len(serving.move_envelope) > 0)
             }
         }
-        let mut after_exit = seat_client(network, tasks, time, selected.address, 9492)
+        let resume = runner.wire_client.Resume(caller: clone(ack.caller), stream: ack.stream,
+            next: ack.position)
+        let mut after_exit = resume_seat_client(network, tasks, time, selected.address, 9492,
+            Some(resume))
+        let repeated = result.unwrap(runner.client.call(mut after_exit,
+            runner.client.transact_entry(code.describe(seat_write)), (ack.key, clone(ack.value)),
+            5000))
+        let Returned(Ok(at)) = view repeated.answer else {
+            fail("B did not return the saved result for A's acknowledged position")
+        }
+        assert(at == ack.version && runner.client.resume_at(after_exit).next == ack.position + 1)
+        seat_witness(out, "B returned A's saved result at version \(at)")
         let ack_after = seat_ack(mut after_exit, 54, b"acknowledged after A's exit")
         seat_read(mut after_exit, tasks, ack_after)
         seat_ack_witness(out, ack_after)
