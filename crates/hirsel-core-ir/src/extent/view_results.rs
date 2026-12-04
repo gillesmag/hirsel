@@ -3,8 +3,9 @@
 //! ultimately needs a private copy.
 use super::*;
 use hirsel_core_layout::{FieldTy, Layout, RecipeRow, Repr, TypeRef};
+use std::borrow::Cow;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Return {
     block: usize,
     pub(super) publish: usize,
@@ -164,7 +165,7 @@ fn pointer(b: &mut Body) -> ValueId {
     v
 }
 
-fn lower_returns(b: &mut Body, returns: Vec<Return>) {
+fn lower_returns(b: &mut Body, returns: &[Return]) {
     let entry = b.blocks[0].params.get(&b.pools.values).unwrap().to_vec();
     let dest = entry[0];
     b.blocks[0].params = PoolRange::push(&mut b.pools.values, entry[1..].iter().copied());
@@ -175,7 +176,7 @@ fn lower_returns(b: &mut Body, returns: Vec<Return>) {
         .filter_map(|(i, a)| (a.base == AddressBase::Value(dest)).then_some(AddressId(i as u32)))
         .collect();
     // The former destination SSA name can now define the first returned pointer.
-    for (i, ret) in returns.into_iter().enumerate() {
+    for (i, ret) in returns.iter().enumerate() {
         let out = if i == 0 { dest } else { pointer(b) };
         b.insts[ret.publish] = Inst::Pointer {
             result: out,
@@ -345,41 +346,81 @@ enum CallEdit {
     },
 }
 
+fn select_signatures(
+    signatures: &mut Vec<Signature>,
+    functions: &[Function],
+    plans: &[Option<Vec<Return>>],
+    imported: &ViewImports,
+) -> Vec<Option<SigId>> {
+    functions
+        .iter()
+        .enumerate()
+        .map(|(i, function)| {
+            if plans[i].is_none() && !imported.views.contains_key(&FuncId(i as u32)) {
+                return None;
+            }
+            let mut sig = signatures[function.signature.index()].clone();
+            sig.dest = None;
+            sig.results.push(Ty::Ptr);
+            let index = signatures
+                .iter()
+                .position(|row| *row == sig)
+                .unwrap_or_else(|| {
+                    signatures.push(sig);
+                    signatures.len() - 1
+                });
+            Some(SigId(index as u32))
+        })
+        .collect()
+}
+
+fn changes_calls(body: &Body, changes: &[Option<SigId>]) -> bool {
+    body.calls
+        .iter()
+        .any(|call| matches!(call.callee, Callee::Direct(f) if changes[f.index()].is_some()))
+}
+
 /// Select and lower each known projecting function and its direct calls.
-fn apply(m: &mut Module, plans: Vec<Option<Vec<Return>>>, imported: &ViewImports) {
-    let mut changes = vec![None; m.functions.len()];
-    for (i, (change, returns)) in changes.iter_mut().zip(plans).enumerate() {
-        let f = &m.functions[i];
-        if returns.is_none() && !imported.views.contains_key(&FuncId(i as u32)) {
-            continue;
+fn apply(m: &mut Module, plans: &[Option<Vec<Return>>], imported: &ViewImports) {
+    let changes = select_signatures(&mut m.signatures, &m.functions, plans, imported);
+    for (i, function) in m.functions.iter_mut().enumerate() {
+        if let Some(signature) = changes[i] {
+            function.signature = signature;
         }
-        let mut sig = m.signatures[f.signature.index()].clone();
-        sig.dest = None;
-        sig.results.push(Ty::Ptr);
-        let id = m
-            .signatures
-            .iter()
-            .position(|s| *s == sig)
-            .unwrap_or_else(|| {
-                m.signatures.push(sig);
-                m.signatures.len() - 1
-            });
-        let id = SigId(id as u32);
-        let f = &mut m.functions[i];
-        *change = Some(id);
-        f.signature = id;
-        if let Some(returns) = returns {
-            lower_returns(f.body.as_mut().unwrap(), returns);
+        if let Some(body) = &mut function.body {
+            if let Some(returns) = &plans[i] {
+                lower_returns(body, returns);
+            }
+            if changes_calls(body, &changes) {
+                lower_calls(body, &m.signatures, &changes);
+            }
         }
     }
-    for f in &mut m.functions {
-        if let Some(b) = &mut f.body
-            && b.calls
-                .iter()
-                .any(|c| matches!(c.callee, Callee::Direct(g) if changes[g.index()].is_some()))
-        {
-            lower_calls(b, &m.signatures, &changes);
+}
+
+/// The tentative convention is shared across the full call graph. Each
+/// equation evaluates only its own body under that convention.
+struct Trial<'a> {
+    plans: &'a [Option<Vec<Return>>],
+    signatures: Vec<Signature>,
+    changes: Vec<Option<SigId>>,
+}
+
+impl Trial<'_> {
+    fn body<'b>(&self, i: usize, source: &'b Body) -> Cow<'b, Body> {
+        let returns = self.plans[i].as_deref();
+        let calls = changes_calls(source, &self.changes);
+        if returns.is_none() && !calls {
+            return Cow::Borrowed(source);
         }
+        let mut body = source.clone();
+        if let Some(returns) = returns {
+            lower_returns(&mut body, returns);
+        }
+        if calls {
+            lower_calls(&mut body, &self.signatures, &self.changes);
+        }
+        Cow::Owned(body)
     }
 }
 
@@ -388,15 +429,23 @@ use super::projections::{Arm, Origins, Root};
 /// Evaluate return equations over the call graph. Empty sets start recursive
 /// components at bottom. An unknown origin invalidates every return using it.
 pub(crate) fn projected_summaries(m: &Module) -> Vec<Option<Vec<Arm>>> {
-    infer(m, &ViewImports::new())
+    infer(m, &ViewImports::new(), None)
 }
 
-fn infer(m: &Module, imported: &ViewImports) -> Vec<Option<Vec<Arm>>> {
+fn infer(m: &Module, imported: &ViewImports, trial: Option<&Trial<'_>>) -> Vec<Option<Vec<Arm>>> {
+    let signatures = trial.map_or(m.signatures.as_slice(), |trial| &trial.signatures);
+    let signature = |i: usize, function: &Function| {
+        let id = trial
+            .and_then(|trial| trial.changes[i])
+            .unwrap_or(function.signature);
+        &signatures[id.index()]
+    };
     let mut summaries: Vec<_> = m
         .functions
         .iter()
-        .map(|f| {
-            let sig = &m.signatures[f.signature.index()];
+        .enumerate()
+        .map(|(i, f)| {
+            let sig = signature(i, f);
             (sig.dest.is_none() && !sig.anchors.is_empty() && f.body.is_some()).then(Vec::new)
         })
         .collect();
@@ -414,8 +463,9 @@ fn infer(m: &Module, imported: &ViewImports) -> Vec<Option<Vec<Arm>>> {
             }
             let f = &m.functions[i];
             let b = f.body.as_ref().unwrap();
-            let sig = &m.signatures[f.signature.index()];
-            let proof = Origins::new(b, m, sig, &summaries);
+            let b = trial.map_or_else(|| Cow::Borrowed(b), |trial| trial.body(i, b));
+            let sig = signature(i, f);
+            let proof = Origins::new(&b, m, signatures, sig, &summaries);
             let mut arms = Vec::new();
             let mut valid = true;
             for (bi, term) in b.terminators.iter().enumerate() {
@@ -612,11 +662,15 @@ fn specialize_views(m: &mut Module, recipes: &[RecipeRow], imported: &ViewImport
     if imported.views.is_empty() && plans.iter().all(Option::is_none) {
         return;
     }
-    // Analyze tentative pointer results together. This lets a caller forward
-    // its callee's projection, including around a recursive component.
-    let mut trial = m.clone();
-    apply(&mut trial, plans.clone(), imported);
-    let summaries = infer(&trial, imported);
+    let mut signatures = m.signatures.clone();
+    let changes = select_signatures(&mut signatures, &m.functions, &plans, imported);
+    let trial = Trial {
+        plans: &plans,
+        signatures,
+        changes,
+    };
+    let summaries = infer(m, imported, Some(&trial));
+    drop(trial);
     for (i, plan) in plans.iter_mut().enumerate() {
         let dest = m.signatures[m.functions[i].signature.index()]
             .dest
@@ -628,11 +682,11 @@ fn specialize_views(m: &mut Module, recipes: &[RecipeRow], imported: &ViewImport
             *plan = None;
         }
     }
-    apply(m, plans, imported);
+    apply(m, &plans, imported);
 }
 
 pub(crate) fn check_view_returns(m: &Module, imported: &ViewImports) -> Result<(), String> {
-    let summaries = infer(m, imported);
+    let summaries = infer(m, imported, None);
     for (i, f) in m.functions.iter().enumerate() {
         let sig = &m.signatures[f.signature.index()];
         if sig.dest.is_none() && !sig.anchors.is_empty() && summaries[i].is_none() {
@@ -643,3 +697,6 @@ pub(crate) fn check_view_returns(m: &Module, imported: &ViewImports) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

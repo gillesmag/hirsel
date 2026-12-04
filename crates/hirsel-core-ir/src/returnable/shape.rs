@@ -88,7 +88,11 @@ pub(super) fn shape(
                         .get_or_init(|| {
                             let summaries = crate::extent::projected_summaries(module);
                             crate::extent::projections::Origins::new(
-                                body, module, signature, &summaries,
+                                body,
+                                module,
+                                &module.signatures,
+                                signature,
+                                &summaries,
                             )
                         })
                         .projected[name]

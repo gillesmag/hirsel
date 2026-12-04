@@ -116,8 +116,7 @@ pub(super) fn specialize(
         } else {
             continue;
         };
-        let mut twin = f.clone();
-        twin.body = body;
+        let mut twin = Function { body, ..*f };
         let mut sig = m.signatures[f.signature.index()].clone();
         let ty = sig.dest.take().unwrap();
         sig.params[param] = Param::Address {

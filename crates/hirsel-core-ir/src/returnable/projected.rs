@@ -72,6 +72,7 @@ pub(super) fn verify(
                 Origins::new(
                     body,
                     module,
+                    &module.signatures,
                     signature,
                     &crate::extent::projected_summaries(module),
                 )

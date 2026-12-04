@@ -132,6 +132,7 @@ impl Origins {
     pub(crate) fn new(
         b: &Body,
         m: &Module,
+        signatures: &[Signature],
         signature: &Signature,
         summaries: &[Option<Vec<Arm>>],
     ) -> Self {
@@ -171,7 +172,7 @@ impl Origins {
             }
         }
         let elements = super::list_projection::elements(b);
-        let holders = borrowed_holders(b, m);
+        let holders = borrowed_holders(b, signatures);
         for (i, a) in b.addresses.iter().enumerate() {
             let id = AddressId(i as u32);
             if let Some(&header) = elements.get(&id) {
@@ -216,7 +217,7 @@ impl Origins {
                 }
                 Inst::Call { call } => {
                     let c = &b.calls[call.index()];
-                    let sig = &m.signatures[c.signature.index()];
+                    let sig = &signatures[c.signature.index()];
                     if sig.dest.is_some() || sig.results != [Ty::Ptr] || sig.anchors.is_empty() {
                         continue;
                     }
@@ -302,7 +303,7 @@ pub type Arm = (usize, PlaceTy, bool);
 /// place and is never written, dropped or moved through any name derived from
 /// it. Such a slot lends its holder: following the copy reaches what the
 /// source reaches. A slot with any other use has no sources.
-fn borrowed_holders(b: &Body, m: &Module) -> Vec<Vec<AddressId>> {
+fn borrowed_holders(b: &Body, signatures: &[Signature]) -> Vec<Vec<AddressId>> {
     let mut sources = vec![Vec::new(); b.slots.len()];
     let whole = |a: AddressId| match b.addresses[a.index()] {
         AddressInfo {
@@ -331,7 +332,7 @@ fn borrowed_holders(b: &Body, m: &Module) -> Vec<Vec<AddressId>> {
     if sources.iter().all(Vec::is_empty) {
         return sources;
     }
-    let from = super::provenance(b, &m.signatures);
+    let from = super::provenance(b, signatures);
     let nv = b.values.len();
     let mut written = |name: usize| {
         for &s in &from[name] {
@@ -353,7 +354,7 @@ fn borrowed_holders(b: &Body, m: &Module) -> Vec<Vec<AddressId>> {
             }
             Inst::Call { call } => {
                 let c = &b.calls[call.index()];
-                let sig = &m.signatures[c.signature.index()];
+                let sig = &signatures[c.signature.index()];
                 let skip = usize::from(sig.dest.is_some());
                 if let Callee::Indirect(v) = c.callee {
                     written(v.index());
