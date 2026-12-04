@@ -30,6 +30,15 @@ OPERATOR_ROOT_TEST_CASES = _OPERATOR_ROOT_EXISTING_CASES + _OPERATOR_ROOT_ROUTED
 # The profiler exercises perf_event_open on a child of the test process.
 HOST_TEST_BINARIES = ["hirsel-prof-unittest"]
 
+# Split ordinary compiled test names. Dedicated cases keep their owners.
+PARALLEL_TEST_SHARDS = {
+    "hirsel-cranelift-test-core_native": 4,
+    "hirsel-core-program-tests-test-cranelift_source": 4,
+    "hirsel-core-program-tests-test-cranelift_source_aarch64": 4,
+    "hirsel-core-program-tests-test-llvm_source": 4,
+    "hirsel-core-program-tests-unittest": 4,
+}
+
 # File ring laws need native io_uring. The runtime laws also require a
 # filesystem that supports durable O_DIRECT.
 FILE_RING_TEST_CASES = {

@@ -14,7 +14,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
-load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
+load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
 load(":runtime_archives.bzl", _hirsel_exec_helpers = "hirsel_exec_helpers")
@@ -435,15 +435,24 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
     selection_env = {"HIRSEL_TEST_HOST_CASES": " ".join(host_cases)} if host_cases else {}
     if pool_cases:
         selection_env["HIRSEL_TEST_POOL_CASES"] = " ".join(pool_cases)
-    sharded = bool(host_cases or pool_cases)
-    _rust_test(
-        name = name + "-shard-1" if sharded else name,
-        labels = ["local-execution"] if name in HOST_TEST_BINARIES else [],
-        exec_compatible_with = test_platform(name),
-        pool = not (TESTS_ON_HOST or name in HOST_TEST_BINARIES),
-        extra_env = selection_env,
-        **common
-    )
+    shard_count = PARALLEL_TEST_SHARDS.get(name, 1)
+    sharded = bool(host_cases or pool_cases or shard_count > 1)
+    ordinary_targets = []
+    for index in range(shard_count):
+        target = "{}-shard-{}".format(name, index + 1) if sharded else name
+        ordinary_targets.append(":" + target)
+        shard_env = dict(selection_env)
+        if shard_count > 1:
+            shard_env["HIRSEL_TEST_SHARD_COUNT"] = str(shard_count)
+            shard_env["HIRSEL_TEST_SHARD_INDEX"] = str(index)
+        _rust_test(
+            name = target,
+            labels = ["local-execution"] if name in HOST_TEST_BINARIES else [],
+            exec_compatible_with = test_platform(name),
+            pool = not (TESTS_ON_HOST or name in HOST_TEST_BINARIES),
+            extra_env = shard_env,
+            **common
+        )
     isolated_common = {key: value for key, value in common.items() if key != "args"}
     if sharded:
         _rust_test(
@@ -456,7 +465,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
         )
     pool_targets = []
     for index, case in enumerate(pool_cases):
-        target = "{}-shard-{}".format(name, index + 2)
+        target = "{}-shard-{}".format(name, index + shard_count + 1)
         pool_targets.append(":" + target)
         _rust_test(
             name = target,
@@ -504,7 +513,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
     if openat2_targets:
         suite(name = name + "-openat2", tests = openat2_targets, labels = ["local-execution", "requires-openat2"])
     if sharded:
-        suite(name = name, tests = host_targets + [":" + name + "-shard-1"] + pool_targets)
+        suite(name = name, tests = host_targets + ordinary_targets + pool_targets)
 
 def _rust_test_impl(ctx):
     binaries = dict(ctx.attrs.bin_exes)

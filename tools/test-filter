@@ -110,8 +110,8 @@ def listing(binary, graph, config, arguments, *, target=None):
     return {m[1] for line in details.splitlines() if (m := re.fullmatch(r'(\S+): test', line))}
 
 
-def owners(graph, inventories):
-    result = CONSUMERS['assignments'](ROOT, graph, inventories, overrides=False)
+def owners(graph, inventories, universes):
+    result = CONSUMERS['assignments'](ROOT, graph, inventories, overrides=False, universes=universes)
     # Dedicated cases have physical ownership even under positive filters.
     for target, attrs in graph.items():
         if any(label in attrs.get('labels', []) for label in
@@ -140,11 +140,14 @@ def plan(binaries, config, arguments, graph=None):
     for binary in binaries:
         if not any(attrs.get('test_binary') == binary for attrs in graph.values()):
             raise ValueError(f'no libtest suite {binary}')
-    inventories, dealt = {}, {}
+    inventories, dealt, universes = {}, {}, {}
     for binary in binaries:
         names = listing(binary, graph, config, arguments)
         shard = 'root//:' + binary + '-shard-1'
-        if names and graph.get(shard, {}).get('extra_env', {}).get('HIRSEL_TEST_SUITE_ARG_COUNT'):
+        env = graph.get(shard, {}).get('extra_env', {})
+        if env.get('HIRSEL_TEST_SHARD_COUNT'):
+            universes[binary] = listing(binary, graph, config, ['--include-ignored'])
+        if names and env.get('HIRSEL_TEST_SUITE_ARG_COUNT'):
             # Libtest ORs positive filters. List the suite and caller selections
             # independently so a caller can only narrow the suite.
             scope = listing(binary, graph, config, [], target=shard)
@@ -161,7 +164,7 @@ def plan(binaries, config, arguments, graph=None):
         inventories[binary] = names
     if not any(inventories.values()):
         raise ValueError(f'selector {arguments!r} matched no runnable test bodies in {binaries}')
-    assigned = owners(graph, dealt)
+    assigned = owners(graph, dealt, universes)
     targets = {}
     for binary, names in inventories.items():
         for name in sorted(names):

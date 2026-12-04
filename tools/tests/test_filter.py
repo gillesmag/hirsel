@@ -37,11 +37,37 @@ class FilterOwners(unittest.TestCase):
             targets, cases = self.tool['plan'](['suite'], [], ['x'])
         self.assertEqual(targets, {host: ['x']})
         self.assertEqual(cases, {'suite': {'x'}})
-        homes = self.tool['owners'](self.graph, {'suite': {'x', 'z'}})
+        homes = self.tool['owners'](self.graph, {'suite': {'x', 'z'}}, {})
         self.assertEqual(homes[('suite', 'x')], host)
         self.assertNotEqual(homes[('suite', 'z')], host)
 
 
+
+    def test_exact_filters_keep_full_inventory_shard_owners(self):
+        names = {"alpha", "beta", "delta", "epsilon", "gamma", "host"}
+        host = 'root//:suite-openat2-1'
+        for i in range(4):
+            self.graph[f'root//:suite-shard-{i + 1}'] = dict(
+                test_binary='suite',
+                extra_env=dict(HIRSEL_TEST_SHARD_COUNT='4', HIRSEL_TEST_SHARD_INDEX=str(i),
+                               HIRSEL_TEST_HOST_CASES='host'))
+        self.graph[host] = dict(test_binary='suite', labels=['requires-openat2'],
+                                extra_env={'HIRSEL_TEST_DEDICATED_CASE': 'host'})
+        ignored = {"beta", "gamma"}
+
+        def listing(_binary, _graph, _config, args):
+            selected = {args[0]} if '--exact' in args else names
+            return selected & ignored if '--ignored' in args else selected
+
+        expected = {"alpha": 1, "beta": 2, "delta": 3, "epsilon": 4, "gamma": 1}
+        with patch.dict(self.globals, listing=listing):
+            for name in sorted(names):
+                with self.subTest(name=name):
+                    filters = [name, '--exact', *(['--ignored'] if name in ignored else [])]
+                    targets, cases = self.tool['plan'](['suite'], [], filters, self.graph)
+                    owner = host if name == 'host' else f'root//:suite-shard-{expected[name]}'
+                    self.assertEqual(targets, {owner: [name]})
+                    self.assertEqual(cases, {'suite': {name}})
 
     def test_discovery_reads_a_closed_inventory_without_a_duplicate_list_flag(self):
         for inventory in (False, True):

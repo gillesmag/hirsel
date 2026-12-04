@@ -59,14 +59,24 @@ def test_graph(root, seeds):
     return graph
 
 
-def assignments(root, graph, inventories, *, overrides=True):
-    """Deal each live binary to its main target and dedicated cases."""
+def assignments(root, graph, inventories, *, overrides=True, universes=None):
+    """Deal the selected compiled names to their ordinary or dedicated owner."""
     result = {}
+    universes = universes or {}
     for binary, cases in inventories.items():
         target = 'root//:' + binary
         if target not in graph or not graph[target].get('test_binary'):
             target += '-shard-1'
-        result.update({(binary, case): target for case in cases})
+        env = graph.get(target, {}).get('extra_env', {})
+        count = int(env.get('HIRSEL_TEST_SHARD_COUNT', 1))
+        if count == 1:
+            result.update({(binary, case): target for case in cases})
+            continue
+        excluded = set(env.get('HIRSEL_TEST_HOST_CASES', '').split())
+        excluded.update(env.get('HIRSEL_TEST_POOL_CASES', '').split())
+        for ordinal, case in enumerate(sorted(universes[binary] - excluded)):
+            if case in cases:
+                result[binary, case] = f'root//:{binary}-shard-{ordinal % count + 1}'
     if overrides:
         for target, attrs in graph.items():
             case = attrs.get('extra_env', {}).get('HIRSEL_TEST_DEDICATED_CASE')

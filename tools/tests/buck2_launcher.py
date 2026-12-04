@@ -539,6 +539,33 @@ class LauncherSelection(LauncherFixture):
 
 
 
+    def test_parallel_shards_cover_all_compiled_names_with_stable_owners(self):
+        self.env.update(HIRSEL_TEST_SHARD_COUNT='4', HIRSEL_TEST_HOST_CASES='host::full_gate_arm',
+                        HIRSEL_TEST_POOL_CASES='pool::full_gate_heap')
+        expected = [
+            ['host::smoke', 'pool::smoke'],
+            ['pool::full_gate_prefix'],
+            ['pool::full_gate_prefix_host'],
+            ['pool::other'],
+        ]
+        for index, names in enumerate(expected):
+            self.env['HIRSEL_TEST_SHARD_INDEX'] = str(index)
+            with self.subTest(index=index):
+                all_bodies, _ = self.run_cases('--include-ignored')
+                self.assertCountEqual(all_bodies['cases'], names)
+                default, _ = self.run_cases()
+                self.assertCountEqual(default['cases'], [name for name in names if not CASES[name]])
+                for name in names:
+                    flags = ('--ignored',) if CASES[name] else ()
+                    found, _ = self.run_cases(name, '--exact', *flags)
+                    self.assertEqual(found['cases'], [name])
+
+    def test_parallel_shard_rejects_an_empty_compiled_partition(self):
+        self.env.update(HIRSEL_TEST_SHARD_COUNT='4', HIRSEL_TEST_SHARD_INDEX='3',
+                        CASES=json.dumps({'only_one': False}))
+        _, logs = self.run_cases(expected_status=2)
+        self.assertIn('no compiled test names in shard 4 of 4', logs)
+
     def test_stale_dedicated_case_cannot_turn_into_an_empty_partition(self):
         self.env['HIRSEL_TEST_DEDICATED_CASE'] = 'removed_body'
         run = subprocess.run(['sh', str(LAUNCHER), 'harness'], cwd=self.root,

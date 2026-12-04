@@ -471,9 +471,12 @@ if "$discovery" && [ -n "${HIRSEL_TEST_FILTER_CASES:-}" ]; then
   exit 2
 fi
 excluded_cases="${HIRSEL_TEST_HOST_CASES:-}${HIRSEL_TEST_POOL_CASES:+ $HIRSEL_TEST_POOL_CASES}"
+shard_count="${HIRSEL_TEST_SHARD_COUNT:-1}"
+shard_index="${HIRSEL_TEST_SHARD_INDEX:-0}"
+unset HIRSEL_TEST_SHARD_COUNT HIRSEL_TEST_SHARD_INDEX
 unset HIRSEL_TEST_HOST_CASES HIRSEL_TEST_POOL_CASES
-if "$discovery" && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then run_harness "$@"; exit $?; fi
-if ! "$suite_selection" && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then
+if "$discovery" && [ "$shard_count" -eq 1 ] && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then run_harness "$@"; exit $?; fi
+if ! "$suite_selection" && [ "$shard_count" -eq 1 ] && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then
   if [ -n "$test_binary" ] && { "$filtered" || "$restricted"; }; then
     cases="$(list_cases "$@")"
     if [ -z "$cases" ] && ! selection_exists "$@"; then
@@ -497,8 +500,23 @@ if [ -n "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then
   excluded_cases=""
 fi
 unset HIRSEL_TEST_DEDICATED_CASE
-# Cases assigned to another action stay excluded under positive filters.
-if [ -n "$excluded_cases" ]; then
+# Deal the full compiled inventory before applying a caller's selection. Include
+# ignored names so an explicit --ignored run uses the same owners as inventory.
+if [ "$shard_count" -gt 1 ]; then
+  inventory="$(list_cases --include-ignored)"
+  shard="$(printf '%s\n' "$inventory" | awk -v isolated="$excluded_cases" \
+    -v count="$shard_count" -v part="$shard_index" '
+      BEGIN { n = split(isolated, names, " "); for (i = 1; i <= n; i++) excluded[names[i]] = 1 }
+      NF && !($0 in excluded) { if (next_case++ % count == part) print }')"
+  if [ -z "$shard" ]; then
+    printf 'test_launcher.sh: no compiled test names in shard %s of %s for %s\n' \
+      "$((shard_index + 1))" "$shard_count" "$test_binary" >&2
+    exit 2
+  fi
+  cases="$(printf '%s\n' "$cases" | awk -v owned="$shard" '
+    BEGIN { n = split(owned, names, "\n"); for (i = 1; i <= n; i++) keep[names[i]] = 1 }
+    $0 in keep')"
+elif [ -n "$excluded_cases" ]; then
   cases="$(printf '%s\n' "$cases" | awk -v isolated="$excluded_cases" '
     BEGIN { n = split(isolated, names, " "); for (i = 1; i <= n; i++) excluded[names[i]] = 1 }
     !($0 in excluded)')"
