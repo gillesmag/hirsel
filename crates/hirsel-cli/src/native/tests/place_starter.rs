@@ -663,6 +663,61 @@ fn old_sdk_places_entries_after_contract_update() {
 }
 
 #[test]
+fn public_proxy_recovers_a_slot_after_refusal() {
+    let law = PackageLaw::new();
+    let command = starter(&law);
+    let dev = start_dev(&law, command("dev"), false);
+    let output = fs::read_to_string(&dev.output).unwrap();
+    let public = address(&output, PUBLIC);
+    let origin = format!("http://{public}");
+    let (response, mut idle) = websocket_upgrade(public, public, &origin);
+    assert!(response.starts_with("HTTP/1.1 101 "), "{response}");
+
+    let connect = || {
+        let stream = TcpStream::connect(public).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+    };
+    // The upgraded WebSocket already holds one of the 64 slots.
+    let mut held = (1..64).map(|_| connect()).collect::<Vec<_>>();
+    for refusal in 0..2 {
+        assert_eq!(
+            connect().read(&mut [0]).unwrap(),
+            0,
+            "refusal {refusal} found a free slot"
+        );
+    }
+
+    drop(held.pop().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let admitted = loop {
+        let mut stream = connect();
+        let mut response = String::new();
+        let request = format!("GET / HTTP/1.1\r\nHost: {public}\r\nConnection: close\r\n\r\n");
+        let answer = stream
+            .write_all(request.as_bytes())
+            .and_then(|_| BufReader::new(&mut stream).read_line(&mut response));
+        if response.starts_with("HTTP/1.1 200 ") {
+            break stream;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "closed worker did not free its slot: {answer:?} {response}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    drop(admitted);
+    dev.stop();
+    assert_eq!(
+        idle.read(&mut [0]).unwrap(),
+        0,
+        "idle WebSocket closed at stop"
+    );
+}
+
+#[test]
 fn public_relay_serves_sequential_writes() {
     const WRITES: u32 = 200;
     let law = PackageLaw::new();

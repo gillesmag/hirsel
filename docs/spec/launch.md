@@ -1132,8 +1132,9 @@ persists across dev sessions.
 Dev holds the public listener while it rebuilds and replays each client's Hello and
 Subscribe after the next Place serves. An upgraded Runner connection wakes when either
 socket has a frame or closes, when the active release changes, and when the proxy shuts
-down. It forwards ready frames in both directions. A workspace can declare TS/ESM and
-Swift outputs for each serving Place in its package manifest.
+down. It forwards ready frames in both directions. Each public listener admits up to 64 concurrent
+connections. It closes excess sockets and admits new connections as workers finish. A workspace
+can declare TS/ESM and Swift outputs for each serving Place in its package manifest.
 
 | Form | Does |
 |---|---|

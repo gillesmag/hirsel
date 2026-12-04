@@ -9,6 +9,8 @@ use std::{
 
 use super::{CONTROL_POLL, Error, STOP, session, stopped};
 
+const MAX_LIVE_CONNECTIONS: usize = 64;
+
 struct Connections<'a> {
     front: &'a Front,
     workers: Vec<thread::JoinHandle<()>>,
@@ -70,8 +72,12 @@ impl Proxy {
                 revents: 0,
             };
             while !stopped() {
+                connections.reap();
                 match public.accept() {
                     Ok((stream, _)) => {
+                        if connections.workers.len() == MAX_LIVE_CONNECTIONS {
+                            continue;
+                        }
                         // Darwin inherits O_NONBLOCK from the listener onto accepted sockets.
                         stream.set_nonblocking(false)?;
                         let front = front.clone();
@@ -105,7 +111,6 @@ impl Proxy {
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                     Err(error) => return Err(error),
                 }
-                connections.reap();
             }
             Ok(())
         })?))
