@@ -11,6 +11,7 @@ pub(crate) mod spawn;
 #[cfg(target_os = "macos")]
 #[path = "darwin/spawn.rs"]
 pub(crate) mod spawn;
+pub(crate) mod wsl_storage;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "linux/mod.rs"]

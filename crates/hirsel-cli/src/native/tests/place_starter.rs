@@ -372,6 +372,12 @@ fn generated_place_serves_authenticated_rows() {
     let output = fs::read_to_string(&dev.output).unwrap();
     let public = address(&output, PUBLIC);
     let origin = format!("http://{public}");
+    assert_eq!(
+        public.parse::<std::net::SocketAddr>().unwrap().ip(),
+        std::net::Ipv4Addr::LOCALHOST,
+    );
+    let browser_url = format!("Open {origin}/");
+    assert!(output.lines().any(|line| line == browser_url));
     let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n";
     assert_eq!(
         websocket_upgrade(public, "127.0.0.1:8097", &origin).0,

@@ -408,8 +408,8 @@ fn scaffold(
     version: &name::Version,
 ) -> io::Result<()> {
     use std::io::Write;
-    match std::fs::metadata(directory) {
-        Ok(meta) if meta.is_dir() => {}
+    let exists = match std::fs::metadata(directory) {
+        Ok(meta) if meta.is_dir() => true,
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -419,10 +419,24 @@ fn scaffold(
                 ),
             ));
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(directory)?;
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
+    };
+    let mount = crate::host::wsl_storage::destination(directory);
+    check_place_mount(directory, template, mount)?;
+    let mount = if exists {
+        mount
+    } else {
+        std::fs::create_dir_all(directory)?;
+        let opened = crate::host::wsl_storage::destination(directory);
+        check_place_mount(directory, template, opened)?;
+        opened.or(mount)
+    };
+    if let Some(kind) = mount {
+        eprintln!(
+            "warning: {} is on a Windows-backed WSL mount ({kind}). Use ~/src on the distro filesystem for Hirsel projects.",
+            directory.display()
+        );
     }
     let library = template == Scaffold::Library;
     let main = if library {
@@ -508,6 +522,21 @@ pub fn twice(n: u64) -> u64 {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
+    }
+    Ok(())
+}
+
+fn check_place_mount(directory: &Path, template: Scaffold, mount: Option<&str>) -> io::Result<()> {
+    if template == Scaffold::Place
+        && let Some(kind) = mount
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "Cannot create a Place at {} on a Windows-backed WSL mount ({kind}). Create it under ~/src on the distro filesystem.",
+                directory.display()
+            ),
+        ));
     }
     Ok(())
 }

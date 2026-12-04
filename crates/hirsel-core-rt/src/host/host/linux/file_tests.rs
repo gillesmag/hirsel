@@ -16,6 +16,11 @@ use std::{
 use std::{io, os::fd::RawFd};
 
 #[test]
+fn wsl_windows_share_mount_records() {
+    hirsel_rt_host::host::linux::wsl_mount::check_mount_records();
+}
+
+#[test]
 fn file_issuer_writes_and_reaps() {
     const CHILD: &str = "HIRSEL_FILE_ISSUER_LAW";
     match std::env::var(CHILD).as_deref() {

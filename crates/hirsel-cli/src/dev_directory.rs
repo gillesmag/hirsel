@@ -1,4 +1,5 @@
 use super::{Error, ImageRef, Pending};
+use crate::host::wsl_storage;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -173,7 +174,12 @@ impl Directory {
         sources: Option<&[PathBuf]>,
     ) -> Result<Self, Error> {
         let root_path = server.join(".hirsel-dev");
+        wsl_storage::reject_destination(&root_path, "dev state")?;
+        if let Some(path) = supplied {
+            wsl_storage::reject_destination(path, "Store")?;
+        }
         let root = crate::launcher::private_dir(root_path)?;
+        wsl_storage::reject_destination(&root, "dev state")?;
         let dev_lock = lock(&root.join("dev.lock"), |pid| {
             format!(
                 "hirsel dev is already running for {} (pid {pid})",
@@ -190,7 +196,9 @@ impl Directory {
         let compiler = crate::launcher::private_dir(root.join("compiler"))?;
         crate::launcher::private_dir(root.join("gen"))?;
         crate::launcher::private_dir(root.join("scratch"))?;
-        let stores = crate::launcher::private_dir(root.join("stores"))?;
+        let stores_path = root.join("stores");
+        wsl_storage::reject_destination(&stores_path, "Store")?;
+        let stores = crate::launcher::private_dir(stores_path)?;
         let selected = current(&stores)?;
         let (store, store_dir) = if let Some(supplied) = supplied {
             let supplied = resolve(&std::path::absolute(supplied)?)?;
@@ -206,6 +214,7 @@ impl Directory {
             }
             fs::create_dir_all(&supplied)?;
             let dir = open_dir(&supplied)?;
+            wsl_storage::reject_opened(&supplied, "Store", &dir)?;
             if owned(&dir, &supplied).unwrap_or(false) {
                 return Err(
                     format!("{} is a dev-owned store generation", supplied.display()).into(),
@@ -215,6 +224,7 @@ impl Directory {
         } else if let Some(number) = selected.filter(|_| !fresh) {
             let path = stores.join(number.to_string());
             let dir = open_dir(&path)?;
+            wsl_storage::reject_opened(&path, "Store", &dir)?;
             if !owned(&dir, &path)? {
                 return Err(format!("{} is not a dev-owned store", path.display()).into());
             }
@@ -222,6 +232,7 @@ impl Directory {
         } else {
             let (number, path) = next_directory(&stores)?;
             let dir = open_dir(&path)?;
+            wsl_storage::reject_opened(&path, "Store", &dir)?;
             hirsel_pkg::fs::atomic_write(&path.join(MARKER), &marker(&dir)?)?;
             hirsel_pkg::fs::atomic_write(
                 &stores.join("current"),
@@ -404,6 +415,10 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
     }
     fs::remove_dir_all(detached)
 }
+
+#[cfg(test)]
+#[path = "host/wsl_dev_tests.rs"]
+mod wsl_tests;
 
 #[cfg(test)]
 mod tests {
