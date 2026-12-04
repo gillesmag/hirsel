@@ -150,10 +150,6 @@ def projection_identity(env, local_execution):
     code = [*HERE.glob('preparation/*'), HERE / 'project_config.py', HERE / 'remote_prepare.py',
             HERE / 'pool_execution.bzl', ROOT / 'tools/lib/hcfg.py',
             RUST / '.hirsel-toolchain.json', ROOT / '.buckconfig', ROOT / '.buckconfig.local']
-    rust = {}
-    for name, path in rust_files().items():
-        stat = path.stat()
-        rust[name] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns)
     return hashlib.sha256(json.dumps({
         'execution': 'local' if local_execution else 'remote',
         'host': (sys.platform, platform.machine(), sys.version),
@@ -161,7 +157,7 @@ def projection_identity(env, local_execution):
         'exporter': {name: digest(path) for name, path in exporter_sources().items()},
         'exporter_override': digest(override) if override else None,
         'cargo': digest(env['CARGO']),
-        'rust': rust,
+        'rust': {name: digest(path) for name, path in rust_files().items()},
         'code': {os.path.relpath(path, ROOT): digest(path) for path in code if path.is_file()},
         'manifests': sorted(project_config.inputs(ROOT)),
     }, sort_keys=True).encode()).hexdigest()

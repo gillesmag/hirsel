@@ -440,9 +440,10 @@ def workspace_paths():
 
 def file_digest(path):
     try:
+        link = os.readlink(path) if path.is_symlink() else None
         with open(path, 'rb') as source:
             mode = stat.S_IMODE(os.fstat(source.fileno()).st_mode)
-            return (mode, hashlib.file_digest(source, 'sha256').hexdigest())
+            return (link, mode, hashlib.file_digest(source, 'sha256').hexdigest())
     except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         return ''
 
@@ -455,7 +456,19 @@ def file_identity(path):
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_ctime_ns
 
 
-def environment():
+def tool_digests(paths, cache):
+    result = {}
+    for path in paths:
+        identity = (path.resolve(), file_identity(path))
+        previous, digest = cache.get(path, (None, None))
+        if identity != previous:
+            digest = file_digest(path)
+            cache[path] = (identity, digest)
+        result[str(path)] = digest
+    return result
+
+
+def environment(cache):
     """What every stage runs with besides the tracked files it reads: this script, the ignored
     build inputs, toolchain receipts and config projections that prepare.py writes, the
     execution configuration with the pool's worker fingerprint, Python, and the environment."""
@@ -472,7 +485,7 @@ def environment():
              *(ROOT / 'tools/buck2/toolchains').glob('*/bin/*')]
     return {'python': sys.version, 'host': tuple(os.uname()), 'uid': os.getuid(),
             'files': {str(path): file_digest(path) for path in files},
-            'tools': {str(path): file_identity(path) for path in tools}, 'environment': dict(os.environ)}
+            'tools': tool_digests(tools, cache), 'environment': dict(os.environ)}
 
 
 class Reads:
@@ -489,7 +502,7 @@ class Reads:
                     if path in sources or any(under(path, root) for root in self.roots)
                     or (self.targets and build_graph(path)) or (self.match and self.match(path))}
         selected.update((*self.paths, *sources))
-        record = {'stage': stage, 'environment': environment(), 'extra': self.extra,
+        record = {'stage': stage, 'environment': environment(plan.tool_cache), 'extra': self.extra,
                   'files': {path: file_digest(ROOT / path) for path in sorted(selected)}}
         return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
@@ -528,6 +541,7 @@ class Plan:
         self.changed_only = check and not full_tree
         self.change = Change(changed_paths() if self.changed_only else None)
         self.roots = None
+        self.tool_cache = {}
 
     def rust_roots(self):
         if self.roots is None:

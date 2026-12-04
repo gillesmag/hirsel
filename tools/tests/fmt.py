@@ -492,6 +492,8 @@ class StagesAndReceipts(Fixture):
         status, output = self.run_fmt_result('--check')
         self.assertEqual(status, 0, output)
         self.assertIn(self.OPENAT2, output)
+        # Preparing a second checkout changes the shared executable's link metadata.
+        os.link(fmt.BUCK2, self.root / '.buck2/other-checkout-tool')
         status, output = self.run_fmt_result('--check')
         self.assertEqual(status, 0, output)
         self.assertNotIn(self.OPENAT2, output)
