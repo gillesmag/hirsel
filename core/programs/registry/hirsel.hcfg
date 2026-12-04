@@ -24,6 +24,7 @@ pkg_v1.Workspace(
             ("discovery_cli.hirsel", "discovery_cli"),
             ("directory_http.hirsel", "directory_http"),
             ("directory_machine.hirsel", "directory_machine"),
+            ("directory_metadata.hirsel", "directory_metadata"),
             ("directory_flight.hirsel", "directory_flight"),
             ("mcp_hub.hirsel", "mcp_hub"),
             ("directory_service.hirsel", "directory_service"),
@@ -254,6 +255,26 @@ pkg_v1.Workspace(
                     ])),
                 )),
                 ("hirsel.ai/registry@1/commit_laws/machine_index_http", TestRun(
+                    grant_change: Some(ReplaceAll([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Dir("."),
+                    ])),
+                )),
+                ("hirsel.ai/registry@1/commit_laws/machine_exact_http", TestRun(
+                    grant_change: Some(ReplaceAll([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Dir("."),
+                    ])),
+                )),
+                ("hirsel.ai/registry@1/commit_laws/machine_deadline_http", TestRun(
                     grant_change: Some(ReplaceAll([
                         Clock,
                         Random,

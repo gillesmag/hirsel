@@ -1,4 +1,10 @@
-pub type Error: send = InvalidQuery | StaleCursor | TooLarge | Unavailable
+pub type Error: send =
+    InvalidQuery
+    | StaleCursor
+    | TooLarge
+    | Unavailable
+    | MissingRelease
+    | TakenDown
 
 pub fn error_code(reason: Error) -> String noalloc {
     match reason {
@@ -6,6 +12,8 @@ pub fn error_code(reason: Error) -> String noalloc {
         StaleCursor => "stale_cursor",
         TooLarge => "page_limit_exceeded",
         Unavailable => "temporarily_unavailable",
+        MissingRelease => "release_not_found",
+        TakenDown => "release_taken_down",
     }
 }
 
@@ -29,7 +37,9 @@ type Package: codec {
     version: String,
     root: String,
     description: String,
-    url: String
+    url: String,
+    metadata_url: String,
+    overview_url: String
 }
 
 fn cursor(text: String) -> Result[Cursor, Error] {
@@ -92,8 +102,11 @@ fn next_cursor(release: directory_graph.Head, status: directory_graph.Head, last
 
 fn package_json(link: directory_graph.Link, doc: directory_facts.Document) -> String {
     let url = directory_graph.package_url(link.identity, Some(clone(link.version)))
+    let metadata_url = "\(url)/metadata.json"
+    let overview_url = "\(url)/overview.md"
     mcp.rpc.typed_json(Package(identity: clone(link.identity), version: clone(link.version),
-        root: clone(link.root), description: clone(doc.description), url: take url))
+        root: clone(link.root), description: clone(doc.description), url: take url,
+        metadata_url: take metadata_url, overview_url: take overview_url))
 }
 
 /// Pages the Directory's active stable-first selection for each package major.

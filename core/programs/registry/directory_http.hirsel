@@ -183,6 +183,16 @@ fn bad_static_query() -> Result[std.http.Outcome, std.http.HandlerError] {
 fn web(req: std.http.Request, scratch: Region, mut responder: std.http.Responder, front: Front) ->
     Result[std.http.Outcome, std.http.HandlerError] waits {
     let path = std.http.path(req)
+    if let Some(exact) = directory_metadata.path(path) {
+        let Ok(wanted) = take exact else {
+            return machine_reply(Error(InvalidQuery), None, Json)
+        }
+        let format = wanted.format
+        if std.http.target(req) != path {
+            return machine_reply(Error(InvalidQuery), None, format)
+        }
+        return machine_get(front, req, MachineMetadata(take wanted), format)
+    }
     let authenticated = match std.http.field_at(req, b"authorization", 0) {
         Some(_) => true,
         None => false,
@@ -258,10 +268,17 @@ fn feed(take scope: String, front: Front, deadline: u64) -> Result[std.http.Outc
 }
 
 fn machine_reply(take result: Result[String, directory_machine.Error], head: Option[
-    directory_graph.Head]) -> Result[std.http.Outcome, std.http.HandlerError] {
+    directory_graph.Head], format: directory_metadata.Representation) -> Result[std.http.Outcome,
+    std.http.HandlerError] {
     match take result {
         Ok(wire) => {
-            let mut reply = json_reply(200, take wire)?
+            let mut reply = std.http.response(200, string.into_bytes(take wire), false)?
+            let content_type = match format {
+                Json => b"application/json",
+                Markdown => b"text/markdown; charset=utf-8",
+            }
+            std.http.header(mut reply, b"content-type", take content_type)?
+            std.http.header(mut reply, b"x-content-type-options", b"nosniff")?
             set_head(mut reply, head)?
             std.http.header(mut reply, b"cache-control", b"no-store")?
             Ok(Reply(take reply))
@@ -269,7 +286,9 @@ fn machine_reply(take result: Result[String, directory_machine.Error], head: Opt
         Error(e) => {
             let code = match e {
                 InvalidQuery => 400u16,
+                MissingRelease => 404u16,
                 StaleCursor => 409u16,
+                TakenDown => 410u16,
                 TooLarge => 422u16,
                 Unavailable => 503u16,
             }
@@ -281,18 +300,24 @@ fn machine_reply(take result: Result[String, directory_machine.Error], head: Opt
 fn machine_index(req: std.http.Request, _scratch: Region, mut _responder: std.http.Responder,
     front: Front) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let Ok(page) = directory_machine.parse_index(std.http.query(req)) else {
-        return machine_reply(Error(InvalidQuery), None)
+        return machine_reply(Error(InvalidQuery), None, Json)
     }
+    machine_get(front, req, MachineIndex(take page), Json)
+}
+
+fn machine_get(front: Front, req: std.http.Request, take request: directory_service.Request,
+    format: directory_metadata.Representation) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
     let deadline = order.min(std.http.handler_deadline(req),
         std.clock.deadline_after_ms(host.mono_ns(front.clock), 5000))
-    match directory_service.call_until(front.ctx, MachineIndex(take page), front.clock, deadline) {
+    match directory_service.call_until(front.ctx, take request, front.clock, deadline) {
         Ok(directory_service.Response(answer: Data(Ok(take wire)), head, ..)) => machine_reply(
-            Ok(take wire), head),
+            Ok(take wire), head, format),
         Ok(directory_service.Response(answer: Data(Error(Machine(take reason))), ..)) =>
-            machine_reply(Error(take reason), None),
+            machine_reply(Error(take reason), None, format),
         Ok(directory_service.Response(answer: Data(Error(QueryTooBroad)), ..)) => machine_reply(
-            Error(TooLarge), None),
-        _ => machine_reply(Error(Unavailable), None),
+            Error(TooLarge), None, format),
+        _ => machine_reply(Error(Unavailable), None, format),
     }
 }
 
