@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import runpy
@@ -512,6 +513,21 @@ class PerfScheduleLaw(unittest.TestCase):
                                             now + 3800, out_of_starts))
             late, _ = claimed(now + 3801)
             self.assertEqual(set(late), {("structures", "i9-p-core")})
+
+    def test_law_queue_keeps_consumers_and_omits_the_shared_directory(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_board.check_jobs import law_queue
+
+        members = ["fleet", "jwtbind", "lease_directory", "runner", "new_package"]
+        law_board = SimpleNamespace(
+            WORKSPACE=Path("core/programs"),
+            hcfg=SimpleNamespace(projected=lambda *_: {"value": {"members": members}}),
+            external_pins=SimpleNamespace(COHORTS={"realtime": None}),
+        )
+        with patch.dict(sys.modules, {"law_board": law_board}):
+            self.assertEqual(law_queue()["laws"],
+                             ["package/fleet", "package/jwtbind", "package/runner",
+                              "package/new_package", "pins/realtime"])
 
     def test_law_shards_pack_sixty_one_subjects_into_five_boat_batches(self):
         sys.path.insert(0, str(TOOLS))

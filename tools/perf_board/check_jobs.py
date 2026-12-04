@@ -576,7 +576,8 @@ def law_queue():
 
     workspace = law_board.hcfg.projected(law_board.WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace")["value"]
     return {
-        "laws": [f"package/{name}" for name in workspace["members"]] +
+        # lease_directory has no package-local tests. Fleet owns its directory laws.
+        "laws": [f"package/{name}" for name in workspace["members"] if name != "lease_directory"] +
                 [f"pins/{name}" for name in sorted(law_board.external_pins.COHORTS)],
     }
 

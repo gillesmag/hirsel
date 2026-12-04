@@ -121,7 +121,7 @@ class BoardHistoryTest(unittest.TestCase):
                                    evidence_dir=f"dispatch/{ticket['attempt_id']}", state=base,
                                    artifacts={"//:hirsel-toolchain": {"paths": [str(base)]}}))
 
-            def package_result(w, code):
+            def package_result(w, code, *, empty=False):
                 result = w.out / "laws/archive"
                 result.mkdir()
                 phase = {"phase": "compile_check", "pid": 1, "start_ns": 10, "end_ns": 100,
@@ -135,7 +135,7 @@ class BoardHistoryTest(unittest.TestCase):
                 report = {"summary": {"not_run": 0}, "reach": {
                     "package": "archive@1", "tripwires": {"reached": 0, "total": 0},
                     "definitions": [], "reached_outside": [],
-                }, "tests": [
+                }, "tests": [] if empty else [
                     {"definition": "archive@1/archive/read", "passed": True, "timed_out": False,
                      "source": "executed", "laws": []},
                     *([{"definition": "archive@1/archive/replay", "passed": False,
@@ -149,7 +149,15 @@ class BoardHistoryTest(unittest.TestCase):
                 with patch.object(green, "command", side_effect=lambda *_args, **_kw: package_result(green, 0)):
                     self.assertEqual(green.run(laws), 0)
                 old, = store.check_status(job="laws")
-                expired = worker("laws", current, 2)
+                empty = worker("laws", current, 2)
+                with patch.object(empty, "command", side_effect=lambda *_args, **_kw: package_result(empty, 0, empty=True)):
+                    self.assertEqual(empty.run(laws), 1)
+                partial, = store.check_status(job="laws")
+                self.assertEqual((partial["commit"], partial["subject"], partial["outcome"],
+                                  partial["checked"], partial["expected"], partial["first_error"]),
+                                 (current, package, "partial", 0, 0, "zero executed law bodies"))
+                self.assertEqual(partial["last_completed_at"], old["finished_at"])
+                expired = worker("laws", current, 3)
                 with patch.object(expired, "command", side_effect=lambda *_args, **_kw: package_result(expired, 124)):
                     self.assertEqual(expired.run(laws), 124)
                 def startup_error(_):
