@@ -121,7 +121,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     /// The expression whose value is arm body `n`'s value.
-    fn arm_value(&self, mut n: NodeId) -> NodeId {
+    pub(super) fn arm_value(&self, mut n: NodeId) -> NodeId {
         loop {
             let c = self.kids(n);
             n = match (self.kind(n), c.last()) {

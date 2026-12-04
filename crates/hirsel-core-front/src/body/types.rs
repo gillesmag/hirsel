@@ -1,5 +1,7 @@
 use super::*;
 
+const SCRUTINEE_ASCRIPTION: &str = "Ascribe the scrutinee as `(expr : T)`.";
+
 pub(super) fn open_type_parameters<'a>(
     function: &'a FnDecl,
     found: &'a [Option<TyId>],
@@ -44,12 +46,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .filter(|(_, found)| found.is_none())
             .map(|(g, _)| format!("`{}`", self.p.index.symbols.text(g.name)))
             .collect();
-        let message = format!(
-            "{} of `{}` is still open: nothing here fixes it; write the type on the `let`, \
-             or ascribe the value",
-            open.join(", "),
-            decl.path.0.name
-        );
+        let message = if self.patterns.scrutinee_value == Some(n) {
+            format!(
+                "{} of `{}` is still open: nothing here fixes it. {SCRUTINEE_ASCRIPTION}",
+                open.join(", "),
+                decl.path.0.name
+            )
+        } else {
+            format!(
+                "{} of `{}` is still open: nothing here fixes it; write the type on the `let`, \
+                 or ascribe the value",
+                open.join(", "),
+                decl.path.0.name
+            )
+        };
         self.refuse("LANG-12", n, message);
     }
 
@@ -112,13 +122,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             message.push_str(" Suffix the left operand's literal with a type that fits the call.");
         } else if in_result {
             let result = self.partial(function.result, found);
-            if result == HOLE {
-                message.push_str(" Give the call a result type in a binding or an ascription.");
-            } else {
+            let scrutinee = self.patterns.scrutinee_value == Some(call);
+            if result != HOLE {
                 let shape = self.shown(result);
                 message.push_str(&format!(
                     " Give the call a result type with shape `{shape}`, filling in the missing types."
                 ));
+            } else if !scrutinee {
+                message.push_str(" Give the call a result type in a binding or an ascription.");
+            }
+            if scrutinee {
+                message.push(' ');
+                message.push_str(SCRUTINEE_ASCRIPTION);
             }
         } else if function.params.iter().any(|param| {
             open.iter()

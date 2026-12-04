@@ -62,6 +62,7 @@ pub(super) struct Patterns {
     edges: Vec<(u32, u32)>,
     escaping: Vec<Freeze>,
     pub(super) guard: bool,
+    pub(super) scrutinee_value: Option<NodeId>,
     in_alternative: bool,
     rebind: bool,
     /// A guarded arm binds views and copies until the guard holds.
@@ -1069,11 +1070,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             projected = true;
         }
         projected.then_some(ty)
-    }
-    /// Whether a written pattern has a `mut` binding, before it is typed.
-    fn writes_mut_binding(&self, n: NodeId) -> bool {
-        self.kind(n) == NodeKind::MutPattern
-            || self.kids(n).iter().any(|&k| self.writes_mut_binding(k))
     }
     fn holder_subject(
         &mut self,

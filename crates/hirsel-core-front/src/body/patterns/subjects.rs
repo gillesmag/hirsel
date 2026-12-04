@@ -99,7 +99,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 writable,
             };
         }
+        let scrutinee = (how == SubjectUse::Inspect).then(|| self.arm_value(n));
+        let outer = std::mem::replace(&mut self.patterns.scrutinee_value, scrutinee);
         let (ty, value) = self.expr(n, want);
+        self.patterns.scrutinee_value = outer;
         let viewed = matches!(self.t.kind(ty), TyKind::View(_));
         let ty = match self.t.kind(ty) {
             TyKind::View(t) => *t,
@@ -115,5 +118,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             viewed,
             writable: false,
         }
+    }
+    /// Whether a written pattern has a `mut` binding, before it is typed.
+    pub(super) fn writes_mut_binding(&self, n: NodeId) -> bool {
+        self.kind(n) == NodeKind::MutPattern
+            || self.kids(n).iter().any(|&k| self.writes_mut_binding(k))
     }
 }

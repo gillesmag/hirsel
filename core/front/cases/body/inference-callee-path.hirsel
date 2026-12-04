@@ -1,7 +1,9 @@
 fn record[A](input: A) {}
 
+fn pick[T, U](xs: T) -> Option[U] { None }
+
 fn direct(xs: List[u64]) {
-    record((true, clone(xs)))
+    record((true, pick(xs)))
 }
 
 fn writer() -> Result[(), BuildError] {
@@ -22,11 +24,11 @@ fn mapped(take input: Result[(), u64]) -> Result[(), u64] {
     Ok(())
 }
 
-// expect: refuse LANG-12 at 4:19
-// expect: message LANG-12 at 4:19 | of `clone`
-// expect: refuse LANG-12 at 8:13
-// expect: message LANG-12 at 8:13 | of `emit`
-// expect: refuse LANG-12 at 13:13
-// expect: message LANG-12 at 13:13 | of `dest.put`
-// expect: refuse LANG-12 at 21:13
-// expect: message LANG-12 at 21:13 | of `map_error`
+// expect: refuse LANG-12 at 6:19
+// expect: message LANG-12 at 6:19 | of `pick`
+// expect: refuse LANG-12 at 10:13
+// expect: message LANG-12 at 10:13 | of `emit`
+// expect: refuse LANG-12 at 15:13
+// expect: message LANG-12 at 15:13 | of `dest.put`
+// expect: refuse LANG-12 at 23:13
+// expect: message LANG-12 at 23:13 | of `map_error`

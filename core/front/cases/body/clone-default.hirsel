@@ -1,0 +1,41 @@
+// expect: accept
+// expect: run defaults(17) = 284
+// expect: run holder(true) = 12
+// expect: run holder(false) = 12
+fn scalar_copy(x: u64) -> u64 noalloc {
+    let copied = clone(x)
+    copied
+}
+
+fn identity[T](take x: T) -> T {
+    x
+}
+
+fn select_first[T](take x: T, _y: T) -> T {
+    x
+}
+
+fn defaults(x: u64) -> u64 {
+    let key_bytes: Bytes = [2u8, 4u8]
+    let b = clone(key_bytes)
+    let text = string.from("abc")
+    let s = identity(clone(text))
+    let mut source_list: List[String] = [string.from("defg")]
+    let xs = clone(source_list)
+    list.clear(mut source_list)
+    let second_byte: u64 = int.widen(b[1])
+    scalar_copy(x) + 60 * second_byte + 5 * string.byte_len(s) + 3 * string.byte_len(xs[0])
+}
+
+fn holder(c: bool) -> u64 {
+    let source = box.new(string.from("abcd"))
+    let whole = clone(source)
+    let payload: String = box.unbox(take whole)
+    let joined = if c {
+        clone(source)
+    } else {
+        string.from("wxyz")
+    }
+    let from_argument = select_first(clone(source), string.from("stuv"))
+    string.byte_len(payload) + string.byte_len(joined) + string.byte_len(from_argument)
+}

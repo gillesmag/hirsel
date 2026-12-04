@@ -1,4 +1,5 @@
 use super::*;
+mod clone;
 mod codec;
 mod data_decode;
 mod emit;
@@ -603,6 +604,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None => {}
             }
         }
+        let mut undetermined = super::types::open_type_parameters(g, found)
+            .next()
+            .is_some();
+        let discovering = undetermined && self.defer_for_call_context();
+        // Let sibling arguments and arms fix the expected type before defaulting clone's result.
+        if !discovering
+            && flags & crate::FN_CORE_CLONE != 0
+            && g.path.0.name == "clone"
+            && let [Some(source), result @ None] = found.as_mut_slice()
+        {
+            *result = Some(*source);
+            undetermined = false;
+        }
         // Region generics are erased from the instance identity and may remain unconstrained when
         // they occur in neither a parameter nor the result. Preserve their generic roots for the
         // signature while refusing only open type generics (LANG-12).
@@ -614,8 +628,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // refused type, so nothing built from it is refused again. Unfixed region
         // generics are legal PROG-9 headers and are erased by instance formation.
         let open = || super::types::open_type_parameters(g, found);
-        let undetermined = open().next().is_some();
-        let discovering = undetermined && self.defer_for_call_context();
         if undetermined && !discovering && !self.broken {
             self.refuse_open_type_parameters(n, g, found, &open().collect::<Vec<_>>());
         }
@@ -1301,41 +1313,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }) && self.unify_part(*ar, *br, s, roots, comparisons)
             }
             _ => pt == at || pt == ERROR || pt == HOLE,
-        }
-    }
-
-    /// MEM-17 selects the expected type from the source. Only an ordinary clone
-    /// can select a payload of a Box, Rc or Arc.
-    fn clone_refusal(&self, x: TyId, u: TyId, into_region: bool) -> Option<&'static str> {
-        let mut part = self.bare(x);
-        let u = match self.t.kind(u) {
-            TyKind::Anchored(u, _) => *u,
-            _ => u,
-        };
-        if matches!(self.t.kind(part), TyKind::Error | TyKind::Hole)
-            || matches!(self.t.kind(u), TyKind::Error | TyKind::Hole)
-        {
-            return None;
-        }
-        if into_region {
-            return (part != u || kind(&self.p.decls, &self.t, u, &self.params) != Kind::Region)
-                .then_some("clone_in copies a region value of the expected type");
-        }
-        if self.capture_holds(x) & (crate::H_RESOURCE | crate::H_SCOPED | crate::H_OPAQUE) != 0 {
-            return Some(
-                "a value holding a resource, a scoped value or an opaque owner is never cloned",
-            );
-        }
-        loop {
-            if part == u {
-                return None;
-            }
-            match self.role_of(part) {
-                Some((Role::Box | Role::Rc | Role::Arc | Role::Shared, args)) => {
-                    part = self.bare(args[0])
-                }
-                _ => return Some("no part of this value is the expected type"),
-            }
         }
     }
 

@@ -1,0 +1,45 @@
+// expect: refuse LANG-12 at 12:32
+// expect: message LANG-12 at 12:32 | Ascribe the scrutinee as `(expr : T)`.
+// expect: refuse LANG-12 at 20:26
+// expect: message LANG-12 at 20:26 | Ascribe the scrutinee as `(expr : T)`.
+// expect: refuse LANG-12 at 30:29
+// expect: message LANG-12 at 30:29 | Ascribe the scrutinee as `(expr : T)`.
+// expect: refuse LANG-12 at 38:16
+// expect: message LANG-12 at 38:16 | Ascribe the scrutinee as `(expr : T)`.
+// expect: refuse LANG-12 at 42:22
+
+fn sample_base(floor_t: f64) -> u32 noalloc {
+    let base_tick: u32 = match float.to_int(floor_t) {
+        Ok(v) => v,
+        Error(_) => 0u32,
+    }
+    base_tick
+}
+
+fn sample_fraction(rounded: f64) -> u8 noalloc {
+    let frac: u8 = match float.to_int(rounded) {
+        Ok(v) => v,
+        Error(_) => 0u8,
+    }
+    frac
+}
+
+fn none[T]() -> Option[T] { None }
+
+fn unrelated() -> u64 {
+    let value: u64 = match (none()) {
+        Some(_) => 0u64,
+        None => 1u64,
+    }
+    value
+}
+
+fn if_subject() {
+    if let _ = None {}
+}
+
+fn unrelated_initializer() {
+    match ({ let _ = none(); true }) {
+        _ => {},
+    }
+}

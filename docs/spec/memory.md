@@ -578,9 +578,10 @@ fn own_copy(take h: Rc[Node]) -> Node {
 their result `U` and what is copied: first `x`'s own type, if it is `U`; otherwise the
 payloads through `Box`, `Rc` and `Arc`, outermost first, the first that is `U`. No match is
 refused; a conversion between two types is an explicit operation, such as `text.copy_in`,
-never a clone. With no expected type `U` is open, and the
-call is refused ([LANG-12](language.md#lang-12-generics)): `let k = clone(key)` is,
-`let k: Bytes = clone(key)` is not. `clone(x) -> U` makes a
+never a clone. After local inference, an open result of `clone(x)` defaults to the
+argument's own type. If the argument's type is still open, the call is refused
+([LANG-12](language.md#lang-12-generics)). `clone_in` requires a region result type
+from context. `clone(x) -> U` makes a
 plain, own or counted `U`: it deep-copies the own parts of the selected value into new
 blocks charged to the current limit and shares its counted edges, a counted root selected
 as `U` included, and keeps the regions of its region fields. A region reference (`S in r`),
@@ -622,7 +623,6 @@ fn dup(r: Region, b: SpanBuilder[u8, in r]) -> SpanBuilder[u8, in r] { clone(b) 
 ```
 ```hirsel
 fn size(key: Bytes) -> u64 { let k = clone(key); list.len(k) }
-                                                            // refused: LANG-12, U is open
 ```
 
 ## Pools

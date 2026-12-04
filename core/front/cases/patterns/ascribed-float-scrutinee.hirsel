@@ -1,0 +1,21 @@
+// expect: accept
+// expect: run sample_base(42.0) = 42
+// expect: run sample_base(-1.0) = 0
+// expect: run sample_fraction(255.0) = 255
+// expect: run sample_fraction(256.0) = 0
+fn sample_base(floor_t: f64) -> u32 noalloc {
+    let base_tick: u32 = match (float.to_int(floor_t) : Result[u32, FloatError]) {
+        Ok(v) => v,
+        Error(_) => 0u32,
+    }
+    base_tick
+}
+
+fn sample_fraction(rounded: f64) -> u8 noalloc {
+    let converted: Result[u8, FloatError] = float.to_int(rounded)
+    let frac: u8 = match converted {
+        Ok(v) => v,
+        Error(_) => 0u8,
+    }
+    frac
+}

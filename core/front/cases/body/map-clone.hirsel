@@ -183,3 +183,48 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
         _ => None,
     }
 }
+
+type JsonValue =
+    JsonNull
+    | JsonBool(bool)
+    | JsonString(String)
+    | JsonArray(List[JsonValue])
+    | JsonObject(Map[String, JsonValue])
+
+fn json_leaf() -> JsonValue {
+    let mut values: List[JsonValue] = list.new()
+    list.push(mut values, JsonNull)
+    list.push(mut values, JsonBool(true))
+    list.push(mut values, JsonString(string.from("value")))
+    JsonArray(take values)
+}
+
+fn json_root() -> JsonValue {
+    let mut object: Map[String, JsonValue] = map.new()
+    map.insert(mut object, string.from("items"), json_leaf())
+    let mut root: List[JsonValue] = list.new()
+    list.push(mut root, JsonObject(take object))
+    JsonArray(take root)
+}
+
+fn inspect_json(root: JsonValue) -> bool {
+    if let JsonArray(items) = root {
+        if let JsonObject(object) = items[0] {
+            if let JsonArray(values) = option.unwrap(map.get(object, "items")) {
+                return match (values[0], values[1], values[2]) {
+                    (JsonNull, JsonBool(true), JsonString(s)) => s == "value",
+                    _ => false,
+                }
+            }
+        }
+    }
+    false
+}
+
+// expect: run recursive_json() = true
+fn recursive_json() -> bool {
+    let original = json_root()
+    let duplicated = clone(original)
+    drop(take original)
+    inspect_json(duplicated)
+}

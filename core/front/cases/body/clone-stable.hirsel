@@ -45,7 +45,13 @@ fn bare() -> u64 {
     region r {
         let s = result.unwrap(make_s(r, 1, 20, 3))
         let cloned: S in r = clone(s)
-        cloned.b
+        let defaulted = clone(s)
+        let same_region: S in r = defaulted
+        if same_region.b == cloned.b {
+            same_region.b
+        } else {
+            0
+        }
     }
 }
 
