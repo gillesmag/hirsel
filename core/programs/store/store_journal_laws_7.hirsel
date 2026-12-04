@@ -95,16 +95,16 @@ pub fn journal_law_genesis_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let small = small_place_limits()
     let mut options = journal_crash_options()
     options.limits = Some(small)
-    let first = result.unwrap(disk_session(dir, c, r, options))
-    if !types.same_limits(first.startup.limits, limits_to_rep(small)) {
-        return false
-    }
-    let journal.DiskSession(lock: take lock, startup: _) = take first
-    result.unwrap(failure_result_from_rep(manifest.disk_io(host.close(take lock))))
+    let first = result.unwrap(open_funded(tasks, dir, c, r, options))
+    let id = identity(first)
+    let chosen = types.same_limits(limits_to_rep(store_limits(first)), limits_to_rep(small))
+    // Dropping the opened writer cuts after genesis publication and before any commit.
+    drop(take first)
+    options.create = false
     options.limits = None
     let db = result.unwrap(open_funded(tasks, dir, c, r, options))
-    let kept = types.same_limits(limits_to_rep(store_limits(db)), limits_to_rep(small)) &&
-        pages.holder_heads(db.holders)[0].head == 0
+    let kept = chosen && identity(db) == id && types.same_limits(limits_to_rep(store_limits(db)),
+        limits_to_rep(small)) && pages.holder_heads(db.holders)[0].head == 0
     result.unwrap(close(take db))
     kept
 }
