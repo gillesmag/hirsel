@@ -41,6 +41,7 @@ type WriterHook[H: shareable + inert + send]: send =
 // One granted call's launcher, made from its slot where the Registry is and called by the
 // task that holds the grant (§3 "One Registry").
 type GrantedLaunch[G: send]: send {
+    allowance: u64,
     go: own[send] fn(Tasks, take JobGrant[G], take Caller, take Bytes, take Option[JobReport]) ->
         Result[Task[Outcome], Capacity]
 }
@@ -710,7 +711,7 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     })?
     let reply_max = r.reply_max
     let made = fn() -> GrantedLaunch[G] {
-        GrantedLaunch(go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller,
+        GrantedLaunch(allowance: n, go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller,
             take arg: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
             let j = Job(f: f, ca: ca, cr: cr, grant: take g, caller: take caller, arg: take arg,
                 steps: s, reply_max)

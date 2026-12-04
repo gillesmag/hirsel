@@ -511,8 +511,9 @@ fn run_installed_job[G: send](take work: (u64, u64, PackedGrant[G])) -> Outcome 
 fn installed_grant_slot[G: send, H: shareable + inert + send](handle: u64, ordinal: u64, n: u64) ->
     Slot[G, H] {
     Granted(fn() -> GrantedLaunch[G] {
-        GrantedLaunch(go: fn(tasks: Tasks, take grant: JobGrant[G], take author: Caller,
-            take raw: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
+        GrantedLaunch(allowance: n, go: fn(tasks: Tasks, take grant: JobGrant[G],
+            take author: Caller, take raw: Bytes, take notice: Option[JobReport]) -> Result[Task[
+            Outcome], Capacity] {
             let work = (handle, ordinal, PackedGrant(source: take grant, caller: take author,
                 argument: take raw))
             if let Some(take report) = take notice {

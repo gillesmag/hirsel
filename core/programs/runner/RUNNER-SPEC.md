@@ -474,7 +474,7 @@ For direct HTTP/1 listeners and handed HTTP/1 edge arrivals (plain and TLS), the
 | Session Hello keys | Bounded by the received Hello | The session funds its key table and negotiated slots. Bounded decode and plan failures affect that session alone. |
 | the kernel socket buffer | the OS's setting | outside the process |
 
-**WebSocket serving memory.** Admission funds the session task's rows, deadline entries and bounded replies, the publisher's per-session output, and the Front's transport rows, scratch and link. Binding and granted work draw their declared allowances. Each session's pooled credit, assembly, decode, subscription inputs and pending output remain charged until their last use. Section 3.1 gives the bound for a stalled reader. Kernel buffers are outside the process budget.
+**WebSocket serving memory.** Admission funds the session task's rows, deadline entries and bounded replies, the publisher's per-session output, and the Front's transport rows, scratch and link. Binding and granted work draw their declared allowances. Each session charges live granted tasks, including their watchers and task records, against `n_granted`. A Call that would exceed this reservation receives `Refused(Budget)` before its mint runs. Each session's pooled credit, assembly, decode, subscription inputs and pending output remain charged until their last use. Section 3.1 gives the bound for a stalled reader. Kernel buffers are outside the process budget.
 
 ### 3.1 Call credit
 
