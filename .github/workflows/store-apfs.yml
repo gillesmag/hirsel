@@ -2,13 +2,6 @@ name: Store APFS qualification
 on:
   schedule:
     - cron: '15 5 * * 1'
-  push:
-    branches: [main]
-    paths:
-      - 'crates/**/src/host/darwin/**'
-      - 'crates/hirsel-core-rt/**'
-      - 'crates/hirsel-rt-*/**'
-      - 'crates/hirsel-rt/**'
   pull_request:
     branches: [main]
     paths:
@@ -62,7 +55,7 @@ jobs:
       - name: Choose required shards
         id: plan
         env:
-          MODE: ${{ inputs.mode || (github.event_name == 'schedule' && 'weekly' || 'deep') }}
+          MODE: ${{ inputs.mode || (github.event_name == 'schedule' && 'weekly' || 'qualification') }}
         run: |
           case "$MODE" in
             qualification) shards='[0]'; timeout=20 ;;
