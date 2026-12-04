@@ -13,12 +13,12 @@ fn drive_clock(take world: sim.world.World) waits {
     sim.world.run(mut driver)
 }
 
-fn serve_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
-    let (take port, clock, tasks, network) = take job
+fn serve_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net, u64)) waits {
+    let (take port, clock, tasks, network, draw_count) = take job
     let config = sim.net.Config(queue_bytes: 1024, fragment_bytes: 1024, latency_ns: 0)
     // Maximum draws keep each send and receive whole.
-    let mut draws: List[u64] = list.with_capacity(128)
-    list.fill(mut draws, 128, 18446744073709551615u64)
+    let mut draws: List[u64] = list.with_capacity(draw_count)
+    list.fill(mut draws, draw_count, 18446744073709551615u64)
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
     let mut plan = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: take streams), 0)
@@ -27,10 +27,15 @@ fn serve_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
 
 fn coalesced_wire(tasks: Tasks, law: scoped[view] fn(Net, Clock, Tasks) -> bool waits) ->
     bool waits {
+    coalesced_wire_with_draws(tasks, 128, law)
+}
+
+fn coalesced_wire_with_draws(tasks: Tasks, draw_count: u64, law: scoped[view] fn(Net, Clock,
+    Tasks) -> bool waits) -> bool waits {
     let (take world, clock) = sim.world.new(1, 0, 0)
     let (net, take port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
-    let provider = task.spawn(tasks, bytes 4194304, (take port, clock, tasks, net),
+    let provider = task.spawn(tasks, bytes 4194304, (take port, clock, tasks, net, draw_count),
         serve_coalesced_net)
     let passed = law(net, clock, tasks)
     result.unwrap(task.join(take provider))
@@ -1283,4 +1288,162 @@ fn http_partial_continue_and_cancel(n: Net, c: Clock, tasks: Tasks) -> bool wait
     let mut log: Bytes = list.new()
     sim.io.collect(take capture, mut log)
     wire == interim && list.len(log) == 0
+}
+
+// nginx-tests b588d2053a92475b8c2379429d531dbbbb443c43,
+// proxy_request_buffering.t and proxy_request_buffering_chunked.t: split POST bodies.
+// This fixture uses handwritten RFC 9112 requests and independent handler receipts.
+type BodyReceipt: send = Entered(Bytes) | Finished(u64, Inline[u8, 32]) | ReadFailed
+
+fn observe_body(req: http.Request, _scratch: Region, mut body: http.Body, reports: Sender[
+    BodyReceipt]) -> Result[http.Outcome, http.HandlerError] waits {
+    result.unwrap(channel.try_send(reports, Entered(http.copy_bytes(http.path(req)))))
+    let mut piece: Bytes = list.with_capacity(3)
+    let mut digest = sha256.start()
+    let mut length = 0u64
+    loop {
+        list.clear(mut piece)
+        match http.read(mut body, mut piece) {
+            Ok(0) => break,
+            Ok(n) => {
+                sha256.add(mut digest, piece, 0, n)
+                length += n
+            },
+            Error(_) => {
+                result.unwrap(channel.try_send(reports, ReadFailed))
+                return http.empty_reply(400, true)
+            },
+        }
+    }
+    result.unwrap(channel.try_send(reports, Finished(length, sha256.finish(digest))))
+    http.empty_reply(204, true)
+}
+
+type BodySchedule = Whole | Cut(u64) | BytesAtATime | Pinned(u64)
+
+fn send_scheduled(mut out: WriteHalf, c: Clock, deadline: u64, wire: Bytes,
+    schedule: BodySchedule) waits {
+    let mut at = 0u64
+    let mut draw = 0u64
+    while at < list.len(wire) {
+        let remain = list.len(wire) - at
+        let width = match schedule {
+            Whole => remain,
+            Cut(cut) => if at == 0 {
+                cut
+            } else {
+                remain
+            },
+            BytesAtATime => 1,
+            Pinned(seed) => 1 + (seed + draw * 7) % 13,
+        }
+        let end = at + order.min(width, remain)
+        result.unwrap(http.write_wire(mut out, list.slice(wire, at, end), b"", c, deadline))
+        at = end
+        draw += 1
+        if at != list.len(wire) {
+            let pause = match schedule {
+                Pinned(seed) => 1 + (seed + draw) % 3,
+                _ => 1,
+            }
+            host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), pause))
+        }
+    }
+}
+
+fn observed_exchange(n: Net, c: Clock, addr: Addr, reports: Receiver[BodyReceipt], wire: Bytes,
+    schedule: BodySchedule, status: u16) waits {
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 1000)
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, At(c, deadline))))
+    let mut input = take r
+    let mut output = take w
+    send_scheduled(mut output, c, deadline, wire, schedule)
+    let mut response: Bytes = list.with_capacity(512)
+    loop {
+        let room = list.capacity(response) - list.len(response)
+        assert(room != 0)
+        if result.unwrap(host.recv_bounded(mut input, mut response, room, At(c, deadline))) == 0 {
+            break
+        }
+    }
+    let mut head = http1.head()
+    assert(http1.response(response, mut head) == Complete)
+    assert(head.status == status)
+    assert(head.end == list.len(response))
+    if status == 204 {
+        let Entered(route) = result.unwrap(channel.try_receive(reports)) else {
+            fail("missing body dispatch")
+        }
+        assert(route == b"/body")
+        let Finished(length, digest) = result.unwrap(channel.try_receive(reports)) else {
+            fail("body did not finish")
+        }
+        assert(length == 5 && digest == sha256.hash(b"\x00\xffh\r\n"))
+    }
+    if let Ok(_) = channel.try_receive(reports) {
+        fail("unexpected body dispatch or completion")
+    }
+    // Let the close settle before the next connection takes the only slot.
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 2))
+}
+
+fn serve_observed_body(take job: (Listener, Clock, Tasks, Sender[BodyReceipt])) waits {
+    let (take listener, c, tasks, take reports) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[Sender[BodyReceipt]] = router.builder()
+    result.unwrap(router.add(mut routes, "POST", "/body", router.raw(observe_body)))
+    let mut cfg = request_config()
+    cfg.body_max = 5
+    cfg.sockets_max = 1
+    cfg.http_max = 1
+    cfg.conns_max = 1
+    cfg.ip_sockets_max = 1
+    cfg.linger_ms = 1
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, discard_diagnostics(), take cfg,
+        result.unwrap(router.build(take routes)), 256, fn() -> Sender[BodyReceipt] {
+        channel.sender(reports)
+    }, None))
+}
+
+fn finite_body_requests(n: Net, c: Clock, tasks: Tasks) -> u64 waits {
+    let (reports, observed): (Sender[BodyReceipt], Receiver[BodyReceipt]) = channel.new(4)
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let server = task.spawn(tasks, bytes 262144, (take listener, c, tasks, take reports),
+        serve_observed_body)
+    let fixed = b"POST /body HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 5\r\n\r\n"
+    let chunked =
+        b"POST /body HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let mut executed = 0u64
+    for (head, body) in [(fixed, b"\x00\xffh\r\n"), (chunked,
+        b"2\r\n\x00\xff\r\n3\r\nh\r\n\r\n0\r\n\r\n")] {
+        let mut wire: Bytes = list.with_capacity(list.len(head) + list.len(body))
+        list.append(mut wire, head)
+        list.append(mut wire, body)
+        for schedule in [Whole, BytesAtATime, Pinned(23), Pinned(57)] {
+            observed_exchange(n, c, addr, observed, wire, schedule, 204)
+            executed += 1
+        }
+        for cut in 1u64 .. list.len(head) {
+            observed_exchange(n, c, addr, observed, wire, Cut(cut), 204)
+            executed += 1
+        }
+    }
+    let over = b"POST /body HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 6\r\n\r\n"
+    for schedule in [Whole, BytesAtATime, Pinned(23), Pinned(57)] {
+        observed_exchange(n, c, addr, observed, over, schedule, 413)
+        observed_exchange(n, c, addr, observed,
+            b"POST /body HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 5\r\n\r\n\x00\xffh\r\n",
+            Whole, 204)
+        executed += 2
+    }
+    let _ = task.cancel_join(take server)
+    executed
+}
+
+// expect: run http_finite_body_schedules(tasks) = true
+fn http_finite_body_schedules(tasks: Tasks) -> bool waits {
+    coalesced_wire_with_draws(tasks, 4096, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        finite_body_requests(n, c, group) == 163
+    })
 }
