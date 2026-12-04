@@ -106,10 +106,21 @@ impl Dev {
         assert_eq!(begin["payload"]["state"], "Building", "{begin}");
         assert_eq!(begin["operation"], sequence, "{begin}");
         assert_eq!(attempted["sequence"], sequence, "{begin}");
+        assert!(attempted["edit"].is_string(), "{begin}");
+        assert!(attempted.get("generation").is_none(), "{begin}");
         assert_eq!(begin["payload"]["active"], self.active, "{begin}");
         assert_eq!(terminal["kind"], "event", "{terminal}");
         assert_eq!(terminal["operation"], sequence, "{terminal}");
-        assert_eq!(receipt["attempted"], *attempted, "{terminal}");
+        let generation = &receipt["attempted"]["generation"];
+        let number = generation
+            .as_str()
+            .and_then(|text| text.parse::<std::num::NonZeroU64>().ok())
+            .unwrap_or_else(|| panic!("expected a candidate generation: {terminal}"));
+        assert_eq!(*generation, number.to_string(), "{terminal}");
+        assert_ne!(*generation, self.active["generation"], "{terminal}");
+        let mut selected = attempted.clone();
+        selected["generation"] = generation.clone();
+        assert_eq!(receipt["attempted"], selected, "{terminal}");
         assert_eq!(receipt["state"], expected, "{terminal}\n{notes}");
 
         // Select the edit independently with dev's disk identity. The stream
@@ -119,7 +130,7 @@ impl Dev {
                 .args(["dev", "wait", "--json"]),
         );
         assert_eq!(code, i32::from(expected == "Failed"), "{wait}");
-        assert_eq!(wait["result"]["attempted"], *attempted, "{wait}");
+        assert_eq!(wait["result"]["attempted"], selected, "{wait}");
         for field in ["active", "superseded", "state"] {
             assert_eq!(wait["result"][field], receipt[field], "{wait}");
         }
@@ -128,6 +139,7 @@ impl Dev {
             assert!(active["release"].is_string(), "{terminal}");
             assert!(serving_generation.is_string(), "{terminal}");
             assert_eq!(active["generation"], serving_generation, "{terminal}");
+            assert_eq!(*generation, serving_generation, "{terminal}");
             assert_ne!(
                 active["generation"], self.active["generation"],
                 "{terminal}"
