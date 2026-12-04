@@ -340,16 +340,48 @@ jobs:
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           printf -- '-isysroot\n"%s"\n' "$sdk" > "$LLVM_SYS_231_PREFIX/bin/clang.cfg"
           ln -sf "$LLVM_SYS_231_PREFIX/bin/ld.lld" "$RUNNER_TEMP/driver-inputs/kit/ld.lld"
-          cargo build --locked --profile checked -p hirsel-core-driver --bin hirsel
+          cargo build --locked --release -p hirsel-cli-bin --bin hirsel
       - name: Measure 50,000 dormant Places
+        id: packed_places_checks
         env:
-          HIRSEL_COMPILER_WORKER: ${{ github.workspace }}/target/checked/hirsel
           HIRSEL_PLACE_TEST_PACKAGES: ${{ runner.temp }}/driver-inputs/place-packages
           HIRSEL_CORE_RT_ARCHIVE: ${{ runner.temp }}/driver-inputs/hirsel-core-rt-archives.a
           HIRSEL_LINK_KIT: ${{ runner.temp }}/driver-inputs/kit
+          HIRSEL_PACK_TEST_TOOLCHAIN: ${{ runner.temp }}/pack-test-toolchain.tar
         run: |
-          cargo test --locked --profile checked -p hirsel-pack --test pack_export_abi -- \
-            mixed_place::density::dormant_dispatch_places --exact --nocapture
+          set -euo pipefail
+          install="$RUNNER_TEMP/pack-test-toolchain"
+          target/release/hirsel std-product --install "$install" \
+            --runtime "$HIRSEL_CORE_RT_ARCHIVE" --link-kit "$HIRSEL_LINK_KIT"
+          tar -cf "$HIRSEL_PACK_TEST_TOOLCHAIN" -C "$install" .
+          harness=$(python3 - <<'PY'
+          from contextlib import redirect_stdout
+          import os
+          import sys
+
+          sys.path.insert(0, "tools/ci")
+          from mac_native import cargo_executable
+
+          with redirect_stdout(sys.stderr):
+              binary = cargo_executable(
+                  ["cargo", "test", "--locked", "--release", "-p", "hirsel-pack",
+                   "--test", "pack_export_abi", "--no-run"], os.environ.copy(), test=True,
+              )
+          print(binary)
+          PY
+          )
+          failed=0
+          for cohort in dispatch handoff; do
+            case="mixed_place::density::dormant_${cohort}_places"
+            log="$RUNNER_TEMP/packed-$cohort.log"
+            if ! "$harness" --exact "$case" --nocapture 2>&1 | tee "$log" ||
+               [[ "$(grep -Fc 'test result: ok. 1 passed; 0 failed;' "$log")" != 1 ]] ||
+               [[ "$(grep -Fc "G8c ${cohort}_main 50000 Places, 16384 byte pages," "$log")" != 1 ]]; then
+              echo "::error::$case did not produce one successful 16 KiB execution"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   mac_driver:
     name: Run native Mac driver unittests (${{ matrix.shard }})
