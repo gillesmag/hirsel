@@ -381,6 +381,31 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
     sweep_blobs(mut tx, t, incarnation, kept)
 }
 
+// A standalone declaration keys its only row by qualified package name. Stack
+// declarations key their rows by the group names supplied by the operator.
+fn desired_member_key[in a](name: String, index: std.json.ObjectIndex[in a], rows: u64) -> Option[
+    String] {
+    if option.is_some(std.json.get(index, name)) {
+        return Some(string.from(name))
+    }
+    if rows != 1u64 {
+        return None
+    }
+    let Some((key, row)) = std.json.shown(index, 0u64) else {
+        return None
+    }
+    let Some(Null) = std.json.pointer(row, "/recipe") else {
+        return None
+    }
+    let Some(package_name) = std.json.pointer(row, "/package/name") else {
+        return None
+    }
+    if std.json.as_text(package_name) != Some(key) || !string.ends_with(key, "/\(name)") {
+        return None
+    }
+    Some(string.from(key))
+}
+
 // Extract the canonical desired bytes for group `name` from a `hirsel.deploy.desired.v1`
 // declaration so sibling changes in a multi-member Stack do not invalidate unchanged members.
 // Falls back to `desired` verbatim when it has no matching row or is opaque bytes.
@@ -400,11 +425,20 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
             return Ok(None)
         }
         let rows_text = view parts[1u64]
+        let selected = region r {
+            let Ok(Obj(members)) = std.json.parse(r, rows_text) else {
+                return Ok(None)
+            }
+            desired_member_key(name, std.json.index(members), seq.len(members))
+        }
+        let Some(key_name) = selected else {
+            return Ok(None)
+        }
         let row = std.json.decode(rows_text, scoped fn(rs: String, mut rc: std.json.Cursor) ->
             Result[Option[String], std.json.Error] {
             std.json.record_of(rs, mut rc, None, scoped fn(key: String, os: String,
                 mut oc: std.json.Cursor, mut acc: Option[String]) -> Result[(), std.json.Error] {
-                if key == name {
+                if key == key_name {
                     let raw = std.json.read_raw(os, mut oc)?
                     acc = Some(string.from(raw))
                 } else {
@@ -462,7 +496,10 @@ fn retention_matches_desired(spec: operator.Registration) -> bool {
         if std.json.has_duplicates(index) {
             return false
         }
-        let Some(row) = std.json.get(index, spec.name) else {
+        let Some(key_name) = desired_member_key(spec.name, index, seq.len(members)) else {
+            return optional
+        }
+        let Some(row) = std.json.get(index, key_name) else {
             return optional
         }
         let Some(deploy) = std.json.pointer(row, "/package/deploy/fields/0") else {

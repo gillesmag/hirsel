@@ -910,7 +910,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(c: Clock, rnd: Random) -
     let before = store.version(store.snapshot(r.h.db))
     let mut spec = registration(name, "s")
     spec.desired =
-        b"[\"hirsel.deploy.desired.v1\",{\"absent\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]"
+        b"[\"hirsel.deploy.desired.v1\",{\"local/absent\":{\"recipe\":null,\"package\":{\"name\":\"local/absent\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]"
     let mut conflicting: operator.Registration = clone(spec)
     conflicting.pitr_days = Some(31u32)
     send(mut r, 35, RegisterAsk(clone(id), take conflicting, AttestedInput(image_two(), b"recipe"),
