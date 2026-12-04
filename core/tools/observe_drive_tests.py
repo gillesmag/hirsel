@@ -15,21 +15,6 @@ MIXES = ('Correct', 'ReuseWhileLive', 'RecoverNewBytes', 'NoDirectory', 'Advance
 POSITIONS = ('H', 'I', 'M', 'HU', 'AH2')
 SESSION = ('W3', 'W4', 'W5')
 TOTAL_SEEDS = 64
-DRIVE_SHARDS = 12
-
-
-def parse_shard(spec):
-    parts = spec.split('/')
-    if len(parts) != 2 or not all(part.isdigit() for part in parts):
-        raise ValueError(f'invalid shard {spec!r}: expected I/N with 1 <= I <= N')
-    index, total = int(parts[0]), int(parts[1])
-    if index < 1 or total < 1 or index > total:
-        raise ValueError(f'invalid shard {spec!r}: expected 1 <= I <= N')
-    return index, total
-
-
-def shard_seeds(index, total, count=TOTAL_SEEDS):
-    return list(range(index - 1, count, total))
 
 
 def seeded_inputs(root, work, seeds, mix=None):
@@ -46,7 +31,6 @@ def main():
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--evaluator', type=Path, required=True)
     parser.add_argument('--seed', type=int, action='append')
-    parser.add_argument('--shard', help='1-based I/N deterministic seed shard')
     parser.add_argument('--mix', choices=MIXES)
     parser.add_argument('--artifacts', type=Path, default=Path('buck-out/observe-drive'))
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
@@ -54,16 +38,7 @@ def main():
     root, evaluator = args.root.resolve(), args.evaluator.resolve()
     sys.path.insert(0, str(root / 'core/programs/runner/observe/models'))
     import handoffs
-    if args.seed is not None and args.shard is not None:
-        parser.error('use either --seed or --shard, not both')
-    if args.shard is not None:
-        try:
-            index, total = parse_shard(args.shard)
-        except ValueError as error:
-            parser.error(str(error))
-        seeds = shard_seeds(index, total)
-    else:
-        seeds = args.seed if args.seed is not None else list(range(TOTAL_SEEDS))
+    seeds = args.seed if args.seed is not None else list(range(TOTAL_SEEDS))
     if any(seed < 0 or seed >= TOTAL_SEEDS for seed in seeds) or len(seeds) != len(set(seeds)):
         parser.error(f'use distinct seeds in 0..{TOTAL_SEEDS - 1}')
     args.artifacts.mkdir(parents=True, exist_ok=True)

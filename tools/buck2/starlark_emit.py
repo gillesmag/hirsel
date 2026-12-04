@@ -248,6 +248,24 @@ def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -
          data=Raw('glob(["crates/hirsel-core-rt/include/**", "core/core/**", "core/std/**"]) + ["crates/hirsel-core-rt/testdata/memory_report.c"]'))
 
 
+# Each pair uses measured release evaluator costs to split one original group.
+# Ascending seed order preserves the first eligible identity replay in one child.
+OBSERVE_DRIVE_GROUPS = (
+    (0, 24, 36), (12, 48, 60),
+    (1, 37, 61), (13, 25, 49),
+    (2, 26, 62), (14, 38, 50),
+    (3, 15, 63), (27, 39, 51),
+    (4, 28, 40), (16, 52),
+    (5, 29, 41), (17, 53),
+    (6, 30, 42), (18, 54),
+    (7, 31, 43), (19, 55),
+    (8, 32, 44), (20, 56),
+    (9, 33, 45), (21, 57),
+    (10, 34, 46), (22, 58),
+    (11, 35, 47), (23, 59),
+)
+
+
 def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emit_distribution_gates, emit_runner_gates) -> None:
     emit(out, "hirsel_test", name="hirsel-test-tool-profile", crate="test_tool_profile",
          crate_root="tools/tests/test_tool_profile.rs", srcs=["tools/tests/test_tool_profile.rs"],
@@ -387,12 +405,13 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
          bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel", "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
          files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
          data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "core/programs/runner/observe/models/*.py", "crates/hirsel-core-rt/include/**"]) + ["core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/store_tests.py", "core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", "core/tools/operator_fixture.py", "core/tools/runner_rest.py", "core/tools/store_crash_tests.py", "core/tools/runner_count.c", "core/tools/case_progress.py"]'))
-    # Pure evaluator observer suites run on Kiln RE; observe-drive fans out 64 seeds across 12 shards (5-6 seeds each).
-    for shard in range(1, 13):
-        target = f"core-observe-drive-{shard}"
+    for index, seeds in enumerate(OBSERVE_DRIVE_GROUPS, 1):
+        target = f"core-observe-drive-{index}"
+        args = ["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval"]
+        for seed in seeds:
+            args += ["--seed", str(seed)]
         emit(out, "hirsel_script_test", name=target, script="core/tools/observe_drive_tests.py",
-             args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval", "--shard", f"{shard}/12"],
-             bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
+             args=args, bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
              data=Raw(observe_eval_data))
     for model, shards in (("calls", 3), ("store", 2), ("subs", 4)):
         for shard in range(1, shards + 1):

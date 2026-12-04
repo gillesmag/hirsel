@@ -174,17 +174,19 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(len(covered), len(set(covered)), "duplicate R1 coverage across Buck targets")
         self.assertEqual(set(covered), set(expected), "Buck R1 targets miss or add laws")
 
-    def test_observe_drive_shards_partition_all_64_seeds_and_all_mixes(self):
-        shards = [
-            observe_drive_tests.shard_seeds(index, observe_drive_tests.DRIVE_SHARDS)
-            for index in range(1, observe_drive_tests.DRIVE_SHARDS + 1)
-        ]
-        flattened = [seed for shard in shards for seed in shard]
-        self.assertEqual(len(flattened), len(set(flattened)), "duplicate observe-drive seeds")
-        self.assertEqual(sorted(flattened), list(range(observe_drive_tests.TOTAL_SEEDS)))
-        for index, shard in enumerate(shards, 1):
-            mixes = {observe_drive_tests.MIXES[seed % len(observe_drive_tests.MIXES)] for seed in shard}
-            self.assertEqual(mixes, set(observe_drive_tests.MIXES), f"shard {index} missing mixes")
+    def test_observe_drive_children_preserve_every_original_group_and_mix(self):
+        groups = starlark_emit.OBSERVE_DRIVE_GROUPS
+        self.assertEqual(len(groups), 24)
+        self.assertTrue(all(groups))
+        mixes = observe_drive_tests.MIXES
+        for index in range(12):
+            pair = groups[2 * index:2 * index + 2]
+            expected = range(index, observe_drive_tests.TOTAL_SEEDS, 12)
+            self.assertEqual(sorted(seed for child in pair for seed in child), list(expected), index)
+            self.assertEqual({mixes[seed % len(mixes)] for child in pair for seed in child},
+                             set(mixes), index)
+            for child in pair:
+                self.assertEqual(tuple(sorted(child)), child, index)
 
     def test_store_disk_and_journal_parts_partition_all_laws_and_scenarios(self):
         s1_eval_combined = [
@@ -271,7 +273,7 @@ class RunnerPartitionTest(unittest.TestCase):
             for part in store_journal_tests.S3_NATIVE_PARTS:
                 self.assertIn(f'name = "core-store-s3-{backend}-{part}"', text)
         self.assertNotIn('name = "core-store-s3"', text)
-        for shard in range(1, observe_drive_tests.DRIVE_SHARDS + 1):
+        for shard in range(1, len(starlark_emit.OBSERVE_DRIVE_GROUPS) + 1):
             self.assertIn(f'name = "core-observe-drive-{shard}"', text)
         self.assertNotIn('name = "core-observe-drive"', text)
         for model, shards in observe_model_tests.MODEL_SHARDS.items():
