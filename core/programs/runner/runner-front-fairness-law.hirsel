@@ -226,7 +226,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         plain_writer: false, write_blocked: false, queued: false, receipts: deque.new(),
         streams: map.new(), stream_order: list.new(), next_serial: 0u64, connection_id: 1u64,
         peer: std.net.localhost(0u16), tick_at: H2_NEVER_NS, settings_at: H2_NEVER_NS,
-        stop_phase: NotStopping, eof: false, active_gzip: 0u32)
+        idle_at: H2_NEVER_NS, acked: false, scan: h2_head_scan_new(), stop_phase: NotStopping,
+        eof: false, active_gzip: 0u32)
     h2.engine.start(mut conn.c, mut conn.out)
     // Open 8 streams through the engine so state transitions are real.
     let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -360,5 +361,184 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("streams not empty after retiring all 8 streams")
     }
     h2.engine.discard_streams(mut conn.c, mut pool)
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// HTTP-5 connection clocks: an open header block and an idle acknowledged connection.
+const H2_CLOCK_LAW_HEAD_MS: u64 = 2000u64
+
+const H2_CLOCK_LAW_IDLE_MS: u64 = 6000u64
+
+const H2_CLOCK_LAW_MS: u64 = 1000000u64
+
+// Accepts one connection, hands it to the group, and completes the SETTINGS exchange. A
+// refused handoff (a full group) shows as EOF in place of the server SETTINGS.
+fn h2_clock_law_conn(n: Net, mut listen: Listener, addr: Addr, control: FrontControl,
+    clock: Clock) -> Result[(ReadHalf, WriteHalf), String] waits {
+    let client = result.unwrap(host.connect(n, addr, Never))
+    let (take server, peer) = result.unwrap(host.accept(mut listen, Never))
+    let (take srv_r, take srv_w) = net.split(take server)
+    if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(clock), None, None,
+        None) {
+        return Error("h2 handoff refused")
+    }
+    let (take cli_r, take cli_w) = net.split(take client)
+    let mut r = take cli_r
+    let mut w = take cli_w
+    let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
+    if !h2_law_send(mut w, flight) {
+        return Error("could not send the client preface")
+    }
+    let until = At(clock, int.saturating_add(host.mono_ns(clock), 1000u64 * H2_CLOCK_LAW_MS))
+    let Ok(settings) = h2_law_read_frame(mut r, until) else {
+        return Error("no server SETTINGS: the group did not admit the connection")
+    }
+    if settings.kind != 4u8 || settings.flags != 0u8 {
+        return Error("first server frame is not SETTINGS")
+    }
+    if !h2_law_send(mut w, h2_law_raw_frame(4u8, 1u8, 0u32, b"")) {
+        return Error("could not acknowledge the server SETTINGS")
+    }
+    Ok((take r, take w))
+}
+
+fn h2_clock_law_next(mut r: ReadHalf, until: Until) -> Result[H2WireFrame, String] waits {
+    match h2_clock_law_frame(mut r, until)? {
+        Some(take f) => Ok(take f),
+        None => Error("server closed the connection"),
+    }
+}
+
+// Sends a PING and requires its ACK as the next frame.
+fn h2_clock_law_ping(mut r: ReadHalf, mut w: WriteHalf, clock: Clock) -> Result[(), String] waits {
+    let ping_data = b"clocklaw"
+    if !h2_law_send(mut w, h2_law_raw_frame(6u8, 0u8, 0u32, ping_data)) {
+        return Error("could not send PING")
+    }
+    let until = At(clock, int.saturating_add(host.mono_ns(clock), 1000u64 * H2_CLOCK_LAW_MS))
+    let f = h2_clock_law_next(mut r, until)?
+    if f.kind != 6u8 || f.flags != 1u8 || f.payload != ping_data {
+        return Error("expected the PING ACK before any other frame")
+    }
+    Ok(())
+}
+
+// One complete GET of /honest on `stream`, answered 200 "ok"; returns when its DATA ends.
+fn h2_clock_law_get(mut r: ReadHalf, mut w: WriteHalf, clock: Clock, stream: u32) -> Result[(),
+    String] waits {
+    let mut out: Bytes = list.new()
+    let mut block: Bytes = clone(b"\x20")
+    list.append(mut block, h2_law_block(b"/honest", b"localhost"))
+    h2_law_headers(mut out, stream, true, block)
+    if !h2_law_send(mut w, out) {
+        return Error("could not send the request")
+    }
+    let until = At(clock, int.saturating_add(host.mono_ns(clock), 1000u64 * H2_CLOCK_LAW_MS))
+    let head = h2_clock_law_next(mut r, until)?
+    if head.kind != 1u8 || head.stream != stream {
+        return Error("request did not get a response head")
+    }
+    let data = h2_clock_law_next(mut r, until)?
+    if data.kind != 0u8 || data.stream != stream || data.flags != 1u8 || data.payload != b"ok" {
+        return Error("request did not end with DATA \"ok\"")
+    }
+    Ok(())
+}
+
+// GOAWAY with `code`, then EOF; returns when the GOAWAY arrived.
+fn h2_clock_law_goaway(mut r: ReadHalf, clock: Clock, code: u32, until: Until) -> Result[u64,
+    String] waits {
+    let f = h2_clock_law_next(mut r, until)?
+    if f.kind != 7u8 || list.len(f.payload) < 8u64 || h2_law_get_u32(f.payload, 4u64) != code {
+        return Error(h2_law_why("expected GOAWAY with the error code", 0u64, int.widen(code)))
+    }
+    let at = host.mono_ns(clock)
+    match h2_clock_law_frame(mut r, until)? {
+        None => Ok(at),
+        Some(_) => Error("connection stayed open after GOAWAY"),
+    }
+}
+
+/// bug: a header block that never reaches END_HEADERS, or an acknowledged connection that
+/// only sends PINGs, holds its connection, header buffer and group socket slot forever;
+/// CONTINUATION or PING pushes the deadline out; a stream does not end the idle period; or
+/// the expiry stalls the group's other connections.
+/// oracle: HTTP-5 absolute deadlines (`docs/spec/http.md`) at this law's `head_ms` and
+/// `idle_ms`, RFC 9113 §6.8 GOAWAY codes and the group's two-socket limit. The open block
+/// gets GOAWAY(PROTOCOL_ERROR) and EOF within [HEADERS + head_ms, + 1 s) despite a
+/// CONTINUATION at half time; a third connection is then admitted into the freed slot and its
+/// request completes, as does one on the waiting connection; that connection then gets
+/// GOAWAY(NO_ERROR) and EOF within [its response + idle_ms, + 1 s) despite two PINGs.
+@test
+fn front_h2_head_and_idle_clocks_reclaim_and_serve(tasks: Tasks) -> Result[(), String] waits {
+    let world = h2_sim_world(tasks, 30286u64, false)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out) = split_front_link(take place_link)
+    let (take control, take commands) = front_group_control(64u64)
+    let place = task.spawn(tasks, bytes 2097152u64, A4PlaceJob(input: take place_in,
+        output: take place_out, clock: world.clock, tasks, seed: 30286u64, cap: 4u64),
+        run_a4_mock_place)
+    let group = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
+        world.clock), fn(take job) -> Result[(), NetError] waits {
+        let (take link, take inbox, t, c) = take job
+        let mut cfg = std.http.defaults()
+        cfg.sockets_max = 2u64
+        cfg.head_ms = H2_CLOCK_LAW_HEAD_MS
+        cfg.idle_ms = H2_CLOCK_LAW_IDLE_MS
+        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
+            Some(take inbox), None)
+    })
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let mut listen = take listener
+    let (take x_r, take x_w) = h2_clock_law_conn(world.net, mut listen, addr, control, world.clock)?
+    let (take y_r, take y_w) = h2_clock_law_conn(world.net, mut listen, addr, control, world.clock)?
+    let mut xr = take x_r
+    let mut xw = take x_w
+    let mut yr = take y_r
+    let mut yw = take y_w
+    // The peer applies our table size and splits a legal field section over frames.
+    let mut block: Bytes = clone(b"\x20")
+    list.append(mut block, h2_law_block(b"/honest", b"localhost"))
+    let opened = host.mono_ns(world.clock)
+    if !h2_law_send(mut xw, h2_law_raw_frame(1u8, 0u8, 1u32, list.slice(block, 0u64, 2u64))) {
+        return Error("could not send the opening HEADERS")
+    }
+    host.sleep_until(world.clock, int.saturating_add(opened, H2_CLOCK_LAW_HEAD_MS *
+        H2_CLOCK_LAW_MS / 2u64))
+    if !h2_law_send(mut xw, h2_law_raw_frame(9u8, 0u8, 1u32, list.slice(block, 2u64, 11u64))) {
+        return Error("could not send the CONTINUATION")
+    }
+    h2_clock_law_get(mut yr, mut yw, world.clock, 1u32)?
+    let head_end = int.saturating_add(opened, H2_CLOCK_LAW_HEAD_MS * H2_CLOCK_LAW_MS)
+    let failed = h2_clock_law_goaway(mut xr, world.clock, 1u32,
+        At(world.clock, int.saturating_add(head_end, 1000u64 * H2_CLOCK_LAW_MS)))?
+    if failed < head_end || failed >= int.saturating_add(head_end, 1000u64 * H2_CLOCK_LAW_MS) {
+        return Error(h2_law_why("open header block expired off its absolute deadline (ns)", 0u64,
+            failed - opened))
+    }
+    let (take z_r, take z_w) = h2_clock_law_conn(world.net, mut listen, addr, control, world.clock)?
+    let mut zr = take z_r
+    let mut zw = take z_w
+    h2_clock_law_get(mut zr, mut zw, world.clock, 1u32)?
+    h2_clock_law_get(mut yr, mut yw, world.clock, 3u32)?
+    let served = host.mono_ns(world.clock)
+    let idle_end = int.saturating_add(served, H2_CLOCK_LAW_IDLE_MS * H2_CLOCK_LAW_MS)
+    for at_ms in [H2_CLOCK_LAW_IDLE_MS / 2u64, H2_CLOCK_LAW_IDLE_MS * 5u64 / 6u64] {
+        host.sleep_until(world.clock, int.saturating_add(served, at_ms * H2_CLOCK_LAW_MS))
+        h2_clock_law_ping(mut yr, mut yw, world.clock)?
+    }
+    let idled = h2_clock_law_goaway(mut yr, world.clock, 0u32,
+        At(world.clock, int.saturating_add(idle_end, 1000u64 * H2_CLOCK_LAW_MS)))?
+    // The idle period starts when the stream retires, at or just before its last DATA arrived.
+    if idled + 100u64 * H2_CLOCK_LAW_MS < idle_end || idled >= int.saturating_add(idle_end,
+        1000u64 * H2_CLOCK_LAW_MS) {
+        return Error(h2_law_why("idle connection closed off its deadline (ns after response)", 0u64,
+            idled - served))
+    }
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take place)
     Ok(())
 }

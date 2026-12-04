@@ -6,6 +6,8 @@
 //    for an asset, an authenticated call, and errors (401/404) through the same Place router.
 // 3. RFC 9218 priority defaults and the idle engine reservation.
 // 4. Stop(D) at the edge: the two-phase GOAWAY boundary of RFC 9113 §6.8 on 443, with port 80.
+// 5. HTTP-5 connection clocks: an open header block and an idle connection expire on their
+//    absolute deadlines, free their socket slot, and the group keeps serving.
 type H2SimLink: send {
     port: Served[NetOp],
     clock: Clock,
@@ -434,6 +436,19 @@ fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String]
     let _ = task.cancel_join(take group)
     let _ = task.cancel_join(take place)
     Ok(())
+}
+
+// Skip connection-level bookkeeping when waiting for a peer-visible response.
+fn h2_clock_law_frame(mut r: ReadHalf, until: Until) -> Result[Option[H2WireFrame], String] waits {
+    loop {
+        match h2_law_read_frame(mut r, until) {
+            Ok(take f) => if f.kind != 4u8 && f.kind != 8u8 {
+                return Ok(Some(take f))
+            },
+            Error(Reset) => return Ok(None),
+            Error(_) => return Error("timed out waiting for a frame"),
+        }
+    }
 }
 
 // Warm 32 streams in the shared pool, shrink to 1, and verify the pool shrinks cleanly,

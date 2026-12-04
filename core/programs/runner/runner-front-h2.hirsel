@@ -13,6 +13,11 @@
 //   `GOAWAY(2^31-1)` + `PING`; its ACK (or the 1 s cap, or D) runs `finish_goaway`, which
 //   sends `GOAWAY(last_accepted)` so streams below the boundary finish and higher streams
 //   are unprocessed and retriable. At D the connection closes.
+// - HTTP-5 clocks on the connection: a header block (HEADERS through its END_HEADERS
+//   CONTINUATION) must complete `head_ms` after its first frame header arrives, or the
+//   connection fails with GOAWAY(PROTOCOL_ERROR); CONTINUATION never extends it. Once our
+//   SETTINGS are acknowledged, a connection with no stream, handler work or open header block
+//   gets GOAWAY(NO_ERROR) `idle_ms` after it became idle; PING and WINDOW_UPDATE do not extend it.
 // ---------------------------------------------------------------------------------------
 // Configuration & sizing for the Front HTTP/2 driver.
 pub type H2FrontConfig: key + send {
@@ -260,7 +265,93 @@ fn h2_stream_gc_req(mut s: H2Stream) {
     }
 }
 
-type H2StopPhase: key = NotStopping | DrainingPhase1(u64, u64) | DrainingPhase2(u64)
+// Hirsel gap: hirsel.ai/h2 exposes no accessor for a partially received header block, so the
+// Front follows frame boundaries on the received bytes to time an open block. The engine still
+// validates every frame; this only reads lengths, types and END_HEADERS.
+type H2HeadScan {
+    deadline: u64,
+    preface_left: u64,
+    got: u64,
+    len: u64,
+    kind: u8,
+    flags: u8,
+    left: u64,
+    closes: bool,
+    open: bool,
+}
+
+fn h2_head_scan_new() -> H2HeadScan noalloc {
+    H2HeadScan(deadline: H2_NEVER_NS, preface_left: 24u64, got: 0u64, len: 0u64, kind: 0u8,
+        flags: 0u8, left: 0u64, closes: false, open: false)
+}
+
+/// Returns true if the peer started a header block. A split frame header is timed from
+/// its first byte until the type is known. A continuation inherits the block deadline.
+fn h2_scan_heads(mut s: H2HeadScan, chunk: Bytes, deadline: u64) -> bool noalloc {
+    let end = list.len(chunk)
+    let mut at = 0u64
+    let mut began = false
+    while at < end {
+        if s.preface_left > 0u64 {
+            let n = order.min(end - at, s.preface_left)
+            s.preface_left -= n
+            at += n
+            continue
+        }
+        if s.got == 9u64 {
+            let n = order.min(end - at, s.left)
+            s.left -= n
+            at += n
+            if s.left == 0u64 {
+                s.got = 0u64
+                if s.closes {
+                    s.open = false
+                    s.deadline = H2_NEVER_NS
+                }
+            }
+            continue
+        }
+        let b = chunk[at]
+        at += 1u64
+        if s.got == 0u64 && !s.open {
+            s.deadline = deadline
+        }
+        if s.got < 3u64 {
+            s.len = (s.len << 8u64) | int.widen(b)
+        } else if s.got == 3u64 {
+            s.kind = b
+            if b == h2.frame.HEADERS {
+                s.open = true
+                began = true
+            } else if !s.open {
+                s.deadline = H2_NEVER_NS
+            }
+        } else if s.got == 4u64 {
+            s.flags = b
+        }
+        s.got += 1u64
+        if s.got == 9u64 {
+            let block = s.kind == h2.frame.HEADERS || s.kind == h2.frame.CONTINUATION
+            s.closes = block && (s.flags & h2.frame.END_HEADERS) != 0u8
+            s.left = s.len
+            s.len = 0u64
+            if s.left == 0u64 {
+                s.got = 0u64
+                if s.closes {
+                    s.open = false
+                    s.deadline = H2_NEVER_NS
+                }
+            }
+        }
+    }
+    began
+}
+
+type H2StopPhase: key =
+    NotStopping
+    | DrainingPhase1(u64, u64)
+    | DrainingPhase2(u64)
+    | FlushingGoaway(u64)
 
 type H2ConnEdge {
     binding: Option[EdgeBinding],
@@ -285,6 +376,9 @@ type H2FrontConn {
     peer: Addr,
     tick_at: u64,
     settings_at: u64,
+    idle_at: u64,
+    acked: bool,
+    scan: H2HeadScan,
     stop_phase: H2StopPhase,
     eof: bool,
     active_gzip: u32,
@@ -735,6 +829,9 @@ fn h2_on_engine_event(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
             }
             map.insert(mut conn.streams, stream, box.new(take s))
         },
+        SettingsAcked => {
+            conn.acked = true
+        },
         PeerReset(stream, ..) => h2_on_wire_reset(mut conn, mut pool, group_events, stream),
         StreamError(stream, ..) => h2_on_wire_reset(mut conn, mut pool, group_events, stream),
         Pong(ping_data) => {
@@ -1018,11 +1115,31 @@ fn h2_body_deadline(s: H2Stream) -> u64 noalloc {
 
 fn h2_settled(conn: H2FrontConn) -> bool {
     let draining = match conn.stop_phase {
+        FlushingGoaway(_) => return true,
         DrainingPhase2(_) => true,
         _ => false,
     }
     draining && h2.engine.quiescent(conn.c) && map.len(conn.streams) == 0u64 && h2.engine.live_work(
         conn.c) == 0u64
+}
+
+/// No stream, handler work or open header block, after our SETTINGS were acknowledged.
+fn h2_conn_idle(conn: H2FrontConn) -> bool {
+    conn.acked && conn.stop_phase == NotStopping && !conn.scan.open && map.len(conn.streams) ==
+        0u64 && h2.engine.live_streams(conn.c) == 0u64 && h2.engine.live_work(conn.c) == 0u64
+}
+
+/// Arms the idle deadline when `conn` became idle and clears it when it is not; true when armed.
+fn h2_refresh_idle(mut conn: H2FrontConn, now: u64, idle_ms: u64) -> bool {
+    if !h2_conn_idle(conn) {
+        conn.idle_at = H2_NEVER_NS
+        return false
+    }
+    if conn.idle_at != H2_NEVER_NS {
+        return false
+    }
+    conn.idle_at = std.clock.deadline_after_ms(now, idle_ms)
+    true
 }
 
 fn h2_check_stop(mut conn: H2FrontConn, clock: Clock) {
@@ -1056,6 +1173,7 @@ fn h2_conn_next_wake(conn: H2FrontConn, now: u64) -> u64 noalloc {
     if conn.settings_at < w {
         w = conn.settings_at
     }
+    w = order.min(w, order.min(conn.scan.deadline, conn.idle_at))
     let has_stop = match view conn.edge {
         Some(edge) => option.is_some(edge.stop),
         None => false,
@@ -1073,6 +1191,9 @@ fn h2_conn_next_wake(conn: H2FrontConn, now: u64) -> u64 noalloc {
             } else {
                 w = order.min(w, hard)
             }
+        },
+        FlushingGoaway(until) => {
+            w = order.min(w, until)
         },
         NotStopping => {},
     }
@@ -1183,6 +1304,7 @@ fn h2_group_pump(mut group: FrontGroup) {
         return
     }
     let mut h2p = box.unbox(take h2_box)
+    let now = host.mono_ns(group.clock)
     let mut turns = 0u64
     while turns < H2_PUMP_ROUND {
         let Some(id) = deque.pop_front(mut h2p.ready) else {
@@ -1197,7 +1319,13 @@ fn h2_group_pump(mut group: FrontGroup) {
         let mut conn = box.unbox(take held)
         conn.queued = false
         h2_check_stop(mut conn, group.clock)
-        let more_data = h2_pump_conn(mut conn, mut h2p.pool, h2p.cfg.out_max)
+        let more_data = match conn.stop_phase {
+            FlushingGoaway(_) => false,
+            _ => h2_pump_conn(mut conn, mut h2p.pool, h2p.cfg.out_max),
+        }
+        if h2_refresh_idle(mut conn, now, group.cfg.idle_ms) {
+            h2p.next_deadline = order.min(h2p.next_deadline, conn.idle_at)
+        }
         map.insert(mut h2p.conns, id, box.new(take conn))
         if !h2_flush_conn_in(mut h2p, mut group.shared, id) {
             continue
@@ -1269,10 +1397,26 @@ fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits
         return
     }
     let mut conn = box.unbox(take held)
+    if let FlushingGoaway(_) = conn.stop_phase {
+        map.insert(mut h2p.conns, id, box.new(take conn))
+        group.h2 = Some(box.new(take h2p))
+        return
+    }
+    let now = host.mono_ns(group.clock)
+    if now >= conn.scan.deadline || (now >= conn.idle_at && h2_conn_idle(conn)) {
+        h2p.next_deadline = now
+        map.insert(mut h2p.conns, id, box.new(take conn))
+        group.h2 = Some(box.new(take h2p))
+        return
+    }
     let events = channel.sender(group.events)
     let routing = share_front_routing(group.routing)
     let ok = h2_feed_chunk(mut conn, mut h2p.pool, mut h2p.scratch, take events, take routing,
         group.clock, group.tasks, chunk)
+    if h2_scan_heads(mut conn.scan, chunk, std.clock.deadline_after_ms(now, group.cfg.head_ms)) {
+        conn.idle_at = H2_NEVER_NS
+    }
+    h2p.next_deadline = order.min(h2p.next_deadline, conn.scan.deadline)
     let draining = conn.stop_phase != NotStopping
     map.insert(mut h2p.conns, id, box.new(take conn))
     if draining {
@@ -1492,7 +1636,8 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
             }
         }
         let needs_work = option.is_some(stop_deadline) || now >= conn.tick_at || now >=
-            conn.settings_at || conn.stop_phase != NotStopping || map.len(conn.streams) > 0u64
+            conn.settings_at || now >= conn.scan.deadline || now >= conn.idle_at ||
+            conn.stop_phase != NotStopping || map.len(conn.streams) > 0u64
         if needs_work {
             list.push(mut due, (id, stop_deadline))
         } else {
@@ -1535,6 +1680,23 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
                 keep = false
             }
         }
+        let head_expired = now >= conn.scan.deadline
+        if head_expired || (now >= conn.idle_at && h2_conn_idle(conn)) {
+            let flush_until = std.clock.deadline_after_ms(now, group.cfg.linger_ms)
+            let until = match conn.stop_phase {
+                DrainingPhase1(_, hard) => order.min(hard, flush_until),
+                DrainingPhase2(hard) => order.min(hard, flush_until),
+                _ => flush_until,
+            }
+            if head_expired {
+                let _ = h2.engine.fail(mut conn.c, Protocol, b"", mut conn.out)
+            } else {
+                h2.engine.goaway(mut conn.c, NoError, b"", mut conn.out)
+            }
+            conn.scan.deadline = H2_NEVER_NS
+            conn.idle_at = H2_NEVER_NS
+            conn.stop_phase = FlushingGoaway(until)
+        }
         match conn.stop_phase {
             DrainingPhase1(ping_at, hard) => {
                 if now >= hard {
@@ -1553,6 +1715,9 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
                     100000000u64)) {
                     keep = false
                 }
+            },
+            FlushingGoaway(until) => {
+                keep = keep && now < until && list.len(conn.out) > 0u64
             },
             NotStopping => {},
         }

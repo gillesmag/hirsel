@@ -510,8 +510,9 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
         out_written: 0u64, plain_writer: false, write_blocked: false, queued: false,
         receipts: deque.new(), streams: map.new(), stream_order: list.new(), next_serial: 0u64,
         connection_id: id, peer, tick_at: int.saturating_add(start_ns, H2_TICK_NS),
-        settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping,
-        eof: false, active_gzip: 0u32)
+        settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), idle_at: H2_NEVER_NS,
+        acked: false, scan: h2_head_scan_new(), stop_phase: NotStopping, eof: false,
+        active_gzip: 0u32)
     h2.engine.start(mut conn.c, mut conn.out)
     let wake = h2_conn_next_wake(conn, start_ns)
     h2p.next_deadline = order.min(h2p.next_deadline, wake)
