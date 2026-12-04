@@ -58,7 +58,7 @@ pub opaque type Sender
 pub fn sender(suite: Suite, framing: ranges.Framing, scheme: Scheme, take keys: schedule.Schedule, at: u64, from: Mark, l: Limits) -> Result[Sender, (SframeError, schedule.Schedule)]
 pub fn current_kid(s: Sender) -> u64 noalloc
 pub fn next_ctr(s: Sender) -> u64 noalloc
-pub fn reserve(mut s: Sender, frames: u64, volume: u64) -> Result[Mark, SframeError]
+pub fn reserve(mut s: Sender, frames: u64, volume: u64) -> Result[Mark, SframeError] noalloc
 pub fn ratchet(mut s: Sender) -> Result[(), SframeError]
 pub fn seal(mut s: Sender, metadata: Bytes, plain: Bytes, mut out: Bytes) -> Result[Sealed, SframeError]
 pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame: Bytes, mut out: Bytes) -> Result[Sealed, SframeError]

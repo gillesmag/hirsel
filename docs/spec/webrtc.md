@@ -1289,8 +1289,7 @@ pub type Pool[S, M] {
     reports: Sender[PoolReport],
     until: u64,
     relay: Option[RelayLink],
-    bridge: Option[bridge.BridgeLink],
-    cascade: Option[cascade.CascadeLink]
+    bridge: Option[bridge.BridgeLink]
 }
 
 pub type ServiceTiming: key {
@@ -1373,9 +1372,6 @@ removes the seat and refunds the reservation. Detach waits for the bridge socket
 fence, removes the seat and refunds attachment bytes. Close waits for the room
 fence and refunds attachment and projection. Replies identify the room incarnation
 and request serial. [MoQ bridge](moq.md)
-
-If `Pool.cascade` is set, `serve_pool` returns `ServeError.CascadeUnavailable`
-before it starts a cascade task, creates a door or charges the ledger.
 
 On revoke, the cascade adapter applies the local fence, discards staged output
 and queued room datagrams, and purges repair history for the fenced admission

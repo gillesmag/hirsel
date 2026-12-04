@@ -104,9 +104,10 @@ pub type DtlsError = Config | CookieSettings(CookieError) | TransportProfile(Tra
 
 pub fn defaults() -> Config
 pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings, std.data.Report]
-pub fn bind_transport(settings: TransportSettings, datagram: u64, receive_budget: u64) -> Result[Transport, TransportError]
+pub fn bind_transport(settings: TransportSettings, datagram: u64, receive_budget: u64) -> Result[
+    Transport, TransportError] noalloc
 pub fn config_for(transport: Transport) -> Config
-pub fn identity(take key: Secret, take certificate: Bytes, r: Random) -> Result[Identity, DtlsError]
+pub fn identity(take key: Secret, take chain: List[Bytes], r: Random) -> Result[Identity, DtlsError]
 pub fn share_identity(i: Identity) -> Identity
 pub fn fingerprint(i: Identity, h: HashFunc) -> Fingerprint
 pub fn fingerprint_text(f: Fingerprint, mut out: Bytes) -> u64
@@ -310,7 +311,7 @@ order. The cookie exchange is optional only under the admission rule.
 HelloVerifyRequest must answer a ClientHello before ServerHello. The
 server's handshake flight requires ServerHello, Certificate, ServerKeyExchange,
 CertificateRequest and ServerHelloDone in that order. Each side sends its
-identity's single DER certificate. CertificateRequest asks for `ecdsa_sign`
+identity's DER certificate chain, leaf first. CertificateRequest asks for `ecdsa_sign`
 (64), lists 0x0403 and 0x0503 and names no certificate authorities.
 
 The client's final flight requires Certificate, ClientKeyExchange and
@@ -403,17 +404,17 @@ the rest of a datagram or wait for retransmission.
 
 ### DTLS-7: Certificates, fingerprints and roles
 
-`identity` requires a `sign(p256)` key and a DER certificate with that
-public point. It uses the caller's `Random` to check possession and returns
-`Config` on mismatch. DTLS-8 maps signing errors.
+`identity` requires a `sign(p256)` key and a nonempty DER certificate chain
+whose leaf contains that public point. It uses the caller's `Random` to check
+possession and returns `Config` on mismatch. DTLS-8 maps signing errors.
 [`std.x509_build.self_signed_p256`](../../core/std/api/x509_build.md)
-can supply the certificate. `share_identity` grants the same signing
-authority and certificate to another endpoint without signing again.
+can supply the sole certificate in a self-signed chain. `share_identity` grants
+the same signing authority and chain to another endpoint without signing again.
 Dropping either identity leaves the other usable.
 
 The peer identity is the leaf key extracted by `std.x509_key` and pinned
 through signalling. The endpoint does not validate chains, names or
-validity periods. `fingerprint(i, h)` hashes the entire DER certificate
+validity periods. `fingerprint(i, h)` hashes the entire DER leaf certificate
 with the chosen hash. `fingerprint_text` appends the RFC 8122 §5 attribute
 value using `sha-256`, `sha-384` or `sha-512` and uppercase hex pairs.
 `parse_fingerprint` takes the value after `fingerprint:`. It accepts

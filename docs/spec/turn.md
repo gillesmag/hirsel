@@ -590,8 +590,8 @@ each connection and polls again. No `disconnected` call is needed for that close
 ```hirsel signatures turn/turn
 pub opaque type Framer
 pub type Frame = Message(stun_ice.Range) | Pending
-pub fn framer() -> Framer
-pub fn frame_next(mut f: Framer, buffer: Bytes) -> Result[Frame, TurnError]
+pub fn framer() -> Framer noalloc
+pub fn frame_next(mut f: Framer, buffer: Bytes) -> Result[Frame, TurnError] noalloc
 pub fn frame_consumed(mut f: Framer, mut buffer: Bytes)
 ```
 

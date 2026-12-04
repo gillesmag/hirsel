@@ -461,9 +461,9 @@ pub opaque type History[P]
 
 pub fn history[P](slots: u32, max_age_ns: u64) -> Result[History[P], Capacity]
 pub fn put[P](mut h: History[P], index: u64, at_ns: u64, take p: P) -> Option[P]
-pub fn get[P](mut h: History[P], index: u64, now_ns: u64, min_resend_ns: u64) -> Lookup
-pub fn entry[P](h: History[P], index: u64) -> Option[View[P]] in h
-pub fn gate[P](mut h: History[P], index: u64)
+pub fn get[P](mut h: History[P], index: u64, now_ns: u64, min_resend_ns: u64) -> Lookup noalloc
+pub fn entry[P](h: History[P], index: u64) -> Option[View[P]] in h noalloc
+pub fn gate[P](mut h: History[P], index: u64) noalloc
 pub fn clear[P](mut h: History[P]) -> u64
 ```
 
@@ -908,14 +908,15 @@ pub opaque type Rewrite
 
 pub fn rewrite(clock: u32, ranges: u32, frames: u32, first_seq: u64, first_ts: u32) -> Result[Rewrite, Capacity]
 pub fn target(mut r: Rewrite, t: Target) -> Result[(), TargetError] noalloc
-pub fn on_packet(mut r: Rewrite, source: u32, index: u64, ts: i64, at_ns: u64, padding_only: bool, u: Unit) -> Out
-pub fn on_sr(mut r: Rewrite, source: u32, info: rtcp.SenderInfo, at_ns: u64)
+pub fn on_packet(mut r: Rewrite, source: u32, index: u64, ts: i64, at_ns: u64, padding_only: bool,
+    u: Unit) -> Out noalloc
+pub fn on_sr(mut r: Rewrite, source: u32, info: rtcp.SenderInfo, at_ns: u64) noalloc
 pub fn sr_timestamp(mut r: Rewrite, now_ns: u64) -> Option[u32] noalloc
 pub fn switch_index(r: Rewrite) -> Option[u64] noalloc
 pub fn pending(r: Rewrite) -> Option[u32] noalloc
 pub fn paddable(r: Rewrite) -> bool noalloc
-pub fn pad(mut r: Rewrite) -> Option[(u64, u32)]
-pub fn close(mut r: Rewrite)
+pub fn pad(mut r: Rewrite) -> Option[(u64, u32)] noalloc
+pub fn close(mut r: Rewrite) noalloc
 ```
 
 ```hirsel signatures rtp/counter

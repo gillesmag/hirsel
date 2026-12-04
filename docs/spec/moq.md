@@ -113,7 +113,7 @@ pub type OpenError = Unbound | Setting(String) | Grant(Capacity)
 pub fn default_limits() -> Limits
 pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, SettingsError]
 pub fn check_limits(limits: Limits) -> Result[(), String]
-pub fn session_bytes(limits: Limits) -> u64
+pub fn session_bytes(limits: Limits) -> u64 noalloc
 pub type RelayLimits: key {
     cache_groups: u32,
     cache_bytes: u64,

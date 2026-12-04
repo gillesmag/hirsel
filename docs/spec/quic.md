@@ -70,7 +70,7 @@ pub type TransportConfig {
     alpn: List[String],
     client_pins: Option[List[handshake.Pin]]
 }
-pub type Controller: key + cross = NewReno | Cubic
+pub type Controller: key + cross = NewReno | Cubic | Bbr2
 pub type CidPolicy: cross {
     active_cids: u64,
     cid_len: u8,
@@ -151,7 +151,17 @@ pub type PeerParams {
 }
 
 pub type Output = Transmit(to: Addr, at: u64, len: u64, ecn: u8, send_at: u64) | Wake(at: u64)
-pub type Event = Connected(c: ConnectionHandle, alpn: String) | Opened(ConnectionHandle, StreamId) | Readable(ConnectionHandle, StreamId) | Writable(ConnectionHandle, StreamId) | Acked(ConnectionHandle, StreamId) | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64) | Stopped(ConnectionHandle, StreamId, u64) | Datagram(ConnectionHandle, PayloadSlice) | Closed(ConnectionHandle, CloseReason)
+pub type Event =
+    Connected(c: ConnectionHandle, alpn: String)
+    | Opened(c: ConnectionHandle, s: StreamId, early_data: bool)
+    | Readable(c: ConnectionHandle, s: StreamId, early_data: bool)
+    | EarlyDataRejected(ConnectionHandle)
+    | Writable(ConnectionHandle, StreamId)
+    | Acked(ConnectionHandle, StreamId)
+    | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64, early_data: bool)
+    | Stopped(c: ConnectionHandle, s: StreamId, code: u64, early_data: bool)
+    | Datagram(c: ConnectionHandle, data: PayloadSlice, early_data: bool)
+    | Closed(ConnectionHandle, CloseReason)
 pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset | Refused(Refusal)
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
 pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(PathError) | Capacity(Capacity) | CidSetting(CidError) | CidExhausted | ReceiveWindow | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
@@ -338,8 +348,15 @@ It uses X25519 or P-256 and the three TLS-8 suites (AES-128-GCM/SHA-256,
 AES-256-GCM/SHA-384 and ChaCha20-Poly1305/SHA-256). The handshake uses ClientHello,
 ServerHello, EncryptedExtensions, Certificate, CertificateVerify and Finished, plus
 CertificateRequest for mutual authentication. The server selects an offered share or
-returns `handshake_failure`. Only the client handles HelloRetryRequest. The endpoint
-omits PSK, resumption and 0-RTT, sends no NewSessionTicket and ignores a received ticket.
+returns `handshake_failure`. Only the client handles HelloRetryRequest.
+
+A server configured with `enable_tickets` and ticket keys issues session tickets.
+The client moves a ticket from `take_session_ticket` into `connect_resuming` and
+opts in explicitly to sending 0-RTT data. The issuing endpoint accepts early data
+at most once per ticket within the replay window. `Readable` keeps `early_data`
+set for the life of a stream once any of its data or FIN arrived in 0-RTT. On
+`EarlyDataRejected`, discard the application state for early streams and open
+fresh streams after `Connected`.
 
 The extensions are `supported_versions` (TLS 1.3), `key_share`, `supported_groups`,
 `signature_algorithms`, `server_name`, ALPN and `quic_transport_parameters` (`0x39`).
@@ -503,9 +520,9 @@ reliable reset applies the same prefix. `Event.Reset` gives its code and final s
 
 RFC 9002 §§5–7 and Appendices A–B govern RTT, packet- and time-threshold loss, PTO
 backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`.
-[`place.quic.congestion_controller`](https://github.com/hirsel-lang/quic/blob/a5748c22884d8d3458ca756599f0e289aff046d4/admission.hirsel#L56)
-selects NewReno or CUBIC with HyStart++. Pacing spreads a window over a smoothed RTT,
-subject to the pacer burst. `poll` reports `Wake` at the next paced send time.
+`FlowPolicy.congestion_controller` selects NewReno, CUBIC with HyStart++, or BBRv2.
+Pacing spreads a window over a smoothed RTT, subject to the pacer burst. `poll`
+reports `Wake` at the next paced send time.
 
 Initial and Handshake acknowledge immediately. Application
 [`ack_every`](https://github.com/hirsel-lang/quic/blob/a5748c22884d8d3458ca756599f0e289aff046d4/connection.hirsel#L25) (default 1) sets how many

@@ -85,7 +85,7 @@ pub type CascadeLink: cross {
     unit: u16,
     node: NodeId,
     limits: LinkLimits,
-    certificate: Bytes,
+    certificate_chain: Bytes,
     key: Secret,
     algorithm: SignAlg,
     cert_pins: List[(NodeId, Inline[u8, 32])],
@@ -104,7 +104,8 @@ pub fn begin_revoke(mut a: CascadeAdapter, mut hub: LinkHub, mut dir: RoomDirect
 pub fn poll_revoke(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, fence_seq: u64, boot: router.BootNs) -> bool
 ```
 
-**Peer identity.** Both nodes present a certificate and negotiate ALPN
+**Peer identity.** `certificate_chain` is a PEM certificate chain with the leaf
+first. Both nodes present their chains and negotiate ALPN
 `hirsel-cascade-1`. Under QUIC-3 the dialer pins the directory entry of the
 intended peer. The acceptor sets `client_pins` to the union of its listed
 `PeerPins`. An unknown certificate fails the handshake before any stream opens.
@@ -119,10 +120,10 @@ a second `Hello`, or any other control message before a verified `Hello`
 closes the link with `ERR_BAD_PEER`. Room bytes arriving before verification
 stay unread under QUIC flow control.
 
-**Pool and participant admission.** A node uses the optional `Pool.cascade`
-virtual door, with or without `Pool.bridge`. [RTC-10](webrtc.md) owns the door
-limit, pool attachment and single-node service. A node with no cascaded room
-behaves exactly as RTC-10 specifies. Unit 0 orders room changes and
+**Pool and participant admission.** Cascade uses a virtual door, with or without
+`Pool.bridge`. [RTC-10](webrtc.md) owns the door limit, pool attachment and
+single-node service. A node with no cascaded room behaves as RTC-10 specifies.
+Unit 0 orders room changes and
 accepts remote publication and fence proposals. The adapter observes that
 accepted order through `router.Observer`. For an edge join, the RTC-8
 adapter requests a canonical `(participant, epoch)` on the room stream. CAS-1 governs the assignment. The edge waits for the answer before admitting the join.
@@ -401,9 +402,7 @@ admission authority.
 
 ## Not built
 
-Until a cascade directory authority is available, starting the serving pool
-with `Pool.cascade` set returns `ServeError.CascadeUnavailable`.
-The serving Place belongs with the SFU in the realtime repository after cut 3.
+The serving pool needs a cascade directory authority to attach a cascade virtual door.
 
 ## Settings
 
