@@ -134,6 +134,7 @@ fn remove_head(mut db: Db, slot: u64) {
 fn install_holder_delta(mut db: Db, take delta: HolderDelta) {
     match take delta {
         NoHolderChange => return (),
+        RestoreFold => return (),
         AddHead(take added, take name, _) => {
             install_head(mut db, take added, take name)
         },
@@ -1692,8 +1693,11 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
             Some(s) => Some(view s),
             None => None
         }
-        validate_cut_pages(d, id, page_record, target,
-            transfer.active_lease(disk_state(db).transfer), disk_state(db).packs, preview)?
+        let verify_packs = match delta {
+            RestoreFold => true,
+            _ => transfer.leased(disk_state(db).transfer),
+        }
+        validate_cut_pages(d, id, page_record, target, verify_packs, disk_state(db).packs, preview)?
     }
     if let Error(take problem) = failure_result_from_rep(
         manifest.publish_directory_cut_manifest(d, page_record, archive_plan)) {

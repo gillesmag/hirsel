@@ -159,6 +159,48 @@ fn opts_for_archive_child() -> OpenPlan {
 }
 
 @test
+fn test_restore_fold_refuses_damaged_list_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
+    let dir = disk_test_directory(d)
+    let opts = archive_hold_options(true)
+    let mut db = open_funded(tasks, dir, c, r, opts)?
+    let rows = archive_hold_table(mut db)?
+    let _ = archive_hold_put(mut db, rows, 7, 65, 3)?
+    let before = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
+    let (_, installed) = disk_read_page_manifest("MANIFEST", before)?
+    let damaged: core.Log[page_layout.PagePtr] = log.new()
+    let cut = disk_cut_state(mut db, RestoreFold, scoped fn(mut raw: Bytes,
+        context: format.DiskContext, fence: u32) -> Result[(), Error] waits {
+        seal_page_manifest_file(mut raw, context, fence)?
+        let (_, proposed) = disk_read_page_manifest("MANIFEST.tmp", raw)?
+        let ptr = proposed.pack_root
+        if ptr.pack < installed.next_pack || ptr.stamp == 0 {
+            fail("restore fold fixture needs a new pack list")
+        }
+        let name = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
+        log.append(damaged, ptr)
+        failure_result_from_rep(manifest.disk_write_synced(dir, name, b""))
+    })
+    let faults = log.finish(take damaged)
+    let Error(Corrupt(fault)) = cut else {
+        fail("restore fold accepted a missing list frame")
+    }
+    if list.len(faults) != 1 || fault.file != failure_result_from_rep(
+        manifest.paged_pack_path(faults[0u64].pack))? || fault.offset != faults[0u64].offset {
+        fail("restore fold did not identify the damaged list frame")
+    }
+    if failure_result_from_rep(manifest.read_page_manifest_bytes(dir))? != before {
+        fail("restore fold published a checkpoint with a damaged pack")
+    }
+    close(take db)?
+    let reopened = open_funded(tasks, dir, c, r, opts)?
+    if get(reader(reopened, 0)?, snapshot(reopened), rows, 7u64)? != Some(b"AAA") {
+        fail("a refused restore fold lost the acknowledged row")
+    }
+    close(take reopened)
+}
+
+@test
 fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
     let source_dir = disk_test_directory(d)

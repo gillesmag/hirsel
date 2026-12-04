@@ -135,7 +135,7 @@ fn restore_fold_cut(mut db: Db, point: RestorePoint) -> Result[(), DeployError] 
     }
     // Preserve the captured pin set, including any deployment pin. An ordinary
     // discretionary checkpoint is allowed to retire an orphan deployment pin.
-    let saved = deploy_result(cut_install(mut db, RemovePins(list.new())))?
+    let saved = deploy_result(cut_install(mut db, RestoreFold))?
     deploy_result(durable(mut db, saved))?
     Ok(())
 }

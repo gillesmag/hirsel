@@ -21,6 +21,7 @@ type ProposedMain {
 
 type HolderDelta =
     NoHolderChange
+    | RestoreFold
     | AddHead(pages.Head, String, u64)
     | RemoveHead(u64)
     | AddPin(pages.Pin)
@@ -45,6 +46,7 @@ fn cut_pager_reserve(db: Db, delta: HolderDelta) -> u64 {
 fn check_cut_resident(db: Db, delta: HolderDelta, account: u64) -> Result[(), Error] {
     match delta {
         NoHolderChange => Ok(()),
+        RestoreFold => Ok(()),
         RemoveHead(_) => Ok(()),
         RemovePins(_) => Ok(()),
         _ => failure_result_from_rep(catalog.over_ceiling(account, txn.resident_with_credit(
@@ -56,6 +58,7 @@ fn check_cut_resident(db: Db, delta: HolderDelta, account: u64) -> Result[(), Er
 fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
     let change: manifest.CutChange = match delta {
         NoHolderChange => CutUnchanged,
+        RestoreFold => CutUnchanged,
         AddHead(head, _, watermark) => CutAddHead(view head, watermark),
         RemoveHead(slot) => CutRemoveHead(slot),
         AddPin(held) => CutAddPin(view held, held.owner != ImportPin && !pin_shares_head(db, held)),

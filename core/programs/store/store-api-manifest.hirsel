@@ -256,11 +256,9 @@ fn validate_new_preview_manifest(d: Dir, id: StoreId, raw: Bytes, target: manife
     failure_result_from_rep(catalog.over_ceiling(admitted, target.resident))
 }
 
-// A cut made while an export lease is held reads back the packs it wrote
-// before it publishes, so every pack an install settles was read once while
-// OLD still serves (AP21 "Settled packs at a cut").
-fn validate_leased_cut(d: Dir, id: StoreId, raw: Bytes, settled: manifest.SettledPacks) -> Result[
-    (), Error] waits {
+// Check the cut's new packs on disk before publishing their references.
+fn validate_written_packs(d: Dir, id: StoreId, raw: Bytes, settled: manifest.SettledPacks) ->
+    Result[(), Error] waits {
     let (_, take page_record) = disk_allocation(scoped fn() -> Result[(StoreId,
         manifest.PageManifest), Error] {
         disk_read_page_manifest("MANIFEST.tmp", raw)
@@ -269,19 +267,18 @@ fn validate_leased_cut(d: Dir, id: StoreId, raw: Bytes, settled: manifest.Settle
     Ok(())
 }
 
-// A cut's AP21 check: an install proves NEW against the installed generation,
-// any other cut under an export lease (import pin cuts among them) reads back
-// its own packs, and a cut with no lease is not walked.
+// An install also checks NEW's limits. A leased cut or a restore fold
+// checks its new packs while the previous checkpoint is still recoverable.
 fn validate_cut_pages(d: Dir, id: StoreId, raw: Bytes, target: Option[manifest.TargetLimits],
-    lease: Option[Arc[manifest.ExportLease]], published: manifest.PackDiskState, preview: Option[
-    View[pager.PreviewRead]]) -> Result[(), Error] waits {
+    verify_packs: bool, published: manifest.PackDiskState, preview: Option[View[
+    pager.PreviewRead]]) -> Result[(), Error] waits {
     let settled = manifest.SettledPacks(below: manifest.pack_next(published),
         locations: manifest.pack_locations(published))
     if let Some(wanted) = target {
         return validate_new_preview_manifest(d, id, raw, wanted, settled, preview)
     }
-    if let Some(_) = lease {
-        return validate_leased_cut(d, id, raw, settled)
+    if verify_packs {
+        return validate_written_packs(d, id, raw, settled)
     }
     Ok(())
 }
