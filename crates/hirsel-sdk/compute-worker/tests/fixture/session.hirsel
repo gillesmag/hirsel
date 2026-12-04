@@ -1,0 +1,52 @@
+pub type Session {
+    entropy: Bytes,
+    ticks: u64,
+    packets: u64,
+    order: u64,
+}
+
+pub type Sample: codec {
+    ticks: u64,
+    packets: u64,
+    order: u64,
+    monotonic_us: u64,
+    wall_ms: u64,
+}
+
+pub fn start(take entropy: Bytes) -> Session {
+    Session(entropy: take entropy, ticks: 0, packets: 0, order: 0)
+}
+
+pub fn advance(
+    mut session: Session, monotonic_us: u64, wall_ms: u64, due: bool, take batch: List[Bytes],
+) -> Sample {
+    if due {
+        session.ticks += 1
+    }
+    for packet in batch {
+        session.packets += 1
+        session.order = session.order * 10 + int.widen(packet[0])
+    }
+    Sample(
+        ticks: session.ticks,
+        packets: session.packets,
+        order: session.order,
+        monotonic_us: monotonic_us,
+        wall_ms: wall_ms,
+    )
+}
+
+pub fn seed(session: Session) -> Bytes {
+    clone(session.entropy)
+}
+
+pub fn exhaust(mut session: Session, size: u64) -> u64 {
+    let slab: Bytes = list.with_capacity(size)
+    session.ticks += 1
+    list.capacity(slab)
+}
+
+pub fn finish(mut session: Session) -> u64 {
+    session.entropy = list.new()
+    session.order
+}
