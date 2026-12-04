@@ -298,6 +298,36 @@ fn pump(read: &mut TcpStream, write: &mut TcpStream, direction: Direction, share
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hirsel_client::{
+        codec::encode,
+        protocol::{Frame, SUBPROTOCOL, Server},
+    };
+
+    fn empty_batch(version: u64) -> Vec<u8> {
+        encode(&Frame::Batch(
+            version,
+            Server::Holder,
+            0,
+            vec![],
+            vec![],
+            vec![],
+        ))
+        .unwrap()
+    }
+
+    fn upgrade_heads() -> (String, String) {
+        let request = format!(
+            "GET /hirsel HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+        );
+        let switching = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+             Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+        );
+        (request, switching)
+    }
 
     #[test]
     fn queued_upstream_data_cannot_follow_close_on_the_client_wire() {
@@ -311,30 +341,28 @@ mod tests {
         let address = backend.local_addr().unwrap();
         let current = session::Current::default();
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
-        let batch =
-            crate::call::encode(&codec, &json!({"tag":"Batch","values":[1,[],[],[]]})).unwrap();
+        let batch = empty_batch(1);
         let serving = thread::spawn({
             let current = Arc::clone(&current);
             move || session::serve(relay, address, current, codec).unwrap()
         });
 
-        let request = b"GET /hirsel HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
-        client.write_all(request).unwrap();
+        let (request, switching) = upgrade_heads();
+        client.write_all(request.as_bytes()).unwrap();
         let (mut place, _) = backend.accept().unwrap();
         for peer in [&client, &place] {
             peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         }
         let mut forwarded = vec![0; request.len()];
         place.read_exact(&mut forwarded).unwrap();
-        assert_eq!(forwarded.as_slice(), request);
+        assert_eq!(forwarded.as_slice(), request.as_bytes());
 
         // Hold the session loop at its generation check while both readers run.
         let generation = current.lock().unwrap();
-        let switching = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
-        place.write_all(switching).unwrap();
+        place.write_all(switching.as_bytes()).unwrap();
         let mut response = vec![0; switching.len()];
         client.read_exact(&mut response).unwrap();
-        assert_eq!(response.as_slice(), switching);
+        assert_eq!(response.as_slice(), switching.as_bytes());
 
         // A pong proves the preceding binary message is queued for forwarding.
         let mut frames = vec![0x82, u8::try_from(batch.len()).unwrap()];
@@ -375,27 +403,21 @@ mod tests {
         let backend = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = backend.local_addr().unwrap();
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
-        let batches: Vec<Vec<u8>> = (1..=FRAMES)
-            .map(|version| {
-                let frame = json!({"tag":"Batch","values":[version,[],[],[]]});
-                crate::call::encode(&codec, &frame).unwrap()
-            })
-            .collect();
+        let batches: Vec<Vec<u8>> = (1..=FRAMES).map(empty_batch).collect();
         let serving = thread::spawn(move || {
             session::serve(relay, address, session::Current::default(), codec)
                 .map_err(|error| error.to_string())
         });
 
-        let request = b"GET /hirsel HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
-        client.write_all(request).unwrap();
+        let (request, switching) = upgrade_heads();
+        client.write_all(request.as_bytes()).unwrap();
         let (mut place, _) = backend.accept().unwrap();
         for peer in [&client, &place] {
             peer.set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
         }
         place.read_exact(&mut vec![0; request.len()]).unwrap();
-        let switching = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
-        place.write_all(switching).unwrap();
+        place.write_all(switching.as_bytes()).unwrap();
         client.read_exact(&mut vec![0; switching.len()]).unwrap();
 
         let mut wire = Vec::new();
@@ -433,19 +455,19 @@ mod tests {
         const CLIENT_FRAMES: [(&str, &str); 10] = [
             (
                 "hello_empty",
-                "000000000000000000000000000000000000000000000000",
+                "00000000000000000000000000000000000000000000000000000000",
             ),
             (
                 "call_streamid",
-                "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb00000000",
+                "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb0000000000000000",
             ),
             (
                 "call_local",
-                "0100000000000000010000000700000000000000030000000a00000002000000aabb",
+                "0100000000000000010000000700000000000000030000000a00000002000000aabb00000000",
             ),
             (
                 "subscribe_none",
-                "02000000040302010700000002000000aabb00000000",
+                "02000000040302010700000002000000aabb000000000000000000000000",
             ),
             ("unsubscribe", "0300000004030201"),
             ("set_state", "09000000070000000100000002000000aabb"),
@@ -472,15 +494,14 @@ mod tests {
                 .map_err(|error| error.to_string())
         });
 
-        let request = b"GET /hirsel HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
-        client.write_all(request).unwrap();
+        let (request, switching) = upgrade_heads();
+        client.write_all(request.as_bytes()).unwrap();
         let (mut place, _) = backend.accept().unwrap();
         for peer in [&client, &place] {
             peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         }
         place.read_exact(&mut vec![0; request.len()]).unwrap();
-        let switching = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
-        place.write_all(switching).unwrap();
+        place.write_all(switching.as_bytes()).unwrap();
         client.read_exact(&mut vec![0; switching.len()]).unwrap();
 
         for (name, hex) in CLIENT_FRAMES {
