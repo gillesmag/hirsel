@@ -1,6 +1,6 @@
 /* Real compiled Hirsel place host harness for Slice 2 laws.
  *
- * Wraps `hirsel_core_os_run_with_sources` (-Wl,--wrap=hirsel_core_os_run_with_sources)
+ * Wraps the sourced native entries used with and without a Unit pool
  * so the real compiled Hirsel place program registers its OsConfig + entry thunk +
  * real native-Describe manifest JSON into the embed-slot `hirsel-core-rt` and then
  * executes every Slice 2 real-place scenario directly through `the Frame Pipe`.
@@ -142,7 +142,7 @@ static uint8_t *read_file_all(const char *path, size_t *out_len) {
     return buf;
 }
 
-uint8_t __wrap_hirsel_core_os_run_with_sources(
+static uint8_t run_fixture(
     const HirselCoreOsConfig *input,
     const HirselCoreView *names,
     const HirselCoreSourceTable *sources,
@@ -356,10 +356,27 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         atomic_store(&fail_next_write_at, true);
         n = enc_put_req(req, 21, (const uint8_t *)"poison-trigger", 14);
         peer_call(&s1, ENTRY_PUT, 1, (hirsel_bytes){ req, n }, 5000);
-        while (peer_read(&s1) == HIRSEL_OK) {}
+        hirsel_status received;
+        while ((received = peer_read(&s1)) == HIRSEL_OK) {}
+        assert(received == HIRSEL_ENDED);
         assert(!atomic_load(&fail_next_write_at));
+        assert(hirsel_embed_v3_hangup(s1.session) == HIRSEL_OK);
+
+        /* Peer EOF can arrive before the generation publishes its end. Wait for
+         * dial to observe that end under the host subprocess's existing timeout. */
+        for (;;) {
+            hirsel_session probe = { 0 };
+            uint64_t max_frame;
+            hirsel_status status = hirsel_embed_v3_dial(rt1, (hirsel_bytes){0}, &max_frame, &probe);
+            if (status == HIRSEL_ENDED) break;
+            assert(status == HIRSEL_OK || status == HIRSEL_FULL);
+            if (status == HIRSEL_OK) {
+                assert(hirsel_embed_v3_hangup(probe) == HIRSEL_OK);
+            }
+            usleep(1000);
+        }
         assert(hirsel_embed_v3_stop(rt1, &report) == HIRSEL_OK);
-        assert(report.len >= 8 && word32(report.ptr)==HIRSEL_END_PLACE_FAILED);
+        assert(report.len >= 8 && word32(report.ptr) == HIRSEL_END_PLACE_FAILED);
 
         /* Reopen cleanly on same store_dir: transient poison MUST NOT persist, key 20 intact! */
         hirsel_embed_config cfg2 = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
@@ -405,4 +422,24 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
 
     fprintf(stderr, "unknown HIRSEL_EMBED_MODE=%s\n", mode);
     return 99;
+}
+
+uint8_t __wrap_hirsel_core_os_run_with_sources(
+    const HirselCoreOsConfig *input,
+    const HirselCoreView *names,
+    const HirselCoreSourceTable *sources,
+    HirselCoreEntry entry)
+{
+    return run_fixture(input, names, sources, entry);
+}
+
+uint8_t __wrap_hirsel_core_os_run_with_units(
+    const HirselCoreOsConfig *input,
+    const HirselCoreView *names,
+    const HirselCoreSourceTable *sources,
+    HirselCoreEntry entry,
+    bool omit_digest)
+{
+    (void)omit_digest;
+    return run_fixture(input, names, sources, entry);
 }

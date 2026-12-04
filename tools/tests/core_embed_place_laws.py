@@ -251,6 +251,30 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cls.standalone_cache.mkdir()
         cls.standalone_exe = cls.dir / "embed_place_standalone"
         cls.cas_dir = cls.dir / "cas"
+        entry_grants = [
+            "--dir",
+            str(cls.standalone_store),
+            "--dir",
+            str(cls.standalone_data),
+            "--dir",
+            str(cls.standalone_cache),
+            "--grant",
+            f"Secret:api_key=file:{cls.secret_file} verify",
+            "--grant",
+            "Net=Listen 127.0.0.1/32 0-65535",
+            "--grant",
+            "Clock",
+            "--grant",
+            "Random",
+            "--grant",
+            "Telemetry",
+            "--grant",
+            "Tasks",
+            "--grant",
+            "Process",
+            "--grant",
+            "Stderr",
+        ]
         subprocess.run(
             [
                 str(cls.compiler),
@@ -262,28 +286,7 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                 str(cls.standalone_rt),
                 "--store",
                 str(cls.cas_dir),
-                "--dir",
-                str(cls.standalone_store),
-                "--dir",
-                str(cls.standalone_data),
-                "--dir",
-                str(cls.standalone_cache),
-                "--grant",
-                f"Secret:api_key=file:{cls.secret_file} verify",
-                "--grant",
-                "Net=Listen 127.0.0.1/32 0-65535",
-                "--grant",
-                "Clock",
-                "--grant",
-                "Random",
-                "--grant",
-                "Telemetry",
-                "--grant",
-                "Tasks",
-                "--grant",
-                "Process",
-                "--grant",
-                "Stderr",
+                *entry_grants,
                 '--set', f"build.root_limit={1 << 30}",
                 "-o",
                 str(cls.standalone_exe),
@@ -329,7 +332,8 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cc_wrap = cls.dir / "cc-embed"
         cc_wrap.write_text(
             f"#!/bin/sh\nexec {shlex.quote(str(cls.cc))} \"$@\" {shlex.quote(str(host_obj))} "
-            "-Wl,--wrap=hirsel_core_os_run_with_sources,--wrap=hirsel_core_host_at\n"
+            "-Wl,--wrap=hirsel_core_os_run_with_sources,--wrap=hirsel_core_os_run_with_units,"
+            "--wrap=hirsel_core_host_at\n"
         )
         cc_wrap.chmod(0o755)
 
@@ -347,6 +351,9 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                 str(cc_wrap),
                 "--store",
                 str(cls.cas_dir),
+                # The executable build checks the entry grants. The wrapped
+                # host supplies the grants used by each embed law at runtime.
+                *entry_grants,
                 '--set', f"build.root_limit={1 << 30}",
                 "-o",
                 str(cls.embed_exe),
