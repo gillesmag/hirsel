@@ -218,6 +218,7 @@ host_ops! {
     /// Portable atomic directory move-to-absent beneath one Dir.
     RENAME_DIR = 214,
     DIR_WINDOWS_BACKED = 215,
+    NET_PERMITS_CONNECT = 218,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

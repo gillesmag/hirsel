@@ -8,6 +8,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::ExecResize => &["u64", "u16", "u16"],
         HostOp::ExecNarrow => &["u64", "u32", "ptr", "ptr"],
         HostOp::Connect => &["u64", "u8", "u64", "u64", "u16", "u8", "u64", "u64"],
+        HostOp::NetPermitsConnect => &["u64", "u8", "u64", "u64", "u16"],
         HostOp::Listen => &["u64", "u8", "u64", "u64", "u16", "u16"],
         HostOp::Accept => &["u64", "u8", "u64", "u64"],
         HostOp::LocalAddr | HostOp::PeerAddr | HostOp::NetNarrowBegin | HostOp::NetNarrowEnd => {

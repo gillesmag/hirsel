@@ -163,6 +163,7 @@ impl Machine<'_> {
                 | HostOp::ExecWait
                 | HostOp::ExecSignal
                 | HostOp::NetNarrow
+                | HostOp::NetPermitsConnect
                 | HostOp::NetDenials
                 | HostOp::NetNarrowBegin
                 | HostOp::NetNarrowEnd
@@ -488,6 +489,7 @@ impl Machine<'_> {
                 });
                 self.narrow_add(a[0], rule.map(hirsel_core_net::GrantRule::Address))
             }
+            HostOp::NetPermitsConnect => ok(u64::from(self.net_permits_connect(a)), 0),
             HostOp::NetNarrowBegin => {
                 let narrowing = &mut self.host.world.narrowing;
                 let key = narrowing.last_key_value().map_or(1, |(&key, _)| key + 1);

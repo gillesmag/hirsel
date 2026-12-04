@@ -2169,15 +2169,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut operands = vec![key];
         if !matches!(op, HostOp::NetNarrow | HostOp::ExecNarrow) {
             match op {
-                HostOp::Connect | HostOp::Listen => {
+                HostOp::Connect | HostOp::Listen | HostOp::NetPermitsConnect => {
                     let ty = self.p.fns[f].params[1].ty;
-                    let (_, at) = self.runtime_place(ty, vals[1], n)?;
-                    let (_, ip) = self.net_field(ty, at, 0, n)?;
-                    operands.extend(self.net_ip(ip, n)?);
-                    operands.push(self.net_read_field(ty, at, 1, n)?);
+                    operands.extend(self.net_address(ty, vals[1], n)?);
                     if op == HostOp::Connect {
                         operands.extend(self.net_until(self.p.fns[f].params[2].ty, vals[2]?, n)?);
-                    } else {
+                    } else if op == HostOp::Listen {
                         operands.push(vals[2]?);
                     }
                 }
@@ -2298,6 +2295,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.runtime_outputs::<8>(RtOp::Host(op), &args, n)?
         };
         let (value, error, code, written) = (values[0], values[1], values[2], values[3]);
+        if op == HostOp::NetPermitsConnect {
+            return self.runtime_nonzero(u, value, n);
+        }
         if op == HostOp::NetSplit {
             self.consume(vals[0], n);
             let id = self.runtime_type(result, n)?;

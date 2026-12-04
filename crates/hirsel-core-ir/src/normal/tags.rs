@@ -733,6 +733,7 @@ tags!(HostOp {
     238 => TlsAcceptWithTickets,
     239 => RenameDir,
     240 => DirWindowsBacked,
+    243 => NetPermitsConnect,
 });
 
 tags!(RaiseCause {

@@ -151,6 +151,7 @@ impl World {
             | HostOp::StdoutSize
             | HostOp::StderrSize
             | HostOp::Connect
+            | HostOp::NetPermitsConnect
             | HostOp::Listen
             | HostOp::Resolve
             | HostOp::NetNarrowBegin

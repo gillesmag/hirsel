@@ -12,6 +12,9 @@ pub fn listener_addr(l: Listener) -> Result[Addr, NetError] waits noalloc
 /// intersection with every listed rule of its kind; a kind the list lacks is dropped.
 pub fn narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]
 
+/// Whether the live grant's Connect rules permit this numeric address.
+pub fn permits_connect(n: Net, a: Addr) -> bool noalloc
+
 /// The class of an address under NET-18's table, which the `Public` reach reads.
 pub fn class(ip: Ip) -> AddressClass noalloc {
     match ip {

@@ -72,6 +72,25 @@ impl ClientCheck {
 }
 
 impl Machine<'_> {
+    pub(super) fn net_permits_connect(&self, a: &[u64]) -> bool {
+        self.host
+            .world
+            .network
+            .grants
+            .get(&a[0])
+            .is_some_and(|rules| {
+                rules.iter().filter_map(GrantRule::as_address).any(|rule| {
+                    rule.permits(
+                        AddressDirection::Connect,
+                        a[1] as u8,
+                        a[2],
+                        a[3],
+                        a[4] as u16,
+                    )
+                })
+            })
+    }
+
     /// A fixed `List[Bytes]` carrier viewing each of `items`.
     pub(super) fn host_list_view(&mut self, items: &[Vec<u8>]) -> u64 {
         let elements = self.block(24 * items.len() as u64, None, 0, None);

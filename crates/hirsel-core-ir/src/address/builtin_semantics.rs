@@ -389,7 +389,10 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
             ("with_value", 2),
         ],
     ),
-    ("net", &[("narrow", 1), ("split", 1)]),
+    (
+        "net",
+        &[("narrow", 1), ("permits_connect", 1), ("split", 1)],
+    ),
     ("option", &[("unwrap", 1)]),
     ("order", &[("compare", 1)]),
     ("p256", &[("verify", 2), ("verify_der", 2)]),

@@ -441,6 +441,7 @@ operations! {
     ("env", "name", Lane::Runtime(Kernel::Env(HostOp::EnvName)), "B", "stdin-env-1501", false),
     ("env", "narrow", Lane::Runtime(Kernel::Net(HostOp::EnvNarrow)), "B", "stdin-env-1501", false),
     ("net", "narrow", Lane::Runtime(Kernel::Net(HostOp::NetNarrow)), "B", "wire-w1a-1063", false),
+    ("net", "permits_connect", Lane::Runtime(Kernel::Net(HostOp::NetPermitsConnect)), "B", "net6-connect-query-4414", false),
     ("net", "denials", Lane::Runtime(Kernel::Net(HostOp::NetDenials)), "B", "net18-s1-2446", false),
     ("tls", "connect", Lane::Runtime(Kernel::Net(HostOp::TlsConnect)), "B", "tls-t1-1442", false),
     ("tls", "connect_presenting", Lane::Runtime(Kernel::Net(HostOp::TlsConnectPresenting)), "B", "mtls-client-build-9097", false),

@@ -70,6 +70,7 @@ impl HostOp {
             | Self::RecvReady
             | Self::SendPair
             | Self::NetNarrow
+            | Self::NetPermitsConnect
             | Self::NetSplit
             | Self::TlsConnect
             | Self::NetNarrowTls

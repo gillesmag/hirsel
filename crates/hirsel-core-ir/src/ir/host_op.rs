@@ -238,6 +238,7 @@ pub enum HostOp {
     SeedRead = hirsel_core_ids::host_op::SEED_READ as isize,
     RenameDir = hirsel_core_ids::host_op::RENAME_DIR as isize,
     DirWindowsBacked = hirsel_core_ids::host_op::DIR_WINDOWS_BACKED as isize,
+    NetPermitsConnect = hirsel_core_ids::host_op::NET_PERMITS_CONNECT as isize,
 }
 
 mod authority;
@@ -414,6 +415,7 @@ impl HostOp {
         HostOp::RecvReady,
         HostOp::SendPair,
         HostOp::NetNarrow,
+        HostOp::NetPermitsConnect,
         HostOp::NetDenials,
         HostOp::NetNarrowBegin,
         HostOp::NetNarrowEnd,
@@ -543,6 +545,9 @@ impl HostOp {
                 ],
                 outcome,
             ),
+            HostOp::NetPermitsConnect => {
+                (vec![V(u64_), V(u8_), V(u64_), V(u64_), V(u16_)], outcome)
+            }
             HostOp::Listen
             | HostOp::Accept
             | HostOp::LocalAddr

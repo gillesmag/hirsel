@@ -40,6 +40,7 @@ impl HostOp {
             Self::RecvReady => native_import::hirsel_core_host_recv_ready,
             Self::SendPair => native_import::hirsel_core_host_send_pair,
             Self::NetNarrow => native_import::hirsel_core_net_narrow,
+            Self::NetPermitsConnect => native_import::hirsel_core_net_permits_connect,
             Self::NetDenials => native_import::hirsel_core_net_denials,
             Self::NetNarrowBegin => native_import::hirsel_core_net_narrow_begin,
             Self::NetNarrowEnd => native_import::hirsel_core_net_narrow_end,

@@ -201,6 +201,12 @@ The unspecified address is denied as a connect target. Accepted peers inherit
 the listener's authority; there is no peer rule check. Handles cannot become Net
 values or widen authority.
 
+`net.permits_connect(n: Net, a: Addr) -> bool noalloc` checks whether a Connect
+rule of the live grant permits the numeric address and port, including the static
+`Public` address class. It returns false when no such rule matches. It does no
+I/O, records no tape event, and leaves denial counters unchanged. A subsequent
+connect still checks the host's own addresses and attempts the connection.
+
 A native launch may supply one inherited TCP listener at descriptor 3 using
 `LISTEN_PID` and `LISTEN_FDS`. The runtime uses activation metadata addressed
 to its PID (on macOS, to its parent, the launcher, since `posix_spawn` fixes the

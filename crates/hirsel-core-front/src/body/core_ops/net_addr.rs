@@ -4,6 +4,19 @@ use super::*;
 const WORD: Ty = Ty::Scalar(Scalar::U64);
 
 impl Cx<'_, '_, '_> {
+    pub(super) fn net_address(
+        &mut self,
+        ty: TyId,
+        value: Option<ValueId>,
+        n: NodeId,
+    ) -> Option<[ValueId; 4]> {
+        let (_, at) = self.runtime_place(ty, value, n)?;
+        let (_, ip) = self.net_field(ty, at, 0, n)?;
+        let [family, hi, lo] = self.net_ip(ip, n)?;
+        let port = self.net_read_field(ty, at, 1, n)?;
+        Some([family, hi, lo, port])
+    }
+
     pub(super) fn net_ip(&mut self, at: AddressId, n: NodeId) -> Option<[ValueId; 3]> {
         let tag = self.net_case(at, n);
         let family = self.net_convert(tag, Scalar::U8, ConvertMode::Truncate, n);
