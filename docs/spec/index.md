@@ -1,5 +1,16 @@
 # Hirsel
 
+**Good fences make fast systems.**
+
+Hirsel unifies the language, database, actor runtime, deterministic simulator, and deployment fleet under one compiler and one capability model.
+
+- Rust-class speed with memory and concurrency safety. Across 30 matched Structures cases on Zen 5, the median Hirsel/Rust ratios were 0.95× for retired user instructions and 0.94× for operation time. Checked Hirsel has no undefined behaviour and no data races, provided any native foreign code honours its contract. Hirsel needs no garbage collector or lifetime annotations. It compiles through Cranelift and LLVM for native code and targets Wasm32 for compute. [Benchmark context](../../README.md#benchmarks) · [Foreign code](foreign.md)
+- Capabilities enter through parameters and grants. Byte and step budgets bound execution. Run `hirsel audit` to see which authority your dependencies can reach. [Capabilities](capabilities.md) · [Budgets](budgets.md) · [Audit](cli.md#auditing-dependencies)
+- A Place pairs an actor with an embedded B+tree database. Store has typed tables with secondary indexes, including spatial keys defined by the application. Search and Vector add BM25 and vector indexes. Store supports S3-backed archival and point-in-time restore. Runner serves live query diffs, Rooms and scheduled jobs. [Store](../../core/programs/store/STORE-SPEC.md) · [Search](https://github.com/hirsel-lang/search) · [Vector](https://github.com/hirsel-lang/vector) · [Runner](../../core/programs/runner/RUNNER-SPEC.md)
+- Test under deterministic simulation and replay recorded runs. Lean 4 proves properties of the CoreIR ownership model. TLA+ models check Store, Runner and Fleet protocol invariants. [Replay](../recording.md) · [Proofs and models](../../proofs/)
+- Deploy Places across hosts and cut over to new builds with Fleet. Generate self-contained TypeScript and Swift SDKs for clients. Find versioned packages at [pkg.hirsel.ai](https://pkg.hirsel.ai). [Fleet](fleet.md) · [SDKs](sdk.md)
+- Hirsel is for humans and coding agents. Complete signatures let both read a function on its own. Run `hirsel explain primer` for the rules your installed compiler uses. [Signatures](language.md#lang-8-signatures) · [Agent tools](../../README.md#for-agents)
+
 Hirsel is a systems-level, general-purpose language.
 It is procedural with value semantics: loops and local mutation, no raw pointers, no
 methods. Every type declares once how its values are represented: own, region data, a
