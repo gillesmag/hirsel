@@ -119,19 +119,20 @@ fn image() -> Bytes {
 
 // A fixed class the harness approves: fixed, of the empty image, and unbounded.
 fn harness_line() -> platform.ClassLine {
-    platform.ClassLine(template: FixedTemplate(image()), grants: list.new(),
+    platform.ClassLine(
+        template: FixedTemplate(operator.FixedLine(recipe: image(), bindings: list.new())),
         children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
 }
 
 // An open class the harness approves: the open-class grant ceiling and up to 2000 templates.
 fn harness_open_line() -> platform.ClassLine {
-    let mut grants: List[String] = list.new()
-    list.push(mut grants, "Clock")
-    list.push(mut grants, "Random")
-    list.push(mut grants, "Tasks")
-    platform.ClassLine(
-        template: OpenTemplate(operator.OpenLine(package_roots: list.new(), templates: 2000u32)),
-        grants: take grants, children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
+    let mut kinds: List[operator.OpenKind] = list.new()
+    list.push(mut kinds, Clock)
+    list.push(mut kinds, Random)
+    list.push(mut kinds, Tasks)
+    platform.ClassLine(template: OpenTemplate(
+        operator.OpenLine(package_roots: list.new(), templates: 2000u32, kinds: take kinds)),
+        children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
 }
 
 // The class whose child a run with a `places.Seed` is. No `Places` parameter's position is

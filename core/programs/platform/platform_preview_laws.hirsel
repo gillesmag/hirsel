@@ -549,11 +549,8 @@ fn hub_with_class(name: String, take classes: List[operator.ClassLine]) -> opera
 }
 
 fn repos_class() -> operator.ClassLine {
-    let mut grants: List[String] = list.new()
-    list.push(mut grants, "Clock")
-    list.push(mut grants, "Tasks")
-    operator.ClassLine(param: "repos", template: FixedTemplate(bytes_of(32u64, 13u8)),
-        grants: take grants, children: 5000u64, memory: Some(67108864u64), retire: KeepDisposal)
+    operator.ClassLine(param: "repos", template: fixed_line(bytes_of(32u64, 13u8),
+        repos_bindings()), children: 5000u64, memory: Some(67108864u64), retire: KeepDisposal)
 }
 
 // Sends a Register of `spec` under request `d` on a new connection. Gives the connection.
@@ -608,9 +605,9 @@ fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
     }
     let line = repos_class()
     let c = rows[0u64].1
-    rows[0u64].0 == "repos" && plan_bytes(c.template) == plan_bytes(line.template) && c.grants ==
-        line.grants && c.children == 5000u32 && c.memory == line.memory && c.prefix == store_dir &&
-        list.len(c.secret) == 32u64 && c.count == 0u32
+    rows[0u64].0 == "repos" && plan_bytes(c.template) == plan_bytes(line.template) && c.children ==
+        5000u32 && c.memory == line.memory && c.prefix == store_dir && list.len(c.secret) ==
+        32u64 && c.count == 0u32
 }
 
 // L2 `class_never_widens` (launch.md "Place classes", "The class line"; DESIGN §7), the
@@ -768,7 +765,7 @@ fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
 // opened.
 fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.Attempt waits {
     let mut line = repos_class()
-    line.template = FixedTemplate(clone(template))
+    line.template = fixed_line(clone(template), repos_bindings())
     approve_class_hub(mut r, d, name, template, take line)
 }
 
@@ -787,12 +784,13 @@ fn approve_class_hub(mut r: Rig, d: Bytes, name: String, template: Bytes,
     }
 }
 
-// The verifier admits template admission `a` with the template's own grant lines `grants`.
-fn template_grants(mut r: Rig, a: launcher.Attempt, template: Bytes, take grants: List[
-    String]) waits {
+// The verifier admits template admission `a` with the template's own verified `bindings`.
+fn template_grants(mut r: Rig, a: launcher.Attempt, template: Bytes, take bindings: List[
+    launcher.Binding]) waits {
+    let mut summary = summary_of(1u64, 0u64, launcher.no_grants())
+    summary.bindings = take bindings
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, Admitted(a, clone(template),
-        summary_of(1u64, 0u64, launcher.Grants(added: take grants, dropped: list.new())), ""))
+    list.push(mut events, Admitted(a, clone(template), take summary, ""))
     feed(mut r, take events)
 }
 
@@ -855,10 +853,7 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // Dedicated, or when approval opens the Hub's admission before its template's).
     let packed_t = bytes_of(32u64, 21u8)
     let packed_a = approve_hub(mut r, request_id(41u64), "packed", clone(packed_t))
-    let mut plain: List[String] = list.new()
-    list.push(mut plain, "Clock")
-    list.push(mut plain, "Tasks")
-    template_grants(mut r, packed_a, clone(packed_t), take plain)
+    template_grants(mut r, packed_a, clone(packed_t), repos_bindings())
     expect(asked_assemble(r, packed_a), "L2: an admitted class template was not assembled")
     let before = admits(r)
     template_built(mut r, packed_a, bytes_of(32u64, 22u8))
@@ -872,12 +867,10 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L2: the Hub's own admission did not follow its template's assembly")
     // Dedicated: a template binding a Secret (red when the executor is constant Packed).
     let secret_t = bytes_of(32u64, 23u8)
-    let mut sealed: List[String] = list.new()
-    list.push(mut sealed, "Clock")
-    list.push(mut sealed, "Secret=TOKEN read")
+    let mut sealed = repos_bindings()
+    list.push(mut sealed, bound(Secret, 2u32, "token", ["TOKEN", "read"], None))
     let mut vault_line = repos_class()
-    vault_line.template = FixedTemplate(clone(secret_t))
-    vault_line.grants = clone(sealed)
+    vault_line.template = fixed_line(clone(secret_t), clone(sealed))
     let secret_a = approve_class_hub(mut r, request_id(42u64), "vault", clone(secret_t),
         take vault_line)
     template_grants(mut r, secret_a, clone(secret_t), take sealed)
@@ -889,9 +882,8 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let nest_t = bytes_of(32u64, 25u8)
     let nest_d = request_id(43u64)
     let nest_a = approve_hub(mut r, clone(nest_d), "nest", clone(nest_t))
-    let mut nested: List[String] = list.new()
-    list.push(mut nested, "Clock")
-    list.push(mut nested, "Places")
+    let mut nested = repos_bindings()
+    list.push(mut nested, bound_kind(Places, 2u32, "kids"))
     template_grants(mut r, nest_a, clone(nest_t), take nested)
     let nest_refused = match status_of(mut r, nest_d) {
         Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
@@ -908,15 +900,15 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
 // An open class line on `repos` (launch.md "Open classes"): Clock, Random and Tasks, one
 // package root, at most `templates` templates.
 fn open_class(templates: u32) -> operator.ClassLine {
-    let mut grants: List[String] = list.new()
-    list.push(mut grants, "Clock")
-    list.push(mut grants, "Random")
-    list.push(mut grants, "Tasks")
+    let mut kinds: List[operator.OpenKind] = list.new()
+    list.push(mut kinds, Clock)
+    list.push(mut kinds, Random)
+    list.push(mut kinds, Tasks)
     let mut roots: List[Bytes] = list.new()
     list.push(mut roots, bytes_of(32u64, 14u8))
-    operator.ClassLine(param: "repos",
-        template: OpenTemplate(operator.OpenLine(package_roots: take roots, templates: templates)),
-        grants: take grants, children: 50000u64, memory: Some(67108864u64), retire: KeepDisposal)
+    operator.ClassLine(param: "repos", template: OpenTemplate(
+        operator.OpenLine(package_roots: take roots, templates: templates, kinds: take kinds)),
+        children: 50000u64, memory: Some(67108864u64), retire: KeepDisposal)
 }
 
 // Group `name`, serving, with the approved `open_class(2000)` line recorded as its class row.
@@ -1000,7 +992,9 @@ fn open_publish_single_flight(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "concurrent calls for one tree must join its admission")
     let mut store_grant = launcher.no_grants()
     list.push(mut store_grant.added, "Dir=.")
-    finish_open_publish_with(mut r, 80u8, 20u64, take store_grant, list.new())
+    let mut store_dir: List[launcher.Binding] = list.new()
+    list.push(mut store_dir, bound(Dir, 0u32, "store", ["."], None))
+    finish_open_publish_with(mut r, 80u8, 20u64, take store_grant, take store_dir, list.new())
     let first = open_place_answer(r, hub, 1u64)
     expect(are_publish_bytes(first, 80u8) && open_place_answer(r, hub, 3u64) == first,
         "both callers must receive the admitted template and describe")
@@ -1024,21 +1018,32 @@ fn are_publish_bytes(reply: Option[Bytes], recipe: u8) -> bool {
 }
 
 fn finish_open_publish(mut r: Rig, recipe: u8, image_bytes: u64) waits {
-    finish_open_publish_with(mut r, recipe, image_bytes, launcher.no_grants(), list.new())
+    finish_open_publish_with(mut r, recipe, image_bytes, launcher.no_grants(), list.new(),
+        list.new())
 }
 
-fn finish_open_publish_with(mut r: Rig, recipe: u8, image_bytes: u64, take grants: launcher.Grants,
-    take roots: List[Bytes]) waits {
+// Answers the Hub's pending publish with a green verified recipe `recipe` whose summary holds
+// `grants` and `bindings` and links `roots`. Gives the publish attempt.
+fn open_publish_admitted(mut r: Rig, recipe: u8, take grants: launcher.Grants, take bindings: List[
+    launcher.Binding], take roots: List[Bytes]) -> launcher.Attempt waits {
     let Some((a, HubSource(_, _))) = last_admit(r) else {
         fail("the launcher must receive the Hub's source")
     }
     let root = bytes_of(32u64, recipe)
     let mut summary = summary_of(1u64, 0u64, take grants)
+    summary.bindings = take bindings
     summary.gate = Some(
         launcher.Green(tree: bytes_of(32u64, recipe), root: clone(root), toolchain: list.new()))
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, PublishAdmitted(a, clone(root), take summary, take roots))
     feed(mut r, take events)
+    a
+}
+
+fn finish_open_publish_with(mut r: Rig, recipe: u8, image_bytes: u64, take grants: launcher.Grants,
+    take bindings: List[launcher.Binding], take roots: List[Bytes]) waits {
+    let a = open_publish_admitted(mut r, recipe, take grants, take bindings, take roots)
+    let root = bytes_of(32u64, recipe)
     expect(asked_assemble(r, a), "a green packed template must proceed to assembly")
     let mut built: List[launcher.Event] = list.new()
     list.push(mut built,
@@ -1134,26 +1139,14 @@ fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
 
 // L2 `class_never_widens`, the open line arm (launch.md "Open classes", "The line"). The
 // preview line and the refusal texts are written out here from the spec. An open line holds
-// at registration with its full preview line and approves without admitting any template. A
-// line naming a grant outside Clock, Random and Tasks is refused Invalid naming the grant,
-// before any decision. A deploy that changes an open line's facts holds at a class decision.
+// at registration with its full preview line and approves without admitting any template. An
+// open line holds only Clock, Random and Tasks by its type; the verified ceiling on what a
+// published template binds is `open_template_kind_ceiling`. A deploy that changes an open line's facts holds at a class decision.
 // A deploy that changes a line between a recipe and Open, either way, is refused Invalid and
 // admits nothing.
 @test
 fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    // The allow list (red when an open line's grants are not checked, or when the list
-    // admits Net).
-    let mut wide = open_class(2000u32)
-    list.push(mut wide.grants, "Net=Connect 0.0.0.0/0 443")
-    let mut wides: List[operator.ClassLine] = list.new()
-    list.push(mut wides, take wide)
-    let net = propose(mut r, request_id(51u64), hub_with_class("net", take wides))
-    expect(invalid_with(r, net,
-        "open Place class `repos` grants `Net=Connect 0.0.0.0/0 443`: an open class grants only Clock, Random and Tasks") &&
-        option.is_none(must(request_row(r.h, request_id(51u64)), "row")) && option.is_none(
-        must(group_row(r.h, "net"), "row")),
-        "L2: an open line naming Net was not refused before a decision")
     // The preview line (red when an open line is shown as a fixed one).
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, open_class(2000u32))
@@ -1590,11 +1583,13 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     let mut grants = launcher.no_grants()
     list.push(mut grants.added, "Random")
     open_place_ask(mut r, hub, 2u64, open_publish_tree("removed grant", grants.added))
-    finish_open_publish_with(mut r, 82u8, 20u64, take grants, list.new())
+    let mut random: List[launcher.Binding] = list.new()
+    list.push(mut random, bound_kind(Random, 0u32, "random"))
+    finish_open_publish_with(mut r, 82u8, 20u64, take grants, take random, list.new())
     open_place_ask(mut r, hub, 3u64, open_publish_request("removed root"))
     let mut roots: List[Bytes] = list.new()
     list.push(mut roots, bytes_of(32u64, 14u8))
-    finish_open_publish_with(mut r, 83u8, 20u64, launcher.no_grants(), take roots)
+    finish_open_publish_with(mut r, 83u8, 20u64, launcher.no_grants(), list.new(), take roots)
     open_place_ask(mut r, hub, 4u64, open_on_request("kept", 81u8))
     open_place_ask(mut r, hub, 5u64, open_on_request("grant", 82u8))
     open_place_ask(mut r, hub, 6u64, open_on_request("root", 83u8))
@@ -1619,9 +1614,8 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
         "the held destination must start Preparing before narrowing")
     let _ = open_to_import(mut r, old, plan_bytes(operator.no_triggers()))
     let mut narrow = open_class(2000u32)
-    let _ = list.pop(mut narrow.grants)
-    let _ = list.pop(mut narrow.grants)
-    narrow.template = OpenTemplate(operator.OpenLine(package_roots: list.new(), templates: 2000u32))
+    narrow.template = OpenTemplate(
+        operator.OpenLine(package_roots: list.new(), templates: 2000u32, kinds: [Clock]))
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take narrow)
     let d = request_id(57u64)
@@ -1811,9 +1805,10 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     expect(errored(r, direct, DeniedClass), "L2: a deploy bypassed the Hub's class decision")
     let mut line = repos_class()
     let recipe = bytes_of(32u64, 21u8)
-    line.template = FixedTemplate(clone(recipe))
-    list.insert(mut line.grants, 1u64, "Random")
-    let grants: List[String] = clone(line.grants)
+    let mut bindings = repos_bindings()
+    list.insert(mut bindings, 1u64, bound_kind(Random, 1u32, "random"))
+    bindings[2u64].slot = 2u32
+    line.template = fixed_line(clone(recipe), clone(bindings))
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take line)
     let changed = hub_with_class("hub", take lines)
@@ -1834,8 +1829,8 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     let Some((rejected_attempt, Publication(_))) = last_admit(r) else {
         fail("L2: the verifier did not see the recipe")
     }
-    let mut unapproved: List[String] = clone(grants)
-    list.push(mut unapproved, "Env=TOKEN")
+    let mut unapproved: List[launcher.Binding] = clone(bindings)
+    list.push(mut unapproved, bound(Env, 3u32, "token", ["TOKEN"], None))
     template_grants(mut r, rejected_attempt, recipe, take unapproved)
     expect(is_failed(status_of(mut r, wrong_grants), InvalidClass) && !asked_assemble(r,
         rejected_attempt) && class_image_is(r, "hub", old_image, ""),
@@ -1855,7 +1850,7 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
         recipe && option.is_none(building.class_rollouts[0u64].assembly) &&
         building.class_rollouts[0u64].pending == 4u32,
         "R4: assembly status reported the old target")
-    template_grants(mut r, a, recipe, take grants)
+    template_grants(mut r, a, recipe, take bindings)
     let new_image = bytes_of(32u64, 22u8)
     template_built(mut r, a, new_image)
     expect(is_clean(r, cold) && list.len(gens(r, cold)) == 0u64 && is_clean(r, sleeping) &&

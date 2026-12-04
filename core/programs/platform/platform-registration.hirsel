@@ -45,12 +45,13 @@ fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Resul
             let mut facts: Option[operator.RegistrationFacts] = None
             if let Some(c) = st(store.get(reader, snap, h.t.classes, id))? {
                 if option.is_none(c.ending) {
-                    let template: Option[Bytes] = match c.template {
-                        FixedTemplate(recipe) => Some(clone(recipe)),
-                        OpenTemplate(_) => None,
+                    let (template, approved): (Option[Bytes], Bytes) = match c.template {
+                        FixedTemplate(line) => (Some(clone(line.recipe)), plan_bytes(
+                            line.bindings)),
+                        OpenTemplate(line) => (None, plan_bytes(line.kinds)),
                     }
                     facts = Some(RegisteredClass(take template,
-                        inline_head(sha256.hash(plan_bytes(c.grants)), 32u64), c.children))
+                        inline_head(sha256.hash(approved), 32u64), c.children))
                 }
             }
             return Ok(RegistrationAnswer(Some(operator.RegistrationRow(

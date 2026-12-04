@@ -204,9 +204,10 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
             Some((_, line)) => clone(line.template),
             None => clone(c.template),
         }
-        let FixedTemplate(root) = take recipe else {
+        let FixedTemplate(fixed) = take recipe else {
             continue
         }
+        let root: Bytes = clone(fixed.recipe)
         if option.is_some(c.pending) || option.is_none(c.image) {
             list.push(mut out, operator.ClassRollout(param: string.from(class.param),
                 recipe: clone(root), assembly: None, moved: 0u32, pending: c.count, failed: 0u32))

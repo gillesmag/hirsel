@@ -26,7 +26,7 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     for i in 0u64 .. 32u64 {
         list.push(mut secret, int.narrow(i))
     }
-    let line = ClassLine(template: FixedTemplate(image()), grants: list.new(), children: children,
+    let line = ClassLine(template: fixed_line(image(), list.new()), children: children,
         memory: None, retire: Keep, prefix: "places")
     // The PlaceKey vectors need a known secret, so the row is written with one in place of
     // the host's draw.
@@ -243,7 +243,7 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
     // The Hub's release changes the class template: the host writes the new line and image.
     let cut = {
         let t = view r.h.t
-        let line = ClassLine(template: FixedTemplate(bytes_of(32u64, 31u8)), grants: list.new(),
+        let line = ClassLine(template: fixed_line(bytes_of(32u64, 31u8), list.new()),
             children: 3u32, memory: None, retire: Keep, prefix: "places")
         store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(t)), fn(mut tx, env) ->
             Result[(), Refused] {
@@ -436,12 +436,10 @@ fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] wa
 @test
 fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    let mut plain: List[String] = list.new()
-    list.push(mut plain, "Clock")
     let ended_t = bytes_of(32u64, 51u8)
     let ended_d = request_id(51u64)
     let ended_a = approve_hub(mut r, clone(ended_d), "ended", clone(ended_t))
-    template_grants(mut r, ended_a, clone(ended_t), clone(plain))
+    template_grants(mut r, ended_a, clone(ended_t), repos_bindings())
     template_assembles(mut r, ended_a, bytes_of(32u64, 52u8))
     let Some(ended_c) = template_describer(r, ended_a, bytes_of(32u64, 52u8)) else {
         fail("describe check: an assembled template started no describe child")
@@ -463,7 +461,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let bad_t = bytes_of(32u64, 53u8)
     let bad_d = request_id(53u64)
     let bad_a = approve_hub(mut r, clone(bad_d), "garbled", clone(bad_t))
-    template_grants(mut r, bad_a, clone(bad_t), clone(plain))
+    template_grants(mut r, bad_a, clone(bad_t), repos_bindings())
     template_assembles(mut r, bad_a, bytes_of(32u64, 54u8))
     let Some(bad_c) = template_describer(r, bad_a, bytes_of(32u64, 54u8)) else {
         fail("describe check: a second template started no describe child")
@@ -478,7 +476,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
     }), "describe check: an answer that is not a Describe did not refuse the class")
     let good_t = bytes_of(32u64, 55u8)
     let good_a = approve_hub(mut r, request_id(55u64), "good", clone(good_t))
-    template_grants(mut r, good_a, clone(good_t), take plain)
+    template_grants(mut r, good_a, clone(good_t), repos_bindings())
     let ahead = admits(r)
     template_built(mut r, good_a, bytes_of(32u64, 56u8))
     expect(class_image_is(r, "good", bytes_of(32u64, 56u8), "") && admits(r) == ahead + 1u64,
@@ -707,7 +705,7 @@ fn delete_class_rig(c: Clock, rnd: Random) -> Rig waits {
     let Some((a, Publication(template))) = last_admit(r) else {
         fail("the host refused the approved Delete class")
     }
-    template_grants(mut r, a, template, clone(line.grants))
+    template_grants(mut r, a, template, repos_bindings())
     template_built(mut r, a, image())
     take r
 }
@@ -813,7 +811,7 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     let mut r = rig_on(take db, rnd, launcher.fake(), clone(config),
         Now(wall_ms: T0, mono_ns: SECOND_NS))
     add(mut r, "hub", "ci")
-    let mut line = ClassLine(template: FixedTemplate(image()), grants: list.new(), children: 4u32,
+    let mut line = ClassLine(template: fixed_line(image(), list.new()), children: 4u32,
         memory: None, retire: Keep, prefix: "places")
     must(class_approve(mut r.h, repos(), line), "approve class")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
@@ -1009,9 +1007,7 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
     send(mut r, conn1, DataAsk(clone(d1), a1, b"obj-frame"))
     send(mut r, conn1, EndAsk(clone(d1), a1))
     // Template admits, assembles, describes, and then the Hub's own Attested admission opens.
-    let mut grants: List[String] = list.new()
-    list.push(mut grants, "Clock")
-    template_grants(mut r, a1, template, take grants)
+    template_grants(mut r, a1, template, repos_bindings())
     expect(asked_assemble(r, a1), "admitted streamed template did not assemble")
     let template_key = bytes_of(32u64, 0x88u8)
     template_built(mut r, a1, template_key)
@@ -1067,7 +1063,7 @@ fn last_admit_deadline(r: Rig) -> Option[(launcher.Attempt, launcher.Input, u64)
 fn plain_class_line(param: String, take template: Bytes) -> operator.ClassLine {
     let mut line = repos_class()
     line.param = string.from(param)
-    line.template = FixedTemplate(take template)
+    line.template = fixed_line(take template, repos_bindings())
     line
 }
 
@@ -1093,10 +1089,7 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     }
     expect(h1 == t1 && d1 == T0 + DEFAULT_ADMISSION_MS,
         "deadline: first template did not receive T0 + admission_ms")
-    let mut plain: List[String] = list.new()
-    list.push(mut plain, "Clock")
-    list.push(mut plain, "Tasks")
-    template_grants(mut r, a1, clone(t1), clone(plain))
+    template_grants(mut r, a1, clone(t1), repos_bindings())
     // Template 1 takes 400s to assemble and describe.
     let after_t1 = T0 + 400000u64
     r.now = Now(wall_ms: after_t1, mono_ns: r.now.mono_ns)
@@ -1126,7 +1119,7 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     }
     expect(same_attempt(a2_streamed, a2) && h2_streamed == t2 && d2_streamed == d2,
         "deadline: streamed template admission lost its phase deadline")
-    template_grants(mut r, a2, clone(t2), clone(plain))
+    template_grants(mut r, a2, clone(t2), repos_bindings())
     // Template 2 finishes at T0 + 800s (200s past the original T0 + 600s deadline).
     let after_t2 = T0 + 800000u64
     r.now = Now(wall_ms: after_t2, mono_ns: r.now.mono_ns)
@@ -1157,7 +1150,7 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     let Some((sa1, Publication(_), _)) = last_admit_deadline(stalled) else {
         fail("deadline: stalled-hub first template did not admit")
     }
-    template_grants(mut stalled, sa1, clone(t1), take plain)
+    template_grants(mut stalled, sa1, clone(t1), repos_bindings())
     let t1_done = T0 + 400000u64
     stalled.now = Now(wall_ms: t1_done, mono_ns: stalled.now.mono_ns)
     template_built(mut stalled, sa1, bytes_of(32u64, 43u8))
@@ -1223,7 +1216,7 @@ fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -
                 let Some((a, _, _)) = last_admit_deadline(r) else {
                     fail("describe registration did not admit its template")
                 }
-                template_grants(mut r, a, template, ["Clock", "Tasks"])
+                template_grants(mut r, a, template, repos_bindings())
                 let key = bytes_of(32u64, 41u8)
                 template_assembles(mut r, a, key)
                 describe_child = template_describer(r, a, key)

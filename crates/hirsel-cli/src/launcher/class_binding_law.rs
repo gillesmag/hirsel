@@ -37,6 +37,10 @@ fn fixed_class_projects_the_verified_secret_slots() {
     }
     let source = "pub fn main(pin: Secret, spare: Secret) -> Result[(), Exit] { Ok(()) }";
     let inputs = hirsel_driver_fixtures::native_source_inputs(source, &work);
+    let core = work.join("core.hirsel");
+    let mut declarations = fs::read_to_string(&core).unwrap();
+    declarations.push_str("pub opaque resource type Secret\n");
+    fs::write(core, declarations).unwrap();
     let mut driver = Driver::new(compiler);
     let checked = driver
         .check(source_request(inputs, &work), &mut Meter::new(false))

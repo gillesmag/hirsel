@@ -965,7 +965,7 @@ fn old_says(mut r: Rig, old: launcher.Child, take said: runner.HostReply) waits 
 fn summary_of(root_limit: u64, old_root_limit: u64, take grants: launcher.Grants) ->
     launcher.Summary {
     launcher.Summary(root_limit: root_limit, old_root_limit: old_root_limit, grants: take grants,
-        target: "t", n_place: 1u64, gate: None, sizing: None)
+        bindings: list.new(), target: "t", n_place: 1u64, gate: None, sizing: None)
 }
 
 // The host opens group g's admission of NEW, attested, and the verifier admits it with

@@ -184,11 +184,18 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
 fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: Option[Executor]) ->
     String {
     let mut holds = string.new()
-    for g in c.grants {
-        string.push(mut holds, g)
-        string.push(mut holds, ", ")
+    match c.template {
+        FixedTemplate(line) => for b in line.bindings {
+            string.push(mut holds, binding_text(b))
+            string.push(mut holds, ", ")
+        },
+        OpenTemplate(line) => for k in line.kinds {
+            string.push(mut holds, open_kind_name(k))
+            string.push(mut holds, ", ")
+        },
     }
     string.push(mut holds, "Dir(own store)")
+    let held = line_kinds(c.template)
     let opened = match c.template {
         OpenTemplate(_) => true,
         FixedTemplate(_) => false,
@@ -205,19 +212,19 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: O
     }
     let mut kinds = authority_kinds()
     if opened {
-        list.push(mut kinds, "Places")
+        list.push(mut kinds, Places)
     }
     let mut withheld = string.new()
     for kind in kinds {
-        if list.any(c.grants, fn(g: String) -> bool {
-            grant_reaches(g, kind)
+        if list.any(held, fn(k: launcher.GrantKind) -> bool {
+            k == kind
         }) {
             continue
         }
         if withheld != "" {
             string.push(mut withheld, ", ")
         }
-        string.push(mut withheld, kind)
+        string.push(mut withheld, kind_name(kind))
     }
     if withheld == "" {
         withheld = string.from("nothing")
@@ -232,9 +239,9 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: O
     }
     let tail = "    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: \(retire)"
     match c.template {
-        FixedTemplate(r) => {
+        FixedTemplate(line) => {
             let mut template = string.new()
-            std.hex.encode(mut template, r)
+            std.hex.encode(mut template, line.recipe)
             "Places `\(c.param)`: up to \(c.children:d) Places of \(template), charged to tenant `\(tenant)`\n    each child holds: \(holds)\n    each child holds no: \(withheld)\n\(tail)"
         },
         OpenTemplate(o) => {
@@ -253,22 +260,132 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: O
     }
 }
 
-// Whether grant line `g` is of kind `kind`: the kind alone, one value `kind(…)` or one
-// binding `kind=…`.
-fn grant_reaches(g: String, kind: String) -> bool {
-    g == kind || string.starts_with(g, "\(kind)(") || string.starts_with(g, "\(kind)=")
+// A grant kind's name in the recipe's grant names.
+fn kind_name(k: launcher.GrantKind) -> String {
+    let name = match k {
+        Dir => "Dir",
+        Net => "Net",
+        Clock => "Clock",
+        Random => "Random",
+        Stdout => "Stdout",
+        Stderr => "Stderr",
+        Stdin => "Stdin",
+        Env => "Env",
+        Process => "Process",
+        Tasks => "Tasks",
+        Args => "Args",
+        Secret => "Secret",
+        Foreign => "Foreign",
+        Exec => "Exec",
+        Cred => "Cred",
+        Compiler => "Compiler",
+        Loader => "Loader",
+        Places => "Places",
+        Seed => "Seed",
+        Telemetry => "Telemetry",
+        TelemetrySource => "TelemetrySource",
+    }
+    string.from(name)
+}
+
+fn open_kind_name(k: operator.OpenKind) -> String {
+    let name = match k {
+        Clock => "Clock",
+        Random => "Random",
+        Tasks => "Tasks",
+    }
+    string.from(name)
+}
+
+// The recipe grant kind of an open line's kind.
+fn open_grant_kind(k: operator.OpenKind) -> launcher.GrantKind {
+    match k {
+        Clock => Clock,
+        Random => Random,
+        Tasks => Tasks,
+    }
+}
+
+// A binding as preview and refusal text, in the operator CLI's class line spelling. Display
+// only: authorization compares the typed binding.
+fn binding_text(b: launcher.Binding) -> String {
+    let mut text = kind_name(b.kind)
+    match b.kind {
+        Secret | Cred => {
+            string.push(mut text, ":\(b.param)=")
+            string.join(mut text, b.values, " ")
+        },
+        Dir | Env | Exec | Foreign | Loader | Net => {
+            string.push(mut text, "=")
+            string.join(mut text, b.values, ";")
+        },
+        _ => (),
+    }
+    text
+}
+
+// The child's own Store directory, which every class template may bind (launch.md "The class
+// line", "Open classes").
+fn own_store_dir(b: launcher.Binding) -> bool {
+    b.kind == Dir && list.len(b.values) == 1u64 && b.values[0u64] == "."
+}
+
+// Whether a template's verified binding `b` is within a fixed class line: the line holds the
+// same binding of the same parameter slot, with equal values and policy. The own Store
+// directory and Seed need no line binding.
+fn fixed_binding_approved(b: launcher.Binding, line: List[launcher.Binding]) -> bool {
+    own_store_dir(b) || b.kind == Seed || list.any(line, fn(approved: launcher.Binding) -> bool {
+        approved == b
+    })
+}
+
+// Whether a template's verified binding `b` is within an open class line: its kind is one the
+// line names. An open line pins no parameter or slot. The own Store directory needs no kind.
+fn open_binding_approved(b: launcher.Binding, kinds: List[operator.OpenKind]) -> bool {
+    own_store_dir(b) || list.any(kinds, fn(k: operator.OpenKind) -> bool {
+        open_grant_kind(k) == b.kind
+    })
+}
+
+// The first template binding a class line does not approve.
+fn unapproved_binding(template: operator.ClassTemplate, bindings: List[launcher.Binding]) -> Option[
+    launcher.Binding] {
+    for b in bindings {
+        let approved = match template {
+            FixedTemplate(line) => fixed_binding_approved(b, line.bindings),
+            OpenTemplate(line) => open_binding_approved(b, line.kinds),
+        }
+        if !approved {
+            return Some(clone(b))
+        }
+    }
+    None
+}
+
+// The grant kinds a class line holds: a fixed line's binding kinds, or an open line's kinds.
+fn line_kinds(template: operator.ClassTemplate) -> List[launcher.GrantKind] {
+    let mut kinds: List[launcher.GrantKind] = list.new()
+    match template {
+        FixedTemplate(line) => for b in line.bindings {
+            list.push(mut kinds, b.kind)
+        },
+        OpenTemplate(line) => for k in line.kinds {
+            list.push(mut kinds, open_grant_kind(k))
+        },
+    }
+    kinds
 }
 
 // The grant kinds the preview names as withheld from a class child when its grants lack them.
-fn authority_kinds() -> List[String] {
-    let mut kinds: List[String] = list.new()
-    list.push(mut kinds, "Secret")
-    list.push(mut kinds, "Cred")
-    list.push(mut kinds, "Exec")
-    list.push(mut kinds, "Foreign")
-    list.push(mut kinds, "Net")
-    list.push(mut kinds, "Compiler")
-    list.push(mut kinds, "Loader")
+fn authority_kinds() -> List[launcher.GrantKind] {
+    let mut kinds: List[launcher.GrantKind] = list.new()
+    list.push(mut kinds, Secret)
+    list.push(mut kinds, Cred)
+    list.push(mut kinds, Exec)
+    list.push(mut kinds, Foreign)
+    list.push(mut kinds, Net)
+    list.push(mut kinds, Compiler)
+    list.push(mut kinds, Loader)
     kinds
 }
 
@@ -286,25 +403,19 @@ fn class_grants(classes: List[operator.ClassLine], tenant: String, prefix: Strin
 }
 
 // Why a registration's classes are refused: a class names no parameter, two classes bind one
-// parameter, a fixed template is not a 32-byte recipe hash, or an open line names a grant
-// outside its allow list or a package root that is not a 32-byte hash (launch.md "Open
-// classes").
+// parameter, a fixed template is not a 32-byte recipe hash, or an open line names a package
+// root that is not a 32-byte hash (launch.md "Open classes"). An open line's kinds are its
+// closed allow list by type.
 fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
     for i in 0u64 .. list.len(classes) {
         if classes[i].param == "" {
             return Some("a Place class names the Places parameter it binds")
         }
         match classes[i].template {
-            FixedTemplate(r) => if list.len(r) != 32u64 {
+            FixedTemplate(line) => if list.len(line.recipe) != 32u64 {
                 return Some("a Place class template is a 32-byte recipe hash")
             },
             OpenTemplate(o) => {
-                for g in classes[i].grants {
-                    if g != "Clock" && g != "Random" && g != "Tasks" {
-                        return Some(
-                            "open Place class `\(classes[i].param)` grants `\(g)`: an open class grants only Clock, Random and Tasks")
-                    }
-                }
                 for root in o.package_roots {
                     if list.len(root) != 32u64 {
                         return Some("a package root is a 32-byte hash")
@@ -327,9 +438,8 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
 // The class row facts of an approved line. The Hub's store is the prefix of every child's
 // store, and `class_refusal` bounded `children` before anything was reserved.
 fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
-    ClassLine(template: clone(c.template), grants: clone(c.grants), children: int.narrow(
-        c.children), memory: c.memory, retire: disposition_of(c.retire),
-        prefix: string.from(prefix))
+    ClassLine(template: clone(c.template), children: int.narrow(c.children), memory: c.memory,
+        retire: disposition_of(c.retire), prefix: string.from(prefix))
 }
 
 // The approved class lines of Hub `hub` whose store is `prefix`, each with a secret drawn

@@ -891,8 +891,8 @@ fn group_registration(h: Host, name: String, g: GroupRow) -> Result[operator.Reg
             Delete => DeleteDisposal,
         }
         list.push(mut classes, operator.ClassLine(param: string.from(param),
-            template: clone(c.template), grants: clone(c.grants), children: int.widen(c.children),
-            memory: c.memory, retire: retire))
+            template: clone(c.template), children: int.widen(c.children), memory: c.memory,
+            retire: retire))
     }
     reg.classes = take classes
     Ok(take reg)

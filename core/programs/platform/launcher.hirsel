@@ -304,12 +304,31 @@ pub fn grants_empty(g: Grants) -> bool {
 }
 
 // The recipe grant tags in canonical order.
-pub type GrantKind: codec + send = Dir | Net | Clock | Random | Stdout | Stderr | Stdin | Env
-    | Process | Tasks | Args | Secret | Foreign | Exec | Cred | Compiler | Loader | Places | Seed
-    | Telemetry | TelemetrySource
+pub type GrantKind: codec + key + send =
+    Dir
+    | Net
+    | Clock
+    | Random
+    | Stdout
+    | Stderr
+    | Stdin
+    | Env
+    | Process
+    | Tasks
+    | Args
+    | Secret
+    | Foreign
+    | Exec
+    | Cred
+    | Compiler
+    | Loader
+    | Places
+    | Seed
+    | Telemetry
+    | TelemetrySource
 
 // The bound authority and its parameter in the verified Serve entry.
-pub type Binding: codec + send {
+pub type Binding: codec + key + send {
     kind: GrantKind,
     slot: u32,
     param: String,

@@ -13,7 +13,6 @@ pub type ClassId: codec + send {
 // workdir and store are `<prefix>/<PlaceKey>`.
 pub type ClassLine: codec + send {
     template: operator.ClassTemplate,
-    grants: List[String],
     children: u32,
     memory: Option[u64],
     retire: Disposition,
@@ -49,7 +48,6 @@ pub type Executor: codec + send = Packed | Dedicated(String)
 // operation answers `PlaceGone`; the row goes once `count` and `draining` are both 0.
 type ClassRow: codec + send {
     template: operator.ClassTemplate,
-    grants: List[String],
     children: u32,
     count: u32,
     memory: Option[u64],
@@ -283,7 +281,7 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
             (store.copy_env(class), store.copy_env(line), store.copy_env(secret), store.copy_env(
             t)), fn(mut tx, env) -> Result[(), Refused] {
             let harness: Option[ClassImage] = match env.1.template {
-                FixedTemplate(r) => Some(harness_class_image(r)),
+                FixedTemplate(fixed) => Some(harness_class_image(fixed.recipe)),
                 OpenTemplate(_) => None,
             }
             class_put(mut tx, env.3, env.0, env.1, env.2, harness)
@@ -297,8 +295,8 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
 // the one it has; any other waits for its template's admission.
 fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secret: Bytes,
     built: Option[ClassImage]) -> Result[(), Refused] {
-    if let FixedTemplate(r) = line.template {
-        if list.len(r) != 32u64 {
+    if let FixedTemplate(fixed) = line.template {
+        if list.len(fixed.recipe) != 32u64 {
             return Error(Missing("class template"))
         }
     }
@@ -309,11 +307,10 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     if let Some(_) = hub.class {
         return Error(Denied("a class child holds no Place class"))
     }
-    let mut row = ClassRow(template: clone(line.template), grants: clone(line.grants),
-        children: line.children, count: 0u32, memory: line.memory, retire: line.retire,
-        retirement_revision: 1u64, prefix: string.from(line.prefix), secret: clone(secret),
-        draining: 0u32, ending: None, image: clone(built), published: list.new(),
-        template_clock: 0u64, pending: None)
+    let mut row = ClassRow(template: clone(line.template), children: line.children, count: 0u32,
+        memory: line.memory, retire: line.retire, retirement_revision: 1u64,
+        prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None,
+        image: clone(built), published: list.new(), template_clock: 0u64, pending: None)
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
             return Error(Retiring)
@@ -340,7 +337,7 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
 }
 
 fn same_class_template(c: ClassRow, line: ClassLine) -> bool {
-    plan_bytes(c.template) == plan_bytes(line.template) && c.grants == line.grants
+    plan_bytes(c.template) == plan_bytes(line.template)
 }
 
 // The decision owns the replacement while its admission checks the recipe. A failed
@@ -380,8 +377,7 @@ fn discard_class_replacements(mut tx: store.Tx, t: Tables, hub: String, request:
 // A class row as its document line.
 fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
     operator.ClassLine(param: string.from(param), template: clone(c.template),
-        grants: clone(c.grants), children: int.widen(c.children), memory: c.memory,
-        retire: match c.retire {
+        children: int.widen(c.children), memory: c.memory, retire: match c.retire {
         Keep => KeepDisposal,
         Delete => DeleteDisposal,
     })
@@ -514,7 +510,7 @@ fn narrowed_class(h: Host, class: ClassId, before: ClassRow, after: operator.Cla
     let mut dropped_recipes: Map[Bytes, ()] = map.new()
     let mut templates = 0u64
     for template in before.published {
-        if !template_allowed(template, after.grants, line.package_roots) {
+        if !template_allowed(template, line) {
             templates += 1u64
             map.insert(mut dropped_recipes, clone(template.recipe), ())
         }

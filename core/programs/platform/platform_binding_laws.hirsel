@@ -1,27 +1,18 @@
-// G-33 (9311) class template binding admission laws (launch.md "The class line"). Each side
-// uses its real producer's spelling, so a law is red while admission compares the operator's
-// class line and the verified recipe summary as display text.
-
+// G-33 (9311) class template binding admission laws (launch.md "The class line", "Open
+// classes"). The operator's class line and the verified recipe summary each carry typed
+// bindings (`launcher.Binding`); admission compares them by value, never as display text.
+// Compiler's projection parity law pins that the CLI and the recipe projector give the same
+// binding for one spelling, so each side here is that one binding.
 // G-33 (9311): a fixed class whose template binds a sealed Secret is admitted Dedicated. The
-// lines are each producer's own spelling: the operator's class line names the parameter
-// (`operator_cli/config.rs` `grant`), the verified recipe summary does not
-// (`recipe_grants.rs` `grant_units`). Red while admission compares the two display strings.
+// class line `Secret:pin=sealed:churn_pin mac` and the recipe's verified binding are the same
+// typed binding. Red while admission compared the operator's and the projector's display text.
 @test
 fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let secret_t = bytes_of(32u64, 26u8)
-    let mut line_grants: List[String] = list.new()
-    list.push(mut line_grants, "Clock")
-    list.push(mut line_grants, "Secret:pin=sealed:churn_pin mac")
-    let mut vault_line = repos_class()
-    vault_line.template = FixedTemplate(clone(secret_t))
-    vault_line.grants = take line_grants
     let d = request_id(44u64)
-    let a = approve_class_hub(mut r, clone(d), "sealed", clone(secret_t), take vault_line)
-    let mut recipe_grants: List[String] = list.new()
-    list.push(mut recipe_grants, "Clock")
-    list.push(mut recipe_grants, "Secret=sealed:churn_pin mac")
-    template_grants(mut r, a, clone(secret_t), take recipe_grants)
+    let a = approve_class_hub(mut r, clone(d), "sealed", clone(secret_t), sealed_line(secret_t))
+    template_grants(mut r, a, clone(secret_t), sealed_bindings(sealed_pin()))
     let why = match status_of(mut r, d) {
         Some(FailedPhase(_, text, _)) => text,
         _ => string.new(),
@@ -33,4 +24,125 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
         "G-33: a template binding a sealed Secret did not record a dedicated image")
     unplug(mut r)
     Ok(())
+}
+
+// G-33 (9311): a fixed line approves one binding exactly. A verified Secret binding that
+// differs from the line's in its parameter, its slot, its source or its policy is refused
+// Invalid naming the binding, assembles nothing and leaves no class row. Red when admission
+// compares kinds, or any field of the binding is ignored.
+@test
+fn class_template_binding_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut param = sealed_pin()
+    param.param = "token"
+    expect(sealed_refused(mut r, 60u8, "param", take param,
+        "the template of Places `repos` uses an unapproved grant: Secret:token=sealed:churn_pin mac"),
+        "G-33: a Secret bound to another parameter was admitted")
+    let mut slot = sealed_pin()
+    slot.slot = 2u32
+    expect(sealed_refused(mut r, 61u8, "slot", take slot,
+        "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac"),
+        "G-33: a Secret bound at another slot was admitted")
+    let mut source = sealed_pin()
+    source.values[0u64] = "sealed:other_pin"
+    expect(sealed_refused(mut r, 62u8, "source", take source,
+        "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:other_pin mac"),
+        "G-33: a Secret read from another source was admitted")
+    let mut policy = sealed_pin()
+    policy.policy = Some(bytes_of(32u64, 9u8))
+    expect(sealed_refused(mut r, 63u8, "policy", take policy,
+        "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac"),
+        "G-33: a Secret under another policy was admitted")
+    unplug(mut r)
+    Ok(())
+}
+
+// G-33 (9311): an open line is a kind ceiling. A published template whose verified recipe
+// binds Clock and the own Store directory is held; one that binds Net is denied and holds
+// nothing, whatever its source tree claimed. Red when the open ceiling reads the tree's words
+// or the launcher diff instead of the verified bindings.
+@test
+fn open_template_kind_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 2000u32)
+    open_place_ask(mut r, hub, 1u64, open_publish_request("clock and store"))
+    let mut held: List[launcher.Binding] = list.new()
+    list.push(mut held, bound_kind(Clock, 0u32, "clock"))
+    list.push(mut held, bound(Dir, 1u32, "store", ["."], None))
+    finish_open_publish_with(mut r, 86u8, 20u64, launcher.no_grants(), take held, list.new())
+    expect(are_publish_bytes(open_place_answer(r, hub, 1u64), 86u8),
+        "G-33: a template binding Clock and its own Store was not held")
+    let before = catalog_version(r)
+    open_place_ask(mut r, hub, 2u64, open_publish_request("net"))
+    let mut net: List[launcher.Binding] = list.new()
+    list.push(mut net, bound_kind(Clock, 0u32, "clock"))
+    list.push(mut net, bound(Net, 1u32, "net", ["Connect 0.0.0.0/0 443"], None))
+    let a = open_publish_admitted(mut r, 87u8, launcher.no_grants(), take net, list.new())
+    expect(open_place_answer(r, hub, 2u64) == Some(
+        place_denied("the template exceeds the class line")) && !asked_assemble(r, a) &&
+        catalog_version(r) == before, "G-33: an open class held a template binding Net")
+    Ok(())
+}
+
+// Approves a `repos` Hub named `name` whose line binds `sealed_pin()`, answers its template
+// with `secret` beside Clock, and gives whether that was refused with `why` before assembly.
+fn sealed_refused(mut r: Rig, n: u8, name: String, take secret: launcher.Binding, why: String) ->
+    bool waits {
+    let t = bytes_of(32u64, n)
+    let d = request_id(int.widen(n))
+    let a = approve_class_hub(mut r, clone(d), name, clone(t), sealed_line(t))
+    template_grants(mut r, a, clone(t), sealed_bindings(take secret))
+    let denied = match status_of(mut r, d) {
+        Some(FailedPhase(class, text, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
+            text == why,
+        _ => false,
+    }
+    denied && !asked_assemble(r, a) && list.len(class_rows(r, name)) == 0u64
+}
+
+// The sealed Secret binding of parameter `pin` at slot 1.
+fn sealed_pin() -> launcher.Binding {
+    bound(Secret, 1u32, "pin", ["sealed:churn_pin", "mac"], None)
+}
+
+// Clock at slot 0 beside `secret`.
+fn sealed_bindings(take secret: launcher.Binding) -> List[launcher.Binding] {
+    let mut out: List[launcher.Binding] = list.new()
+    list.push(mut out, bound_kind(Clock, 0u32, "clock"))
+    list.push(mut out, take secret)
+    out
+}
+
+// The `repos` class line of `template` approving `sealed_bindings(sealed_pin())`.
+fn sealed_line(template: Bytes) -> operator.ClassLine {
+    let mut line = repos_class()
+    line.template = fixed_line(clone(template), sealed_bindings(sealed_pin()))
+    line
+}
+
+// One verified binding as the recipe projector gives it.
+fn bound(kind: launcher.GrantKind, slot: u32, take param: String, take values: List[String],
+    take policy: Option[Bytes]) -> launcher.Binding {
+    launcher.Binding(kind: kind, slot: slot, param: take param, values: take values,
+        policy: take policy)
+}
+
+// A capability binding, whose one value is its kind's name.
+fn bound_kind(kind: launcher.GrantKind, slot: u32, take param: String) -> launcher.Binding {
+    let mut values: List[String] = list.new()
+    list.push(mut values, kind_name(kind))
+    bound(kind, slot, take param, take values, None)
+}
+
+// The `repos` template's bindings: Clock and Tasks.
+fn repos_bindings() -> List[launcher.Binding] {
+    let mut out: List[launcher.Binding] = list.new()
+    list.push(mut out, bound_kind(Clock, 0u32, "clock"))
+    list.push(mut out, bound_kind(Tasks, 1u32, "tasks"))
+    out
+}
+
+// A fixed class template of `recipe` whose line approves `bindings`.
+fn fixed_line(take recipe: Bytes, take bindings: List[launcher.Binding]) -> operator.ClassTemplate {
+    FixedTemplate(operator.FixedLine(recipe: take recipe, bindings: take bindings))
 }

@@ -443,7 +443,7 @@ fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
     if option.is_some(row.ending) || option.is_some(hub.retiring) {
         return place_denied("the class is ending")
     }
-    let tree = match publish_tree(raw, h.policy, row.grants) {
+    let tree = match publish_tree(raw, h.policy, line.kinds) {
         Ok(tree) => tree,
         Error(take why) => return take why,
     }
@@ -461,8 +461,16 @@ fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
     if line.templates == 0u32 {
         return publish_full(4u8, 0u64)
     }
+    let mut bindings: List[launcher.Binding] = list.new()
+    for k in tree_kinds(tree) {
+        let at: u32 = int.narrow(list.len(bindings))
+        let mut values: List[String] = list.new()
+        list.push(mut values, open_kind_name(k))
+        list.push(mut bindings, launcher.Binding(kind: open_grant_kind(k), slot: at,
+            param: string.new(), values: take values, policy: None))
+    }
     let held = HeldTemplate(recipe: clone(hash), assembly: clone(hash), source: clone(hash),
-        grants: clone(tree.grants), roots: list.new(),
+        grants: clone(tree.grants), bindings: take bindings, roots: list.new(),
         gate: launcher.Green(tree: clone(hash), root: clone(hash), toolchain: clone(h.toolchain)),
         image_bytes: 0u64, recipe_bytes: 0u64, root_limit: 0u64, describe: harness_describe(hash),
         used: 0u64)
@@ -583,12 +591,15 @@ pub fn harness_serve(mut h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits 
 }
 
 // A held template is catalog authority for a child. The launcher reserves the
-// assembly until the transaction that charges and records this row is durable.
+// assembly until the transaction that charges and records this row is durable. `bindings`
+// are the template's verified bindings, which authorize it against its class line; `grants`
+// is its launcher grant diff, the text an upgrade approves.
 type HeldTemplate: codec + send {
     recipe: Bytes,
     assembly: Bytes,
     source: Bytes,
     grants: List[String],
+    bindings: List[launcher.Binding],
     roots: List[Bytes],
     gate: launcher.Green,
     image_bytes: u64,
@@ -671,7 +682,33 @@ fn publish_field_text(raw: Bytes, mut at: u64) -> Result[View[String], ()] in ra
     Ok(view text)
 }
 
-fn publish_tree(raw: Bytes, policy: Policy, allowed: List[String]) -> Result[launcher.Tree, Bytes] {
+// The open kind a Hub tree's grant word names: the places API's closed keyword list.
+fn tree_kind(word: String) -> Option[operator.OpenKind] {
+    if word == "Clock" {
+        Some(Clock)
+    } else if word == "Random" {
+        Some(Random)
+    } else if word == "Tasks" {
+        Some(Tasks)
+    } else {
+        None
+    }
+}
+
+// The open kinds of a tree that `publish_tree` accepted.
+fn tree_kinds(tree: launcher.Tree) -> List[operator.OpenKind] {
+    let mut kinds: List[operator.OpenKind] = list.new()
+    for word in tree.grants {
+        if let Some(k) = tree_kind(word) {
+            list.push(mut kinds, k)
+        }
+    }
+    kinds
+}
+
+// A Hub tree's grant words must each name a kind its class line holds.
+fn publish_tree(raw: Bytes, policy: Policy, allowed: List[operator.OpenKind]) -> Result[
+    launcher.Tree, Bytes] {
     let invalid = "malformed publish tree"
     let mut at = 0u64
     let package = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
@@ -681,9 +718,13 @@ fn publish_tree(raw: Bytes, policy: Policy, allowed: List[String]) -> Result[lau
     let mut grants: List[String] = list.new()
     for _ in 0u64 .. n_grants {
         let grant = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
-        if !list.any(allowed, fn(line: String) -> bool {
-            line == grant
-        }) {
+        let held = match tree_kind(string.from(grant)) {
+            Some(k) => list.any(allowed, fn(line: operator.OpenKind) -> bool {
+                line == k
+            }),
+            None => false,
+        }
+        if !held {
             return Error(place_denied(grant))
         }
         list.push(mut grants, string.from(grant))
@@ -788,13 +829,13 @@ fn template_touch(mut row: ClassRow, at: u64) {
     row.published[at].used = row.template_clock
 }
 
-fn template_allowed(template: HeldTemplate, grants: List[String], roots: List[Bytes]) -> bool {
-    list.all(template.grants, fn(g: String) -> bool {
-        g == "Dir=." || list.any(grants, fn(allowed: String) -> bool {
-            g == allowed
-        })
+// Whether a held template is within open line `line`: each verified binding is of a kind the
+// line names, and each package root it links is one the line allows.
+fn template_allowed(template: HeldTemplate, line: operator.OpenLine) -> bool {
+    list.all(template.bindings, fn(b: launcher.Binding) -> bool {
+        open_binding_approved(b, line.kinds)
     }) && list.all(template.roots, fn(root: Bytes) -> bool {
-        list.any(roots, fn(allowed: Bytes) -> bool {
+        list.any(line.package_roots, fn(allowed: Bytes) -> bool {
             root == allowed
         })
     })
@@ -873,7 +914,7 @@ fn publish_ask(mut h: Host, class: ClassId, hub: GroupRow, child: launcher.Child
     if option.is_some(row.ending) || option.is_some(hub.retiring) {
         return Some(place_denied("the class is ending"))
     }
-    let tree = match publish_tree(raw, h.policy, row.grants) {
+    let tree = match publish_tree(raw, h.policy, line.kinds) {
         Ok(tree) => tree,
         Error(take why) => return Some(take why),
     }
@@ -976,10 +1017,10 @@ fn publish_admitted(mut h: Host, a: launcher.Attempt, recipe: Bytes, summary: la
         return
     }
     let held = HeldTemplate(recipe: clone(recipe), assembly: list.new(), source: clone(p.tree),
-        grants: clone(summary.grants.added), roots: clone(roots), gate: clone(gate),
-        image_bytes: 0u64, recipe_bytes: 0u64, root_limit: summary.root_limit, describe: list.new(),
-        used: 0u64)
-    if !template_allowed(held, row.grants, line.package_roots) {
+        grants: clone(summary.grants.added), bindings: clone(summary.bindings), roots: clone(roots),
+        gate: clone(gate), image_bytes: 0u64, recipe_bytes: 0u64, root_limit: summary.root_limit,
+        describe: list.new(), used: 0u64)
+    if !template_allowed(held, line) {
         publish_finish(mut h, i, place_denied("the template exceeds the class line"), mut out)
         return
     }
@@ -1141,7 +1182,7 @@ fn class_keep_templates(mut tx: store.Tx, t: Tables, class: ClassId, tenant: Str
     }
     let mut removed: List[HeldTemplate] = list.new()
     for template in old.published {
-        if template_allowed(template, row.grants, line.package_roots) {
+        if template_allowed(template, line) {
             list.push(mut row.published, clone(template))
         } else {
             list.push(mut removed, clone(template))

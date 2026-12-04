@@ -28,8 +28,8 @@ fn registration() -> Registration {
         hex_bytes(b"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")),
         classes: one(ClassLine(param: "r", template: FixedTemplate(FixedLine(
         recipe: hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"),
-        bindings: one(launcher.Binding(kind: Clock, slot: 3u32, param: "clock", values: one("Clock"),
-        policy: None)))), children: 5u64, memory: None, retire: DeleteDisposal)),
+        bindings: one(launcher.Binding(kind: Clock, slot: 3u32, param: "clock", values: one(
+        "Clock"), policy: None)))), children: 5u64, memory: None, retire: DeleteDisposal)),
         desired: b"row", assets: None, pitr_days: Some(30u32))
 }
 

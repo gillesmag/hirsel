@@ -786,13 +786,13 @@ fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(Cla
         }
         if let Some((id, line)) = c.pending {
             if id == request {
-                if let FixedTemplate(recipe) = line.template {
-                    return Ok(Some((clone(k), clone(recipe))))
+                if let FixedTemplate(fixed) = line.template {
+                    return Ok(Some((clone(k), clone(fixed.recipe))))
                 }
             }
         } else if option.is_none(c.image) {
-            if let FixedTemplate(recipe) = c.template {
-                return Ok(Some((clone(k), clone(recipe))))
+            if let FixedTemplate(fixed) = c.template {
+                return Ok(Some((clone(k), clone(fixed.recipe))))
             }
         }
     }
@@ -808,25 +808,21 @@ fn template_admitted(mut h: Host, name: String, take d: Admitting, class: ClassI
     let a = adm.attempt
     let request: Bytes = clone(adm.request)
     let mut why = string.new()
-    if list.any(summary.grants.added, fn(g: String) -> bool {
-        grant_reaches(g, "Places")
+    if list.any(summary.bindings, fn(b: launcher.Binding) -> bool {
+        b.kind == Places
     }) {
         why = "the template of Places `\(class.param)` itself declares a Places parameter"
     } else if display != "" {
         why =
             "the template of Places `\(class.param)` needs an approval its class line cannot carry"
     } else if let Ok(Some(line)) = class_record(h, class) {
-        let (grants, memory): (List[String], Option[u64]) = match line.pending {
-            Some((_, next)) => (clone(next.grants), next.memory),
-            None => (clone(line.grants), line.memory),
+        let (template, memory): (operator.ClassTemplate, Option[u64]) = match line.pending {
+            Some((_, next)) => (clone(next.template), next.memory),
+            None => (clone(line.template), line.memory),
         }
-        for grant in summary.grants.added {
-            if grant != "Dir=." && grant != "Seed" && !list.any(grants, fn(g: String) -> bool {
-                g == grant
-            }) {
-                why = "the template of Places `\(class.param)` uses an unapproved grant: \(grant)"
-                break
-            }
+        if let Some(b) = unapproved_binding(template, summary.bindings) {
+            why =
+                "the template of Places `\(class.param)` uses an unapproved grant: \(binding_text(b))"
         }
         if let Some(limit) = memory {
             if summary.root_limit > limit {
@@ -915,8 +911,8 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
                     list.push(mut out, Release(d.attempt))
                     return true
                 }
-                let built = ClassImage(assembly: clone(key),
-                    executor: executor_of(summary.grants.added), digest: clone(description.digest),
+                let built = ClassImage(assembly: clone(key), executor: executor_of(
+                    summary.bindings), digest: clone(description.digest),
                     target: string.from(summary.target), n_place: summary.n_place,
                     selection: ClassSelection(revision: d.attempt, root_limit: summary.root_limit,
                     binding: take binding))
@@ -1009,19 +1005,19 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
         row.deadline_ms, now, mut out)
 }
 
-// The executor a template's own grant lines select (launch.md "Serving executor"): the first
-// secret-bearing or unconfined kind it reaches names a dedicated process.
-fn executor_of(grants: List[String]) -> Executor {
-    let mut kinds: List[String] = list.new()
-    list.push(mut kinds, "Secret")
-    list.push(mut kinds, "Cred")
-    list.push(mut kinds, "Exec")
-    list.push(mut kinds, "Foreign")
+// The executor a template's own verified bindings select (launch.md "Serving executor"): the
+// first secret-bearing or unconfined kind it binds names a dedicated process.
+fn executor_of(bindings: List[launcher.Binding]) -> Executor {
+    let mut kinds: List[launcher.GrantKind] = list.new()
+    list.push(mut kinds, Secret)
+    list.push(mut kinds, Cred)
+    list.push(mut kinds, Exec)
+    list.push(mut kinds, Foreign)
     for kind in kinds {
-        if list.any(grants, fn(g: String) -> bool {
-            grant_reaches(g, kind)
+        if list.any(bindings, fn(b: launcher.Binding) -> bool {
+            b.kind == kind
         }) {
-            return Dedicated(string.from(kind))
+            return Dedicated(kind_name(kind))
         }
     }
     Packed

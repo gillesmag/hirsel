@@ -73,7 +73,7 @@ pub type FixedLine: codec + send {
     bindings: List[launcher.Binding]
 }
 
-pub type OpenKind: codec + send = Clock | Random | Tasks
+pub type OpenKind: codec + key + send = Clock | Random | Tasks
 
 // The facts only an open line states: the 32-byte package roots a template may link, and how
 // many templates the class holds at once.

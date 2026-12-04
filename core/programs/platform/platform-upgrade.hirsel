@@ -68,7 +68,7 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Res
             if option.is_none(line.ending) && (control || option.is_some(
                 held_template(line, previous))) {
                 if let Some(i) = held_template(line, recipe) {
-                    if template_allowed(line.published[i], line.grants, allowed.package_roots) {
+                    if template_allowed(line.published[i], allowed) {
                         return Ok(())
                     }
                 }
@@ -380,7 +380,7 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
         return false
     }
     option.is_none(line.ending) && line.published[i].assembly == assembly && template_allowed(
-        line.published[i], line.grants, allowed.package_roots)
+        line.published[i], allowed)
 }
 
 fn control_selection(group: GroupRow, witness: Option[u64]) -> Result[runner.StoreControl,
