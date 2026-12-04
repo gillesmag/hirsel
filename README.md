@@ -6,10 +6,10 @@
 
 Hirsel unifies the language, database, actor runtime, deterministic simulator, and deployment fleet under one compiler and one capability model.
 
-[Play Ramshoot](https://ramshoot.hirsel.ai) · [Explore the JavaScript VM](https://hirsel.ai/gallery/js/) · [Install](#install) · [Primer](docs/PRIMER.md) · [Cookbook](docs/COOKBOOK.md) · [Docs](docs/index.md) · [Spec](docs/spec/index.md)
+[Install](#install) · [Primer](docs/PRIMER.md) · [Cookbook](docs/COOKBOOK.md) · [Docs](docs/index.md) · [Spec](docs/spec/index.md)
 
-- Rust-class speed with memory and concurrency safety. Across 30 matched Structures cases on Zen 5 at `0716aa78`, the median Hirsel/Rust ratios were 0.95× for retired user instructions and 0.94× for operation time. Checked Hirsel has no undefined behaviour and no data races, provided any native foreign code honours its contract. Hirsel needs no garbage collector or lifetime annotations. It compiles through Cranelift and LLVM for native code and targets Wasm32 for compute. [Benchmark method](bench/structures/README.md) · [Foreign code](docs/spec/foreign.md)
-- Capabilities enter through parameters and grants. Byte and step budgets bound execution. Run `hirsel audit` to see which authority your dependencies can reach. [Capabilities](docs/spec/capabilities.md) · [Budgets](docs/spec/budgets.md) · [Audit](docs/spec/cli.md#auditing-dependencies)
+- Rust-class runtime speed, fast Cranelift dev builds, and optimized LLVM releases. Checked Hirsel prevents undefined behavior and data races without a garbage collector or lifetime annotations. Compute code can target Wasm32. [Benchmarks](#benchmarks) · [Foreign code](docs/spec/foreign.md)
+- Small standalone binaries and Places. Explicit byte and step budgets bound runtime memory and work. Capabilities enter through parameters and grants, and `hirsel audit` shows which authority your dependencies can reach. [Budgets](docs/spec/budgets.md) · [Capabilities](docs/spec/capabilities.md) · [Audit](docs/spec/cli.md#auditing-dependencies)
 - A Place pairs an actor with an embedded B+tree database. Store has typed tables with secondary indexes, including spatial keys defined by the application. Search and Vector add BM25 and vector indexes. Store supports S3-backed archival and point-in-time restore. Runner serves live query diffs, Rooms and scheduled jobs. [Store](core/programs/store/STORE-SPEC.md) · [Search](https://github.com/hirsel-lang/search) · [Vector](https://github.com/hirsel-lang/vector) · [Runner](core/programs/runner/RUNNER-SPEC.md)
 - Test under deterministic simulation and replay recorded runs. Lean 4 proves properties of the CoreIR ownership model. TLA+ models check Store, Runner and Fleet protocol invariants. [Replay](docs/recording.md) · [Proofs and models](proofs/)
 - Deploy Places across hosts and cut over to new builds with Fleet. Generate self-contained TypeScript and Swift SDKs for clients. Find versioned packages at [pkg.hirsel.ai](https://pkg.hirsel.ai). [Fleet](docs/spec/fleet.md) · [SDKs](docs/spec/sdk.md)
@@ -130,7 +130,7 @@ Always run `hirsel explain primer` from your installed binary as the authority f
 
 ## Benchmarks
 
-The [Structures comparison](bench/structures/README.md) above used Hirsel revision `0716aa78` on Zen 5. The instruction counts cover the gated operation loops at 100,000 inputs. The timings cover the operation loops at full workload size. [AWFY](bench/awfy/README.md) compares compute workloads with Rust and Goose. [HTTP B1](bench/micro/http/README.md) measures serial keep-alive, and the [HTTP service suite](bench/http/README.md) measures throughput and latency under concurrent load.
+Across 30 matched Structures cases on Zen 5 at Hirsel revision `0716aa78`, the median Hirsel/Rust ratios were 0.954× for retired user instructions and 0.943× for operation time. Instruction counts cover gated operation loops at 100,000 inputs. Timings cover operation loops at full workload size. [Benchmark method](bench/structures/README.md) [AWFY](bench/awfy/README.md) compares compute workloads with Rust and Goose. [HTTP B1](bench/micro/http/README.md) measures serial keep-alive, and the [HTTP service suite](bench/http/README.md) measures throughput and latency under concurrent load.
 
 ## License
 
