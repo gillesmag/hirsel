@@ -274,20 +274,21 @@ def place_fixture(work, corpus, entry, exports=None):
     for package in packages:
         name = package['package']['name']
         sources = package['sources']
-        if name in ('core', 'std'):
+        if name == 'core':
             for row in sources:
                 destination = (libraries / name).joinpath(*row['modules']).with_suffix('.hirsel')
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(row['file'], destination)
             continue
-        directory = programs / paths[name]
+        directory = libraries / 'std' if name == 'std' else programs / paths[name]
         directory.mkdir()
         source_rows = []
         for row in sources:
             source = Path(row['file'])
-            filename = source.name
-            if (directory / filename).exists():
+            filename = row['package_path'] if name == 'std' else source.name
+            if name != 'std' and (directory / filename).exists():
                 filename = f'{len(source_rows)}-{filename}'
+            (directory / filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, directory / filename)
             source_rows.append(f'({json.dumps(filename)}, {json.dumps(".".join(row["modules"]))})')
         # Raw compiler inputs had no dependency authority policy. This test

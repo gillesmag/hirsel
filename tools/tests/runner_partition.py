@@ -4,6 +4,7 @@
 from collections import Counter
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +20,27 @@ import store_crash_tests
 import store_disk_tests
 import store_journal_tests
 import store_tests
+
+
+class PlaceFixtureTest(unittest.TestCase):
+    def test_std_inventory_keeps_physical_files_in_a_shared_module(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            files = [("one/body.hirsel", "pub fn a() -> u64 { 1 }"),
+                     ("two/body.hirsel", "pub fn b() -> u64 { 2 }")]
+            sources = []
+            for index, (path, body) in enumerate(files):
+                source = work / f"source-{index}.hirsel"
+                source.write_text(body)
+                sources.append(dict(file=str(source), package_path=path, modules=["shared"]))
+            std = dict(package=dict(name="std", version="1"), dependencies=[], sources=sources)
+            runner = dict(package=dict(name="runner", version="1"), dependencies=[], sources=[])
+            _, _, libraries = store_tests.place_fixture(
+                work / "fixture", dict(packages=[std, runner]), "runner@1/main/main", exports=[])
+            staged = Path(libraries) / "std"
+            self.assertEqual(store_tests.hcfg.package(staged)["sources"], {path: "shared" for path, _ in files})
+            for path, body in files:
+                self.assertEqual((staged / path).read_text(), body)
 
 
 class RunnerPartitionTest(unittest.TestCase):
