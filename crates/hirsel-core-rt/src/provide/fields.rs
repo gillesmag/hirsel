@@ -1,12 +1,57 @@
 //! The data fields an unsettled call's request holds.
 use super::*;
 
+/// Dir payload fields 1 and 2, in delivery order.
+///
+/// # Safety
+/// The port lock pins the unsettled request. Released has no request.
+pub(super) unsafe fn dir_fields(call: &PortCall) -> [&[u8]; 2] {
+    let empty: &[u8] = &[];
+    // SAFETY: only operations with an input field access the caller.
+    unsafe {
+        match DirOp::from_word(call.words[0]).expect("Dir call has a typed operation") {
+            DirOp::Open
+            | DirOp::OpenDir
+            | DirOp::Stat
+            | DirOp::Mkdir
+            | DirOp::Remove
+            | DirOp::RemoveTree
+            | DirOp::Entries => {
+                let r = &*call.request;
+                [request_bytes(r.path, r.path_len), empty]
+            }
+            DirOp::Rename | DirOp::RenameDir => {
+                let r = &*call.request;
+                let path = request_bytes(r.path, r.path_len);
+                let (from, to) = path.split_at(call.words[2] as usize);
+                [from, &to[1..]]
+            }
+            DirOp::Mkdtemp | DirOp::Write | DirOp::Mkstemp | DirOp::WriteAt => {
+                let b = (*call.request).buffer;
+                let input = request_bytes(b.data, b.len);
+                if call.words[0] == DirOp::WriteAt.word() {
+                    [empty, input]
+                } else {
+                    [input, empty]
+                }
+            }
+            _ => [empty, empty],
+        }
+    }
+}
+
 /// A data field of an unsettled call: the bytes the caller's request holds.
 /// # Safety
 /// The call is unsettled, so its caller is parked inside `drive`.
-pub(super) unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) -> &'a [u8] {
+pub(super) unsafe fn field_bytes(vocab: Vocab, call: &PortCall, field: u64) -> &[u8] {
     // SAFETY: forwarded.
     unsafe {
+        if vocab == Vocab::Dir {
+            return match field {
+                1 | 2 => dir_fields(call)[(field - 1) as usize],
+                _ => &[],
+            };
+        }
         let r = &*call.request;
         let buffer = request_bytes(r.buffer.data, r.buffer.len);
         if vocab == Vocab::Net
@@ -17,28 +62,6 @@ pub(super) unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) 
                 Some(UnixField::Root(_)) => unix.root.as_bytes(),
                 Some(UnixField::Path) => unix.path.as_bytes(),
                 Some(UnixField::Bytes) => buffer,
-                _ => &[],
-            };
-        }
-        if vocab == Vocab::Dir {
-            let path = request_bytes(r.path, r.path_len);
-            return match (DirOp::from_word(call.words[0]), field) {
-                (
-                    Some(
-                        DirOp::Open
-                        | DirOp::OpenDir
-                        | DirOp::Stat
-                        | DirOp::Mkdir
-                        | DirOp::Remove
-                        | DirOp::RemoveTree
-                        | DirOp::Entries,
-                    ),
-                    1,
-                ) => path,
-                (Some(DirOp::Mkdtemp | DirOp::Write | DirOp::Mkstemp), 1)
-                | (Some(DirOp::WriteAt), 2) => buffer,
-                (Some(DirOp::Rename | DirOp::RenameDir), 1) => &path[..call.words[2] as usize],
-                (Some(DirOp::Rename | DirOp::RenameDir), 2) => &path[call.words[2] as usize + 1..],
                 _ => &[],
             };
         }

@@ -1,6 +1,8 @@
 use super::{super::*, resolve};
 use crate::{
-    provide::{hirsel_core_port_next, hirsel_core_provide_dir, parked_dir_nexts},
+    provide::{
+        hirsel_core_port_next, hirsel_core_port_reply, hirsel_core_provide_dir, parked_dir_nexts,
+    },
     tape::tests::{REVISION, Store, expect, header, in_task, tape_frames},
 };
 use hirsel_rt_kernel::{
@@ -28,16 +30,34 @@ unsafe extern "C" fn next(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     unsafe {
         let server = &mut *input.cast::<*mut Server>().read();
         server.outcome = hirsel_core_port_next(context, server.served, 41);
+        if server.outcome.written == 1 {
+            let reply = hirsel_core_port_reply(
+                context,
+                server.served,
+                server.outcome.value,
+                hirsel_core_ids::dir_port::reply::DONE,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                42,
+            );
+            assert_eq!(
+                (reply.status, reply.error, reply.value),
+                (0, IoError::OK, 0)
+            );
+        }
         server.outcome.status
     }
 }
 
-#[test]
-fn parked_dir_nexts_follow_a_refused_send_in_registration_order() {
+fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
     let mut store = Store::default();
     let mut capture = header(REVISION);
     capture.kind = format::KIND_RUN;
-    for mode in [Mode::Record, Mode::Replay] {
+    for &mode in modes {
         in_task(mode == Mode::Record, &mut |context| {
             // SAFETY: the root owns all handles and pins both server inputs
             // until their joins. Neither child runs during the crossing.
@@ -156,6 +176,21 @@ fn parked_dir_nexts_follow_a_refused_send_in_registration_order() {
                 let cancelled = hirsel_core_join(context, handles[0], ptr::null_mut(), 0);
                 assert_eq!((cancelled.kind, cancelled.status), (2, 0));
                 hirsel_core_causes_drop(cancelled.causes);
+                if rename {
+                    let path = |bytes: &[u8]| Buffer {
+                        data: bytes.as_ptr().cast_mut(),
+                        len: bytes.len(),
+                        capacity: bytes.len(),
+                    };
+                    let answer = hirsel_rt_host::host_ops::hirsel_core_host_rename_dir(
+                        context,
+                        port.value,
+                        &mut path(b"old"),
+                        &mut path(b"new-dir"),
+                        43,
+                    );
+                    assert_eq!((answer.status, answer.error), (0, IoError::OK));
+                }
                 let joined = hirsel_core_join(context, handles[1], ptr::null_mut(), 0);
                 assert_eq!((joined.kind, joined.status), (0, 0));
                 assert_eq!(
@@ -164,7 +199,7 @@ fn parked_dir_nexts_follow_a_refused_send_in_registration_order() {
                 );
                 assert_eq!(
                     (servers[1].outcome.status, servers[1].outcome.written),
-                    (0, 0),
+                    (0, u64::from(rename)),
                 );
                 assert!(
                     parked_dir_nexts(&source, root, grant.mount)
@@ -175,7 +210,39 @@ fn parked_dir_nexts_follow_a_refused_send_in_registration_order() {
             }
         });
     }
-    let frames = tape_frames(store.file());
+    tape_frames(store.file())
+}
+
+#[test]
+fn promoted_dir_next_records_both_rename_fields_after_a_cancelled_wait() {
+    let frames = promoted_waits(&[Mode::Record], true);
+    let deliveries: Vec<_> = frames
+        .iter()
+        .filter_map(|frame| match frame {
+            Frame::Done { task, out, .. } if matches!(task, 1 | 2) => Some((*task, out)),
+            _ => None,
+        })
+        .collect();
+    let mut payload: Vec<u8> = [25u64, 0, 3, 7, 0, 0, 0, 0, 0]
+        .into_iter()
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    payload.extend_from_slice(b"oldnew-dir");
+    let cancelled = Out {
+        status: ABORTED,
+        ..Out::default()
+    };
+    let taken = Out {
+        written: 1,
+        payload,
+        ..Out::default()
+    };
+    assert_eq!(deliveries, [(1, &cancelled), (2, &taken)]);
+}
+
+#[test]
+fn parked_dir_nexts_follow_a_refused_send_in_registration_order() {
+    let frames = promoted_waits(&[Mode::Record, Mode::Replay], false);
     assert!(frames.windows(3).any(|window| matches!(
         window,
         [

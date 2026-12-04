@@ -473,15 +473,23 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
     let p = live.pending.get(&key).unwrap().inner;
     drop(s);
     // SAFETY: forward with the pinned inner provider's own handle.
-    let step = unsafe {
+    let (step, call_payload) = unsafe {
         let h = (*r).handle;
         (*r).handle = source_handle(&*r, p);
-        let step = match why {
-            Some(why) => done((p.provider.abort)(p.provider.state, r, token, why)),
-            None => (p.provider.resume)(p.provider.state, r, token),
+        let source = match why {
+            Some(why) => (
+                done((p.provider.abort)(p.provider.state, r, token, why)),
+                None,
+            ),
+            None if (*r).operation == PORT_NEXT => {
+                let (step, payload) =
+                    crate::provide::record_dir_next(&p.provider, (*r).handle, token);
+                (step, Some(payload))
+            }
+            None => ((p.provider.resume)(p.provider.state, r, token), None),
         };
         (*r).handle = h;
-        step
+        source
     };
     if step.kind == STEP_PENDING {
         return step;
@@ -501,6 +509,9 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
             step.outcome,
         )
     };
+    if let Some(payload) = call_payload {
+        out.payload = payload;
+    }
     if let Some(why) = why
         && !waiting_io(unsafe { (*r).operation })
     {

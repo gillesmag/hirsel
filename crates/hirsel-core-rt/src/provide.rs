@@ -10,6 +10,10 @@ mod fields;
 use fields::field_bytes;
 pub(crate) mod clock;
 mod net;
+mod next;
+use next::next_step;
+#[cfg(feature = "record")]
+pub(crate) use next::record_dir_next;
 pub(crate) mod payload;
 mod quiet;
 use calls::{Calls, PortCall, collect, settle};
@@ -548,83 +552,6 @@ fn done(outcome: Outcome) -> Step {
         outcome,
         ..Step::default()
     }
-}
-
-/// `next`: take the oldest queued call (`written` 1, `value` its id), answer
-/// `None` once quiescence woke this wait, or register and stay pending.
-fn next_step(state: *mut u8, port: &Mutex<Port>, handle: u64, token: u64) -> Step {
-    let mut port = lock(port);
-    if port.withdrawn.is_some() || port.root != handle {
-        return done(WITHDRAWN);
-    }
-    let queued = port.queued();
-    let quiesced = port.servers.iter().any(|&(t, q)| t == token && q);
-    if queued.is_some() || quiesced {
-        port.servers.retain(|&(t, _)| t != token);
-        lock(&SERVERS).remove(&token);
-        let mut retired = None;
-        let id = match queued {
-            None => return done(Outcome::default()),
-            Some(Queued::Call(id)) => {
-                let call = port.calls.get_mut(&id).expect("queued call");
-                call.taken = true;
-                call.held = true;
-                id
-            }
-            Some(Queued::Released(handle, write)) => {
-                // The notice's record was reserved with the handle: it leaves
-                // the room with the last part's notice, and becomes a Call
-                // that needs no reply.
-                let h = port.handles.get_mut(&handle).expect("released handle");
-                let part = match (h.kind, h.write, write) {
-                    (Kind::PipeRead, _, _) | (_, Some(_), false) => 1,
-                    (Kind::PipeWrite, _, _) | (_, Some(_), true) => 2,
-                    _ => 0,
-                };
-                if write {
-                    h.write = Some(State::Gone);
-                } else {
-                    h.state = State::Gone;
-                }
-                if h.done() {
-                    port.handles.remove(&handle);
-                    port.used -= HANDLE_ROOM;
-                    retired = port.udp_retired.remove(&handle);
-                }
-                let id = port.next_id;
-                port.next_id += 1;
-                let words = notice(port.vocab, handle, part);
-                port.calls.insert(
-                    id,
-                    PortCall {
-                        token: 0,
-                        request: ptr::null_mut(),
-                        words,
-                        taken: true,
-                        held: true,
-                        answer: None,
-                        finished: true,
-                        staged: Vec::new(),
-                        staged_packets: Vec::new(),
-                        secret: None,
-                    },
-                );
-                id
-            }
-        };
-        drop(port);
-        drop(retired);
-        return done(Outcome {
-            value: id,
-            written: 1,
-            ..Outcome::default()
-        });
-    }
-    if !port.servers.iter().any(|&(t, _)| t == token) {
-        port.servers.push((token, false));
-        register(&SERVERS, token, state);
-    }
-    pending()
 }
 
 /// I: every cell operation finishes here.
