@@ -203,7 +203,7 @@ impl Checked {
         let files = tempfile::tempdir().unwrap();
         let mut inputs = corpus.manifest.clone();
         // A corpus control can replace bytes without changing its declaration's
-        // module. Publish those exact bytes to this request's private source files.
+        // module. Preserve each inventory file when a module spans several files.
         for (i, source) in corpus.sources.iter().enumerate() {
             let path = files.path().join(format!("source-{i}.hirsel"));
             std::fs::write(&path, &source.text).unwrap();
@@ -215,7 +215,7 @@ impl Checked {
             let item = package
                 .sources
                 .iter_mut()
-                .find(|s| s.modules == source.module.modules)
+                .find(|s| s.modules == source.module.modules && s.file == source.file)
                 .unwrap();
             item.file = path;
         }

@@ -120,8 +120,8 @@ fn core_contract_directory_is_not_part_of_the_std_seed() {
     );
 }
 
-/// core (declarations) and std (library code, depends on core), laid out as the canonical
-/// image reads `core/std`: one package, the contract tests its modules `tests.<module>`.
+/// The std sources and their contract tests. The native contract walker adds
+/// its cases to std, while the @test runner checks consumers in stdtests.
 fn manifest() -> CorpusManifest {
     let root = repo();
     let core = package("core");
@@ -133,8 +133,16 @@ fn manifest() -> CorpusManifest {
         false,
         vec![core.clone()],
     );
-    std.sources
-        .extend(sources(&root.join("core/std/tests"), &["tests"], false));
+    let (annotated, contracts): (Vec<_>, Vec<_>) =
+        sources(&std_root.join("tests"), &["tests"], false)
+            .into_iter()
+            .partition(|source| {
+                std::fs::read_to_string(&source.file)
+                    .expect("std contract reads")
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some("@test"))
+            });
+    std.sources.extend(contracts);
     CorpusManifest {
         core: core.clone(),
         packages: vec![
@@ -145,13 +153,20 @@ fn manifest() -> CorpusManifest {
                 dependencies: vec![],
                 toolchain: false,
             },
+            PackageManifest {
+                namespace: None,
+                package: package("stdtests"),
+                sources: annotated,
+                dependencies: vec![core.clone(), std.package.clone()],
+                toolchain: false,
+            },
             std,
         ],
     }
 }
 
 fn is_seed(p: &PackageId) -> bool {
-    p.name == "std"
+    matches!(p.name.as_str(), "std" | "stdtests")
 }
 
 /// The report covers std's bodies and core's (core-form-883: class C operations).
@@ -336,7 +351,12 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
             continue;
         }
         let module = label(&m.package, &m.modules);
-        let c = &checked.product.definitions[&fd.path].check;
+        let c = &checked
+            .product
+            .definitions
+            .get(&fd.path)
+            .unwrap_or_else(|| panic!("no check product for {}", fd.path))
+            .check;
         let mut why: Vec<String> = by_item
             .remove(&(module.clone(), fd.at.item))
             .unwrap_or_default();
