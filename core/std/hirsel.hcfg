@@ -45,6 +45,7 @@ pkg_v1.Package(
         ("http-serving.hirsel", "http"),
         ("http.hirsel", "http"),
         ("http1.hirsel", "http1"),
+        ("http_client-duplex.hirsel", "http_client"),
         ("http_client.hirsel", "http_client"),
         ("http_coding.hirsel", "http_coding"),
         ("http_connection_fields.hirsel", "http_connection_fields"),

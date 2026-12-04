@@ -1,0 +1,187 @@
+// The upload writer and final-head reader wait independently. The upload owns
+// one body buffer. Cancelling it closes the write half without sending an end
+// chunk or discarding bytes the response reader has already staged.
+pub type RelayError: send = Upstream(Error) | Incoming(http.BodyError) | Reservation(Capacity)
+
+type DuplexEvent: send = Wrote(Result[(), RelayError]) | Readable(ReadHalf, Result[(), Error])
+
+resource type UploadStatus: send {
+    events: Sender[DuplexEvent],
+    outcome: Result[(), RelayError]
+} drop(w) noalloc {
+    let outcome = replace(mut w.outcome, Error(Upstream(Cancelled)))
+    let _ = channel.try_send(w.events, Wrote(take outcome))
+}
+
+type UploadJob[S: send]: send {
+    writer: WriteHalf,
+    status: UploadStatus,
+    state: S,
+    pull: fn(mut S, mut Bytes) -> Result[u64, http.BodyError] waits,
+    mode: http_request.Upload,
+    buffer: Bytes,
+    prefix: Bytes,
+    clock: Clock,
+    deadline: u64
+}
+
+fn forward_upload[S: send](take job: UploadJob[S]) -> Option[WriteHalf] waits {
+    let UploadJob(writer: take writer, status: take notice, state: take state, pull, mode,
+        buffer: take block, prefix: take scratch, clock: c, deadline) = take job
+    let mut status_record = take notice
+    let mut half = take writer
+    let mut source = take state
+    let mut data = take block
+    let mut framing = mode
+    let mut prefix = take scratch
+    status_record.outcome = loop {
+        list.clear(mut data)
+        match pull(mut source, mut data) {
+            Error(e) => break Error(Incoming(e)),
+            Ok(n) if n != list.len(data) => break Error(Upstream(InvalidRequest)),
+            Ok(0) => {
+                if let Remaining(left) = framing {
+                    if left != 0 {
+                        break Error(Upstream(InvalidRequest))
+                    }
+                }
+                if framing == Chunks {
+                    if let Error(e) = send(mut half, b"0\r\n\r\n", b"", c, deadline) {
+                        break Error(Upstream(e))
+                    }
+                }
+                break Ok(())
+            },
+            Ok(_) => {
+                if let Error(e) = write_fragment(mut half, mut framing, mut prefix, data, c,
+                    deadline) {
+                    break Error(Upstream(e))
+                }
+            },
+        }
+    }
+    if let Ok(()) = status_record.outcome {
+        Some(take half)
+    } else {
+        None
+    }
+}
+
+type WatchResponse: send {
+    input: Receiver[ReadHalf],
+    clock: Clock,
+    deadline: u64,
+    events: Sender[DuplexEvent]
+}
+
+fn watch_response(take job: WatchResponse) waits {
+    while let Ok(take half) = channel.receive(job.input) {
+        let mut reader_half = take half
+        let ready = match host.recv_ready(mut reader_half, At(job.clock, job.deadline)) {
+            Ok(()) => Ok(()),
+            Error(TimedOut) => Error(Deadline),
+            Error(Aborted) => Error(Cancelled),
+            Error(e) => Error(Receive(e)),
+        }
+        if let Error(_) = channel.send(job.events, Readable(take reader_half, ready)) {
+            return
+        }
+    }
+}
+
+/// Forwards a streamed request while receiving the final response. The source supplies
+/// decoded bytes into the empty block and returns zero at its framed end. Its
+/// task can allocate up to pull_bytes in addition to the transferred buffers.
+pub fn duplex[S: send](take connection: Connection, tasks: Tasks, take source: S, pull: fn(mut S,
+    mut Bytes) -> Result[u64, http.BodyError] waits, take block: Bytes, body_max: u64,
+    pull_bytes: u64) -> Result[Connection, RelayError] waits {
+    if connection.phase != Upload || connection.upload == Whole || list.capacity(block) == 0 {
+        return Error(Upstream(State))
+    }
+    let mut conn = take connection
+    check_deadline(mut conn) ?=> Upstream
+    if parse_head(mut conn.wire, conn.head_request, body_max) ?=> Upstream {
+        check_deadline(mut conn) ?=> Upstream
+        conn.phase = Download
+        conn.response_committed = true
+        conn.response_fresh = true
+        conn.output = None
+        conn.close_after = true
+        return Ok(take conn)
+    }
+    let Connection(input: take input, output: take original_writer, wire: take wire,
+        encoding: take encoding, authority: take authority, clock: c, deadline, upload: mode,
+        head_request, close_after, ..) = take conn
+    let (events, inbox): (Sender[DuplexEvent], Receiver[DuplexEvent]) = channel.new(2)
+    let Some(take writer) = take original_writer else {
+        return Error(Upstream(State))
+    }
+    let notice = UploadStatus(events: channel.sender(events), outcome: Error(Upstream(
+        Cancelled))) ?=> |(cap, _)| Reservation(cap)
+    let mut response = take wire
+    let (listen, requests): (Sender[ReadHalf], Receiver[ReadHalf]) = channel.new(1)
+    let reading = task.try_spawn(tasks, bytes 0u64,
+        WatchResponse(input: take requests, clock: c, deadline, events: take events),
+        watch_response) ?=> |(cap, _)| Reservation(cap)
+    result.unwrap(channel.try_send(listen, take input))
+    let job = UploadJob(writer: take writer, status: take notice, state: take source, pull, mode,
+        buffer: take block, prefix: list.with_capacity(18), clock: c, deadline)
+    let run: fn(take UploadJob[S]) -> Option[WriteHalf] waits = forward_upload
+    let writing = task.try_spawn(tasks, bytes pull_bytes, take job, run) ?=> |(cap, _)| Reservation(
+        cap)
+    let mut write_failure: Option[Error] = None
+    let received: Result[ReadHalf, RelayError] = loop {
+        match channel.receive_until(inbox, At(c, deadline)) {
+            Ok(Wrote(Ok(()))) => {},
+            Ok(Wrote(Error(Upstream(Write(e))))) => {
+                write_failure = Some(Write(e))
+            },
+            Ok(Wrote(Error(e))) => break Error(e),
+            Ok(Readable(take ready, readiness)) => {
+                let mut input_half = take ready
+                let arrived = match readiness {
+                    Error(e) => Error(e),
+                    Ok(()) => receive_wire(mut input_half, mut response, http1.HEAD_MAX, c,
+                        deadline),
+                }
+                if let Error(e) = arrived {
+                    break Error(Upstream(match write_failure {
+                        Some(first) => first,
+                        None => e
+                    }))
+                }
+                if host.mono_ns(c) >= deadline {
+                    break Error(Upstream(Deadline))
+                }
+                match parse_head(mut response, head_request, body_max) {
+                    Ok(true) => break Ok(take input_half),
+                    Ok(false) => result.unwrap(channel.try_send(listen, take input_half)),
+                    Error(e) => break Error(Upstream(match write_failure {
+                        Some(first) => first,
+                        None => e
+                    })),
+                }
+            },
+            Error(Empty) => break Error(Upstream(match write_failure {
+                Some(first) => first,
+                None => Deadline
+            })),
+            _ => break Error(Upstream(Cancelled)),
+        }
+    }
+    let joined = task.cancel_join(take writing)
+    let _ = task.cancel_join(take reading)
+    let response_half = (take received)?
+    if host.mono_ns(c) >= deadline {
+        return Error(Upstream(Deadline))
+    }
+    let output = match take joined {
+        Ok(take finished) => take finished,
+        Error(_) => None
+    }
+    let complete = option.is_some(output)
+    Ok(Connection(input: take response_half, output: take output, wire: take response,
+        encoding: take encoding, authority: take authority, clock: c, deadline, phase: Download,
+        head_committed: true, response_committed: true, response_fresh: true, upload: mode,
+        head_request, close_after: close_after || !complete))
+}

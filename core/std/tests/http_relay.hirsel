@@ -17,6 +17,7 @@ fn relay_config() -> http.Config {
 }
 
 type Relay: shareable + send {
+    tasks: Tasks,
     net: Net,
     clock: Clock,
     upstream: Addr,
@@ -64,6 +65,8 @@ fn serve_proxy(take job: ProxyJob) waits {
     list.push(mut listeners, take l)
     let mut routes: router.Builder[Relay] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/relay", router.Route(handler: relay_route,
+        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    result.unwrap(router.add(mut routes, "POST", "/upload", router.Route(handler: upload_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
     let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
     result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, err, take cfg,
@@ -214,7 +217,7 @@ fn relay_harness(n: Net, c: Clock, tasks: Tasks, take steps: List[Step], head_ms
         report: take tx, followup)
     let up_task = task.spawn(tasks, bytes 65536, take up_job, upstream)
     let (proxy_listener, proxy_addr) = result.unwrap(host.listen(n, local, 4))
-    let state = Relay(net: n, clock: c, upstream: up_addr, head_ms, idle_ms)
+    let state = Relay(tasks, net: n, clock: c, upstream: up_addr, head_ms, idle_ms)
     let job = ProxyJob(listener: take proxy_listener, clock: c, tasks, cfg: relay_config(), state)
     Harness(proxy: proxy_addr, server: task.spawn(tasks, bytes 1048576, take job, serve_proxy),
         upstream: take up_task, report: take rx)
@@ -651,4 +654,258 @@ fn http_relay_fin_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // expect: run http_relay_tcp_fin(network) = true
 fn http_relay_tcp_fin(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     http_relay_clean_fin(n, c, tasks) && http_relay_client_disconnect(n, c, tasks)
+}
+
+fn upload_route(req: http.Request, scratch: Region, mut b: http.Responder, s: Relay) -> Result[
+    http.Outcome, http.HandlerError] waits {
+    let end = http.handler_deadline(req)
+    let ask = result.unwrap(http_client.relay_request(req, list.new()))
+    let _ = result.unwrap(http_client.preflight("upstream.test", ask, true))
+    let mut up = result.unwrap(http_client.open(s.net, s.upstream, "upstream.test", s.clock, end))
+    result.unwrap(http_client.start_continue(mut up, ask, end))
+    if result.unwrap(http_client.await_continue(mut up, 5000000)) == FinalHead {
+        return http.empty_reply(502, true)
+    }
+    let mut final_response = match http.relay_upload(mut b, take up, s.tasks, list.with_capacity(
+        64), 8) {
+        Ok(take conn) => take conn,
+        Error(Incoming(e)) => return http.empty_reply(e.status, true),
+        Error(Reservation(_)) => return http.empty_reply(503, true),
+        Error(Upstream(e)) => return gateway(e),
+    }
+    let code = http_client.status(http_client.head(final_response))
+    if http.request_framing(req) == Chunked {
+        let room = stream.Bounds(event_max: 64, producer_bytes: 4096, producer_steps: 1000000)
+        return Ok(
+            Stream(stream.spec_relay(req, code, room, list.new(), take final_response, s.idle_ms)?))
+    }
+    let mut data: Bytes = list.with_capacity(8)
+    while result.unwrap(http_client.read(mut final_response, mut data)) != 0 {}
+    if code == 422 && http_client.reusable(final_response) {
+        return http.empty_reply(500, true)
+    }
+    Ok(Reply(http.response(code, take data, false)?))
+}
+
+type UploadCase: key = Entire | Paused | Backpressured
+
+type UploadBackend: send {
+    listener: Listener,
+    clock: Clock,
+    flow: UploadCase,
+    chunks: bool,
+    delivered: Receiver[()]
+}
+
+// This peer accepts one socket, reads the decoded payload itself, and reports
+// request completion independently of the status and body observed by the client.
+fn upload_backend(take actor: UploadBackend) -> (Bytes, bool, bool) waits {
+    let UploadBackend(listener: take held, clock: c, flow, chunks, delivered: take delivered) =
+        take actor
+    let early = flow != Entire
+    let mut listener = take held
+    let end = after_ms(host.mono_ns(c), 1000)
+    let (socket, _) = result.unwrap(host.accept(mut listener, At(c, end)))
+    let (r, w) = net.split(take socket)
+    let mut input = take r
+    let mut output = take w
+    let raw = option.unwrap(upstream_request(mut input, c))
+    let mut head = http1.head()
+    assert(http1.request(raw, mut head) == Complete)
+    assert(list.slice(raw, head.target.start, head.target.end) == b"/upload")
+    let length = if flow == Backpressured {
+        20u64
+    } else {
+        7u64
+    }
+    let framing = result.unwrap(http.framing(raw, view head, length))
+    assert(if chunks {
+        framing == Chunked
+    } else {
+        framing == ContentLength(length)
+    })
+    let mut decoder = http.decoder(framing, head, length, 8192)
+    if chunks || flow != Paused {
+        result.unwrap(http.write_wire(mut output, b"HTTP/1.1 100 Continue\r\n\r\n", b"", c, end))
+    }
+    let mut body: Bytes = list.with_capacity(7)
+    let mut fragment: Bytes = list.with_capacity(8)
+    let mut at = 0u64
+    let complete = loop {
+        let progress = http.decode(mut decoder, list.slice(fragment, at, list.len(fragment)))
+        match progress {
+            Data(span) => {
+                list.append(mut body, list.slice(fragment, at + span.start, at + span.end))
+                at += decoder.used
+                if early && body == b"abc" {
+                    break false
+                }
+            },
+            Done => {
+                at += decoder.used;
+                break true
+            },
+            Failed(_) => fail("upstream could not decode the relayed body"),
+            More => {
+                list.clear(mut fragment)
+                at = 0
+                let room = if flow == Backpressured {
+                    3 - list.len(body)
+                } else {
+                    8u64
+                }
+                assert(result.unwrap(host.recv_bounded(mut input, mut fragment, room, At(c, end))) >
+                    0)
+            },
+        }
+    }
+    let final = if early {
+        b"HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 4\r\n\r\n"
+    } else {
+        b"HTTP/1.1 201 Created\r\nContent-Length: 4\r\n\r\n"
+    }
+    let payload = match flow {
+        Entire => b"done",
+        Backpressured => b"stop",
+        Paused => b""
+    }
+    result.unwrap(http.write_wire(mut output, final, payload, c, end))
+    if flow == Backpressured {
+        // Withhold further read credit until the client has received the final.
+        result.unwrap(channel.receive_until(delivered, At(c, end)))
+    }
+    // A chunk's trailing CRLF may be in flight when its last payload byte arrives.
+    let mut tail: Bytes = list.with_capacity(20)
+    list.append(mut tail, list.slice(fragment, at, list.len(fragment)))
+    let retired = loop {
+        if list.len(tail) == list.capacity(tail) {
+            break false
+        }
+        let room = list.capacity(tail) - list.len(tail)
+        match host.recv_bounded(mut input, mut tail, room, At(c, end)) {
+            Ok(0) => break true,
+            Ok(_) => {},
+            Error(_) => break false,
+        }
+    }
+    if flow == Paused {
+        // Finish the response only after the relay retires the unfinished upstream upload.
+        result.unwrap(http.write_wire(mut output, b"stop", b"", c, end))
+    }
+    let tail_ok = if flow == Backpressured {
+        list.len(tail) <= 8 && tail == list.slice(b"defghijklmnopqrs", 0, list.len(tail))
+    } else if early && chunks {
+        tail == b"" || tail == b"\r" || tail == b"\r\n"
+    } else {
+        tail == b""
+    }
+    let one = match host.accept(mut listener, At(c, after_ms(host.mono_ns(c), 10))) {
+        Error(TimedOut) => true,
+        _ => false,
+    }
+    (take body, complete, retired && one && tail_ok)
+}
+
+fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCase) -> bool waits {
+    let early = flow != Entire
+    let (observed, delivered): (Sender[()], Receiver[()]) = channel.new(1)
+    let (backend, address) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let peer = task.spawn(tasks, bytes 65536,
+        UploadBackend(listener: take backend, clock: c, flow, chunks, delivered: take delivered),
+        upload_backend)
+    let (listener, proxy) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let state = Relay(tasks, net: n, clock: c, upstream: address, head_ms: 100, idle_ms: 1000)
+    let job = ProxyJob(listener: take listener, clock: c, tasks, cfg: relay_config(), state)
+    let server = task.spawn(tasks, bytes 1048576, take job, serve_proxy)
+    let end = after_ms(host.mono_ns(c), 500)
+    let (r, w) = net.split(result.unwrap(host.connect(n, proxy, At(c, end))))
+    let mut input = take r
+    let mut output = take w
+    let framing = if chunks {
+        b"Transfer-Encoding: chunked\r\nExpect: 100-continue"
+    } else if flow == Backpressured {
+        b"Content-Length: 20"
+    } else {
+        b"Content-Length: 7"
+    }
+    result.unwrap(
+        http.write_wire(mut output, b"POST /upload HTTP/1.1\r\nHost: local\r\n", framing, c, end))
+    let end_head = if early {
+        b"\r\n\r\n"
+    } else {
+        b"\r\nConnection: close\r\n\r\n"
+    }
+    result.unwrap(http.write_wire(mut output, end_head, b"", c, end))
+    if chunks {
+        assert(option.unwrap(upstream_request(mut input, c)) == b"HTTP/1.1 100 Continue\r\n\r\n")
+    }
+    let first = if chunks {
+        b"3\r\nabc\r\n"
+    } else if flow == Backpressured {
+        b"abcdefghijklmnopqrs"
+    } else {
+        b"abc"
+    }
+    result.unwrap(http.write_wire(mut output, first, b"", c, end))
+    if !early {
+        result.unwrap(http.write_wire(mut output, if chunks {
+            b"4\r\ndefg\r\n0\r\n\r\n"
+        } else {
+            b"defg"
+        }, b"", c, end))
+    }
+    // The writer stays live and, in the early case, never supplies the remaining bytes.
+    let mut wire: Bytes = list.with_capacity(512)
+    while result.unwrap(host.recv_bounded(mut input, mut wire, 512, At(c, end))) != 0 {}
+    if flow == Backpressured {
+        result.unwrap(channel.try_send(observed, ()))
+    }
+    let (seen, complete, once) = result.unwrap(task.join(take peer))
+    let _ = task.cancel_join(take server)
+    let mut head = http1.head()
+    if !once || complete == early || seen != (if early {
+        b"abc"
+    } else {
+        b"abcdefg"
+    }) || http1.response(wire, mut head) != Complete || head.status != (if early {
+        422
+    } else {
+        201
+    }) {
+        return false
+    }
+    if early && !one_value(wire, head, b"Connection", b"close") {
+        return false
+    }
+    let expected = if early {
+        b"stop"
+    } else {
+        b"done"
+    }
+    let mut decoded: Bytes = list.with_capacity(4)
+    if one_value(wire, head, b"Transfer-Encoding", b"chunked") {
+        dechunk(wire, head.end, mut decoded) && decoded == expected
+    } else {
+        one_value(wire, head, b"Content-Length", b"4") && list.slice(wire, head.end, list.len(
+            wire)) == expected
+    }
+}
+
+// expect: run http_relay_duplex_upload(network) = true
+fn http_relay_duplex_upload(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    for chunks in [false, true] {
+        for flow in [Entire, Paused] {
+            if !upload_exchange(n, c, tasks, chunks, flow) {
+                return false
+            }
+        }
+    }
+    upload_exchange(n, c, tasks, false, Backpressured)
+}
+
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// expect: run http_relay_duplex_tcp(network) = true
+fn http_relay_duplex_tcp(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    upload_exchange(n, c, tasks, false, Paused) && upload_exchange(n, c, tasks, true, Paused)
 }

@@ -471,7 +471,7 @@ fn run_connection[S: send, E: send, P: shareable + send](take r: ReadHalf, take 
         }
         list.clear(mut scratch)
         let (reuse, input_at, scratch_at, route_claimed, offer) = {
-            let mut body = WireBody(input: arc.new(take input), input_at: head.end,
+            let wire_body = WireBody(input: arc.new(take input), input_at: head.end,
                 reader: take reader, writer: take writer, scratch: take scratch, scratch_at: 0,
                 decoder: decoder(frame, head, cfg.body_max, cfg.head_max),
                 fields_max: cfg.fields_max, clock: c, stop: share_signal(signal),
@@ -480,10 +480,12 @@ fn run_connection[S: send, E: send, P: shareable + send](take r: ReadHalf, take 
                 write_ms: cfg.write_ms, pipeline_max: cfg.pipeline_max,
                 expect_continue: policy.expect_continue,
                 read_control: ReadControl(inbox: channel.sender(inbox), slot: slot), fault: None,
-                committed: false, route_claimed: false, output_failed: false)
-            let decision = handle(mut body, head, policy, frame, peer, mut out, cfg,
-                selected_routes, option.is_some(plan), mut state, mut date, tasks, invoke,
-                finish_route, mut note)
+                committed: false, route_claimed: false, abandoned_upload: false,
+                output_failed: false)
+            let (take decision, take restored) = handle(take wire_body, head, policy, frame, peer,
+                mut out, cfg, selected_routes, option.is_some(plan), mut state, mut date, tasks,
+                invoke, finish_route, mut note)
+            let mut body = take restored
             let step = match take decision {
                 BudgetRefused(reason) => {
                     if let None = note {

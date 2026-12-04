@@ -174,6 +174,13 @@ pub fn http.transport_peer(r: Request) -> TransportPeer
 pub fn http.relay_fields(r: Request, mut out: List[(Bytes, Bytes)])
 ```
 
+`relay_upload(mut body, take upstream, tasks, take block, response_max)` forwards the
+admitted request body to a started HTTP/1 connection. Supply a buffer with nonzero
+capacity. A final upstream head stops the upload even while a client read or upstream
+write is blocked. The returned connection owns that head and its response body.
+An unfinished request ends reuse. Errors identify the incoming body, upstream
+exchange or resource reservation that failed.
+
 `transport_peer` returns `IpPeer(ip)` or `UnixPeer` before source attribution. `relay_fields` appends end-to-end request fields
 in receipt order and preserves repetitions. It removes hop-by-hop fields,
 names nominated by any `Connection` field and fields owned by the upstream

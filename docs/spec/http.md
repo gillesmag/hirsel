@@ -398,6 +398,12 @@ and chooses the downstream status and fields. Before an upstream head, `gateway_
 `preflight` encodes the exact upstream head, generated fields included, before any dial. To deliver a 504 the upstream deadline must leave
 room before the handler's 503 deadline.
 
+During a streamed upload, `http.relay_upload` uses the admitted body decoder and one
+payload buffer. It receives upstream response heads while the producer reads the
+client or writes upstream. A final head cancels and joins an unfinished upload
+before returning the response to the handler. Both connections retire after an
+early final with unread request bytes. The relay never replays the exchange.
+
 `spec_relay(req, status, room, fields, upstream, idle_ms)` requires a fresh response head,
 `room.event_max ≥ 8` and a final response status permitting a body. It refuses 204, 304 or a
 status outside 200–599 with `InvalidStream`. Handle an upstream 204 or 304 as a `Response`.

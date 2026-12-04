@@ -419,7 +419,7 @@ fn request_segments(req: Request) -> Option[View[List[Segment]]] in req noalloc 
 
 pub opaque type Connection: send {
     input: ReadHalf,
-    output: WriteHalf,
+    output: Option[WriteHalf],
     wire: Reader,
     encoding: Bytes,
     authority: String,
@@ -458,39 +458,45 @@ fn send(mut output: WriteHalf, prefix: Bytes, body: Bytes, clock: Clock, deadlin
 
 fn send_head(mut c: Connection, headers: List[Header], body: Option[View[List[Segment]]],
     encoded: http_request.EncodedHead, marks: List[u64]) -> Result[(), Error] waits {
-    let empty = string.as_bytes("")
-    if encoded.secrets != 0 {
-        // One message: the head, any sealed body, and every secret (TLS-5).
-        let mut secrets: List[Secret] = list.new()
-        http_request.secret_list(mut secrets, headers, body, encoded.secrets)
-        // send_secret does not return a committed count on failure.
-        c.head_committed = true
-        write_result(
-            tls.send_secret(mut c.output, c.encoding, secrets, marks, At(c.clock, c.deadline)))?
-    } else {
-        let end = list.len(c.encoding)
-        let mut at = 0u64
-        while at < end {
-            check_deadline(mut c)?
-            match host.send_pair(mut c.output, list.slice(c.encoding, at, end), empty,
-                At(c.clock, c.deadline)) {
-                Ok(0) => return Error(Write(Reset)),
-                Ok(n) => {
-                    c.head_committed = true
-                    at += n
-                },
-                Error(e) => return write_result(Error(e)),
-            }
-        }
-    }
-    if encoded.plain_body {
-        if let Some(segments) = body {
-            for segment in segments {
-                if let Plain(data) = segment {
-                    send(mut c.output, empty, data, c.clock, c.deadline)?
+    if let Some(mut writer) = c.output {
+        let empty = string.as_bytes("")
+        if encoded.secrets != 0 {
+            // One message: the head, any sealed body, and every secret (TLS-5).
+            let mut secrets: List[Secret] = list.new()
+            http_request.secret_list(mut secrets, headers, body, encoded.secrets)
+            // send_secret does not return a committed count on failure.
+            c.head_committed = true
+            write_result(
+                tls.send_secret(mut writer, c.encoding, secrets, marks, At(c.clock, c.deadline)))?
+        } else {
+            let end = list.len(c.encoding)
+            let mut at = 0u64
+            while at < end {
+                if host.mono_ns(c.clock) >= c.deadline {
+                    return Error(Deadline)
+                }
+                match host.send_pair(mut writer, list.slice(c.encoding, at, end), empty,
+                    At(c.clock, c.deadline)) {
+                    Ok(0) => return Error(Write(Reset)),
+                    Ok(n) => {
+                        c.head_committed = true
+                        at += n
+                    },
+                    Error(e) => return write_result(Error(e)),
                 }
             }
         }
+        if encoded.plain_body {
+            if let Some(segments) = body {
+                for segment in segments {
+                    if let Plain(data) = segment {
+                        send(mut writer, empty, data, c.clock, c.deadline)?
+                    }
+                }
+            }
+        }
+    } else {
+        return Error(State)
     }
     Ok(())
 }
@@ -591,10 +597,10 @@ fn idle_connection(take input: ReadHalf, take output: WriteHalf, authority: Stri
     let stored = string.from(authority)
     let wire = reader_with_input(8192)
     let encoding: Bytes = list.with_capacity(HEAD_BYTES)
-    Ok(Connection(input: take input, output: take output, wire: take wire, encoding: take encoding,
-        authority: take stored, clock, deadline: deadline_ns, phase: Idle, head_committed: false,
-        response_committed: false, response_fresh: false, upload: Remaining(0), head_request: false,
-        close_after: false))
+    Ok(Connection(input: take input, output: Some(take output), wire: take wire,
+        encoding: take encoding, authority: take stored, clock, deadline: deadline_ns, phase: Idle,
+        head_committed: false, response_committed: false, response_fresh: false,
+        upload: Remaining(0), head_request: false, close_after: false))
 }
 
 /// Begins another request after the previous body has reached EOF.
@@ -637,6 +643,7 @@ pub fn await_continue(mut c: Connection, wait_ns: u64) -> Result[Continue, Error
                 return Ok(Continued)
             },
             GotFinal => {
+                c.output = None
                 c.close_after = true
                 c.phase = Download
                 c.response_fresh = true
@@ -711,25 +718,43 @@ pub fn write(mut c: Connection, data: Bytes) -> Result[(), Error] waits {
     if n == 0 {
         return Ok(())
     }
-    match c.upload {
-        Whole => return Error(State),
-        Remaining(remaining) => {
-            if n > remaining {
-                return Error(InvalidRequest)
-            }
-            c.phase = Closed
-            send(mut c.output, string.as_bytes(""), data, c.clock, c.deadline)?
-            c.upload = Remaining(remaining - n)
-        },
-        Chunks => {
-            encode_chunk_prefix(mut c.wire.head.raw, n)?
-            c.phase = Closed
-            send(mut c.output, c.wire.head.raw, data, c.clock, c.deadline)?
-            send(mut c.output, string.as_bytes("\r\n"), string.as_bytes(""), c.clock, c.deadline)?
-        },
+    c.phase = Closed
+    let written = if let Some(mut writer) = c.output {
+        write_fragment(mut writer, mut c.upload, mut c.wire.head.raw, data, c.clock, c.deadline)
+    } else {
+        return Error(State)
+    }
+    if let Error(e) = written {
+        match e {
+            InvalidRequest | State | TooLarge => {
+                c.phase = Upload
+            },
+            _ => {},
+        }
+        return Error(e)
     }
     check_deadline(mut c)?
     c.phase = Upload
+    Ok(())
+}
+
+fn write_fragment(mut output: WriteHalf, mut mode: http_request.Upload, mut prefix: Bytes,
+    data: Bytes, c: Clock, deadline: u64) -> Result[(), Error] waits {
+    match mode {
+        Whole => return Error(State),
+        Remaining(left) => {
+            if list.len(data) > left {
+                return Error(InvalidRequest)
+            }
+            send(mut output, b"", data, c, deadline)?
+            mode = Remaining(left - list.len(data))
+        },
+        Chunks => {
+            encode_chunk_prefix(mut prefix, list.len(data))?
+            send(mut output, prefix, data, c, deadline)?
+            send(mut output, b"\r\n", b"", c, deadline)?
+        },
+    }
     Ok(())
 }
 
@@ -774,17 +799,21 @@ pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), 
         let _ = list.set(mut marks, 3, list.len(c.wire.head.raw))
     }
     http_request.text(mut c.wire.head.raw, "\r\n")?
-    if protected {
-        let mut secrets: List[Secret] = list.with_capacity(count)
-        for segment in segments {
-            if let Sealed(credential, _) = segment {
-                list.push(mut secrets, secret.share(credential))
+    if let Some(mut writer) = c.output {
+        if protected {
+            let mut secrets: List[Secret] = list.with_capacity(count)
+            for segment in segments {
+                if let Sealed(credential, _) = segment {
+                    list.push(mut secrets, secret.share(credential))
+                }
             }
+            write_result(tls.send_secret(mut writer, c.wire.head.raw, secrets, marks,
+                At(c.clock, c.deadline)))?
+        } else {
+            send(mut writer, c.wire.head.raw, string.as_bytes(""), c.clock, c.deadline)?
         }
-        write_result(
-            tls.send_secret(mut c.output, c.wire.head.raw, secrets, marks, At(c.clock, c.deadline)))?
     } else {
-        send(mut c.output, c.wire.head.raw, string.as_bytes(""), c.clock, c.deadline)?
+        return Error(State)
     }
     check_deadline(mut c)?
     c.phase = Upload
@@ -808,19 +837,26 @@ fn receive_staged(mut c: Connection, allowance: u64) -> Result[(), Error] waits 
 // Receives into staging until `until`, which is at most the connection's deadline.
 fn receive_until(mut c: Connection, allowance: u64, until: u64) -> Result[(), Error] waits {
     check_deadline(mut c)?
-    compact(mut c.wire)
-    let buffered = list.len(c.wire.input)
-    let room = order.min(allowance, http1.HEAD_MAX - buffered)
-    if room != 0 && buffered == list.capacity(c.wire.input) {
-        list.reserve(mut c.wire.input, 1)
-    }
-    let max = order.min(room, list.capacity(c.wire.input) - buffered)
-    if receive_into(mut c.input, mut c.wire.input, max, c.clock, until)? == 0 {
-        end_input(mut c.wire)
-    } else {
+    if receive_wire(mut c.input, mut c.wire, allowance, c.clock, until)? {
         c.response_committed = true
     }
     check_deadline(mut c)
+}
+
+fn receive_wire(mut input: ReadHalf, mut wire: Reader, allowance: u64, clock: Clock, until: u64) ->
+    Result[bool, Error] waits {
+    compact(mut wire)
+    let buffered = list.len(wire.input)
+    let room = order.min(allowance, http1.HEAD_MAX - buffered)
+    if room != 0 && buffered == list.capacity(wire.input) {
+        list.reserve(mut wire.input, 1)
+    }
+    let max = order.min(room, list.capacity(wire.input) - buffered)
+    if receive_into(mut input, mut wire.input, max, clock, until)? == 0 {
+        end_input(mut wire)
+        return Ok(false)
+    }
+    Ok(true)
 }
 
 /// Finishes the upload and reads through the final response head.
@@ -836,7 +872,11 @@ pub fn finish_request(mut c: Connection, body_max: u64) -> Result[(), Error] wai
     }
     c.phase = Closed
     if c.upload == Chunks {
-        send(mut c.output, string.as_bytes("0\r\n\r\n"), string.as_bytes(""), c.clock, c.deadline)?
+        if let Some(mut writer) = c.output {
+            send(mut writer, b"0\r\n\r\n", b"", c.clock, c.deadline)?
+        } else {
+            return Error(State)
+        }
     }
     loop {
         check_deadline(mut c)?

@@ -535,22 +535,23 @@ fn route_lease[S: send](entry: router.Entry[S]) -> RouteLease noalloc {
     RouteLease(name: arc.share(entry.name), upgrades_max: entry.admission.upgrades_max)
 }
 
-fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
+fn handle[S: send, E: send](take wire_body: WireBody, head: http1.Head,
     meta: http_connection_fields.RequestHead, frame: Framing, peer: TransportPeer, mut out: Bytes,
     cfg: Arc[Config], routes: Arc[router.Router[S]], published: bool, mut state: Option[E],
     mut cache: http_writer.DateCache, tasks: Tasks, invoke: fn(take Invocation[S], E) -> Result[
-    Answer, HandlerError] waits, notify: fn(fn(S), E), mut note: Option[http_diagnostics.Note]) ->
-    Step waits {
+    Answer, HandlerError] waits, notify: fn(fn(S), E), mut note: Option[http_diagnostics.Note]) -> (
+    Step, WireBody) waits {
+    let mut b = take wire_body
     let mut normalized: List[String] = list.new()
     let decoded = bound bytes cfg.handler_bytes {
         router.request_segments(mut normalized, part(b.input, meta.path))
     }
     match decoded {
         Ok(Ok(())) => {},
-        Ok(Error(BadTarget)) => return reject(mut b, 400),
-        Ok(Error(TargetCapacity(requested, available))) => return BudgetRefused(
-            TargetBytes(Capacity(requested, available))),
-        Error(c) => return BudgetRefused(TargetBytes(c)),
+        Ok(Error(BadTarget)) => return (reject(mut b, 400), take b),
+        Ok(Error(TargetCapacity(requested, available))) => return (BudgetRefused(
+            TargetBytes(Capacity(requested, available))), take b),
+        Error(c) => return (BudgetRefused(TargetBytes(c)), take b),
     }
     let backing = arc.share(b.input)
     let verb = part(backing, head.method)
@@ -567,7 +568,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     }
     if let ContentLength(n) = frame {
         if n > limit {
-            return reject(mut b, 413)
+            return (reject(mut b, 413), take b)
         }
     }
     b.decoder.body_max = limit
@@ -580,23 +581,23 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     let bytes_left = int.saturating_sub(cfg.handler_bytes, used)
     let Some(entry) = selected else {
         if meta.connect {
-            return reject(mut b, 501)
+            return (reject(mut b, 501), take b)
         }
         let made = bound bytes bytes_left {
             route_response(routes, normalized, star)
         }
         let unmatched = match take made {
             Ok(take reply) => take reply,
-            Error(c) => return BudgetRefused(TargetBytes(c)),
+            Error(c) => return (BudgetRefused(TargetBytes(c)), take b),
         }
         let no_finish: Option[fn(S)] = None
-        return handle_reply(mut b, mut out, take unmatched, head.version, suppress, meta.close, cfg,
-            mut cache, no_finish, state, notify, None)
+        return (handle_reply(mut b, mut out, take unmatched, head.version, suppress, meta.close,
+            cfg, mut cache, no_finish, state, notify, None), take b)
     }
     let index = entry.index
     if published || option.is_some(entry.admission.requests_max) {
         if !claim_route(b.read_control, arc.share(entry.name), entry.admission.requests_max) {
-            return reject(mut b, 503)
+            return (reject(mut b, 503), take b)
         }
         b.route_claimed = true
     }
@@ -617,7 +618,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             Ok(take child) => take child,
             Error(_) => {
                 note = Some(Selected(arc.share(entry.name), entry.route.steps, StepAdmission(n)));
-                return reject(mut b, 500)
+                return (reject(mut b, 500), take b)
             },
         }
     } else {
@@ -627,7 +628,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
         Ok(take child) => take child,
         Error((cap, _)) => {
             note = Some(Selected(arc.share(entry.name), entry.route.steps, WorkerAdmission(cap)));
-            return reject(mut b, 500)
+            return (reject(mut b, 500), take b)
         },
     }
     // There is only one request sender. Its mechanical drop also wakes this loop on failure.
@@ -635,6 +636,20 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     let mut permit: Option[ReadPermit] = None
     while let Ok(take command) = channel.receive(commands) {
         match take command {
+            LendBody(take boxed) => {
+                let BodyLoan(source: take loan, deliver: take to, restore: take restored) =
+                    box.unbox(take boxed)
+                // Finish any downstream interim head before the upload becomes cancellable.
+                if let Error(e) = begin_body(mut b) {
+                    let _ = channel.try_send(to, Error(e))
+                    continue
+                }
+                let mut source = take loan
+                source.body = Some(take b)
+                let _ = channel.try_send(to, Ok(take source))
+                b = result.unwrap(channel.receive(restored))
+                b.abandoned_upload = b.abandoned_upload || b.decoder.state != Finished
+            },
             Read(take buffer) => {
                 let mut data = take buffer
                 let count = pull_body(mut b, mut data)
@@ -660,21 +675,21 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             state = Some(take back);
             take answer
         },
-        Error(Cancelled(_)) => return CloseConnection(PeerLost),
+        Error(Cancelled(_)) => return (CloseConnection(PeerLost), take b),
         Error(Failed(take causes)) => {
             note = Some(Selected(arc.share(entry.name), entry.route.steps, Trapped(take causes)))
             if b.output_failed {
-                return CloseConnection(PeerLost)
+                return (CloseConnection(PeerLost), take b)
             }
             if let Some(e) = b.fault {
                 if e.status == 408 || e.status == 413 || e.status == 503 {
-                    return reject(mut b, e.status)
+                    return (reject(mut b, e.status), take b)
                 }
             }
             if host.mono_ns(b.clock) >= clamp_deadline(b.stop, b.handler_deadline) {
-                return reject(mut b, 503)
+                return (reject(mut b, 503), take b)
             }
-            return reject(mut b, 500)
+            return (reject(mut b, 500), take b)
         },
     }
     if let Some(take held) = take permit {
@@ -688,10 +703,10 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
         read_done(take active_permit)
     }
     if b.output_failed {
-        return CloseConnection(PeerLost)
+        return (CloseConnection(PeerLost), take b)
     }
     if let Some(BodyError(status: 413u16, ..)) = b.fault {
-        return reject(mut b, 413)
+        return (reject(mut b, 413), take b)
     }
     if let ContentLength(n) = frame {
         if !meta.expect_continue && n <= cfg.body_inline && n <= list.len(b.input) - head.end &&
@@ -713,7 +728,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             Ok(reject(mut b, e.status))
         } else {
             match stream.prepare(mut out, take spec, b.clock, head.version, suppress, at,
-                b.handler_deadline, b.decoder.state == Finished, mut cache) {
+                b.handler_deadline, b.decoder.state == Finished || b.abandoned_upload, mut cache) {
                 Ok(take offer) => {
                     let required = stream.reservation(offer, cfg.out_cap)
                     Ok(if required > max {
@@ -751,7 +766,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     if let BudgetRefused(reason) = decision {
         note = Some(Selected(arc.share(entry.name), entry.route.steps, Refused(reason)))
     }
-    take decision
+    (take decision, take b)
 }
 
 fn handle_reply[S: send, E: send](mut b: WireBody, mut out: Bytes, take result: Result[Response,
@@ -773,8 +788,8 @@ fn handle_reply[S: send, E: send](mut b: WireBody, mut out: Bytes, take result: 
     }
     let mut reply = take accepted
     let abandon_expect = b.expect_continue && b.decoder.state != Finished
-    let close = request_close || stop_deadline(b.stop) != None || reply.close || b.fault != None ||
-        abandon_expect
+    let close = b.abandoned_upload || request_close || stop_deadline(b.stop) != None ||
+        reply.close || b.fault != None || abandon_expect
     let sent = send_response(mut b, mut out, reply, version, suppress, close, cfg, mut cache, pipe)
     reply.release = None
     if let Some(take permit) = replace(mut reply.read_permit, None) {

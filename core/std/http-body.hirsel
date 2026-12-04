@@ -9,7 +9,12 @@ pub opaque scoped type Body {
     read_control: View[ReadControl],
 }
 
-type Demand: send = Read(Bytes) | Render(Box[Response]) | Chunk(Bytes) | Written(Bytes, bool)
+type Demand: send =
+    Read(Bytes)
+    | Render(Box[Response])
+    | Chunk(Bytes)
+    | Written(Bytes, bool)
+    | LendBody(Box[BodyLoan])
 
 type Pull: send = Data(Bytes, Result[u64, BodyError]) | RenderBuffer(Bytes) | Accepted(bool) | Skip
 
@@ -18,7 +23,7 @@ scoped type WriterPipe {
     answers: View[Sender[Pull]]
 }
 
-type WireBody {
+type WireBody: send {
     input: Arc[Bytes],
     input_at: u64,
     reader: ReadHalf,
@@ -38,6 +43,7 @@ type WireBody {
     fault: Option[BodyError],
     committed: bool,
     route_claimed: bool,
+    abandoned_upload: bool,
     output_failed: bool
 }
 
@@ -176,6 +182,10 @@ fn refill_body(mut b: WireBody, max: u64, deadline: u64, timeout_status: u16) ->
         },
         Ok(_) => Ok(()),
         Error(TimedOut) => Error(body_fault(mut b, timeout_status)),
+        Error(Aborted) => {
+            task.check_cancel()
+            Error(body_fault(mut b, 400))
+        },
         Error(_) => Error(body_fault(mut b, 400)),
     }
 }
@@ -201,13 +211,9 @@ pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
     }
 }
 
-fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
+fn begin_body(mut b: WireBody) -> Result[(u64, u16), BodyError] waits {
     if let Some(e) = b.fault {
         return Error(e)
-    }
-    let room = list.capacity(into) - list.len(into)
-    if room == 0 {
-        return Error(BodyError(status: 503, close: false))
     }
     let handler = clamp_deadline(b.stop, b.handler_deadline)
     let until = order.min(b.body_deadline, handler)
@@ -229,6 +235,21 @@ fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
             return Error(body_fault(mut b, 408))
         }
     }
+    Ok((until, timeout_status))
+}
+
+fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
+    if b.abandoned_upload {
+        return Error(failure(400))
+    }
+    if let Some(e) = b.fault {
+        return Error(e)
+    }
+    let room = list.capacity(into) - list.len(into)
+    if room == 0 {
+        return Error(BodyError(status: 503, close: false))
+    }
+    let (until, timeout_status) = begin_body(mut b)?
     loop {
         match body_piece(mut b, room) {
             Buffered(s) => {
@@ -314,4 +335,47 @@ fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
             _ => {},
         }
     }
+}
+
+type BodyLoan: send {
+    source: UploadSource,
+    deliver: Sender[Result[UploadSource, BodyError]],
+    restore: Receiver[WireBody]
+}
+
+// The connection lends its existing decoder and transport only for the lifetime
+// of the upload task. Cancellation returns both before the final response is written.
+resource type UploadSource: send {
+    body: Option[WireBody],
+    returned: Sender[WireBody]
+} drop(source) noalloc {
+    if let Some(take wire) = replace(mut source.body, None) {
+        let _ = channel.try_send(source.returned, take wire)
+    }
+}
+
+fn next_upload(mut source: UploadSource, mut into: Bytes) -> Result[u64, BodyError] waits {
+    if let Some(mut wire) = source.body {
+        return pull_body(mut wire, mut into)
+    }
+    Error(failure(503))
+}
+
+/// Relays the admitted body on a started upstream connection. A final response
+/// ends an incomplete upload, including a blocked client read or upstream write.
+pub fn relay_upload(mut b: Body, take upstream: http_client.Connection, tasks: Tasks,
+    take block: Bytes, response_max: u64) -> Result[http_client.Connection,
+    http_client.RelayError] waits {
+    let (to, lent): (Sender[Result[UploadSource, BodyError]], Receiver[Result[UploadSource,
+        BodyError]]) = channel.new(1)
+    let (back, restored): (Sender[WireBody], Receiver[WireBody]) = channel.new(1)
+    let loan = UploadSource(body: None, returned: take back) ?=> |(cap, _)| Reservation(cap)
+    let request = BodyLoan(source: take loan, deliver: take to, restore: take restored)
+    if let Error(_) = channel.send(b.requests, LendBody(box.new(take request))) {
+        return Error(Incoming(failure(503)))
+    }
+    let granted = channel.receive(lent) ?=> |_| Incoming(failure(503))
+    let source = (take granted) ?=> Incoming
+    b.remaining = None
+    http_client.duplex(take upstream, tasks, take source, next_upload, take block, response_max, 0)
 }
