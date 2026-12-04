@@ -132,6 +132,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     }
     let co: std.codec.Codec[Envelope] = std.codec.of()
     let Ok(take msg) = std.codec.decode(co, quic.payload_bytes(packet)) else {
+        h.receive_decode_counts.envelope = int.saturating_add(h.receive_decode_counts.envelope, 1)
         return
     }
     if msg.node != m.node || msg.incarnation == 0 {
@@ -200,6 +201,9 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
                 if let Ok(take place) = std.codec.decode(place_codec, data) {
                     list.push(mut out, PlaceMessage(node: m.node, incarnation: m.incarnation, nonce,
                         msg: take place))
+                } else {
+                    h.receive_decode_counts.place_wire = int.saturating_add(
+                        h.receive_decode_counts.place_wire, 1)
                 }
             }
         },

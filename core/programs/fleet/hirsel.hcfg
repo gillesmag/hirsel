@@ -112,6 +112,8 @@ pkg_v1.Package(
             ("directory_laws.hirsel", "laws"),
             ("directory_place_laws.hirsel", "laws"),
             ("cluster_laws.hirsel", "laws"),
+            ("peer_rpc_laws.hirsel", "laws"),
+            ("peer_rpc_test_frames.hirsel", "host_links"),
             ("move_laws.hirsel", "laws"),
             ("move_bucket_laws.hirsel", "laws"),
             ("move_network_laws.hirsel", "laws"),
@@ -229,6 +231,14 @@ pkg_v1.Package(
                     Clock,
                     Random,
                     Stdout,
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/fleet_receive_decode_failures", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
                     Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                     Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),

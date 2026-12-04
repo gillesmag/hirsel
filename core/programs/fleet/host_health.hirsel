@@ -1,3 +1,14 @@
+/// Decode failures accumulated over the lifetime of these host links.
+pub type ReceiveDecodeCounts {
+    envelope: u64,
+    place_wire: u64
+}
+
+/// Counts only Fleet datagrams that reached the corresponding decoder.
+pub fn receive_decode_counts(h: HostLinks) -> ReceiveDecodeCounts noalloc {
+    h.receive_decode_counts
+}
+
 pub fn health(h: HostLinks, node: u64) -> fleet_kernel.health.Health {
     let now = std.clock.boot_ns(h.clock)
     fleet_kernel.health.health(h.members, h.health, h.local, node, now)

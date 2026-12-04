@@ -1,0 +1,119 @@
+fn decode_fixture_member(node: u64, incarnation: u64, id: quic.handshake.Identity, addr: Addr) ->
+    fleet_kernel.roster.Member {
+    fleet_kernel.roster.Member(node, incarnation, pin: result.unwrap(host_links.identity_pin(id)),
+        listen: fleet_kernel.roster.listen_addr(addr), revision: 1, status: Serving,
+        compute_egress_bps: None, compute_ingress_bps: None)
+}
+
+fn await_decode_link(mut root: TestHost, mut peer: TestHost, time: Clock) waits {
+    let began = host.mono_ns(time)
+    while !host_links.connected(root.hub, 1) || !host_links.connected(peer.hub, 0) {
+        tick(mut peer, time)
+        tick(mut root, time)
+        check_time(time, began, "pinned Fleet link did not open")
+    }
+}
+
+fn await_decode_refusal(mut root: TestHost, mut peer: TestHost, time: Clock,
+    expected: fleet_kernel.roster.RosterError) waits {
+    let began = host.mono_ns(time)
+    while true {
+        tick(mut peer, time)
+        tick(mut root, time)
+        for incoming in root.incoming {
+            match (incoming, expected) {
+                (Refused(NotPinned), NotPinned) => {
+                    return
+                },
+                (Refused(WrongIdentity), WrongIdentity) => {
+                    return
+                },
+                _ => fail("unexpected Fleet event during refusal"),
+            }
+        }
+        check_time(time, began, "Fleet refusal did not arrive")
+    }
+}
+
+/// bug: Fleet silently drops undecodable frames on admitted links, or counts traffic ineligible for decoding.
+/// oracle: On real pinned QUIC links, two malformed envelopes and one malformed eligible Place body count once each. Pin and identity refusals, routing rejections, expiry, and a valid Place request preserve their outcomes.
+@test
+fn fleet_receive_decode_failures(network: Net, time: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let (take receive_socket, receive_addr) = bind_host(network, std.net.LOCALHOST_V4)
+    let (take send_socket, send_addr) = bind_host(network, V4(127, 0, 0, 2))
+    let (take wrong_socket, _) = bind_host(network, V4(127, 0, 0, 3))
+    let receiver_key = cluster_key(random)
+    let sender_key = cluster_key(random)
+    let mut roster = fleet_kernel.roster.empty()
+    result.unwrap(fleet_kernel.roster.apply(mut roster,
+        decode_fixture_member(0, 5, receiver_key, receive_addr)))
+    result.unwrap(
+        fleet_kernel.roster.apply(mut roster, decode_fixture_member(1, 6, sender_key, send_addr)))
+    let (boot, take hand) = provide.clock(1, 0)
+    let mut boot_hand = take hand
+    let mut root = test_host(boot, random, 0, 5, take receiver_key, take receive_socket,
+        clone(roster))
+    let mut wrong = test_host(time, random, 1, 6, cluster_key(random), take wrong_socket,
+        clone(roster))
+    await_decode_refusal(mut root, mut wrong, time, NotPinned)
+    let unpinned = host_links.receive_decode_counts(root.hub)
+    if host_links.connected(root.hub, 1) || unpinned.envelope != 0 || unpinned.place_wire != 0 {
+        fail("unpinned client opened a Fleet link or counted a failure")
+    }
+    let mut peer = test_host(time, random, 1, 6, take sender_key, take send_socket, take roster)
+    await_decode_link(mut root, mut peer, time)
+    let mut oversized: Bytes = list.with_capacity(host_links.RPC_BODY_MAX + 1)
+    list.fill(mut oversized, host_links.RPC_BODY_MAX + 1, 0u8)
+    let msg: host_links.PlaceWire = PlaceOp(42, 3, OpRead(99))
+    let Error(BadFrame) = host_links.rpc(mut root.hub, 1, 1, clone(oversized)) else {
+        fail("oversized outbound RPC was not refused with BadFrame")
+    }
+    let Error(NotConnected) = host_links.place_send_to(mut peer.hub, 0, 4, 2, clone(msg)) else {
+        fail("outbound Place request to a stale incarnation was not refused")
+    }
+    host_links.send_raw_fleet_datagram(mut peer.hub, b"x")
+    host_links.send_raw_fleet_datagram(mut peer.hub, b"yy")
+    host_links.send_test_place_frame(mut peer.hub, 1, 5, 3, b"z")
+    host_links.send_test_place_frame(mut peer.hub, 1, 4, 4, b"z")
+    host_links.send_test_place_frame(mut peer.hub, 1, 5, 5, take oversized)
+    result.unwrap(host_links.place_send(mut peer.hub, 0, 6, clone(msg)))
+    let mut delivered = false
+    let began = host.mono_ns(time)
+    while !delivered {
+        tick(mut peer, time)
+        tick(mut root, time)
+        for incoming in root.incoming {
+            match incoming {
+                PlaceMessage(node: 1, incarnation: 6, nonce: 6, msg: received) if received == msg &&
+                    !delivered => {
+                    delivered = true
+                },
+                _ => fail("Fleet delivered or refused a malformed or ineligible frame"),
+            }
+        }
+        check_time(time, began, "valid Place request did not arrive")
+    }
+    let counts = host_links.receive_decode_counts(root.hub)
+    if counts.envelope != 2 || counts.place_wire != 1 {
+        fail("decode counters did not distinguish malformed envelopes and eligible Place bodies")
+    }
+    host_links.send_raw_fleet_datagram(mut peer.hub, b"x")
+    tick(mut peer, time)
+    let expires = host_links.boot_now(root.hub) + fleet_kernel.health.SESSION_NS
+    clock.advance_to_with_boot(mut boot_hand, 1, expires)
+    tick(mut root, time)
+    let expired = host_links.receive_decode_counts(root.hub)
+    if host_links.connected(root.hub, 1) || list.len(root.incoming) != 0 || expired.envelope != 2 ||
+        expired.place_wire != 1 {
+        fail("expired Fleet link delivered a frame or counted a failure")
+    }
+    await_decode_link(mut root, mut peer, time)
+    host_links.send_test_place_frame(mut peer.hub, 2, 5, 7, b"z")
+    await_decode_refusal(mut root, mut peer, time, WrongIdentity)
+    let refused = host_links.receive_decode_counts(root.hub)
+    if host_links.connected(root.hub, 1) || refused.envelope != 2 || refused.place_wire != 1 {
+        fail("wrong-identity Fleet frame left the link open or counted a failure")
+    }
+    Ok(())
+}

@@ -1,0 +1,17 @@
+pub fn send_raw_fleet_datagram(mut h: HostLinks, take data: Bytes) {
+    let link = option.unwrap(fleet_link(h, 0))
+    let framed = quic.framed_from(quic.payload_whole(shared.new(take data)))
+    result.unwrap(quic.send_datagram(mut h.ep, link.handle, take framed,
+        quic.Priority(urgency: 0, then_high: 0, order: 0, then: 0),
+        quic.DatagramTag(owner: 0, tag: 0)))
+}
+
+pub fn send_test_place_frame(mut h: HostLinks, sender: u64, receiver: u64, nonce: u64,
+    take body: Bytes) {
+    let frame = Envelope(node: sender, incarnation: h.local.incarnation,
+        body: PlaceFrame(receiver, nonce, take body))
+    let encoder: std.codec.Codec[Envelope] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(encoder, mut raw, frame))
+    send_raw_fleet_datagram(mut h, take raw)
+}

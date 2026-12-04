@@ -134,6 +134,7 @@ pub opaque type HostLinks {
     policy: LinkPolicy,
     clock: Clock,
     health: fleet_kernel.health.Freshness,
+    receive_decode_counts: ReceiveDecodeCounts,
     identity: quic.handshake.Identity,
     local: fleet_kernel.health.LocalHost,
     members: fleet_kernel.roster.Roster,
@@ -245,7 +246,8 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     let local_host = fleet_kernel.health.LocalHost(node: local, incarnation, controller)
     let connections: u64 = int.widen(policy.limits.connections)
     let funded = connections >= 2 * (policy.members - 1)
-    Ok(HostLinks(ep: take ep, policy, clock, health: fleet_kernel.health.empty(), identity: take id,
+    Ok(HostLinks(ep: take ep, policy, clock, health: fleet_kernel.health.empty(),
+        receive_decode_counts: ReceiveDecodeCounts(envelope: 0, place_wire: 0), identity: take id,
         local: local_host, members: take members, links: map.new(), retry: map.new(), cursor: 0,
         sync_after: 0, compute: compute_links(compute_policy, funded, policy.max_mtu),
         joining: map.new()))
