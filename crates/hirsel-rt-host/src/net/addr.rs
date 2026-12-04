@@ -279,6 +279,54 @@ pub unsafe fn permits_address(handle: u64, address: &Address, dir: AddressDirect
     }
 }
 
+fn rule_view(_provider: &Provider, handle: u64) -> u64 {
+    #[cfg(feature = "record")]
+    if hirsel_rt_kernel::recording::owns(_provider) {
+        return crate::recording::net_rules(_provider, handle);
+    }
+    handle
+}
+
+/// Query the Net grant's Connect rules for the given address.
+///
+/// # Safety
+/// `context` is running and `n` is a typed Net designation from that run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_net_permits_connect(
+    context: *mut Context,
+    n: u64,
+    family: u8,
+    hi: u64,
+    lo: u64,
+    port: u16,
+    site: u64,
+) -> Outcome {
+    // SAFETY: the run pins its Net designation and the grant's rule view.
+    unsafe {
+        hirsel_rt_kernel::process::deny_describe_capability(context);
+        let (provider, handle) = crate::entry::capability_provider_and_handle(context, n);
+        let provider = &*provider;
+        if !crate::port::grant_live(provider, handle) {
+            return crate::provider::withdrawn(context, site);
+        }
+        let address = Address {
+            family,
+            hi,
+            lo,
+            port,
+        };
+        let allowed = permits_address(
+            rule_view(provider, handle),
+            &address,
+            AddressDirection::Connect,
+        );
+        Outcome {
+            value: u64::from(allowed),
+            ..Outcome::default()
+        }
+    }
+}
+
 /// # Safety
 /// A live TCP socket or listener from this run, borrowed through delivery.
 #[unsafe(no_mangle)]
@@ -387,17 +435,7 @@ pub(crate) unsafe fn narrow(
         if !crate::port::grant_live(&provider, parent) {
             return crate::provider::withdrawn(context, site);
         }
-        #[cfg(feature = "record")]
-        let taped = hirsel_rt_kernel::recording::owns(&provider);
-        #[cfg(feature = "record")]
-        let rules_handle = if taped {
-            crate::recording::net_rules(&provider, parent)
-        } else {
-            parent
-        };
-        #[cfg(not(feature = "record"))]
-        let rules_handle = parent;
-        let rules = Rules::from_handle(rules_handle).as_slice();
+        let rules = Rules::from_handle(rule_view(&provider, parent)).as_slice();
         let intersections: Vec<_> = rules
             .iter()
             .flat_map(|r| list.iter().filter_map(move |rule| r.intersect(rule)))
@@ -429,7 +467,7 @@ pub(crate) unsafe fn narrow(
             return crate::provider::withdrawn(context, site);
         }
         #[cfg(feature = "record")]
-        let value = if taped {
+        let value = if hirsel_rt_kernel::recording::owns(&provider) {
             let (handle, _group) = crate::recording::narrow_net(&provider, parent, handle);
             (*files).registry.grant(provider, handle)
         } else {

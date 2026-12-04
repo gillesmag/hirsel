@@ -103,6 +103,8 @@ mod host_ops_tests;
 #[cfg(test)]
 mod net_idle_tests;
 #[cfg(test)]
+mod net_permits_connect_tests;
+#[cfg(test)]
 mod net_tests;
 #[cfg(test)]
 mod sleep_subms_tests;
