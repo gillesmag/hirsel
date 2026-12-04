@@ -3457,11 +3457,17 @@ read it from the same serving record. Fleet's claim protocol is specified in
      the publish and the `Admit` that names it (git's `gc.pruneExpire`, for the same
      reason). Only a publication left unadmitted beyond that grace may be removed, and its admission
      then fails (`AdmissionFailed`) until it is published again.
+  4. A `Bind` immediately after an active `Collect` may answer with its group-keyed
+     `Bound` or `BindFailed` during the sweep. An intervening request keeps `Bind` in
+     order. Start, Stage and other object-dependent requests still wait for the sweep.
+     Admission publication waits for sweep completion, and `Collected` follows
+     the end of the fence and application of the deferred releases.
 
   An object synced under a reservation is therefore either named by a pending row that was
-  durable before the host's snapshot, or still reserved when the launcher unlinks. A new
-  control session drops a fence without removing anything (RUNNER-SPEC §14.5), and a
-  launcher that has no current root set from the host removes nothing.
+  durable before the host's snapshot, or still reserved when the launcher unlinks. The
+  Launcher finishes an entered sweep before processing a replacement session. The
+  replacement drops any unused fence and receives no completion for its predecessor
+  (RUNNER-SPEC §14.5). A launcher without a current root set from the host removes nothing.
 
 **Restarts.** The launcher keeps no decision record, but a live launcher does know its
 children. The host learns them over the control session: `Hello` ends the old session, and

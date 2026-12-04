@@ -98,8 +98,9 @@ impl Images for Modules {
         &self,
         keep: &BTreeSet<[u8; 32]>,
         reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+        checkpoint: &mut dyn FnMut(),
     ) -> std::io::Result<u64> {
-        self.0.collect(keep, reserved)
+        self.0.collect(keep, reserved, checkpoint)
     }
 }
 
@@ -433,8 +434,9 @@ impl Images for SeedModules {
         &self,
         keep: &BTreeSet<[u8; 32]>,
         reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+        checkpoint: &mut dyn FnMut(),
     ) -> std::io::Result<u64> {
-        self.0.collect(keep, reserved)
+        self.0.collect(keep, reserved, checkpoint)
     }
 }
 

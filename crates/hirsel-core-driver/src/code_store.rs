@@ -356,7 +356,7 @@ impl CodeStore {
     /// closure stays at least `fresh` after it was published, until an admission roots it.
     pub fn collect(
         &self,
-        keep: impl Fn(ObjectKind, ContentHash) -> bool,
+        mut keep: impl FnMut(ObjectKind, ContentHash) -> bool,
         fresh: std::time::Duration,
     ) -> io::Result<u64> {
         let floor = std::time::SystemTime::now()

@@ -215,6 +215,7 @@ pub(crate) trait Images {
         &self,
         keep: &BTreeSet<[u8; 32]>,
         reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+        checkpoint: &mut dyn FnMut(),
     ) -> io::Result<u64>;
 }
 
@@ -709,14 +710,19 @@ impl<I: Images> Launcher<I> {
 
     /// Apply the workers' notes; an assembled record is its attempt's reservation.
     fn notes(&mut self) {
+        let events = self.apply_admission_notes();
+        self.session.extend(events);
+    }
+
+    fn apply_admission_notes(&mut self) -> Vec<Event> {
         let Some(admitting) = &mut self.admitting else {
-            return;
+            return Vec::new();
         };
         let (events, reserved) = admitting.notes();
         for (attempt, key) in reserved {
             self.objects.reserve(attempt, BTreeSet::from([key]));
         }
-        self.session.extend(events);
+        events
     }
 
     fn pump(&mut self) {
@@ -811,22 +817,6 @@ impl<I: Images> Launcher<I> {
             })
             .transpose();
         Some(image.and_then(|image| self.supervisor.relay_packed(child, command, image.as_ref())))
-    }
-
-    fn collect(&mut self, roots: &[Vec<u8>]) {
-        if !self.collection(Collection::Query) {
-            return self.emit(Event::Collected(0));
-        }
-        // No worker writes a record while the roots are read and removed, and every
-        // record already written has its note applied, so its reservation is held.
-        let admission = self.admitting.as_ref().map(Admissions::admission);
-        let _publishing = admission
-            .as_ref()
-            .map(|a| a.publish.lock().unwrap_or_else(|e| e.into_inner()));
-        self.notes();
-        let removed = self.objects.collect(roots, admission.as_deref());
-        self.collection(Collection::End);
-        self.emit(Event::Collected(removed));
     }
 
     /// Run the Telemetry Unit that `settings` select, built by the compiler at

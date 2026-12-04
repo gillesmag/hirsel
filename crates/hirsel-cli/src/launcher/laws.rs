@@ -60,6 +60,7 @@ impl Images for Scripts {
         &self,
         keep: &BTreeSet<[u8; 32]>,
         _: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+        _: &mut dyn FnMut(),
     ) -> std::io::Result<u64> {
         let kept: BTreeSet<_> = keep.iter().map(|k| hex::encode(k)).collect();
         let mut removed = 0;
@@ -244,8 +245,9 @@ fn launch_identity_is_the_verified_image() {
             &self,
             keep: &BTreeSet<[u8; 32]>,
             reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+            checkpoint: &mut dyn FnMut(),
         ) -> std::io::Result<u64> {
-            self.stores.collect(keep, reserved)
+            self.stores.collect(keep, reserved, checkpoint)
         }
     }
 

@@ -231,6 +231,7 @@ pub(super) struct ControlSession {
     control: Option<UnixListener>,
     session: Option<Conn>,
     out: Vec<Event>,
+    ordered: Option<Request>,
 }
 
 impl ControlSession {
@@ -287,6 +288,7 @@ impl ControlSession {
         if let Some(conn) = accepted {
             self.session = Some(conn);
             self.out.clear();
+            self.ordered = None;
             true
         } else {
             false
@@ -312,6 +314,9 @@ impl ControlSession {
     /// arrived before the peer closed are still served; a malformed frame marks the
     /// session closed and `flush` drops it.
     pub(super) fn next_request(&mut self) -> Option<Request> {
+        if let Some(request) = self.ordered.take() {
+            return Some(request);
+        }
         let conn = self.session.as_mut()?;
         loop {
             let frame = conn.frame()?;
@@ -320,6 +325,45 @@ impl ControlSession {
                 Err(_) => conn.closed = true,
             }
         }
+    }
+
+    /// The one request directly after a running Collect may use its listener
+    /// path before the sweep ends. The first other request stays at the head.
+    pub(super) fn collection_bind(
+        &mut self,
+        next: &mut bool,
+        supervisor: &mut super::ChildSupervisor,
+        poll: &Readiness,
+    ) {
+        if !*next || self.session.is_none() {
+            return;
+        }
+        let request = self.next_request().or_else(|| {
+            self.fill(false);
+            self.next_request()
+        });
+        if self.peer_closed() {
+            *next = false;
+            return;
+        }
+        match request {
+            Some(Request::Bind(group, address)) => {
+                *next = false;
+                self.emit(supervisor.bind(poll, group, &address));
+                // The caller must be able to read Bound before any more deletions.
+                // The outer session turn owns close and collection teardown.
+                self.flush_output();
+            }
+            Some(request) => {
+                *next = false;
+                self.ordered = Some(request);
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn peer_closed(&self) -> bool {
+        self.session.as_ref().is_some_and(|conn| conn.closed)
     }
 
     pub(super) fn emit(&mut self, event: Event) {
@@ -337,18 +381,22 @@ impl ControlSession {
     /// Queue and flush outbound events to the active session. Returns `true` if the
     /// session closed and was dropped.
     pub(super) fn flush(&mut self) -> bool {
-        let Some(conn) = &mut self.session else {
-            return false;
-        };
-        for event in self.out.drain(..) {
-            conn.queue(&event);
-        }
-        conn.flush();
-        if conn.closed {
+        self.flush_output();
+        if self.peer_closed() {
             self.session = None;
+            self.ordered = None;
             true
         } else {
             false
+        }
+    }
+
+    fn flush_output(&mut self) {
+        if let Some(conn) = &mut self.session {
+            for event in self.out.drain(..) {
+                conn.queue(&event);
+            }
+            conn.flush();
         }
     }
 
@@ -395,8 +443,8 @@ impl<I: super::Images> super::Launcher<I> {
             if let Some(remote) = &mut self.remote_operator {
                 remote.session(None);
             }
-            // The session is lost: the children keep running, the fence ends without
-            // removing anything, and the next host learns the rest from Hello.
+            // A sweep already entered on this turn has finished. The children
+            // keep running and the successor learns their state from Hello.
             self.collection(super::supervision::Collection::End);
         }
     }

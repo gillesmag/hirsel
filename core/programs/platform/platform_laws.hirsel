@@ -1818,3 +1818,35 @@ fn is_ok[T](r: Result[T, Refused]) -> bool {
         Error(_) => false
     }
 }
+
+@test
+fn collection_accepts_group_bind_events_before_collected(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    let wanted_incarnation = match group_row(r.h, "g") {
+        Ok(Some(row)) => row.incarnation,
+        _ => fail("the registered group is missing"),
+    }
+    let g = group_of("g", wanted_incarnation)
+    let _ = must(collect(mut r.h), "collect")
+    let requests = apply(mut r, Got(Fenced))
+    expect(list.len(requests) == 1u64, "the host did not send its roots")
+    let _ = apply(mut r, Got(Bound(clone(g), "127.0.0.1:13421")))
+    let listener_updated = match map.get(r.h.listeners, "g") {
+        Some((listener_incarnation, address)) => listener_incarnation == g.incarnation && address ==
+            "127.0.0.1:13421",
+        None => false,
+    }
+    expect(listener_updated, "Bound could not update a listener during Collect")
+    let _ = apply(mut r, Got(BindFailed(clone(g), "address in use")))
+    let flags = vol_read(r.h, "g")
+    expect(flags.failing && flags.last == "address in use", "BindFailed was lost during Collect")
+    match collect(mut r.h) {
+        Error(Busy(_)) => (),
+        _ => fail("a group reply ended the collection fence"),
+    }
+    let _ = apply(mut r, Got(Collected(1u64)))
+    let _ = must(collect(mut r.h), "Collected did not release the collection fence")
+    Ok(())
+}

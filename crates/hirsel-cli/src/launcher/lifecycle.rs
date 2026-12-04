@@ -1,9 +1,9 @@
 //! Native objects kept by admission reservations (RUNNER-SPEC §14.3-§14.5).
 use super::Images;
-use super::Launcher;
 use super::admit::Admission;
-use super::session::Attempt;
+use super::session::{Attempt, Event};
 use super::supervision::{Collection, CollectionDecision};
+use super::{Admissions, Launcher};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The objects the launcher keeps and what holds them.
@@ -30,7 +30,12 @@ impl<I: Images> ObjectLifecycle<I> {
 
     /// Remove every object neither `roots` nor a reservation keeps.
     /// The caller holds `admission`'s publish lock and has applied every written note.
-    pub(super) fn collect(&mut self, roots: &[Vec<u8>], admission: Option<&Admission>) -> u64 {
+    pub(super) fn collect(
+        &mut self,
+        roots: &[Vec<u8>],
+        admission: Option<&Admission>,
+        checkpoint: &mut dyn FnMut(),
+    ) -> u64 {
         let mut keep = BTreeSet::new();
         let mut whole = true;
         for root in roots {
@@ -47,14 +52,49 @@ impl<I: Images> ObjectLifecycle<I> {
         // admission store's collection lock.
         let removed = match (admission, whole) {
             (_, false) => Ok(0),
-            (Some(a), true) => a.under_collection(|reserved| self.images.collect(&keep, reserved)),
-            (None, true) => self.images.collect(&keep, &|_| false),
+            (Some(a), true) => {
+                a.under_collection(|reserved| self.images.collect(&keep, reserved, checkpoint))
+            }
+            (None, true) => self.images.collect(&keep, &|_| false, checkpoint),
         };
         removed.unwrap_or(0)
     }
 }
 
 impl<I: Images> Launcher<I> {
+    pub(super) fn collect(&mut self, roots: &[Vec<u8>]) {
+        if !self.collection(Collection::Query) {
+            return self.emit(Event::Collected(0));
+        }
+        let mut next = true;
+        self.session
+            .collection_bind(&mut next, &mut self.supervisor, &self.poll);
+        // Both locks span the sweep, including control checkpoints. Every record
+        // already written has its note applied before the first deletion. No worker
+        // can publish another record or change the code holds between deletions.
+        let admission = self.admitting.as_ref().map(Admissions::admission);
+        let _publishing = admission
+            .as_ref()
+            .map(|a| a.publish.lock().unwrap_or_else(|e| e.into_inner()));
+        let notes = self.apply_admission_notes();
+        let mut visited = 0usize;
+        let mut checkpoint = || {
+            if next && visited.is_multiple_of(64) {
+                self.session
+                    .collection_bind(&mut next, &mut self.supervisor, &self.poll);
+            }
+            visited += 1;
+        };
+        let removed = self
+            .objects
+            .collect(roots, admission.as_deref(), &mut checkpoint);
+        self.collection(Collection::End);
+        if !self.session.peer_closed() {
+            self.session.extend(notes);
+            self.emit(Event::Collected(removed));
+        }
+    }
+
     /// Apply the supervisor's decision to the native object handles it names.
     pub(super) fn collection(&mut self, mut action: Collection) -> bool {
         loop {

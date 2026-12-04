@@ -168,9 +168,11 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     .unwrap();
     let removed = admission
         .under_collection(|held| {
-            stores.collect(&BTreeSet::from([live.identity.0]), &|key| {
-                key == reserved_key || held(key)
-            })
+            stores.collect(
+                &BTreeSet::from([live.identity.0]),
+                &|key| key == reserved_key || held(key),
+                &mut || {},
+            )
         })
         .unwrap();
     let held = |kind, hash| code.path(kind, hash).exists();
@@ -215,4 +217,152 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
         "fresh publication failed admission after collection: {answered:?}"
     );
     rig.ask(Request::Release(a));
+}
+#[test]
+fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement() {
+    use super::{bind_control, objects::AssembledArtifact, stores::Stores};
+    use hirsel_core_driver::{AssemblyRecord, code_admission::ObjectKey};
+    use hirsel_core_ids::ContentHash;
+    use std::{
+        cell::RefCell,
+        io::{Read, Write},
+        sync::mpsc,
+    };
+
+    struct PausedSweep {
+        stores: Stores,
+        pause: RefCell<Option<(mpsc::Sender<()>, mpsc::Receiver<()>, mpsc::Receiver<()>)>>,
+    }
+
+    impl Images for PausedSweep {
+        fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+            self.stores.resolve(assembly)
+        }
+
+        fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+            self.stores.for_image(digest)
+        }
+
+        fn collect(
+            &self,
+            keep: &BTreeSet<[u8; 32]>,
+            reserved: &dyn Fn(ObjectKey) -> bool,
+            checkpoint: &mut dyn FnMut(),
+        ) -> std::io::Result<u64> {
+            if let Some((began, bind_written, allow_delete)) = self.pause.borrow_mut().take() {
+                began.send(()).unwrap();
+                bind_written.recv_timeout(Duration::from_secs(2)).unwrap();
+                checkpoint();
+                allow_delete.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            self.stores.collect(keep, reserved, checkpoint)
+        }
+    }
+
+    fn write_requests(peer: &mut UnixStream, requests: &[Request]) {
+        let mut bytes = Vec::new();
+        for request in requests {
+            write_frame(&mut bytes, request).unwrap();
+        }
+        peer.write_all(&bytes).unwrap();
+    }
+
+    fn read_event(peer: &mut UnixStream) -> Event {
+        let mut length = [0; 4];
+        peer.read_exact(&mut length).unwrap();
+        let mut body = vec![0; u32::from_le_bytes(length) as usize];
+        peer.read_exact(&mut body).unwrap();
+        Event::decode(&body).unwrap()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let stores = Stores::open(hirsel_compiler_id::IDENTITY, &state, Duration::ZERO).unwrap();
+    let records = stores.records();
+    let put = |bytes: &[u8]| {
+        let record = AssemblyRecord::new_packed(ContentHash([1; 32]), ContentHash([8; 32]), bytes);
+        records
+            .put_assembly(&record, AssembledArtifact::Packed(bytes))
+            .unwrap();
+        record
+    };
+    let old = put(b"obsolete assembly");
+    let mut launcher = Launcher::new(&state, Leader, || {
+        Ok(PausedSweep {
+            stores,
+            pause: RefCell::default(),
+        })
+    })
+    .unwrap();
+    let socket = state.join("control");
+    launcher.listen(bind_control(&socket).unwrap()).unwrap();
+    let connect = || {
+        let peer = UnixStream::connect(&socket).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        peer
+    };
+    let mut peer = connect();
+    launcher.turn(Duration::ZERO).unwrap();
+    let bind = Request::Bind(group(), String::new());
+    let bound = Event::Bound(group(), String::new());
+    write_requests(&mut peer, &[bind.clone(), Request::CollectBegin]);
+    launcher.turn(Duration::ZERO).unwrap();
+    assert_eq!(read_event(&mut peer), bound);
+    assert_eq!(read_event(&mut peer), Event::Fenced);
+
+    // Start can only perform its image lookup once the requested sweep removes it.
+    let start = Request::Start(Launch {
+        group: group(),
+        assembly: old.identity.0.to_vec(),
+        workdir: dir.path().to_str().unwrap().into(),
+        args: vec!["app".into()],
+        mode: Mode::Serving(1, serve(1, None)),
+        recording: None,
+    });
+    write_requests(&mut peer, &[Request::Collect(vec![]), start, bind.clone()]);
+    launcher.turn(Duration::ZERO).unwrap();
+    assert_eq!(read_event(&mut peer), Event::Collected(2));
+    assert!(
+        matches!(read_event(&mut peer), Event::Refused(child, Refusal::Image(_)) if child == serving(1))
+    );
+    assert_eq!(read_event(&mut peer), bound);
+
+    let abandoned = put(b"another obsolete assembly");
+    write_requests(&mut peer, &[Request::CollectBegin]);
+    launcher.turn(Duration::ZERO).unwrap();
+    assert_eq!(read_event(&mut peer), Event::Fenced);
+    let (begin, began) = mpsc::channel();
+    let (wrote, written) = mpsc::channel();
+    let (resume, resumed) = mpsc::channel();
+    *launcher.objects.images.pause.borrow_mut() = Some((begin, written, resumed));
+    write_requests(&mut peer, &[Request::Collect(vec![])]);
+    let mut successor = std::thread::scope(|scope| {
+        let path = records.module_path(abandoned.identity);
+        let successor = scope.spawn(move || {
+            began.recv_timeout(Duration::from_secs(2)).unwrap();
+            let conflict = Group {
+                incarnation: 2,
+                ..group()
+            };
+            write_requests(&mut peer, &[Request::Bind(conflict.clone(), String::new())]);
+            wrote.send(()).unwrap();
+            assert!(matches!(read_event(&mut peer), Event::BindFailed(g, _) if g == conflict));
+            assert!(path.exists());
+            drop(peer);
+            let mut successor = connect();
+            write_requests(
+                &mut successor,
+                &[Request::Hello, Request::Collect(vec![]), bind],
+            );
+            resume.send(()).unwrap();
+            successor
+        });
+        launcher.turn(Duration::ZERO).unwrap();
+        successor.join().unwrap()
+    });
+    assert!(!records.module_path(abandoned.identity).exists());
+    launcher.turn(Duration::ZERO).unwrap();
+    assert!(matches!(read_event(&mut successor), Event::Inventory(..)));
+    assert_eq!(read_event(&mut successor), Event::Collected(0));
+    assert_eq!(read_event(&mut successor), bound);
 }

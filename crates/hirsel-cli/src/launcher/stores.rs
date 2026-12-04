@@ -179,11 +179,13 @@ impl Images for Stores {
         &self,
         keep: &BTreeSet<[u8; 32]>,
         reserved: &dyn Fn(ObjectKey) -> bool,
+        checkpoint: &mut dyn FnMut(),
     ) -> io::Result<u64> {
         let mut assemblies = BTreeSet::new();
         let mut images = BTreeSet::new();
         let mut code = BTreeSet::new();
         for &root in keep {
+            checkpoint();
             // A root that names no record keeps nothing more.
             let record = match self.records.assembly(ContentHash(root)) {
                 Ok(record) => record,
@@ -217,9 +219,10 @@ impl Images for Stores {
                     .map(|a| key(ObjectKind::ForeignArchive, a.hash)),
             );
         }
-        let removed = self.records.collect(&assemblies, &images)?;
+        let removed = self.records.collect(&assemblies, &images, checkpoint)?;
         let code_removed = self.code.collect(
             |kind, hash| {
+                checkpoint();
                 let object = key_of(kind, hash);
                 code.contains(&object) || reserved(object)
             },

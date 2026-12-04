@@ -256,6 +256,7 @@ impl Records {
         &self,
         assemblies: &BTreeSet<ContentHash>,
         images: &BTreeSet<ContentHash>,
+        checkpoint: &mut dyn FnMut(),
     ) -> io::Result<u64> {
         let mut removed = 0;
         for (name, keep) in [
@@ -266,6 +267,7 @@ impl Records {
         ] {
             let dir = self.root.join(name);
             for row in fs::read_dir(&dir)? {
+                checkpoint();
                 let row = row?;
                 if row.file_name().as_encoded_bytes().starts_with(b".tmp") {
                     fs::remove_file(row.path())?;

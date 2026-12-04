@@ -56,9 +56,13 @@ pub(super) fn assemble<'a>(
     let (verified, lease) = admitted.into_parts();
     let root = verified.root();
     let recipe_bytes = verified.recipe_bytes().len() as u64;
-    lease
-        .publish(&ad.code, verified.recipe_bytes())
-        .map_err(|e| unassembled(&e))?;
+    {
+        let _publishing = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+        within_deadline()?;
+        lease
+            .publish(&ad.code, verified.recipe_bytes())
+            .map_err(|e| unassembled(&e))?;
+    }
     let launch_target = verified.recipe().launch.target.clone();
     let launch_backend = verified.recipe().launch.backend;
     let launch_allowance = verified.recipe().launch.n_place;

@@ -201,6 +201,8 @@ fn verify_packed_launch_and_cached_describe(
     fs::write(&retained, &module_bytes[..module_bytes.len() - 1]).unwrap();
     assert!(Records::read_module_description(&retained, N_PLACE).is_none());
 
-    let removed = records.collect(&BTreeSet::new(), &BTreeSet::new()).unwrap();
+    let removed = records
+        .collect(&BTreeSet::new(), &BTreeSet::new(), &mut || {})
+        .unwrap();
     assert_eq!(removed, 3);
 }
