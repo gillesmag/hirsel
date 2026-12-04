@@ -5,14 +5,14 @@ use super::*;
 #[inline(always)]
 pub fn before_commit() {
     #[cfg(feature = "record")]
-    replay_boundary(false);
+    replay_boundary(ReplayBoundary::Commit);
 }
 
 /// `before_commit` with the task already resolved by the operation entry.
 #[inline(always)]
 pub(crate) fn before_commit_for(_task: *mut Task) {
     #[cfg(feature = "record")]
-    replay_boundary_for(_task, false);
+    replay_boundary_for(_task, ReplayBoundary::Commit);
 }
 
 /// Only a provider entry can reach a taped WAIT without first committing.
@@ -20,13 +20,14 @@ pub(crate) fn before_commit_for(_task: *mut Task) {
 #[inline(always)]
 pub fn before_provider_entry() {
     #[cfg(feature = "record")]
-    {
-        let task = crate::tasks::current_task();
-        // SAFETY: CURRENT pins this task.
-        if !task.is_null() && unsafe { (*task).running.replay } {
-            replay_boundary(true);
-        }
-    }
+    replay_boundary(ReplayBoundary::Provider);
+}
+
+/// A provider entry that can park a local port without committing an event.
+#[cfg(feature = "record")]
+#[inline(always)]
+pub fn before_port_next_entry(provider: &crate::provider::Provider) {
+    replay_boundary(ReplayBoundary::PortNext(provider));
 }
 
 /// `event` for a caller already inside its commit.

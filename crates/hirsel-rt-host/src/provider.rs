@@ -308,9 +308,14 @@ unsafe fn admit<const RETURNABLE: bool>(
     // SAFETY: exclusively borrowed task context/request for this operation.
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
-        hirsel_rt_kernel::tasks::before_provider_entry();
-        let site = (*request).site;
         let operation = (*request).operation;
+        #[cfg(feature = "record")]
+        if operation == PORT_NEXT {
+            hirsel_rt_kernel::tasks::before_port_next_entry(&*provider);
+        } else {
+            hirsel_rt_kernel::tasks::before_provider_entry();
+        }
+        let site = (*request).site;
         if cancellation_point(operation) {
             if let Some(error) = delivery.aborted {
                 if hirsel_rt_kernel::tasks::check_abort(context, site) {

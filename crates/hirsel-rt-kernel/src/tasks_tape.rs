@@ -145,14 +145,22 @@ pub fn group_index() -> u64 {
 }
 
 #[cfg(feature = "record")]
-#[inline(always)]
-pub fn replay_boundary(provider_entry: bool) {
-    replay_boundary_for(crate::tasks::current_task(), provider_entry);
+#[derive(Clone, Copy)]
+pub(crate) enum ReplayBoundary<'a> {
+    Commit,
+    Provider,
+    PortNext(&'a Provider),
 }
 
 #[cfg(feature = "record")]
 #[inline(always)]
-pub(crate) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
+pub(crate) fn replay_boundary(boundary: ReplayBoundary<'_>) {
+    replay_boundary_for(crate::tasks::current_task(), boundary);
+}
+
+#[cfg(feature = "record")]
+#[inline(always)]
+pub(crate) fn replay_boundary_for(task: *mut Task, boundary: ReplayBoundary<'_>) {
     // SAFETY: called with the active task. No scheduler reference survives a switch.
     unsafe {
         if task.is_null() || !(*task).running.replay {
@@ -170,7 +178,7 @@ pub(crate) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
         if !group.due_before_turn() {
             return;
         }
-        replay_boundary_slow(group, provider_entry);
+        replay_boundary_slow(group, boundary);
     }
 }
 
@@ -187,8 +195,12 @@ fn replay_boundary_pair(group: crate::recording::group::Group) {
 #[cfg(feature = "record")]
 #[cold]
 #[inline(never)]
-unsafe fn replay_boundary_slow(group: crate::recording::group::Group, provider_entry: bool) {
+unsafe fn replay_boundary_slow(
+    group: crate::recording::group::Group,
+    boundary: ReplayBoundary<'_>,
+) {
     use crate::recording::group::Turn;
+    let provider_entry = !matches!(boundary, ReplayBoundary::Commit);
     loop {
         match group.turn() {
             Turn::Fifo | Turn::Event(_) | Turn::Deadlock | Turn::Take | Turn::Dispatch(_) => {
@@ -210,13 +222,23 @@ unsafe fn replay_boundary_slow(group: crate::recording::group::Group, provider_e
             // A FIFO record takes an input only where its task leaves the
             // processor by itself (poll_event), so this task runs on to that
             // point; an event first passes the input's position and diverges.
-            Turn::Wake(..)
+            Turn::Wake { .. }
             | Turn::Wait(_)
             | Turn::Cancel(_)
             | Turn::Done(_)
             | Turn::Observe(..)
             | Turn::Retired(_)
                 if group.fifo() =>
+            {
+                return;
+            }
+            // Capture can only preempt for readiness at an event. Let an
+            // uncrossed port reach its silent park at the start of a turn.
+            Turn::Wake {
+                reason: hirsel_tape_format::WakeReason::Ready,
+                before_event: true,
+                ..
+            } if matches!(boundary, ReplayBoundary::PortNext(provider) if crate::cell::owns(provider)) =>
             {
                 return;
             }
@@ -419,7 +441,7 @@ impl Scheduler {
                         break;
                     }
                     let id = match turn {
-                        Turn::Wake(id, _)
+                        Turn::Wake { task: id, .. }
                         | Turn::Cancel(id)
                         | Turn::Done(id)
                         | Turn::Observe(id, _) => id,
@@ -440,7 +462,7 @@ impl Scheduler {
                             }
                             self.wake_cancelled(target);
                         }
-                        Turn::Wake(_, reason)
+                        Turn::Wake { reason, .. }
                             if (*target).state == State::Provider
                                 && (*(*target).operation).provider.is_served() =>
                         {
@@ -474,7 +496,7 @@ impl Scheduler {
                                 break;
                             }
                         }
-                        Turn::Wake(..)
+                        Turn::Wake { reason, .. }
                             if (*target).state == State::Provider
                                 && matches!(
                                     (*(*target).operation).state,
@@ -482,11 +504,8 @@ impl Scheduler {
                                 ) =>
                         {
                             let op = &*(*target).operation;
-                            idle_clock_woke = matches!(
-                                turn,
-                                Turn::Wake(_, hirsel_tape_format::WakeReason::Ready)
-                            ) && (*op.request).operation
-                                == hirsel_core_ids::host_op::CLOCK_IDLE
+                            idle_clock_woke = reason == hirsel_tape_format::WakeReason::Ready
+                                && (*op.request).operation == hirsel_core_ids::host_op::CLOCK_IDLE
                                 && op.provider.driven_by(group)
                                 && (after_idle_clocks || self.can_idle_before_tape_wake());
                             group.consume_input();
@@ -498,9 +517,11 @@ impl Scheduler {
                                 Wake::Ready,
                             );
                         }
-                        Turn::Wake(_, hirsel_tape_format::WakeReason::Deadline)
-                            if (*target).channel_tape == ChannelTape::Parked
-                                && (*target).state.channel_deadline() =>
+                        Turn::Wake {
+                            reason: hirsel_tape_format::WakeReason::Deadline,
+                            ..
+                        } if (*target).channel_tape == ChannelTape::Parked
+                            && (*target).state.channel_deadline() =>
                         {
                             self.wake_channel_deadline(target);
                         }

@@ -199,6 +199,7 @@ impl Operations for Cell {
                     live.replayer.as_mut().unwrap().next().unwrap();
                     live.schedule.sliced = false;
                     live.schedule.last = live.schedule.events;
+                    live.schedule.dispatched_at = live.schedule.events;
                     return true;
                 }
                 Turn::Dispatch(_) => live.schedule_fault(None),
@@ -234,7 +235,7 @@ impl Operations for Cell {
                     task: group.task,
                     reason,
                 });
-            } else if matches!(live.turn(), Turn::Wake(task, expected) if task == group.task && expected == reason) {
+            } else if matches!(live.turn(), Turn::Wake { task, reason: expected, .. } if task == group.task && expected == reason) {
                 live.replayer.as_mut().unwrap().next().unwrap();
                 live.schedule.last = live.schedule.events;
             } else {
@@ -378,6 +379,7 @@ impl Hooks for TapeHooks {
 pub(super) struct Schedule {
     pub events: u64,
     pub last: u64,
+    dispatched_at: u64,
     next_task: u64,
     chooser: u8,
     previous: Option<u64>,
@@ -394,6 +396,7 @@ impl Schedule {
         Self {
             events: 0,
             last: 0,
+            dispatched_at: 0,
             next_task: 1,
             chooser,
             previous: Some(0),
@@ -477,7 +480,14 @@ impl Live {
                     };
                     (gap, turn)
                 }
-                Frame::Wake { gap, task, reason } => (gap, Turn::Wake(task, reason)),
+                Frame::Wake { gap, task, reason } => (
+                    gap,
+                    Turn::Wake {
+                        task,
+                        reason,
+                        before_event: self.schedule.events == self.schedule.dispatched_at,
+                    },
+                ),
                 Frame::Cancel { gap, task } => (gap, Turn::Cancel(task)),
                 Frame::Retired { gap, task, .. } => (gap, Turn::Retired(task)),
                 Frame::Done { gap, task, .. } => (gap, Turn::Done(task)),

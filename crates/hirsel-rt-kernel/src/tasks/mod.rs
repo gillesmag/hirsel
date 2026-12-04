@@ -34,6 +34,8 @@ pub use continuations::Waiters;
 pub(crate) use continuations::{Continuations, DirectoryRef, RootRare, StandaloneDirectory};
 use continuations::{MountedDirectory, TaskKey};
 mod events;
+#[cfg(feature = "record")]
+pub use events::before_port_next_entry;
 #[cfg(feature = "prof")]
 pub use events::prof_current_task;
 pub use events::{arc_unobserved, before_commit, before_provider_entry, event, event_in};
@@ -862,7 +864,7 @@ pub use tape_tasks::{
     provider_group, provider_pump,
 };
 #[cfg(feature = "record")]
-use tape_tasks::{live_index, replay_boundary, replay_boundary_for};
+use tape_tasks::{ReplayBoundary, live_index, replay_boundary, replay_boundary_for};
 
 struct CallbackTask(*mut Task);
 impl CallbackTask {

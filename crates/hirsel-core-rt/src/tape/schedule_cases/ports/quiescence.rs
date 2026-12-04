@@ -98,3 +98,80 @@ fn idle_clock_and_empty_ports_replay_the_same_readiness_batch() {
         )));
     }
 }
+
+#[test]
+fn idle_clock_replays_last_port_entry() {
+    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+        let mut store = Store::default();
+        let mut capture = header(REVISION);
+        capture.kind = KIND_RUN;
+        capture.chooser = chooser;
+        for mode in [Mode::Record, Mode::Replay] {
+            tests::in_task(mode == Mode::Record, &mut |context| {
+                // SAFETY: the root owns the tape and grants through both joins.
+                unsafe {
+                    let (tape, _) =
+                        Tape::open(REVISION, store.dir(), b"t", mode, &capture, &expect()).unwrap();
+                    let clock = hirsel_core_provide_clock(context, 0, 0, 0);
+                    let dir = hirsel_core_provide_dir(context, 4096, 0);
+                    let net = hirsel_core_provide_net(context, 4096, 0);
+                    let tasks = [dir.written, net.written].map(|mut port| {
+                        hirsel_core_spawn(
+                            context,
+                            0,
+                            4096,
+                            (&raw mut port).cast(),
+                            wait_port,
+                            layout::<u64>(),
+                            0,
+                        )
+                        .task
+                    });
+                    let mut clock_grant = clock.value;
+                    let sleeper = hirsel_core_spawn(
+                        context,
+                        0,
+                        4096,
+                        (&raw mut clock_grant).cast(),
+                        sleep,
+                        layout::<u64>(),
+                        0,
+                    )
+                    .task;
+                    assert!(!sleeper.is_null());
+                    let advancing = hirsel_core_clock_idle(context, clock.written, 0);
+                    assert_eq!(
+                        (advancing.status, advancing.written, advancing.value),
+                        (0, 1, 19)
+                    );
+                    assert_eq!(
+                        hirsel_core_clock_advance_to(context, clock.written, 19, 0).status,
+                        0
+                    );
+                    let join = hirsel_core_join(context, sleeper, ptr::null_mut(), 0);
+                    assert_eq!((join.status, join.kind), (0, 0));
+                    let idle = hirsel_core_clock_idle(context, clock.written, 0);
+                    if idle.status != 0 {
+                        eprintln!("chooser {chooser} {mode:?} {:?}", tape.group().check());
+                        eprintln!("recorded {:?}", frames(store.file()).1);
+                    }
+                    assert_eq!((idle.status, idle.written, idle.value), (0, 0, 0));
+                    for task in tasks {
+                        assert!(!task.is_null());
+                        let join = hirsel_core_join(context, task, ptr::null_mut(), 0);
+                        assert_eq!((join.status, join.kind), (0, 0));
+                    }
+                    tape.end(&ending()).unwrap();
+                }
+            });
+        }
+        let (_, recorded) = frames(store.file());
+        assert!(recorded.windows(3).any(|window| matches!(
+            window,
+            [Frame::Wake { task: 0, reason: format::WakeReason::Ready, .. },
+             Frame::Wake { task: a, gap: 0, reason: format::WakeReason::Ready },
+             Frame::Wake { task: b, gap: 0, reason: format::WakeReason::Ready }]
+            if (*a == 1 && *b == 2) || (*a == 2 && *b == 1)
+        )));
+    }
+}

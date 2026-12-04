@@ -221,7 +221,11 @@ pub enum Turn {
     Grant,
     Finish,
     Deadlock,
-    Wake(u64, hirsel_tape_format::WakeReason),
+    Wake {
+        task: u64,
+        reason: hirsel_tape_format::WakeReason,
+        before_event: bool,
+    },
     Cancel(u64),
     Retired(u64),
     Done(u64),

@@ -457,7 +457,7 @@ fn grant_gap_vector() {
     unsafe {
         assert_eq!((p.wait)(p.state, &mut r, 2).kind, WAIT_PARK);
     }
-    assert!(matches!(group.turn(), Turn::Wake(0, _)));
+    assert!(matches!(group.turn(), Turn::Wake { task: 0, .. }));
     group.consume_input();
     unsafe {
         let step = (p.issue)(p.state, &mut r, 2);
