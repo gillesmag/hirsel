@@ -91,13 +91,21 @@ fn stamped_version() -> io::Result<HirselVersion> {
     let directory = executable
         .parent()
         .ok_or_else(|| io::Error::other("compiler has no installation directory"))?;
+    compiler_version_at(directory, embedded)
+}
+
+fn compiler_version_at(
+    directory: &Path,
+    embedded: Option<HirselVersion>,
+) -> io::Result<HirselVersion> {
     for root in registration_roots(directory) {
         match std::fs::metadata(root.join(REGISTRATION)) {
             Ok(_) => {
-                let record = version_at(root)?;
-                if let Some(embedded) = embedded
-                    && embedded != record
-                {
+                let Some(embedded) = embedded else {
+                    return version_at(root);
+                };
+                let record = read_build_version(root)?;
+                if embedded != record {
                     return Err(io::Error::other(format!(
                         "embedded Hirsel version {embedded} differs from {} version {record}",
                         root.join(BUILD_RECORD).display()
@@ -115,17 +123,22 @@ fn stamped_version() -> io::Result<HirselVersion> {
 
 /// The version `root`'s build record stamps; `0.0.0-dev` when it has none.
 pub fn version_at(root: &Path) -> io::Result<HirselVersion> {
+    match read_build_version(root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version"))
+        }
+        version => version,
+    }
+}
+
+fn read_build_version(root: &Path) -> io::Result<HirselVersion> {
     #[derive(serde::Deserialize)]
     struct Stamp {
         version: String,
     }
     let path = root.join(BUILD_RECORD);
-    let bytes = match std::fs::read(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version"));
-        }
-        read => read?,
-    };
+    let bytes = std::fs::read(&path)
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
     let invalid = || {
         io::Error::other(format!(
             "{} does not stamp a version MAJOR.MINOR.PATCH[-PRE][+BUILD]",
@@ -165,6 +178,34 @@ fn embedded_release_version_requires_canonical_bytes() {
     ] {
         assert!(parse_release_stamp(&slot(malformed)).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn registered_dev_stamp_requires_a_build_record() {
+    let root = tempfile::tempdir().unwrap();
+    let dev = HirselVersion::from_release(None).unwrap();
+    assert_eq!(
+        compiler_version_at(root.path(), Some(dev.clone())).unwrap(),
+        dev
+    );
+
+    std::fs::write(root.path().join(REGISTRATION), "{}").unwrap();
+    assert_eq!(compiler_version_at(root.path(), None).unwrap(), dev);
+    assert_eq!(
+        compiler_version_at(root.path(), Some(dev.clone()))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::NotFound
+    );
+
+    std::fs::write(root.path().join(BUILD_RECORD), r#"{"version":"0.0.0-dev"}"#).unwrap();
+    assert_eq!(
+        compiler_version_at(root.path(), Some(dev))
+            .unwrap()
+            .as_str(),
+        "0.0.0-dev"
+    );
 }
 
 #[derive(Default)]
