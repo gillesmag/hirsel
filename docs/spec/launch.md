@@ -2972,15 +2972,17 @@ computed, a refusal at any step records nothing, and nothing holds for a person:
    `package_roots` answers `Error(Invalid(text))` with the text of "The lock check comes
    first".
 2. **The build.** The launcher admits the tree as `Source(tree, gate: true)` from an
-   untrusted author, with no Foreign or `Exec` approval. A refused check answers
-   `Error(Uncompiled(report))`.
+   untrusted author, with no Foreign or `Exec` approval. If the selected package declares
+   Program grants in `hirsel.hcfg`, the build uses those grants. Otherwise it builds
+   with the tree's grants. A refused check answers `Error(Uncompiled(report))`.
 3. **The law gate** runs as "The law gate" states. A test granted more than the gate
    allows answers `Error(Denied(text))` and runs no test. A red gate answers
    `Error(Red(rows))`, each row a test and its outcome. A lost gate answers
    `Error(Unavailable)`.
 4. **The recipe.** The host reads the published recipe R. It answers
-   `Error(Denied(text))`, naming the cause, when R binds a grant the class line does
-   not state, when R declares a Foreign definition or an `Exec` request, when R declares
+   `Error(Denied(text))`, naming the cause, when R binds a grant outside the tree's
+   requested grants and its implicit own Store directory, when R declares a Foreign
+   definition or an `Exec` request, when R declares
    a `Places` parameter, and when executor selection on R's launch plan does not give
    the packed executor. A root limit over the line's `memory_bytes` answers
    `Error(Full(Memory(n)))`.

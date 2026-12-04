@@ -329,7 +329,15 @@ impl Worker {
                                 deadline,
                             });
                         }
-                        match publish(&admission, &tree, gate, &approvals, &cancelled, deadline) {
+                        match publish(
+                            &admission,
+                            &tree,
+                            hub.as_ref(),
+                            gate,
+                            &approvals,
+                            &cancelled,
+                            deadline,
+                        ) {
                             None => return,
                             Some(Ok((root, gated))) => {
                                 green = gated;
@@ -495,7 +503,7 @@ pub(super) use open_publish::check_grants as check_open_place_grants;
 mod envelope;
 pub(crate) use envelope::{launcher_envelope, read_envelope, write_envelope};
 
-fn source_unit(tree: &Tree) -> String {
+fn source_package(tree: &Tree) -> Option<hirsel_pkg::package_manifest::Package> {
     let package = Path::new(&tree.package);
     let manifest = package
         .strip_prefix(".")
@@ -506,10 +514,6 @@ fn source_unit(tree: &Tree) -> String {
         .find(|(name, _)| Path::new(name) == manifest)
         .and_then(|(_, bytes)| hirsel_pkg::package_manifest::Manifest::parse(bytes, &manifest).ok())
         .and_then(|manifest| manifest.package)
-        .map_or_else(
-            || format!("package at {:?}", tree.package),
-            |package| package.entry.to_string(),
-        )
 }
 
 /// Publish `tree` into the launcher's code store with `hirsel build --emit recipe`, run on
@@ -521,6 +525,7 @@ fn source_unit(tree: &Tree) -> String {
 fn publish(
     ad: &Admission,
     tree: &Tree,
+    hub: Option<&open_publish::Hub<'_>>,
     gate: Option<[u8; 32]>,
     approvals: &Approvals,
     cancel: &AtomicBool,
@@ -576,8 +581,13 @@ fn publish(
             return unrun(&e);
         }
     }
-    for grant in &tree.grants {
-        args.extend(["--grant".into(), grant.clone()]);
+    let package = source_package(tree);
+    // A Hub checks the built recipe against the request even when its grants come
+    // from the manifest.
+    if hub.is_none() || !package.as_ref().is_some_and(|p| p.program.is_some()) {
+        for grant in &tree.grants {
+            args.extend(["--grant".into(), grant.clone()]);
+        }
     }
     for directory in &tree.dirs {
         args.extend(["--dir".into(), directory.clone()]);
@@ -590,7 +600,11 @@ fn publish(
     command
         .env(PUBLISH_RECIPE_STAGE, &stage)
         .current_dir(&source);
-    let label = format!("publish source {}", source_unit(tree));
+    let unit = package.map_or_else(
+        || format!("package at {:?}", tree.package),
+        |package| package.entry.to_string(),
+    );
+    let label = format!("publish source {unit}");
     let built = match bounded::run(
         &mut command,
         PublishChild::Build,
