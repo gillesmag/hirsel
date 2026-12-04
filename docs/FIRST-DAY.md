@@ -32,7 +32,7 @@ hirsel audit
 hirsel test
 ```
 
-The built-in route resolves this package through the preview registry. Commit both `hirsel.hcfg` and `hirsel.lock` with the change.
+The built-in route resolves this package through the preview registry. An exact version takes a release before the registry's automatic-selection wait has passed. Commit both `hirsel.hcfg` and `hirsel.lock` with the change.
 
 ## Develop a Place
 
