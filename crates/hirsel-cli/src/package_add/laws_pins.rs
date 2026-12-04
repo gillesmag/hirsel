@@ -236,3 +236,87 @@ fn package_l62_toolchain_and_member_outside_the_toolchain_workspace() {
         "{stderr}"
     );
 }
+
+#[test]
+fn locked_builds_report_and_refresh_bundled_graph_changes() {
+    use hirsel_pkg::package_content::Id;
+    use hirsel_pkg::package_lock::{RowKind, encode, parse_rows};
+
+    let law = PackageLaw::new();
+    let compiler = hirsel_native_fixtures::workspace()
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .canonicalize()
+        .unwrap()
+        .join("hirsel");
+    let run = |directory, args: &[&str]| {
+        let output = Command::new(&compiler)
+            .current_dir(law.path(directory))
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .args(args)
+            .arg("--package-store")
+            .arg(law.path("packages"))
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    law.app(
+        "app",
+        r#"dependencies: [("runner", Toolchain(package: "runner", major: 1, authority: []))],"#,
+    );
+    PackageLaw::pass(run(".", &["lock", "app", "--offline"]));
+    let lock = "app/hirsel.lock";
+    let current = fs::read(law.path(lock)).unwrap();
+    let quic = Id {
+        name: "hirsel.ai/quic".into(),
+        major: 1,
+    };
+
+    for (root_changed, edges_changed) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut rows = parse_rows(&current).unwrap();
+        let row = rows.get_mut(&quic).expect("QUIC from the bundled runner");
+        if root_changed {
+            let RowKind::Published { root, .. } = &mut row.kind else {
+                panic!("expected a pinned bundled root");
+            };
+            root.0[0] ^= 1;
+        }
+        if edges_changed {
+            assert!(row.edges.pop_first().is_some());
+        }
+        let prior = encode(&rows);
+        law.write(lock, &prior);
+        let output = format!("program-{root_changed}-{edges_changed}");
+        let build = ["build", "app", "--locked", "-o", &output];
+        if root_changed || edges_changed {
+            let (status, out, err) = run(".", &build);
+            assert_eq!(status, Some(2), "{out}{err}");
+            assert!(err.contains("hirsel.lock is stale under --locked"), "{err}");
+            assert_eq!(
+                err.contains("hirsel.ai/quic@1: root "),
+                root_changed,
+                "{err}"
+            );
+            assert_eq!(
+                err.contains("hirsel.ai/quic@1: edges "),
+                edges_changed,
+                "{err}"
+            );
+            assert!(
+                err.contains("run `hirsel lock .` from the workspace root"),
+                "{err}"
+            );
+            assert_eq!(fs::read(law.path(lock)).unwrap(), prior.as_bytes());
+            assert!(!law.path(&output).exists());
+            PackageLaw::pass(run("app", &["lock", "."]));
+        }
+        PackageLaw::pass(run(".", &build));
+        hirsel_driver_fixtures::run_clean(&law.path(&output), 0);
+        assert_eq!(fs::read(law.path(lock)).unwrap(), current);
+    }
+}

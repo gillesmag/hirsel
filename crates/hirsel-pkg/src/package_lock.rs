@@ -733,7 +733,10 @@ impl Lock {
             Some(prior) => {
                 let changes = differences(&prior.bytes, &rows).join("\n");
                 if let Some(flag) = mode.flag() {
-                    return Err(format!("{NAME} is stale under {flag}:\n{changes}"));
+                    return Err(format!(
+                        "{NAME} is stale under {flag}:\n{changes}\n  \
+                         Review the changes, then run `hirsel lock .` from the workspace root with this toolchain to refresh {NAME}."
+                    ));
                 }
                 Some((derived, format!("updated {NAME}:\n{changes}")))
             }

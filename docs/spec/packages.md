@@ -1017,6 +1017,9 @@ Three flags set a request's mode, with Cargo's meaning. They combine freely, in 
 **`--locked`.** Any of those commands refuses a missing or stale lock and writes nothing. It
 may still fetch pinned content that the store lacks, because a fetch only fills the store with
 verified bytes the manifests already pin.
+An upgraded toolchain can change bundled dependency roots and edges. Review the reported changes,
+then run `hirsel lock .` from the workspace root with the upgraded toolchain before retrying the
+locked command.
 
 **`--offline`.** The request refuses to fetch. Every published root of the closure must
 already be in the store, undamaged, with the commit record of its declared `git` source if it
@@ -1101,7 +1104,7 @@ Roots are always written in full.
 | selection below a floor | `hirsel: <id> is bound to <version> sha256:<Q> (<by>), but <path> requires at least <bound version>`, and for major 0 `requires <bound version> or a later 0.<minor>.x` |
 | two roots for one version | `hirsel: <id> <version> is two roots:` then `  <path> = sha256:<A>` and `  <path> = sha256:<B>`, in path order |
 | missing lock | `hirsel: hirsel.lock is missing under --locked; run hirsel lock` (or `--frozen`) |
-| stale lock | `hirsel: hirsel.lock is stale under --locked:` (or `--frozen`) then the change lines of section 8 |
+| stale lock | `hirsel: hirsel.lock is stale under --locked:` (or `--frozen`) then the change lines of section 8 and the command to refresh the lock |
 | offline, absent | `hirsel: <id> sha256:<P> is not in the package store, and --offline does not fetch (source <source>)` |
 | offline, damaged | `hirsel: <id> sha256:<P> is damaged in the package store, and --offline does not fetch (source <source>)` |
 | bad compressed entry | `hirsel: <id>: <source> is not a package archive: bad compressed entry <i>: <rule>`, the rule one of `not one Zstandard frame`, `no content size`, `content size <n> over <content byte limit>`, `window <n> over <window limit>`, `needs a dictionary`, `checksum mismatch`, `inflates to <n> bytes, not <m>`, `entries inflate past <archive byte limit>` (section 7) |
