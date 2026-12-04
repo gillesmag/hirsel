@@ -4,11 +4,18 @@ import json
 import struct
 
 
-def read_groups(path):
+def read_groups(path, *, expected_count=None):
     source = json.loads(path.read_bytes())
     groups = source['testGroups']
-    if sum(len(group['tests']) for group in groups) != source['numberOfTests']:
+    count = sum(len(group['tests']) for group in groups)
+    if count != source['numberOfTests']:
         raise ValueError(f'{path}: test count mismatch')
+    if expected_count is not None:
+        ids = {test['tcId'] for group in groups for test in group['tests']}
+        if count != expected_count or ids != set(range(1, expected_count + 1)):
+            raise ValueError(f'{path}: expected one test for each tcId 1–{expected_count}')
+        if any(not group['tests'] for group in groups):
+            raise ValueError(f'{path}: empty test group')
     return groups
 
 

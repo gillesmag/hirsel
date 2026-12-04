@@ -15,15 +15,15 @@ def emit_cavp(algorithm, part):
         r'Len = (\d+)\nMsg = ([0-9a-f]+)\nMD = ([0-9a-f]+)',
         path.read_text(encoding='ascii'),
     )
-    expected_count = 129 if part == 'Short' else 128
-    if len(rows) != expected_count:
-        raise ValueError(f'{path}: expected {expected_count} records, got {len(rows)}')
+    lengths = range(0, 1025, 8) if part == 'Short' else range(1816, 102401, 792)
+    if [int(length) for length, _, _ in rows] != list(lengths):
+        raise ValueError(f'{path}: missing, duplicate or out-of-order Len records')
     name = f'cavp_{algorithm}_{part.lower()}_data'
     print(f'fn {name}() -> Inline[(Bytes, Bytes), {len(rows)}] {{')
     print('    [')
     for length, message, digest in rows:
         length = int(length)
-        raw = bytes.fromhex(message)[:length // 8]
+        raw = b'' if length == 0 and message == '00' else bytes.fromhex(message)
         md = bytes.fromhex(digest)
         if len(raw) * 8 != length or len(md) != algorithm // 8:
             raise ValueError(f'{path}: malformed Len={length} record')
