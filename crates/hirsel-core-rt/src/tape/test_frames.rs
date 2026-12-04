@@ -17,7 +17,7 @@ pub(super) const HAND: &[u8] = include_bytes!("testdata/hand-tape.bin");
 pub(super) const MODEL: &[u8] = include_bytes!("testdata/model-f4-tape.bin");
 pub(super) const XXH3: &[u8] = include_bytes!("testdata/xxh3.bin");
 
-pub(super) fn tape_frames(mut bytes: &[u8]) -> Vec<Frame> {
+pub(in crate::tape) fn tape_frames(mut bytes: &[u8]) -> Vec<Frame> {
     let (mut blocks, _) = Blocks::open(|buf| bytes.read(buf)).unwrap();
     let mut decoder = Decoder::default();
     let mut frames = Vec::new();

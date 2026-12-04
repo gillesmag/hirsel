@@ -57,6 +57,11 @@ pub(super) unsafe fn replay_out(
     out: Out,
     space: Option<ReadSpace>,
 ) -> Result<Outcome, Fault> {
+    // Held calls need a replay-owned designation before their words or data
+    // can be delivered. Until then only the empty PORT_NEXT outcomes apply.
+    if op == PORT_NEXT && out.written != 0 {
+        return Err(Fault::Corrupt);
+    }
     let before = r.buffer.len;
     let unix_reply = UnixOperation::describe(op).map(|op| op.reply);
     if let Some(reply) = unix_reply {
@@ -143,7 +148,7 @@ pub(super) unsafe fn replay_out(
     match out.status {
         OK => {}
         ERROR if out.error.0 != 0 => {}
-        ABORTED if op == STOPPED => o.status = Outcome::CANCELLED.status,
+        ABORTED if matches!(op, STOPPED | PORT_NEXT) => o.status = Outcome::CANCELLED.status,
         ABORTED | TIMED_OUT => {
             if matches!(op, EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) {
                 o.error.tag = if out.status == ABORTED { 3 } else { 2 };

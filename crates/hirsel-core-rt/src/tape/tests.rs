@@ -1984,8 +1984,8 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
 
 #[path = "test_frames.rs"]
 mod test_frames;
-use test_frames::{HAND, MODEL, XXH3, tape_frames};
-pub(super) use test_frames::{REVISION, in_task};
+use test_frames::{HAND, MODEL, XXH3};
+pub(super) use test_frames::{REVISION, in_task, tape_frames};
 
 #[path = "key_share_tests.rs"]
 mod key_share_tests;

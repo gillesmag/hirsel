@@ -40,6 +40,11 @@ impl ProviderPort {
         crate::cell::owns(&self.0)
     }
 
+    #[cfg(feature = "record")]
+    pub(crate) fn is_same_cell(&self, cell: &Provider) -> bool {
+        self.is_served() && self.0.state == cell.state
+    }
+
     /// During capture a taped clock still waits on its real cell. Replay
     /// obtains the wake from the stream and has no such source.
     #[cfg(feature = "record")]
@@ -48,11 +53,28 @@ impl ProviderPort {
         if !matches!(
             request.operation,
             CLOCK_IDLE | SLEEP_UNTIL | SLEEP_UNTIL_WALL
-        ) || !crate::recording::owns(&self.0)
-        {
+        ) {
             return None;
         }
-        let source = crate::recording::source(&self.0, request.handle)?;
+        self.cell_source(request.handle)
+    }
+
+    #[cfg(feature = "record")]
+    pub(crate) fn waits_on_local_cell(&self, request: &Request) -> bool {
+        use hirsel_core_ids::host_op::PORT_NEXT;
+        if request.operation == PORT_NEXT {
+            self.cell_source(request.handle).is_some()
+        } else {
+            self.clock_source(request).is_some()
+        }
+    }
+
+    #[cfg(feature = "record")]
+    fn cell_source(&self, handle: u64) -> Option<(Provider, u64)> {
+        if !crate::recording::owns(&self.0) {
+            return None;
+        }
+        let source = crate::recording::source(&self.0, handle)?;
         crate::cell::owns(&source.0).then_some(source)
     }
 

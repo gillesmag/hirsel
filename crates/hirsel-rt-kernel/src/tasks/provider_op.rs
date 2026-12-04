@@ -530,11 +530,24 @@ unsafe fn slow(
     start: Start,
     delivery: ProviderDelivery<'_>,
 ) -> crate::provider::Outcome {
-    let provider = *provider;
-    // SAFETY: forwarded.
+    // SAFETY: the current fiber owns the context and the request.
+    let mut op = unsafe { Operation::new(context, provider, request, token) };
+    // SAFETY: the frame outlives every park; the scheduler clears no field.
     unsafe {
-        let outcome = parked(task, &provider, request, token, start);
-        delivered(context, &provider, request, token, outcome, delivery)
+        let mut next = op.begin(start);
+        loop {
+            match next {
+                Next::Park => {
+                    (*task).operation = &mut op;
+                    park_operation(task);
+                    next = op.advance(None);
+                }
+                Next::Done(outcome) => {
+                    (*task).operation = ptr::null_mut();
+                    return delivered(context, &op.provider, request, token, outcome, delivery);
+                }
+            }
+        }
     }
 }
 /// The end of an operation that left the fast path, in either form.
@@ -672,37 +685,6 @@ unsafe fn park_returnable(task: *mut Task, op: *mut Operation) {
 pub(super) unsafe fn give_back(task: *mut Task) {
     // SAFETY: the active task owns its record.
     unsafe { (*task).stackless = true };
-}
-/// The rest of an operation that parks: in W after its first wait, or in I
-/// after its issue. The provider is copied before the first park.
-#[cold]
-#[inline(never)]
-unsafe fn parked(
-    task: *mut Task,
-    provider: &ProviderPort,
-    request: *mut crate::provider::Request,
-    token: u64,
-    start: Start,
-) -> Option<crate::provider::Outcome> {
-    // SAFETY: the current fiber owns the context and the request.
-    let mut op = unsafe { Operation::new((*task).running.context, provider, request, token) };
-    // SAFETY: the frame outlives every park; the scheduler clears no field.
-    unsafe {
-        let mut next = op.begin(start);
-        loop {
-            match next {
-                Next::Park => {
-                    (*task).operation = &mut op;
-                    park_operation(task);
-                    next = op.advance(None);
-                }
-                Next::Done(produced) => {
-                    (*task).operation = ptr::null_mut();
-                    return produced;
-                }
-            }
-        }
-    }
 }
 /// Test-only: make the scheduler call the first `wait` (switch out and back),
 /// to compare against the direct call.

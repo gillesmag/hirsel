@@ -1,4 +1,89 @@
 use super::*;
+use crate::provider::{ABORT_CANCEL, Provider, port::ProviderPort};
+
+/// One issued PORT_NEXT, in the order the port registered it.
+pub struct ParkedPortNext {
+    pub task: u64,
+    pub request: *mut crate::provider::Request,
+}
+
+/// Retarget a port's issued waits after the home tape has recorded or checked
+/// their issues at the crossing. Validation precedes every retarget.
+///
+/// # Safety
+/// The caller owns the running Unit and supplies its port's registration
+/// tokens in order with no duplicates, as well as that port's exact root
+/// handle. `issue` must only write or check the tape. It cannot run the
+/// scheduler, change the requests or retain access to them.
+pub unsafe fn promote_port_nexts(
+    source: Provider,
+    root: u64,
+    tokens: &[u64],
+    target: Provider,
+    issue: impl FnOnce(&[ParkedPortNext]) -> Option<u64>,
+) -> bool {
+    let active = crate::tasks::current_task();
+    // SAFETY: the running Unit owns the scheduler and every parked frame.
+    unsafe {
+        let Some(active) = active.as_ref() else {
+            return false;
+        };
+        let Some(home) = active
+            .running
+            .group
+            .filter(|home| home.owns_provider(&target))
+        else {
+            return false;
+        };
+        let run = active.run;
+        let mut operations = Vec::with_capacity(tokens.len());
+        let mut waits = Vec::with_capacity(tokens.len());
+        for &token in tokens {
+            let Some(task) = (*run)
+                .parked
+                .get(token)
+                .and_then(|&key| (*run).tasks.resolve(key))
+            else {
+                return false;
+            };
+            let task = task.as_ref();
+            let Some(member) = task.running.group.filter(|member| member.same(home)) else {
+                return false;
+            };
+            if task.state != State::Provider {
+                return false;
+            }
+            let op = &*task.operation;
+            let request = &*op.request;
+            if !matches!(op.state, OperationState::Issued { deadline: 0 })
+                || !op.provider.is_same_cell(&source)
+                || request.operation != hirsel_core_ids::host_op::PORT_NEXT
+                || request.handle != root
+            {
+                return false;
+            }
+            operations.push(task.operation);
+            waits.push(ParkedPortNext {
+                task: member.task,
+                request: op.request,
+            });
+        }
+        let Some(handle) = issue(&waits) else {
+            return false;
+        };
+        for operation in operations {
+            let op = &mut *operation;
+            if home.replaying() {
+                // Replay owns subsequent readiness, including quiescence.
+                op.provider.abort(op.request, op.token, ABORT_CANCEL);
+                (*run).parked.remove(op.token);
+            }
+            (*op.request).handle = handle;
+            op.provider = *ProviderPort::borrow(&target);
+        }
+        true
+    }
+}
 
 #[cfg(feature = "record")]
 pub fn provider_group() -> Option<crate::recording::group::Group> {
@@ -380,6 +465,7 @@ impl Scheduler {
                         }
                         Turn::Done(_)
                             if (*target).state == State::Provider
+                                && (*(*target).operation).provider.driven_by(group)
                                 && matches!(
                                     (*(*target).operation).state,
                                     OperationState::Issued { .. }

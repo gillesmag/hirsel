@@ -282,10 +282,9 @@ pub(super) unsafe extern "C" fn deliver(
     outcome: Outcome,
 ) -> Outcome {
     let cell = cell_of(state);
-    if cell.delivering.load(std::sync::atomic::Ordering::Acquire) == 0 {
-        return outcome;
-    }
-    let pending = {
+    let pending = if cell.delivering.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        None
+    } else {
         let mut s = cell.lock();
         let entry = s.delivering.remove(&(r as usize));
         if entry.is_some() {
@@ -295,6 +294,10 @@ pub(super) unsafe extern "C" fn deliver(
         entry
     };
     let Some(d) = pending else {
+        // SAFETY: delivery runs in the task and pins the request.
+        if outcome.status == Outcome::CANCELLED.status && unsafe { (*r).operation } == PORT_NEXT {
+            return unsafe { crate::provide::deliver_cancel(r, outcome) };
+        }
         return outcome;
     };
     // SAFETY: the source's deliver with its own handle, in the task.

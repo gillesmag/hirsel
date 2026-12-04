@@ -155,6 +155,7 @@ unsafe fn grant(
     registry: &Registry,
     word: u64,
 ) -> Result<Grant, &'static str> {
+    let restricted_word = word;
     let read_only = word & DIR_READ_ONLY != 0;
     let word = word & !DIR_READ_ONLY;
     let (provider, h) = if word & DYNAMIC_GRANT == 0 {
@@ -195,7 +196,7 @@ unsafe fn grant(
         let provider = unsafe { &*grant.provider };
         if !dispatch::owns(provider) {
             return Err(
-                if crate::provide::dir_mount(provider, grant.handle).is_some() {
+                if dir_grants::resolve(restricted_word, provider, grant.handle).is_some() {
                     SERVED_DIR
                 } else {
                     VIRTUAL

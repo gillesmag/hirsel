@@ -16,9 +16,14 @@ use calls::{Calls, PortCall, collect, settle};
 use cells::{Cells, cell, live, provide_port};
 #[cfg(feature = "record")]
 pub(crate) use cells::{dir_mount, live_clock};
+
+#[cfg(all(test, feature = "record"))]
+pub(crate) use cells::parked_dir_nexts;
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
-use wake::{ready_all, ready_servers};
+#[cfg(feature = "record")]
+pub(crate) use wake::deliver_cancel;
+use wake::{deliver, ready_all, ready_servers};
 pub(crate) mod random;
 mod replies;
 pub(crate) mod udp;
@@ -885,18 +890,6 @@ unsafe extern "C" fn abort(
             Outcome::default()
         }
     }
-}
-
-/// D: a port operation the scheduler cancelled in I records its cause.
-unsafe extern "C" fn deliver(_: *mut u8, request: *mut Request, outcome: Outcome) -> Outcome {
-    if outcome.status == 1 {
-        // SAFETY: deliver runs in the task, which owns its context.
-        unsafe {
-            let observed = tasks::check_cancel(tasks::current_context(), (*request).site);
-            debug_assert_eq!(observed, 1);
-        }
-    }
-    outcome
 }
 
 unsafe fn files<'a>(context: *mut Context) -> &'a host_file::Files {

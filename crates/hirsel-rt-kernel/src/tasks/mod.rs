@@ -514,7 +514,7 @@ impl Scheduler {
                     !op.provider.is_served()
                         && !(*task).running.group
                             .is_some_and(|group| op.provider.driven_by(group))
-                        && op.provider.clock_source(&*op.request).is_none()
+                        && !op.provider.waits_on_local_cell(&*op.request)
                 })
         }
         #[cfg(not(feature = "record"))]
@@ -858,7 +858,8 @@ pub(crate) fn check_idle_tls() {
 pub mod tape_tasks;
 #[cfg(feature = "record")]
 pub use tape_tasks::{
-    attach_tape, before_tape_frame, detach_tape, group_index, provider_group, provider_pump,
+    ParkedPortNext, attach_tape, before_tape_frame, detach_tape, group_index, promote_port_nexts,
+    provider_group, provider_pump,
 };
 #[cfg(feature = "record")]
 use tape_tasks::{live_index, replay_boundary, replay_boundary_for};

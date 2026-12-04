@@ -430,6 +430,8 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         let result = match frame {
             Ok(Frame::Done { gap, task, out })
                 if task == schedule::task(cell)
+                    && (unsafe { (*r).operation } != PORT_NEXT
+                        || (out.status == ABORTED) == (why == Some(ABORT_CANCEL)))
                     && live.schedule.last.checked_add(gap) == Some(live.schedule.events) =>
             {
                 let space = rep.pending_reads.remove(&key);

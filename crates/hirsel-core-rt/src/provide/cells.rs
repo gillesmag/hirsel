@@ -100,6 +100,15 @@ pub(crate) fn dir_mount(
     provider: &Provider,
     generation: u64,
 ) -> Option<crate::tape::dir_grants::Mount> {
+    with_dir_mount(provider, generation, |_, mount| mount)
+}
+
+#[cfg(feature = "record")]
+fn with_dir_mount<R>(
+    provider: &Provider,
+    generation: u64,
+    read: impl FnOnce(&Port, crate::tape::dir_grants::Mount) -> R,
+) -> Option<R> {
     if !owns(provider) || generation == 0 {
         return None;
     }
@@ -111,7 +120,18 @@ pub(crate) fn dir_mount(
     if port.vocab != Vocab::Dir || port.root != generation || !live(provider.state, generation) {
         return None;
     }
-    port.mount
+    Some(read(&port, port.mount?))
+}
+
+#[cfg(all(test, feature = "record"))]
+pub(crate) fn parked_dir_nexts(
+    provider: &Provider,
+    generation: u64,
+    mount: crate::tape::dir_grants::Mount,
+) -> Option<Vec<u64>> {
+    with_dir_mount(provider, generation, |port, found| {
+        (found == mount).then(|| port.servers.iter().map(|&(token, _)| token).collect())
+    })?
 }
 
 impl Cells {

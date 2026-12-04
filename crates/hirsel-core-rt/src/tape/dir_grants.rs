@@ -1,5 +1,7 @@
 //! Names of the root directories constructed by `provide.dir`.
 use super::{schedule::TapeState, tasks, units};
+use hirsel_core_ids::host_op::DIR_READ_ONLY;
+use hirsel_rt_kernel::provider::Provider;
 use std::num::NonZeroU64;
 
 /// One successful mount in its home Unit's construction order. The cell's
@@ -8,6 +10,21 @@ use std::num::NonZeroU64;
 pub(crate) struct Mount {
     stream: u32,
     ordinal: NonZeroU64,
+}
+
+/// A checked root grant. Its restriction belongs to the word, while both
+/// forms name the same mount.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Grant {
+    mount: Mount,
+    read_only: bool,
+}
+
+pub(super) fn resolve(word: u64, provider: &Provider, root: u64) -> Option<Grant> {
+    Some(Grant {
+        mount: crate::provide::dir_mount(provider, root)?,
+        read_only: word & DIR_READ_ONLY != 0,
+    })
 }
 
 /// Number a successful construction without allocating an object slot in
@@ -27,6 +44,9 @@ pub(crate) fn created() -> Option<Mount> {
         }
     })
 }
+
+#[cfg(test)]
+mod promotion_tests;
 
 #[cfg(test)]
 mod tests {
@@ -86,6 +106,20 @@ mod tests {
                     };
                     assert_eq!(dir_mount(&port, root), Some(expected));
                     let alias = a | hirsel_core_ids::host_op::DIR_READ_ONLY;
+                    assert_eq!(
+                        super::resolve(a, &port, root),
+                        Some(Grant {
+                            mount: expected,
+                            read_only: false,
+                        }),
+                    );
+                    assert_eq!(
+                        super::resolve(alias, &port, root),
+                        Some(Grant {
+                            mount: expected,
+                            read_only: true,
+                        }),
+                    );
                     let registry = &(*hirsel_rt_host::host_file::files(context)).registry;
                     let grants = item_grants::resolve(
                         context,

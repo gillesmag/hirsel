@@ -136,7 +136,11 @@ impl Group {
     }
 
     pub fn drives_replay(self, provider: Provider) -> bool {
-        provider.state == self.owner.provider_state() && self.replaying()
+        self.owns_provider(&provider) && self.replaying()
+    }
+
+    pub(crate) fn owns_provider(self, provider: &Provider) -> bool {
+        provider.state == self.owner.provider_state()
     }
 
     pub fn seal_deadlock(self) -> Result<(), Deadlock> {
