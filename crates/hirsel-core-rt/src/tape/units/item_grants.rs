@@ -265,6 +265,25 @@ unsafe fn grant(
     })
 }
 
+/// A directory that `MKDTEMP` or `OPEN_DIR` created under a granted `Dir`
+/// keeps that grant, so a value that carries it to another unit snapshots
+/// it with its granted directory's authority; the word's own restriction
+/// narrows it further where it crosses. Recorded and replayed alike.
+pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, created: usize) {
+    if !matches!(op, MKDTEMP | OPEN_DIR) {
+        return;
+    }
+    if let Some(
+        grant @ CrossGrant::Granted {
+            kind: format::DIR_KIND,
+            ..
+        },
+    ) = live.grants.get(&parent).cloned()
+    {
+        live.grants.insert(created, grant);
+    }
+}
+
 /// An `Env` or `Cred` grant, whose registry handle is the run's own grant.
 /// An `Env` is read where it is used, so it needs no tape object behind
 /// it; a `Cred`'s fetches reach the source behind its grant's tape handle.

@@ -1,5 +1,6 @@
 mod capacity;
 mod clients;
+mod dirs;
 mod entries;
 mod handles;
 mod helpers;

@@ -118,9 +118,26 @@ fn capability(
             .unwrap()
             .push(rules);
     }
-    let grant = super::super::item_grants::CrossGrant::granted(kind, stored);
+    // A read-only Dir keeps its restriction where it arrives: its word
+    // carries the right a write refuses at, and its grant is the read-only
+    // Dir grant the recorder kept, so a value that carries it on snapshots
+    // it again with kind 17.
+    let read_only = kind == format::READ_ONLY_DIR_KIND;
+    let grant = if read_only {
+        if !stored.is_empty() {
+            return Err(Unpacked::Layout);
+        }
+        super::super::item_grants::CrossGrant::granted(format::DIR_KIND, vec![1])
+    } else {
+        super::super::item_grants::CrossGrant::granted(kind, stored)
+    };
     live.grants.insert(ordinal as usize, grant);
-    Ok(registry.grant(at.provider, handle(at.generation, ordinal as usize)))
+    let word = registry.grant(at.provider, handle(at.generation, ordinal as usize));
+    Ok(if read_only {
+        word | hirsel_core_ids::host_op::DIR_READ_ONLY
+    } else {
+        word
+    })
 }
 
 fn virtual_clock(
