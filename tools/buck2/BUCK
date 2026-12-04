@@ -376,6 +376,7 @@ export_file(name = "defs.bzl", mode = "reference", visibility = ["PUBLIC"])
 # Python sources shared by tool tests.
 [export_file(name = tool, src = tool, mode = "reference", visibility = ["PUBLIC"]) for tool in [
     "event_logs.py",
+    "test_qualification.py",
     "generated.py",
     "merging.py",
     "fmt.py",

@@ -72,6 +72,7 @@ class Cycle(unittest.TestCase):
         shutil.copyfile(ROOT / 'tools/toolchain-dist/full-tests', self.author / 'tools/toolchain-dist/full-tests')
         (self.author / 'tools/toolchain-dist/full-tests').chmod(0o755)
         shutil.copyfile(ROOT / 'tools/buck2/event_logs.py', self.author / 'tools/buck2/event_logs.py')
+        shutil.copyfile(ROOT / 'tools/buck2/test_qualification.py', self.author / 'tools/buck2/test_qualification.py')
         self.base = self.commit('base', notes='base')
         for name in ('checkout', 'aggregate-checkout', 'canary-checkout', 'tests-checkout'):
             self.git('worktree', 'add', '-q', '--detach', self.share / name, self.base)
@@ -124,6 +125,11 @@ class Cycle(unittest.TestCase):
                 for target in test_targets:
                     print(target)
                 sys.exit(0)
+            platform = 'root//tools/buck2:checked#1234'
+            if sys.argv[1] == 'cquery':
+                for target in sys.argv[-1].removeprefix('set(').removesuffix(')').split():
+                    print(f'{{target}} ({{platform}})')
+                sys.exit(0)
             if sys.argv[1] == 'test':
                 targets = [arg for arg in sys.argv[2:] if arg.startswith(('root//', '//'))]
                 head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
@@ -133,7 +139,16 @@ class Cycle(unittest.TestCase):
                             if Path('test-outcomes.json').exists() else {{}})
                 report_path = Path(sys.argv[sys.argv.index('--build-report') + 1])
                 event_path = Path(sys.argv[sys.argv.index('--event-log') + 1])
-                results, events, exit_code = {{}}, [], 0
+                def event(kind, **row):
+                    return dict(Event=dict(timestamp=[1796247514, 0], data={{kind: dict(data=row)}}))
+
+                results, exit_code = {{}}, 0
+                events = [
+                    event('SpanStart', Command={{}}),
+                    event('Instant', VersionControlRevision=dict(git_revision=head, has_local_changes=False),
+                          TargetPatterns=dict(target_patterns=[dict(value=target) for target in targets]),
+                          BuildPhaseEnd=dict(status=1)),
+                ]
                 any_infra = False
                 for target in targets:
                     mode = outcomes.get(target, 'pass')
@@ -143,7 +158,7 @@ class Cycle(unittest.TestCase):
                         exit_code = 3
                         print('Remote Execution Error')
                     elif mode == 'fail':
-                        results[target] = {{'success': 'SUCCESS'}}
+                        results[target] = dict(success='SUCCESS', configured={{platform: dict(success='SUCCESS')}})
                         exit_code = exit_code or 32
                         events.append({{
                             'Event': {{
@@ -154,11 +169,13 @@ class Cycle(unittest.TestCase):
                             }}
                         }})
                     else:
-                        results[target] = {{'success': 'SUCCESS'}}
-                        run = dict(suite=dict(target_label=dict(label=dict(name=target.split(':')[1]))),
+                        results[target] = dict(success='SUCCESS', configured={{platform: dict(success='SUCCESS')}})
+                        name = target.split(':')[1]
+                        run = dict(suite=dict(suite_name=name, target_label=dict(
+                                       label=dict(name=name), configuration=dict(full_name=platform))),
                                    command_report=dict(status=dict(Success={{}}), details=dict(
-                                       command_kind=dict(command=dict(LocalCommand={{}})))))
-                        events.append(dict(Event=dict(data=dict(SpanEnd=dict(data=dict(TestRun=run))))))
+                                       command_kind=dict(command=dict(LocalCommand={{}})), signed_exit_code=0)))
+                        events.append(event('SpanEnd', TestRun=run))
                         events.append({{
                             'Event': {{
                                 'timestamp': [1796247514, 0],
@@ -167,6 +184,7 @@ class Cycle(unittest.TestCase):
                                 }}}}}}}},
                             }}
                         }})
+                events.append(event('SpanEnd', Command={{}}))
                 report_path.write_text(json.dumps({{
                     'success': not any_infra,
                     'error_category': 'INFRA' if any_infra else None,

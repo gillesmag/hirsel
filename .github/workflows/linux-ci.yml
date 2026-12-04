@@ -192,23 +192,7 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Run the stock deploy golden path
-        run: |
-          events="$RUNNER_TEMP/deploy-golden-path.pb.zst"
-          .buck2/bin/buck2 test -j4 --ignore-tests-attribute --event-log "$events" \
-            //:core-deploy-e2e-golden-path
-          PYTHONPATH=tools/buck2 python3 -B - "$events" <<'PY'
-          import sys
-          from event_logs import NoTestHistory, passing_execution, test_results
-
-          results = test_results(sys.argv[1], history=NoTestHistory(), all_results=True)
-          if len(results) != 1 or results[0][0] != 'core-deploy-e2e-golden-path':
-              sys.exit('Expected one passing deploy golden path verdict')
-          result = results[0][1]
-          execution = passing_execution(result, fresh=True)
-          if execution is None:
-              sys.exit('Expected a fresh successful deploy golden path execution')
-          print(f'Deploy golden path passed ({execution})')
-          PY
+        run: tools/toolchain-dist/full-tests --fresh -j4 --target //:core-deploy-e2e-golden-path
 
   cargo:
     name: Cargo release build and laws

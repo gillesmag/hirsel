@@ -247,7 +247,7 @@ class Checkout:
                     if errors:
                         return "unknown", {}, [], errors, None
                     prepared = head
-                verdict, verdicts, universe, errors = self._run_full_tests_shard(shard_index, total_shards)
+                verdict, verdicts, universe, errors = self._run_full_tests_shard(head, shard_index, total_shards)
                 if verdict != "unknown" or fresh:
                     return verdict, verdicts, universe, errors, prepared
                 fresh = True
@@ -255,7 +255,7 @@ class Checkout:
             self.kill_buck()
             shutil.rmtree(self.scratch, ignore_errors=True)
 
-    def _run_full_tests_shard(self, shard_index, total_shards):
+    def _run_full_tests_shard(self, head, shard_index, total_shards):
         env = self.build_env()
         report_path = self.scratch / "verdicts.json"
         report_path.unlink(missing_ok=True)
@@ -281,8 +281,13 @@ class Checkout:
         verdicts = {target: outcome if outcome in ("pass", "fail") else "unknown"
                     for target, outcome in verdicts.items()}
         selected = report.get("selected_targets")
-        incomplete = (not universe or type(selected) is not int or selected != len(verdicts)
-                      or not verdicts.keys() <= set(universe) or "unknown" in verdicts.values())
+        expected = set(universe[shard_index - 1::total_shards])
+        if (report.get("version") != 1 or report.get("sha") != head or report.get("local_changes") is not False
+                or report.get("shard") != f"{shard_index}/{total_shards}" or report.get("partial") is not True
+                or not universe or universe != sorted(set(universe)) or report.get("total_targets") != len(universe)
+                or type(selected) is not int or selected != len(verdicts) or verdicts.keys() != expected):
+            return "incomplete", {}, [], ["full-tests receipt does not match the candidate's exact shard"]
+        incomplete = "unknown" in verdicts.values()
         if incomplete:
             verdict = "incomplete"
             if not errors:

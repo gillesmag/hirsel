@@ -15,6 +15,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools/toolchain-dist/full-tests"
 EVENT_LOGS = ROOT / "tools/buck2/event_logs.py"
+QUALIFICATION = ROOT / "tools/buck2/test_qualification.py"
+SHA = "a" * 40
+CONFIG = "root//tools/buck2:checked#1234"
 
 loader = SourceFileLoader("full_tests", str(SCRIPT))
 entry = module_from_spec(spec_from_loader(loader.name, loader))
@@ -63,6 +66,9 @@ class FullTestsCliTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name) / "repo"
         self.root.mkdir()
+        (self.root / ".git/refs").mkdir(parents=True)
+        (self.root / ".git/objects").mkdir()
+        (self.root / ".git/HEAD").write_text(SHA + "\n")
         (self.root / "buck-out").mkdir()
         (self.root / "tools/toolchain-dist").mkdir(parents=True)
         (self.root / "tools/buck2").mkdir(parents=True)
@@ -70,6 +76,7 @@ class FullTestsCliTest(unittest.TestCase):
         shutil.copyfile(SCRIPT, self.root / "tools/toolchain-dist/full-tests")
         (self.root / "tools/toolchain-dist/full-tests").chmod(0o755)
         shutil.copyfile(EVENT_LOGS, self.root / "tools/buck2/event_logs.py")
+        shutil.copyfile(QUALIFICATION, self.root / "tools/buck2/test_qualification.py")
         self.calls = Path(scratch.name) / "calls.jsonl"
         self.targets = [f"root//:suite-{i:02d}" for i in range(19)]
         self.write_fake_law_board()
@@ -83,7 +90,8 @@ class FullTestsCliTest(unittest.TestCase):
                 out.write(json.dumps({{"tool": "law_board", "argv": sys.argv[1:]}}) + "\\n")
             """))
 
-    def write_fake_buck(self, statuses=None, build_failures=None, infra_targets=None, cached=()):
+    def write_fake_buck(self, statuses=None, build_failures=None, infra_targets=None, cached=(),
+                        *, observed_sha=SHA, observed_config=CONFIG, duplicate=False, command_exit=0):
         statuses = statuses or {}
         build_failures = set(build_failures or ())
         infra_targets = set(infra_targets or ())
@@ -100,6 +108,10 @@ class FullTestsCliTest(unittest.TestCase):
                 # Emit reverse order to prove full-tests sorts deterministically.
                 for target in reversed({self.targets!r}):
                     print(target)
+                sys.exit(0)
+            if argv[0] == "cquery":
+                for target in argv[-1].removeprefix("set(").removesuffix(")").split():
+                    print(target + " (" + {CONFIG!r} + ")")
                 sys.exit(0)
             if argv[0] == "log" and argv[1] == "show":
                 sys.stdout.write(Path(argv[2]).read_text())
@@ -120,7 +132,15 @@ class FullTestsCliTest(unittest.TestCase):
             infra_targets = {sorted(infra_targets)!r}
 
             results = {{}}
-            events = []
+            def event(kind, **row):
+                return dict(Event=dict(timestamp=[1796247514, 0], data={{kind: dict(data=row)}}))
+
+            events = [
+                event("SpanStart", Command={{}}),
+                event("Instant", VersionControlRevision=dict(git_revision={observed_sha!r}, has_local_changes=False),
+                      TargetPatterns=dict(target_patterns=[dict(value=target) for target in targets]),
+                      BuildPhaseEnd=dict(status=1)),
+            ]
             exit_code = 0
             any_build_fail = False
             any_infra = False
@@ -137,25 +157,23 @@ class FullTestsCliTest(unittest.TestCase):
                     exit_code = 3
                     print("Remote Execution Error")
                     continue
-                results[target] = {{"success": "SUCCESS"}}
+                results[target] = dict(success="SUCCESS", configured={{{CONFIG!r}: dict(success="SUCCESS")}})
                 status = statuses.get(target, 1)
                 if status in (2, 5, 6):
                     exit_code = exit_code or 32
                 elif status == 11:
                     exit_code = exit_code or 32
                 remote = dict(RemoteCommand=dict(cache_hit=target in {cached!r}))
-                report = dict(status=dict(Success={{}}), details=dict(command_kind=dict(command=remote)))
+                report = dict(status=dict(Success={{}}), details=dict(command_kind=dict(command=remote),
+                                                                    signed_exit_code={command_exit!r}))
                 label = dict(name=target.split(":")[1])
-                execution = dict(suite=dict(target_label=dict(label=label)), command_report=report)
-                events.append(dict(Event=dict(data=dict(SpanEnd=dict(data=dict(TestRun=execution))))))
-                events.append({{
-                    "Event": {{
-                        "timestamp": [1796247514, 0],
-                        "data": {{"Instant": {{"data": {{"TestResult": {{
-                            "name": target, "status": status, "duration_us": 1000, "details": "",
-                        }}}}}}}},
-                    }}
-                }})
+                execution = dict(suite=dict(suite_name=label["name"],
+                                 target_label=dict(label=label, configuration=dict(full_name={observed_config!r}))),
+                                 command_report=report)
+                events.append(event("SpanEnd", TestRun=execution))
+                result = event("Instant", TestResult=dict(name=target, status=status, duration_us=1000, details=""))
+                events.extend([result] * (2 if {duplicate!r} else 1))
+            events.append(event("SpanEnd", Command={{}}))
             if report_path is not None:
                 report_path.write_text(json.dumps({{
                     "success": not (any_build_fail or any_infra),
@@ -259,6 +277,18 @@ class FullTestsCliTest(unittest.TestCase):
         report = json.loads(receipt.read_text())
         self.assertEqual(report["verdicts"], {"//:suite-04": "unknown"})
         self.assertEqual(report["executions"], {"//:suite-04": "cached"})
+
+    def test_partial_selection_rejects_mismatched_execution_evidence(self):
+        for defect in (dict(observed_sha="b" * 40), dict(observed_config="wrong"),
+                       dict(duplicate=True), dict(command_exit=9)):
+            with self.subTest(defect=defect):
+                self.write_fake_buck(**defect)
+                done = self.run_cli("--target", "//:suite-04")
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("no passing execution for //:suite-04", done.stderr)
+        self.write_fake_buck()
+        done = self.run_cli("--target", "//:suite-04")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_infra_and_timeout_statuses_classify_distinctly(self):
         shard2 = entry.select_shard(self.targets, (2, 8))
