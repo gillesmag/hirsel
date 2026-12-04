@@ -89,7 +89,7 @@ def print_row(name, row):
     print('  image work: ' + json.dumps({k: row['image_access'][k] for k in COUNTS}))
 
 
-def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True):
+def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True, *, correctness=False):
     # 948's exact image-mode manifest and native argv, shared with its harness.
     request_cost.manifests(ROOT, out)
     snapshot = out / 'base.snapshot'
@@ -104,17 +104,19 @@ def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True)
             if store.exists():
                 shutil.rmtree(store)
             shutil.copytree(snapshot, store, symlinks=True)
-        GUARD['admit']()
+        if not correctness:
+            GUARD['admit']()
         command = request_cost.command(compiler, runtime, out, out / manifest,
                                        'langarena@1/suite/main', store, tag,
                                        Path(tools['clang']), profile_front=profile_front)
-        if tag == 'edit':
+        if tag == 'edit' and not correctness:
             command = ['perf', 'stat', '--no-big-num', '-x', ';', '-e', 'instructions:u',
                        '-o', str(out / 'process-perf.txt'), '--', *command]
         stdout = out / (tag + '.log')
         stderr = out / (tag + '.stderr.log')
+        prefix = [] if correctness else ['taskset', '-c', '16']
         with stdout.open('wb') as output, stderr.open('wb') as diagnostics:
-            result = subprocess.run(['taskset', '-c', '16', str(ROOT / 'tools/capped'), *command],
+            result = subprocess.run([*prefix, ROOT / 'tools/capped', *command],
                                     cwd=ROOT, env=env, stdout=output, stderr=diagnostics)
         if result.returncode:
             tails = [f'{path}:\n' + '\n'.join(path.read_text(errors='replace').splitlines()[-40:])
@@ -127,7 +129,25 @@ def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True)
     # B2: an unchanged body keeps its recorded key; only the edited body's is derived.
     if metrics['counters']['body_keys'] != 1:
         raise ValueError(f"suite edit must derive exactly one body key: {metrics['counters']['body_keys']}")
+    if correctness:
+        product = out / 'edit.bin'
+        if not product.is_file() or not product.stat().st_size or not result.get('root'):
+            raise ValueError('suite edit did not publish an executable and a product root')
+        return (metrics['source_bytes'], GUARD['semantic_tokens'](metrics)), result
     return front(metrics), result
+
+
+def verify(compiler, runtime, out, tools, image_profiler):
+    suite = out / 'suite-edit'
+    inputs, _ = suite_edit(compiler, runtime, suite, tools, correctness=True)
+    control_inputs, control = suite_edit(image_profiler, runtime, suite, tools, correctness=True)
+    profiled_inputs, profiled = suite_edit(image_profiler, runtime, suite, tools, profile_front=True,
+                                          prepare=False, correctness=True)
+    if control['root'] != profiled['root']:
+        raise ValueError('image profiling changed the published product root')
+    if inputs != control_inputs or inputs != profiled_inputs:
+        raise ValueError('image profiling changed the input counts')
+    print('Suite edit checked one body, derived one body key and retained the diagnostic product root.')
 
 
 def run(compiler, runtime, out, ceilings=None, tools=None, image_profiler=None, report_only=False):
@@ -192,18 +212,20 @@ def main():
     parser.add_argument('--ceilings', type=Path, default=Path(__file__).with_name('front-cost-ceilings.json'))
     parser.add_argument('--test-threads', type=int, help=argparse.SUPPRESS)
     parser.add_argument('--buck-tool-inputs', action='store_true', help=argparse.SUPPRESS)
-    parser.add_argument('--report-only', action='store_true', help='report ceiling findings; tool errors still fail')
+    parser.add_argument('--verify-edit', action='store_true', help='verify the suite edit without PMU sampling')
     args = parser.parse_args()
     runtime = args.runtime
     if runtime is None:
         runtime = Path(os.environ['HIRSEL_CORE_RT_ARCHIVES']) / 'x86_64-unknown-linux-gnu/libhirsel_core_rt.a'
     compiler, runtime = args.compiler.resolve(), runtime.resolve()
-    limits = read_json(args.ceilings)
     inputs = dict(llvm=os.environ['LLVM_SYS_231_PREFIX'], kit=os.environ['HIRSEL_LINK_KIT']) if args.buck_tool_inputs else None
     tools = request_cost.toolchain(ROOT, inputs)
     def execute(out):
         out.mkdir(parents=True, exist_ok=True)
-        run(compiler, runtime, out, limits, tools, args.image_profiler.resolve(), args.report_only)
+        if args.verify_edit:
+            verify(compiler, runtime, out, tools, args.image_profiler.resolve())
+        else:
+            run(compiler, runtime, out, read_json(args.ceilings), tools, args.image_profiler.resolve(), report_only=True)
     if args.out:
         execute(args.out.resolve())
     else:

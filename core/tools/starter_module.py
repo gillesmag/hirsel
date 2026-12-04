@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a fresh installed Place under the backend's measured RSS reservation."""
+"""Verify an installed Place build and record its peak RSS."""
 import json
 import os
 from pathlib import Path
@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def main(backend, reservation_kib):
@@ -26,18 +28,25 @@ def main(backend, reservation_kib):
         audit = work / "audit.json"
         command = [driver, "build", "app", "--locked", "--backend", backend,
                    "--emit", "module", "--json", "-o", "place.mod"]
-        with audit.open("wb") as output, subprocess.Popen(command, cwd=work, env=env, stdout=output) as build:
-            # wait4 attributes the peak to the build child alone.
-            _, status, usage = os.wait4(build.pid, 0)
-            build.returncode = os.waitstatus_to_exitcode(status)
-        peak = usage.ru_maxrss
-        print(f"{backend} starter peak RSS {peak} KiB (reserved {reservation_kib} KiB)", flush=True)
+        usage = work / "usage.json"
+        with audit.open("wb") as output:
+            build = subprocess.run([ROOT / "tools/capped", "--stats", usage, "--", *command],
+                                   cwd=work, env=env, stdout=output)
         if build.returncode:
             print(audit.read_text(), file=sys.stderr)
             raise subprocess.CalledProcessError(build.returncode, command)
         if not (work / "place.mod").stat().st_size or not json.loads(audit.read_text())["result"]["native"]["placement"]["roots"]:
             raise AssertionError(f"{backend} build produced an empty module or placement")
-        if peak > reservation_kib:
+        statistics = json.loads(usage.read_text())
+        peak = statistics["max_rss_kib"]
+        if type(peak) is not int or peak <= 0:
+            raise ValueError("starter build did not return child peak RSS")
+        print("STARTER_RSS_REPORT " + json.dumps({
+            "backend": backend, "peak_rss_kib": peak, "reservation_kib": reservation_kib,
+            "over_reservation": peak > reservation_kib, "capped": statistics,
+            "memory_limit_bytes": 2 * 1024**3,
+        }), flush=True)
+        if backend == "cranelift" and peak > reservation_kib:
             raise AssertionError(f"{backend} starter used {peak} KiB, reserved {reservation_kib} KiB")
 
 

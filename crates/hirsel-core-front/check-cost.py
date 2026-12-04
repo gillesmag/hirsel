@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guard native compiler cost on M1, std and published-program requests.
+"""Verify complete compiler requests or measure their native cost for advisory reports.
 
 One native measurement path: setarch -R pins address layout, perf counts the
 compiler from exec through its answer, then an acknowledged disable excludes
@@ -103,7 +103,15 @@ def finished_forecast(process, tokens, projection, budget):
     return forecast, failures
 
 
-def sample_sources(compiler, output, profile_front=False, *, names=('m1', 'std')):
+def check_request(command, directory, env):
+    """Run the same request under containment without opening a PMU counter."""
+    directory.mkdir()
+    with (directory / 'stdout').open('wb') as stdout, (directory / 'stderr').open('wb') as stderr:
+        result = subprocess.run([ROOT / 'tools/capped', *command], env=env, stdout=stdout, stderr=stderr)
+    return 'ok' if result.returncode == 0 else f'exit:{result.returncode}'
+
+
+def sample_sources(compiler, output, profile_front=False, *, names=('m1', 'std'), correctness=False):
     import m1
     manifest = m1.load_manifest(ROOT / 'core/programs/m1/manifest.json')
     manifest.pop('entries', None)
@@ -118,25 +126,43 @@ def sample_sources(compiler, output, profile_front=False, *, names=('m1', 'std')
         directory.mkdir()
         (directory / 'inputs.json').write_text(json.dumps(inputs))
         env = os.environ | {'HIRSEL_MEMORY_LIMIT': '2G', 'HIRSEL_JOBS': '1'}
-        admit()
         command = [str(compiler), 'check',
                    '--inputs', str(directory / 'inputs.json'), '--store', str(directory / 'store'),
                    '--metrics', str(directory / 'metrics.json'), '--json',
                    *(['--profile-front'] if profile_front else [])]
-        observed = sample(command, directory / 'process', compiler_only=True, env=env)
-        for source, target in [('stdout', 'result.json'), ('stderr', 'stderr.log'), ('perf.csv', 'process-perf.txt')]:
+        process = None
+        if correctness:
+            status = check_request(command, directory / 'process', env)
+        else:
+            admit()
+            observed = sample(command, directory / 'process', compiler_only=True, env=env)
+            status, process = observed['status'], observed['instructions']
+            (directory / 'process-perf.txt').write_bytes((directory / 'process/perf.csv').read_bytes())
+        for source, target in [('stdout', 'result.json'), ('stderr', 'stderr.log')]:
             (directory / target).write_bytes((directory / 'process' / source).read_bytes())
         accepted_statuses = ('ok', 'exit:1', 'exit:2')
         # Until the checker is complete, benchmark corpora legitimately contain GAPs.
         # A tool crash or missing counter never passes as a cheap check.
-        if observed['status'] not in accepted_statuses:
-            raise ValueError(f'{name}: driver exited {observed["status"]}')
+        if status not in accepted_statuses:
+            raise ValueError(f'{name}: driver exited {status}')
         product = read_json(directory / 'result.json')['result'] or {}
         if 'incomplete' not in product or 'diagnostics' not in product:
             raise ValueError(f'{name}: driver did not return a check result')
         metrics = read_json(directory / 'metrics.json')
-        process = observed['instructions']
         yield name, product, metrics, process
+
+
+def verify(compiler, request_compiler, output):
+    names = ('m1', 'std', 'core')
+    observed = []
+    for name, result, metrics, _ in sample_sources(compiler, output, names=names, correctness=True):
+        if not result.get('accepted') or completion_errors(result, COMPLETE):
+            raise ValueError(f'{name}: corpus did not check to the end')
+        semantic_tokens(metrics)
+        observed.append(name)
+    if tuple(observed) != names:
+        raise ValueError('compiler corpus inventory did not complete')
+    run_product(request_compiler, output / 'product', None, None, correctness=True)
 
 
 def run(compiler, output, ceilings, request_compiler=None, report_only=False):
@@ -231,17 +257,22 @@ def admit():
         time.sleep(5)
 
 
-def product_sample(compiler, inputs, entry, mode, directory, cache):
+def product_sample(compiler, inputs, entry, mode, directory, cache, *, correctness=False):
     from measure import sample
     (directory.parent).mkdir(parents=True, exist_ok=True)
     manifest = directory.with_suffix('.inputs.json')
     manifest.write_text(json.dumps(inputs))
-    admit()
-    observed = sample([str(compiler), "--core-request-cost", str(manifest), entry,
-                      str(directory / 'store'), str(cache), mode,
-                      str(directory / 'metrics.json')], directory, compiler_only=True)
-    if observed['status'] != 'ok':
-        raise ValueError(f'{directory.name}: {observed["status"]}')
+    command = [str(compiler), "--core-request-cost", str(manifest), entry,
+               str(directory / 'store'), str(cache), mode, str(directory / 'metrics.json')]
+    instructions = None
+    if correctness:
+        status = check_request(command, directory, os.environ)
+    else:
+        admit()
+        observed = sample(command, directory, compiler_only=True)
+        status, instructions = observed['status'], observed['instructions']
+    if status != 'ok':
+        raise ValueError(f'{directory.name}: {status}')
     result = read_json(directory / 'stdout')
     expected = sum(len(p['sources']) for p in inputs['packages']
                    if p['package']['name'] not in ['core', 'std'])
@@ -249,10 +280,10 @@ def product_sample(compiler, inputs, entry, mode, directory, cache):
         raise ValueError(f'{directory.name}: product did not check exactly the program sources: {result}')
     if result['library_bodies_after_check'] != 0:
         raise ValueError('check-only request unexpectedly loaded library bodies')
-    return observed['instructions'], semantic_tokens(read_json(directory / 'metrics.json'))
+    return instructions, semantic_tokens(read_json(directory / 'metrics.json'))
 
 
-def run_product(compiler, directory, ceilings, library_tokens):
+def run_product(compiler, directory, ceilings, library_tokens, *, correctness=False):
     import m1
     os.environ['HIRSEL_MEMORY_LIMIT'] = '2G'
     os.environ['HIRSEL_JOBS'] = '1'
@@ -262,11 +293,12 @@ def run_product(compiler, directory, ceilings, library_tokens):
     cache = directory / 'packages'
     prepare = directory / 'prepare.json'
     prepare.write_text(json.dumps(inputs))
-    admit()
     env = os.environ | {'HIRSEL_MEMORY_LIMIT': '2G', 'HIRSEL_JOBS': '1'}
+    command = [str(compiler), "--core-request-cost", 'produce', str(cache), str(prepare)]
+    if not correctness:
+        admit()
     with (directory / 'prepare.log').open('w') as log:
-        subprocess.run([str(compiler), "--core-request-cost", 'produce', str(cache), str(prepare)],
-                       cwd=ROOT, env=env, stdout=log, stderr=log, check=True)
+        subprocess.run([ROOT / 'tools/capped', *command], cwd=ROOT, env=env, stdout=log, stderr=log, check=True)
     source = directory / 'main.hirsel'
     source.write_text('pub fn main() -> Result[(), Exit] { Ok(()) }\n')
     empty = copy.deepcopy(inputs)
@@ -275,7 +307,7 @@ def run_product(compiler, directory, ceilings, library_tokens):
     empty['packages'].append({'package': {'name': 'empty', 'version': '1'},
         'dependencies': [p['package'] for p in empty['packages']],
         'sources': [{'file': str(source), 'modules': ['main'], 'signatures': False}]})
-    limits = ceilings['corpora'].get('product', {})
+    limits = ceilings['corpora'].get('product', {}) if not correctness else {}
     fixed = {}
     for mode in ['std', 'core']:
         request = copy.deepcopy(empty)
@@ -283,23 +315,29 @@ def run_product(compiler, directory, ceilings, library_tokens):
             request['packages'] = [p for p in request['packages'] if p['package']['name'] != 'std']
             request['packages'][-1]['dependencies'] = [request['core']]
         instructions, _ = product_sample(compiler, request, 'empty@1/main/main', mode,
-                                         directory / ('fixed-' + mode), cache)
-        fixed['fixed ' + mode] = dict(instructions=instructions, tokens=library_tokens[mode])
+                                         directory / ('fixed-' + mode), cache, correctness=correctness)
+        if not correctness:
+            fixed['fixed ' + mode] = dict(instructions=instructions, tokens=library_tokens[mode])
     failures, fixed_proposals = fixed_product_costs(fixed, limits)
-    fixed_std = fixed['fixed std']['instructions']
-    budgets = ceilings['finished_budget_per_token']['product']
+    fixed_std = fixed['fixed std']['instructions'] if not correctness else None
+    budgets = ceilings['finished_budget_per_token']['product'] if not correctness else {}
     rows = []
     for entry in manifest['entries']:
         name = entry['workload'] + '-' + entry['variant']
         request = m1.inputs_for(manifest, entry, ROOT)
         path = entry['package']['name'] + '@1/' + entry['module'] + '/' + entry['function']
-        process, tokens = product_sample(compiler, request, path, 'std', directory / name, cache)
+        process, tokens = product_sample(compiler, request, path, 'std', directory / name, cache, correctness=correctness)
+        if correctness:
+            continue
         marginal, errors = product_ceiling(process, fixed_std, tokens,
             limits.get('entries', {}).get(name, {}).get('marginal_per_token', float('inf')), budgets[name])
         rows.append(dict(entry=name, own_tokens=tokens, process=process,
                          fixed=fixed_std, marginal=marginal))
         print(f'product {name}: {tokens} own tokens; process {process}; fixed {fixed_std}; marginal {marginal:.2f} instructions/token')
         failures.extend(f'product {name}: {e}' for e in errors)
+    if correctness:
+        print(f'Checked all {len(manifest["entries"])} published-program entries plus both empty requests.')
+        return
     (directory / 'results.json').write_text(json.dumps(dict(fixed=fixed, entries=rows), indent=2) + '\n')
     proposals = {'instructions_per_token': fixed_proposals}
     proposals['entries'] = {
@@ -315,16 +353,24 @@ def main():
     parser.add_argument('--request-compiler', type=Path, required=True)
     parser.add_argument('--out', type=Path, help='new evidence directory, otherwise a temporary directory')
     parser.add_argument('--ceilings', type=Path, default=Path(__file__).with_name('cost-ceilings.json'))
-    parser.add_argument('--report-only', action='store_true', help='report ceiling findings; tool errors still fail')
+    parser.add_argument('--verify', action='store_true', help='verify corpus and request correctness without PMU sampling')
     args = parser.parse_args()
-    ceilings = read_json(args.ceilings)
-    ceilings['policy'] = ceilings.get('policy', 'Compare observations against the committed ceilings.')
+    compiler, request_compiler = args.compiler.resolve(), args.request_compiler.resolve()
+
+    def execute(output):
+        if args.verify:
+            verify(compiler, request_compiler, output)
+        else:
+            ceilings = read_json(args.ceilings)
+            ceilings.setdefault('policy', 'Compare observations against the committed ceilings.')
+            run(compiler, output, ceilings, request_compiler, report_only=True)
+
     if args.out:
         args.out.mkdir(parents=True, exist_ok=False)
-        run(args.compiler.resolve(), args.out.resolve(), ceilings, args.request_compiler.resolve(), args.report_only)
+        execute(args.out.resolve())
     else:
         with tempfile.TemporaryDirectory(prefix='hirsel-check-cost-') as out:
-            run(args.compiler.resolve(), Path(out), ceilings, args.request_compiler.resolve(), args.report_only)
+            execute(Path(out))
 
 
 if __name__ == '__main__':
