@@ -711,25 +711,10 @@ fn check_registry_member(
     }
 }
 
-pub(crate) fn build_for_dev(
-    compiler: hirsel_core_ids::CompilerIdentity,
-    args: Vec<String>,
-    build: &mut hirsel_core_driver::dev_build::Build<'_>,
-) -> Result<Outcome, Box<dyn std::error::Error>> {
-    launch::retry_damaged_body(|| match hirsel_cli_args::parse(args.clone())? {
-        hirsel_cli_args::Action::Invoke(Invocation::Compiler(request))
-            if request.command.name == "build" =>
-        {
-            run_compiler(compiler, request, Some(build), false)
-        }
-        _ => Err("the dev compiler expects a build request".into()),
-    })
-}
-
-fn run_compiler(
+pub(in crate::request) fn run_compiler(
     compiler: hirsel_core_ids::CompilerIdentity,
     mut invocation: Request<Opt>,
-    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+    dev: Option<compiler::BuildRequest<'_, '_>>,
     sdk_describe: bool,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     if invocation.command.name == "build"

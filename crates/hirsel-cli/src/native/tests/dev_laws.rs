@@ -22,6 +22,8 @@ use std::{
 mod commit_law;
 #[path = "place_starter.rs"]
 mod place_starter;
+#[path = "dev_receipt_law.rs"]
+mod receipt_law;
 
 const ALLOWANCE: u64 = 8 << 20;
 /// The stdout line that names the session's public listener.
@@ -521,6 +523,7 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
     assert!(live.log().contains("migration refused: Migration"));
     let live_ref = fixture.state()[2]["active"].clone();
     assert_eq!(old_ref["identity"], live_ref["identity"]);
+    receipt_law::assert_install_refusal(&fixture, &live_ref);
     // A schema that faults over describe's empty store names the migration.
     fixture.release(3);
     live.wait_for("still serving: Migrate: the migration faulted");
@@ -911,72 +914,5 @@ fn package_dev_takes_grants_from_program() {
 
 #[test]
 fn package_dev_wait_reports_failed_edit_and_serving_predecessor() {
-    let fixture = Fixture::new();
-    // Editors replace the target inode in another directory. The manifest
-    // continues to name the same symlink during the save and the refusal.
-    let target_dir = fixture.law.path("runner/inputs");
-    fs::create_dir(&target_dir).unwrap();
-    let target = target_dir.join("current.hirsel");
-    let source = fixture.law.path("runner/dev_place.hirsel");
-    fs::rename(&source, &target).unwrap();
-    symlink("inputs/current.hirsel", &source).unwrap();
-    let mut dev = fixture.dev(
-        "dev-edit-receipts",
-        &["--json", "--set", "host.dev.rescan=3600000"],
-    );
-    dev.wait_for("\"Activated\"");
-    let cli = |args: &[&str]| {
-        let answer = Command::new(&fixture.compiler)
-            .args(args)
-            .arg("runner")
-            .arg("--json")
-            .current_dir(fixture.law.dir.path())
-            .env("XDG_RUNTIME_DIR", fixture.law.path("run"))
-            .output()
-            .unwrap();
-        let json = serde_json::from_slice::<serde_json::Value>(&answer.stdout)
-            .unwrap_or_else(|e| panic!("{e}: {answer:?}"));
-        (answer.status.code(), json)
-    };
-    let (code, ready) = cli(&["status", "--context", "dev", "--ready"]);
-    assert_eq!(code, Some(0), "{ready}");
-    let active = &ready["result"]["active"];
-    assert!(!active.is_null(), "{ready}");
-    let children = dev.children();
-    let mut saved = tempfile::NamedTempFile::new_in(&target_dir).unwrap();
-    saved.write_all(FIXTURE.as_bytes()).unwrap();
-    saved.persist(&target).unwrap();
-    let (code, unchanged) = cli(&["dev", "wait"]);
-    assert_eq!(unchanged["result"]["state"], "Unchanged", "{unchanged}");
-    assert_eq!(code, Some(0), "{unchanged}");
-    assert_eq!(&unchanged["result"]["active"], active);
-    assert!(unchanged["result"]["superseded"].is_null());
-    assert_eq!(dev.children(), children);
-    fixture
-        .law
-        .write("runner/dev_place.hirsel", "pub fn broken(");
-    let (code, rejected) = cli(&["dev", "wait"]);
-    assert_eq!(code, Some(1), "{rejected}");
-    assert_eq!(rejected["result"]["state"], "Failed");
-    assert!(!rejected["result"]["attempted"]["edit"].is_null());
-    assert_eq!(&rejected["result"]["active"], active);
-    assert!(rejected["result"]["superseded"].is_null());
-    assert_eq!(cli(&["status", "--context", "dev", "--ready"]).0, Some(0));
-    assert_eq!(cli(&["dev", "stop"]).0, Some(0));
-    assert!(dev.status().success(), "{}", dev.log());
-    let output = fs::read_to_string(&dev.output).unwrap();
-    let records = output
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(records.first().unwrap()["kind"], "snapshot");
-    assert_eq!(records.last().unwrap()["kind"], "end");
-    assert_eq!(records.iter().filter(|r| r["kind"] == "end").count(), 1);
-    let receipt = &records
-        .iter()
-        .find(|r| r["kind"] == "event" && r["payload"]["state"] == "Unchanged")
-        .expect("unchanged edit's terminal event")["payload"];
-    for field in ["attempted", "active", "superseded", "state"] {
-        assert_eq!(receipt[field], unchanged["result"][field]);
-    }
+    receipt_law::check_failed_edit();
 }

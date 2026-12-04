@@ -17,6 +17,7 @@ pub(super) fn watch(
     dev: &mut Supervisor<'_>,
     discovery: Result<Sources, Error>,
 ) -> Result<(), Error> {
+    use control::{Cause, Outcome};
     use hirsel_core_driver::meter::trace;
     let tracing = trace::enabled();
     let fallback = fallback_sources(&dev.options.server);
@@ -70,22 +71,25 @@ pub(super) fn watch(
                 current.is_some_and(|new| predecessor.is_none_or(|old| new.number != old.number));
             let superseded = predecessor.filter(|_| advanced).map(image_ref_json);
             let outcome = if stopped() {
-                "Interrupted"
+                Outcome::Interrupted
             } else if matches!(result, Ok(Cycle::Superseded)) {
                 // The newer save starts the next cycle at once.
                 seen = source_state(&files);
                 build = true;
-                "Superseded"
+                Outcome::Superseded
             } else if matches!(result, Ok(Cycle::Unchanged)) {
                 eprintln!("hirsel dev: unchanged");
-                "Unchanged"
+                Outcome::Unchanged
             } else if result.is_ok() && advanced {
-                "Activated"
+                Outcome::Activated
             } else {
-                "Failed"
+                dev.control.failed(Cause::Failure {
+                    summary: "edit did not activate",
+                });
+                Outcome::Failed
             };
             if dev.options.workspace && !dev.options.json {
-                eprintln!("hirsel dev {}: {outcome}", dev.options.name);
+                eprintln!("hirsel dev {}: {outcome:?}", dev.options.name);
             }
             let receipt = dev.control.finish(outcome, superseded);
             if tracing {
@@ -142,10 +146,12 @@ impl Supervisor<'_> {
             return Ok(Cycle::Settled);
         }
         if let Some(pending) = self.locator.pending {
+            self.control.generation(pending.new.number);
             self.recover(pending, None)?;
             return Ok(Cycle::Settled);
         }
         let (number, path) = self.directory.allocate()?;
+        self.control.generation(number);
         // The module request selects packed or dedicated execution. A probe
         // compares an active executable using the inputs that built it.
         let args = self.options.module_args(self.directory, &path, inputs)?;
@@ -247,8 +253,12 @@ impl Supervisor<'_> {
                 self.publish_sdk()?;
                 Ok(Cycle::Unchanged)
             }
-            Ok(ResultKind::Failed) => {
+            Ok(ResultKind::Failed(diagnostic)) => {
                 self.directory.discard(number)?;
+                if let Some(diagnostic) = diagnostic {
+                    self.control
+                        .failed(control::Cause::CompilerDiagnostic(diagnostic));
+                }
                 self.broken("build failed", "the compiler refused the package");
                 Ok(Cycle::Settled)
             }

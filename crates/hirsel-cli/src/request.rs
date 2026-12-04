@@ -2,11 +2,10 @@
 //! entry point as the executable.
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
-use hirsel_core_driver::installation::prebuild_release;
 use hirsel_core_driver::{
     Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
-    code_store::CodeStore, diagnostics::DiagnosticPaths, installation::installed_packages,
-    product::ProductLibraries, store::remote::Remote,
+    code_store::CodeStore, diagnostics::DiagnosticPaths, installation, product::ProductLibraries,
+    store::remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
@@ -21,7 +20,6 @@ mod debug_bundle;
 mod dispatch;
 mod environment;
 mod flags;
-pub(crate) use dispatch::build_for_dev;
 pub use dispatch::main;
 mod lean;
 mod module;
@@ -45,9 +43,10 @@ fn run_compiler_request(
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
     capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
-    mut dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+    dev: Option<launch::dev::compiler::BuildRequest<'_, '_>>,
     mut fix: Option<&mut output::fix::Run>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let (mut dev, dev_diagnostic) = dev.map(|r| (r.build, r.diagnostic)).unzip();
     let sdk_describe = command == "sdk describe";
     let command = if sdk_describe { "build" } else { command };
     let _reads = hirsel_core_driver::meter::trace::code_reads();
@@ -255,7 +254,7 @@ fn run_compiler_request(
                         resolved.package_dir_cached(
                             &selected,
                             include_tests,
-                            installed_packages,
+                            installation::installed_packages,
                             dev.as_deref_mut().map(|build| build.packages()),
                         )
                     })?);
@@ -481,7 +480,7 @@ fn run_compiler_request(
             (package.image, package.rebuilt)
         };
         if command == "std-product" && explicit_target && install_root.is_none() {
-            prebuild_release(compiler, &image, &target, llvm.as_deref(), &mut meter)?;
+            installation::prebuild_release(compiler, &image, &target, llvm.as_deref(), &mut meter)?;
         }
         let name = if let Some(written) = product_name {
             let name = definition_path::resolve_product(&written, &image)?;
@@ -947,6 +946,7 @@ fn run_compiler_request(
         };
     }
     let finish_build = |output: &Output<'_>, meter: &mut Meter, metrics| {
+        launch::dev::compiler::Diagnostic::capture(dev_diagnostic, output);
         finish(
             output,
             command,

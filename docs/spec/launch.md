@@ -1496,6 +1496,10 @@ superseded by activation. An `Activated` receipt names the new generation. An `U
 receipt names the current generation with no superseded generation. A compiler refusal
 reports `Failed` and leaves the previous generation serving if one was active. A `Superseded`
 receipt names the active generation, which a newer save's cycle replaces (rule 4).
+Status and selected-edit wait include the failed receipt's first cause and point to
+the dev process's stderr for full diagnostics. The attempt includes the candidate
+generation when allocated. A compiler diagnostic reports catalogue and numeric source
+location without source text or paths. An install refusal reports its typed reason.
 
 | Command | 0 | 1 | 2 | 75 |
 |---|---|---|---|---|

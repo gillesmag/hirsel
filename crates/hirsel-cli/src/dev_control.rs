@@ -1,9 +1,10 @@
 use super::{CONTROL_POLL, Error, STOP, fallback_sources, link, source_state, sources, stopped};
-use crate::launcher::dev::DeskEndpoint;
+use crate::launcher::{dev::DeskEndpoint, session::InstallRefusal};
 use crate::operator_cli::{
     finite::{Envelope, Failure},
     wait::Wait,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -58,8 +59,81 @@ struct Session {
     id: String,
     counter: u64,
     active: Option<Value>,
-    receipts: VecDeque<Value>,
+    receipts: VecDeque<Receipt>,
     stopping: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub(super) enum Outcome {
+    Building,
+    Activated,
+    Unchanged,
+    Failed,
+    Superseded,
+    Interrupted,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+pub(super) enum Cause {
+    CompilerDiagnostic(super::compiler::Diagnostic),
+    InstallRefused {
+        #[serde(serialize_with = "install_reason")]
+        reason: InstallRefusal,
+    },
+    Failure {
+        summary: &'static str,
+    },
+}
+
+fn install_reason<S: serde::Serializer>(
+    reason: &InstallRefusal,
+    out: S,
+) -> Result<S::Ok, S::Error> {
+    out.serialize_str(match reason {
+        InstallRefusal::Held => "Held",
+        InstallRefusal::Store => "Store",
+        InstallRefusal::Place => "Place",
+        InstallRefusal::Migration => "Migration",
+        InstallRefusal::Current => "Current",
+        InstallRefusal::Identity => "Identity",
+        InstallRefusal::Capacity => "Capacity",
+        InstallRefusal::Config => "Config",
+        InstallRefusal::WrongVersion(_) => "WrongVersion",
+        InstallRefusal::Predecessor(_) => "Predecessor",
+        InstallRefusal::Unsettled => "Unsettled",
+    })
+}
+
+#[derive(Serialize)]
+struct Attempt {
+    edit: String,
+    sequence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Receipt {
+    attempted: Attempt,
+    active: Option<Value>,
+    superseded: Option<Value>,
+    state: Outcome,
+    #[serde(skip)]
+    cause: Option<Cause>,
+}
+
+impl Receipt {
+    fn value(&self) -> Value {
+        let mut value = json!(self);
+        if self.state == Outcome::Failed
+            && let Some(cause) = &self.cause
+        {
+            value["cause"] = json!(cause);
+            value["log"] = json!("hirsel dev stderr");
+        }
+        value
+    }
 }
 
 impl State {
@@ -101,7 +175,17 @@ impl State {
             .checked_add(1)
             .ok_or_else(|| io::Error::other("dev edit sequence exhausted"))?;
         state.counter = sequence;
-        let receipt = json!({"attempted":{"edit":edit,"sequence":sequence.to_string()},"active":state.active,"superseded":null,"state":"Building"});
+        let receipt = Receipt {
+            attempted: Attempt {
+                edit,
+                sequence: sequence.to_string(),
+                generation: None,
+            },
+            active: state.active.clone(),
+            superseded: None,
+            state: Outcome::Building,
+            cause: None,
+        };
         if state.receipts.len() == RECEIPTS {
             state.receipts.pop_front();
         }
@@ -109,14 +193,31 @@ impl State {
         Ok(sequence)
     }
 
-    pub(super) fn finish(&self, outcome: &str, superseded: Option<Value>) -> Value {
+    pub(super) fn generation(&self, generation: u64) {
+        if let Some(receipt) = self.session.lock().unwrap().receipts.back_mut() {
+            receipt.attempted.generation = Some(generation.to_string());
+        }
+    }
+
+    pub(super) fn failed(&self, cause: Cause) {
+        if let Some(receipt) = self.session.lock().unwrap().receipts.back_mut()
+            && receipt.state == Outcome::Building
+        {
+            receipt.cause.get_or_insert(cause);
+        }
+    }
+
+    pub(super) fn finish(&self, outcome: Outcome, superseded: Option<Value>) -> Value {
         let mut state = self.session.lock().unwrap();
-        let active = json!(state.active);
+        let active = state.active.clone();
         let receipt = state.receipts.back_mut().expect("finish follows begin");
-        receipt["active"] = active;
-        receipt["superseded"] = json!(superseded);
-        receipt["state"] = json!(outcome);
-        receipt.clone()
+        receipt.active = active;
+        receipt.superseded = superseded;
+        receipt.state = outcome;
+        if outcome != Outcome::Failed {
+            receipt.cause = None;
+        }
+        receipt.value()
     }
 
     pub(super) fn snapshot(&self) -> Value {
@@ -125,12 +226,18 @@ impl State {
     }
 }
 
-fn summary(state: &Session, receipt: Option<&Value>) -> Value {
-    json!({
-        "attempted":receipt.map(|r| &r["attempted"]),
-        "active":state.active,"superseded":receipt.map(|r| &r["superseded"]),
-        "state":receipt.map(|r| &r["state"]),"stopping":state.stopping
-    })
+fn summary(state: &Session, receipt: Option<&Receipt>) -> Value {
+    let mut value = receipt.map_or_else(
+        || json!({"attempted":null, "superseded":null, "state":null}),
+        Receipt::value,
+    );
+    value["active"] = json!(state.active);
+    value["stopping"] = json!(state.stopping);
+    value
+}
+
+fn outcome(reply: &Value) -> Result<Option<Outcome>, Failure> {
+    serde_json::from_value(reply["state"].clone()).map_err(|error| Failure::io(error.into()))
 }
 
 fn socket_path(server: &Path) -> io::Result<PathBuf> {
@@ -257,12 +364,12 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
         }
         bytes if bytes.len() == 64 => {
             let session = state.session.lock().unwrap();
-            let receipt = session.receipts.iter().rev().find(|entry| {
-                entry["attempted"]["edit"]
-                    .as_str()
-                    .is_some_and(|edit| edit.as_bytes() == bytes)
-            });
-            receipt.cloned().unwrap_or_else(|| summary(&session, None))
+            let receipt = session
+                .receipts
+                .iter()
+                .rev()
+                .find(|entry| entry.attempted.edit.as_bytes() == bytes);
+            receipt.map_or_else(|| summary(&session, None), Receipt::value)
         }
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
@@ -461,7 +568,7 @@ pub(crate) fn status(
     let reply = query(&socket, b"status")?
         .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;
     let active = !reply["active"].is_null() && reply["stopping"] == false;
-    let failed = reply["state"] == "Failed" || reply["stopping"] == true;
+    let failed = outcome(&reply)? == Some(Outcome::Failed) || reply["stopping"] == true;
     env.result = reply;
     if ready && !active {
         if failed {
@@ -572,19 +679,19 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
                     "dev session ended before the selected edit finished",
                 )
             })?;
-            let completed = reply["attempted"]["edit"] == wanted && reply["state"] != "Building";
-            let failed = reply["state"] == "Failed";
-            let interrupted = reply["state"] == "Interrupted" || reply["stopping"] == true;
-            let superseded = reply["state"] == "Superseded";
+            let state = outcome(&reply)?;
+            let completed =
+                reply["attempted"]["edit"] == wanted && state != Some(Outcome::Building);
+            let interrupted = state == Some(Outcome::Interrupted) || reply["stopping"] == true;
             env.result = reply;
-            if completed && superseded {
+            if completed && state == Some(Outcome::Superseded) {
                 return Err(Failure::blocked(
                     "Superseded",
                     "a newer save superseded the selected edit",
                 ));
             }
             if completed && !interrupted {
-                if failed {
+                if state == Some(Outcome::Failed) {
                     return Err(Failure::negative(
                         "EditFailed",
                         "the selected edit did not activate",
@@ -683,6 +790,48 @@ mod tests {
         dev::DevEndpoint,
         session::{DeskAsker, DeskNote, DeskTarget, HostCommand, HostReply, Wire, write_frame},
     };
+
+    #[test]
+    fn selected_receipt_retains_first_cause_across_newer_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::new(None, json!({}));
+        let _server = Server::start(dir.path(), state.clone()).unwrap();
+        let path = socket_path(dir.path()).unwrap();
+        let rejected = "a".repeat(64);
+        let superseded = "b".repeat(64);
+        let repaired = "c".repeat(64);
+        let active = json!({"generation":"1"});
+        state.active(Some(active.clone()));
+        state.begin(rejected.clone()).unwrap();
+        state.generation(2);
+        state.failed(Cause::InstallRefused {
+            reason: InstallRefusal::Predecessor(vec![65; MESSAGE_BYTES as usize]),
+        });
+        state.failed(Cause::Failure {
+            summary: "recovery failed",
+        });
+        state.finish(Outcome::Failed, None);
+        state.begin(superseded.clone()).unwrap();
+        state.finish(Outcome::Superseded, None);
+        state.begin(repaired.clone()).unwrap();
+        state.active(Some(json!({"generation":"3"})));
+        state.finish(Outcome::Activated, Some(active.clone()));
+
+        let latest = query(&path, b"status").unwrap().unwrap();
+        assert_eq!(latest["attempted"]["edit"], repaired);
+        assert_eq!(latest["state"], "Activated");
+        assert!(latest["cause"].is_null());
+        let skipped = query(&path, superseded.as_bytes()).unwrap().unwrap();
+        assert_eq!(skipped["state"], "Superseded");
+        assert!(skipped["cause"].is_null());
+        let failed = query(&path, rejected.as_bytes()).unwrap().unwrap();
+        assert_eq!(failed["active"], active);
+        assert_eq!(failed["attempted"]["generation"], "2");
+        assert_eq!(
+            failed["cause"],
+            json!({"kind":"InstallRefused","reason":"Predecessor"})
+        );
+    }
 
     fn read_test_frame(stream: &mut UnixStream) -> Vec<u8> {
         let mut header = [0u8; 4];

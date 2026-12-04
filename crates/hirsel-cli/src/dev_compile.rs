@@ -1,5 +1,10 @@
 use super::{DevTiming, Error, stopped};
 use crate::request::{Outcome, report_request_error};
+use hirsel_core_driver::{
+    IncompleteDiagnostic, ResourceDiagnostic, SourceSite,
+    checked::RejectedCheck,
+    dev_build::{Build, Session},
+};
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
 use std::os::unix::process::CommandExt;
@@ -31,7 +36,80 @@ pub(super) enum ResultKind {
     Executable,
     Unchanged,
     Changed,
-    Failed,
+    Failed(Option<Diagnostic>),
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Diagnostic {
+    rule: Option<String>,
+    summary: String,
+    line: Option<usize>,
+    column: Option<usize>,
+}
+
+impl Diagnostic {
+    fn new(rule: &str, fallback: &'static str, site: &SourceSite) -> Self {
+        let rule = hirsel_core_diag::rule(rule);
+        // Compiler messages, source frames and paths can contain private text.
+        // Use the catalogue and numeric source location in the receipt.
+        Self {
+            rule: rule.map(|rule| rule.id.to_owned()),
+            summary: rule
+                .map_or(fallback, |rule| rule.title)
+                .chars()
+                .take(120)
+                .collect(),
+            line: site.line,
+            column: site.column,
+        }
+    }
+
+    pub(in crate::request) fn capture(
+        selected: Option<&mut Option<Self>>,
+        output: &crate::request::output::Output<'_>,
+    ) {
+        if let Some(first) = selected {
+            *first = Self::first(&output.diagnostics, &output.incomplete, &output.resources);
+        }
+    }
+
+    fn first(
+        diagnostics: &[hirsel_core_driver::Diagnostic<'_>],
+        incomplete: &[IncompleteDiagnostic<'_>],
+        resources: &[ResourceDiagnostic<'_>],
+    ) -> Option<Self> {
+        diagnostics
+            .first()
+            .map(|d| Self::new(d.rule, "Source refused", &d.primary))
+            .or_else(|| {
+                incomplete
+                    .first()
+                    .map(|d| Self::new("", "Compiler check incomplete", &d.primary))
+            })
+            .or_else(|| {
+                resources
+                    .first()
+                    .map(|d| Self::new("", "Compiler resource limit", &d.primary))
+            })
+    }
+
+    fn rejected(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        let rejected = error
+            .downcast_ref::<io::Error>()?
+            .get_ref()?
+            .downcast_ref::<RejectedCheck>()?;
+        let product = &rejected.product;
+        Self::first(
+            &product.machine_diagnostics().ok()?,
+            &product.machine_incomplete().ok()?,
+            &product.machine_resources().ok()?,
+        )
+    }
+}
+
+pub(crate) struct BuildRequest<'a, 'session> {
+    pub(crate) build: &'a mut Build<'session>,
+    pub(crate) diagnostic: &'a mut Option<Diagnostic>,
 }
 
 pub(super) struct Compiler {
@@ -119,6 +197,30 @@ pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
     }
 }
 
+fn build_for_dev(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    args: Vec<String>,
+    build: BuildRequest<'_, '_>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    crate::request::launch::retry_damaged_body(|| match hirsel_cli_args::parse(args.clone())? {
+        hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Compiler(request))
+            if request.command.name == "build" =>
+        {
+            *build.diagnostic = None;
+            crate::request::dispatch::run_compiler(
+                compiler,
+                request,
+                Some(BuildRequest {
+                    build: &mut *build.build,
+                    diagnostic: &mut *build.diagnostic,
+                }),
+                false,
+            )
+        }
+        _ => Err("the dev compiler expects a build request".into()),
+    })
+}
+
 fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     use hirsel_core_driver::meter::trace;
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
@@ -145,18 +247,26 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         if tracing {
             trace::begin();
         }
+        let mut diagnostic = None;
         let result = hirsel_core_driver::working_sets::retain_for_dev(|| {
-            crate::request::build_for_dev(compiler, args, &mut build)
+            build_for_dev(
+                compiler,
+                args,
+                BuildRequest {
+                    build: &mut build,
+                    diagnostic: &mut diagnostic,
+                },
+            )
         });
         let answer = match result {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
             Ok(Outcome::Exit(0)) if build.probing() => ResultKind::Changed,
             Ok(Outcome::Exit(0)) if build.executable_required() => ResultKind::Executable,
             Ok(Outcome::Exit(0)) => ResultKind::Built(build.candidate()),
-            Ok(_) => ResultKind::Failed,
+            Ok(_) => ResultKind::Failed(diagnostic),
             Err(error) => {
                 report_request_error(error.as_ref());
-                ResultKind::Failed
+                ResultKind::Failed(diagnostic.or_else(|| Diagnostic::rejected(error.as_ref())))
             }
         };
         if tracing {
@@ -170,8 +280,6 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     }
     Ok(())
 }
-
-use hirsel_core_driver::dev_build::{Build, Session};
 
 impl super::Supervisor<'_> {
     pub(super) fn compile(&mut self, args: &[String], kind: RequestKind) -> io::Result<ResultKind> {

@@ -302,6 +302,11 @@ impl Supervisor<'_> {
                 self.serve(candidate, None, Some(ready))
             }
             Packing::Refused(reply) => {
+                if let HostReply::InstallRefused(reason) = &reply {
+                    self.control.failed(super::control::Cause::InstallRefused {
+                        reason: reason.clone(),
+                    });
+                }
                 self.locator.pending = None;
                 self.directory.save(&self.locator)?;
                 self.directory.discard(candidate.reference.number)?;
@@ -372,6 +377,11 @@ impl Supervisor<'_> {
         use compiler::{RequestKind, ResultKind};
         match self.compile(args, RequestKind::Build(None))? {
             ResultKind::Built(key) => Ok(key),
+            ResultKind::Failed(Some(diagnostic)) => {
+                self.control
+                    .failed(super::control::Cause::CompilerDiagnostic(diagnostic));
+                Err("the compiler did not build the executable".into())
+            }
             _ => Err("the compiler did not build the executable".into()),
         }
     }

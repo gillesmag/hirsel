@@ -407,7 +407,9 @@ impl Supervisor<'_> {
         Ok(found)
     }
 
-    fn broken(&self, cause: &str, detail: impl std::fmt::Display) {
+    fn broken(&self, cause: &'static str, detail: impl std::fmt::Display) {
+        self.control
+            .failed(control::Cause::Failure { summary: cause });
         if let Some(active) = &self.active {
             eprintln!(
                 "hirsel dev: {cause}; generation {} still serving: {detail}",
@@ -527,6 +529,9 @@ impl Supervisor<'_> {
             }
         }
         if let Some(refusal) = refusal {
+            self.control.failed(control::Cause::InstallRefused {
+                reason: refusal.clone(),
+            });
             detail = format!("migration refused: {refusal:?}");
         }
         if let Some(old) = pending.old {
@@ -719,6 +724,11 @@ impl Supervisor<'_> {
                 Err(HeldStore.into())
             }
             other => {
+                if let Ok(Open::Refused(HostReply::InstallRefused(reason))) = &other {
+                    self.control.failed(control::Cause::InstallRefused {
+                        reason: reason.clone(),
+                    });
+                }
                 self.broken("start failed", open_problem(other));
                 if let Some((old, (store, version))) = previous {
                     let recovered = match self.retained(old) {
