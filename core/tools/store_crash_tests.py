@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import tempfile
 from case_progress import run_case
-from store_tests import place_fixture, split_entry
 
 SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'branches', 'migrate', 'install', 'read-only', 'window', 'index-build', 'catch-up',
              'publication-retain', 'publication-release')
@@ -20,6 +19,7 @@ SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'b
 TIERED_SCENARIOS = ('hot-index-build',)
 CRASH_LIMIT = 64 * 1024 * 1024
 TIERED_CRASH_LIMIT = 512 * 1024 * 1024
+CUT_SHARDS = 4
 WINDOW_FAILURES = ('window-chunk-failure', 'window-sync-failure')
 JOURNAL_SCENARIOS = ('journal', 'journal-group', 'journal-rotate', 'journal-place-split',
                      'journal-place-idle', 'journal-fork', 'journal-tail')
@@ -40,33 +40,40 @@ def checked(command, env=None, *, engine, case=None):
     return result
 
 
-def run_cuts(executable, engine, env=None, scenarios=SCENARIOS, receipts=False):
+def cut_range(total, shard):
+    if not 1 <= shard <= CUT_SHARDS or total < CUT_SHARDS:
+        raise ValueError(f'cannot select cut shard {shard}/{CUT_SHARDS} from {total} cuts')
+    return range(total * (shard - 1) // CUT_SHARDS, total * shard // CUT_SHARDS)
+
+
+def run_cuts(executable, engine, env=None, scenarios=SCENARIOS, receipts=False, *, traces=None, shard=None):
     """Every cut 0..N of each scenario recovers. With receipts (CLOUD #3), the
     cut at k must name the same step k + 1, logical role and completed-prefix
     hash as the uncut run's trace, k = N must name none, and k = N + 1 fails."""
     rows = []
     for scenario in scenarios:
-        count, trace = count_cuts(executable, scenario, engine,
-                                  dict(env or os.environ, HIRSEL_W2_TRACE_CUTS='1') if receipts else env)
-        steps = dict(re.findall(r'^w2-cut ([0-9]+) (.+)$', trace, re.M))
-        if receipts and sorted(map(int, steps)) != list(range(1, count + 1)):
-            raise RuntimeError(f'{scenario}: trace names {len(steps)} of {count} steps')
-        for cut in range(count + 1):
+        count, trace = traces[scenario] if traces is not None else count_cuts(
+            executable, scenario, engine, dict(env or os.environ, HIRSEL_W2_TRACE_CUTS='1') if receipts else env)
+        steps = re.findall(r'^w2-cut ([0-9]+) (.+)$', trace, re.M)
+        if receipts and [int(step) for step, _ in steps] != list(range(1, count + 1)):
+            raise RuntimeError(f'{scenario}: trace does not name steps 1 through {count} exactly once in order')
+        cuts = range(count + 1) if shard is None else cut_range(count + 1, shard)
+        for cut in cuts:
             result = checked([str(executable), scenario, str(cut)], env, engine=engine)
             if not receipts:
                 continue
             got = re.findall(r'^w2-receipt ([0-9]+) (.+)$', result.stderr, re.M)
-            want = [(str(cut + 1), steps[str(cut + 1)])] if cut < count else []
+            want = [steps[cut]] if cut < count else []
             if got != want:
                 raise RuntimeError(f'{scenario} cut {cut}: receipt {got}, uncut trace {want}')
-        if receipts:
+        if receipts and count in cuts:
             beyond = [str(executable), scenario, str(count + 1)]
             ran = run_case(' '.join(beyond[1:]), engine, beyond, capture_output=True, text=True, env=env)
             if ran.returncode != 120 or f'W2 cut {count + 1} was not reached' not in ran.stderr:
                 raise RuntimeError(f'{scenario} cut {count + 1} past the end passed: {ran.returncode}\n{ran.stderr}')
             rows += eio_cases(executable, scenario, trace, engine, env)
-        rows.append(dict(scenario=scenario, mutations=count, cuts=count + 1, passed=True))
-        print(f'{engine} crash {scenario}: {count + 1}/{count + 1} cuts passed', flush=True)
+        rows.append(dict(scenario=scenario, mutations=count, cuts=len(cuts), passed=True))
+        print(f'{engine} crash {scenario}: cuts {cuts.start}–{cuts.stop - 1} of 0–{count} passed', flush=True)
     return rows
 
 
@@ -149,6 +156,8 @@ def count_cuts(executable, scenario, engine, env):
 
 def entry_grants(manifest, entry, directory):
     """Read the selected crash entry's capability parameters from its input source."""
+    from store_tests import split_entry
+
     name, version, modules, function = split_entry(entry)
     packages = json.loads(manifest.read_text())['packages']
     declaration = re.compile(rf'(?m)^\s*pub fn {re.escape(function)}\s*\(([^)]*)\)')
@@ -174,18 +183,22 @@ def entry_grants(manifest, entry, directory):
 
 
 def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, entry, environment, adapter,
-                limit=CRASH_LIMIT):
+                limit=CRASH_LIMIT, *, output=None):
     build = work / (engine + '-crash' + ('' if limit == CRASH_LIMIT else f'-{limit}'))
     build.mkdir()
     if cc is None:
         prefix = Path(os.environ.get('LLVM_SYS_231_PREFIX', root / 'tools/buck2/toolchains/llvm-files'))
         cc = prefix / 'bin/hirsel-clang'
     wrapper = build / 'cc'
+    bridge = bridge.resolve()
+    # A reusable executable names its companion by basename in DT_NEEDED.
+    # The runner supplies the corresponding declared artifact's loader path.
+    bridge_link = ([f'-L{bridge.parent}', f'-l:{bridge.name}'] if output is not None else [str(bridge)])
     # Name files directly: a -L/rpath directory becomes an unsupported directory
     # input to the native link recipe.
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.quote(str(cc.resolve())) + ' "$@" '
                        + shlex.quote(str(root / 'core/tools' / adapter)) + ' '
-                       + shlex.quote(str(bridge.resolve())) + ' -I'
+                       + shlex.join(bridge_link) + ' -I'
                        + shlex.quote(str(root / 'crates/hirsel-core-rt/include'))
                        + ' -Wl,--wrap=hirsel_core_os_run_with_sources -Wl,--wrap=hirsel_core_os_run_with_units'
                        + ('\n' if adapter == 'runner_crash.c' else
@@ -194,9 +207,11 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
                           ' -Wl,--wrap=hirsel_core_host_rename -Wl,--wrap=hirsel_core_send -Wl,--wrap=hirsel_core_conn_send'
                           ' -Wl,--wrap=hirsel_core_receive -Wl,--wrap=hirsel_core_join\n'))
     wrapper.chmod(0o755)
-    executable = build / 'store'
+    executable = build / 'store' if output is None else output.resolve()
     package = ['--inputs', str(manifest), '--entry', entry]
     if entry.startswith('hirsel.ai/store_crash@1/runner_crash/'):
+        from store_tests import place_fixture
+
         package = place_fixture(build / 'fixture', json.loads(manifest.read_text()), entry)
     command = [str(compiler.resolve()), 'build', *package, '--source-core', '--source-std',
                '--backend',
@@ -223,14 +238,19 @@ def run_crashes(root, compiler, runtime, bridge, cc, manifest, work, engine,
                 count_only=(), sectors=(), receipts=False, eio_only=False, limit=CRASH_LIMIT):
     executable = build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, entry, environment, adapter,
                              limit)
-    env = bridge_env(bridge, environment)
+    return replay_crashes(executable, engine, bridge_env(bridge, environment), scenarios,
+                          count_only=count_only, sectors=sectors, receipts=receipts, eio_only=eio_only)
+
+
+def replay_crashes(executable, engine, env, scenarios, *, count_only=(), sectors=(), receipts=False,
+                   eio_only=False, traces=None, shard=None):
     if eio_only:
         rows = []
         for scenario in EIO_SCENARIOS:
             _, trace = count_cuts(executable, scenario, engine, dict(env, HIRSEL_W2_TRACE_CUTS='1'))
             rows += eio_cases(executable, scenario, trace, engine, env)
         return rows
-    rows = run_cuts(executable, engine, env, scenarios, receipts)
+    rows = run_cuts(executable, engine, env, scenarios, receipts, traces=traces, shard=shard)
     for scenario in count_only:
         checked([str(executable), scenario, 'count'], env, engine=engine)
         rows.append(dict(scenario=scenario, passed=True))

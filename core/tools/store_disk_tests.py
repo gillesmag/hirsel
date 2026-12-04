@@ -14,7 +14,8 @@ import tempfile
 
 from std_native import ROOT, Evaluator
 from store_tests import inputs
-from store_crash_tests import SCENARIOS, TIERED_CRASH_LIMIT, TIERED_SCENARIOS, WINDOW_FAILURES, run_crashes
+from store_crash_tests import (CUT_SHARDS, SCENARIOS, TIERED_CRASH_LIMIT, TIERED_SCENARIOS, WINDOW_FAILURES,
+                               bridge_env, replay_crashes, run_crashes)
 
 # Evaluator instructions measured on the unchanged stress law, plus 25% rounded up.
 INSTRUCTION_ALLOWANCES = {'pack_bound': 1_622_341_249}  # measured 1_297_872_999
@@ -36,6 +37,13 @@ DISK_PART_B = ('index-build',)
 DISK_PART_C = ('catch-up',)
 DISK_PART_A = tuple(s for s in SCENARIOS if s not in (*DISK_PART_B, *DISK_PART_C))
 DISK_NATIVE_PARTS = ('a', 'b', 'c', 'tiered')
+DISK_COUNTS = ('checkpoint-reopen', 'checkpoint-reopen-sync-failure', 'install-refusals',
+               'watermark-absent', 'watermark-torn', *LIVE_READ_SCENARIOS, *WINDOW_FAILURES)
+
+
+def disk_part(part):
+    return {'a': (DISK_PART_A, DISK_COUNTS, ('window',)), 'b': (DISK_PART_B, (), ()),
+            'c': (DISK_PART_C, (), ()), 'tiered': (TIERED_SCENARIOS, (), ())}[part]
 
 
 def known_assembly(row):
@@ -57,9 +65,29 @@ def main():
     selector.add_argument('--crash-scenario', choices=SCENARIOS + TIERED_SCENARIOS + LIVE_READ_SCENARIOS + WINDOW_FAILURES)
     selector.add_argument('--directory-eio', action='store_true', help='run only the Directory EIO sweep')
     selector.add_argument('--part', choices=DISK_NATIVE_PARTS, help='balanced native crash partition (a, b, c, or tiered)')
+    p.add_argument('--executable', type=Path, default=os.environ.get('HIRSEL_STORE_CRASH_EXECUTABLE'))
+    p.add_argument('--trace', type=Path, default=os.environ.get('HIRSEL_STORE_CRASH_TRACE'))
+    p.add_argument('--cut-shard', type=int, choices=range(1, CUT_SHARDS + 1))
     p.add_argument('--report', type=Path)
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = p.parse_args()
+    if args.executable:
+        if not (args.bridge and args.part and args.backend and len(args.backend) == 1
+                and args.backend[0] != 'evaluator' and bool(args.trace) == bool(args.cut_shard)):
+            p.error('an executable requires one native backend, a part and bridge, and a trace for each cut shard')
+        cases, counts, sectors = disk_part(args.part)
+        traces = json.loads(args.trace.read_text()) if args.trace else None
+        if traces is not None and set(traces) != set(cases):
+            p.error('trace scenarios do not match the selected part')
+        engine, = args.backend
+        crashes = replay_crashes(args.executable.resolve(), engine, bridge_env(args.bridge), cases,
+                                 count_only=counts, sectors=sectors, receipts=True,
+                                 traces=traces, shard=args.cut_shard)
+        if args.report:
+            args.report.write_text(json.dumps([dict(engine=engine, passed=True, crashes=crashes)], indent=2) + '\n')
+        return 0
+    if args.trace or args.cut_shard:
+        p.error('a cut shard requires a declared executable and trace')
     rows = []
     with tempfile.TemporaryDirectory(prefix='hirsel-store-disk-laws-') as tmp, contextlib.ExitStack() as resources:
         work = Path(tmp)
@@ -98,20 +126,11 @@ def main():
                         cuts = []
                     else:
                         count = args.crash_scenario in LIVE_READ_SCENARIOS + WINDOW_FAILURES
-                        if args.part == 'a':
-                            cases = DISK_PART_A
-                            count_only = ('checkpoint-reopen', 'checkpoint-reopen-sync-failure', 'install-refusals',
-                                          'watermark-absent', 'watermark-torn', *LIVE_READ_SCENARIOS, *WINDOW_FAILURES)
-                            sectors = ('window',)
-                        elif args.part == 'b':
-                            cases, count_only, sectors = DISK_PART_B, (), ()
-                        elif args.part == 'c':
-                            cases, count_only, sectors = DISK_PART_C, (), ()
+                        if args.part:
+                            cases, count_only, sectors = disk_part(args.part)
                         else:
                             cases = () if count else (args.crash_scenario,) if args.crash_scenario else SCENARIOS
-                            count_only = (args.crash_scenario,) if count else () if args.crash_scenario else (
-                                'checkpoint-reopen', 'checkpoint-reopen-sync-failure', 'install-refusals',
-                                'watermark-absent', 'watermark-torn', *LIVE_READ_SCENARIOS, *WINDOW_FAILURES)
+                            count_only = (args.crash_scenario,) if count else () if args.crash_scenario else DISK_COUNTS
                             if args.crash_scenario == 'window':
                                 count_only = WINDOW_FAILURES
                             sectors = ('window',) if args.crash_scenario in (None, 'window') else ()

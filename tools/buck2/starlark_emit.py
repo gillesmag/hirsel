@@ -327,15 +327,31 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
          args=["--evaluator", "buck-out/tmp/cargo-bin-exe/core-store-s2-eval/hirsel-core-contract-eval", "--backend", "evaluator"],
          bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
          data=Raw(store_crash_data))
+    disk_sources = Raw('glob(["core/programs/store/*.hirsel"]) + ["core/programs/store/hirsel.hcfg"]')
+    replay_data = ["core/tools/store_crash_tests.py", "core/tools/case_progress.py", "core/tools/store_tests.py",
+                   "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py",
+                   "tools/loopback_peer.py"]
+    bridge = {"HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"}
     for backend in ("cranelift", "llvm", "llvm-release"):
+        disk = f"core-store-disk-crash-{backend}"
+        tiered = f"{disk}-tiered"
+        emit(out, "hirsel_store_crash", name=disk, backend=backend, entry="store@1/store/disk_crash_main",
+             limit=64 * 1024 * 1024, data=disk_sources,
+             trace_scenarios=["catch-up"] if backend == "llvm" else None)
+        emit(out, "hirsel_store_crash", name=tiered, backend=backend, entry="store@1/store/disk_crash_main",
+             limit=512 * 1024 * 1024, data=disk_sources, trace_scenarios=["hot-index-build"])
         for part in ("a", "b", "c", "tiered"):
-            target = f"core-store-s2-{backend}-{part}"
-            emit(out, "hirsel_script_test", name=target, script="core/tools/store_disk_tests.py",
-                 args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--part", part],
-                 bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic",
-                            "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
-                 data=Raw(store_crash_data))
+            artifact = "//:" + (tiered if part == "tiered" else disk)
+            files = bridge | {"HIRSEL_STORE_CRASH_EXECUTABLE": artifact}
+            args = ["--backend", backend, "--part", part]
+            if part == "tiered" or (backend, part) == ("llvm", "c"):
+                files["HIRSEL_STORE_CRASH_TRACE"] = artifact + "[trace]"
+                shards = [(f"-{shard}", ["--cut-shard", str(shard)]) for shard in range(1, 5)]
+            else:
+                shards = [("", [])]
+            for suffix, selection in shards:
+                emit(out, "hirsel_script_test", name=f"core-store-s2-{backend}-{part}{suffix}",
+                     script="core/tools/store_disk_tests.py", args=args + selection, files_env=files, data=replay_data)
     for part in ("eval-store-a", "eval-store-b", "eval-frame", "eval-runner"):
         target = f"core-store-s3-{part}"
         emit(out, "hirsel_script_test", name=target, script="core/tools/store_journal_tests.py",

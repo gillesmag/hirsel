@@ -2,7 +2,9 @@
 """Verify 100% coverage partition (zero omissions, zero duplicates) of split Buck2 runner/store/observe gates."""
 
 from collections import Counter
+import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -215,6 +217,15 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(len(s3_eval_covered), len(set(s3_eval_covered)), "duplicate store-s3 eval laws")
         self.assertEqual(set(s3_eval_covered), set(s3_eval_expected), "store-s3 eval parts mismatch LAW_GROUPS")
 
+    def test_store_disk_cut_ranges_own_every_cut_and_the_last_boundary(self):
+        for last_cut in range(3, 80):
+            ranges = [store_crash_tests.cut_range(last_cut + 1, shard)
+                      for shard in range(1, store_crash_tests.CUT_SHARDS + 1)]
+            self.assertTrue(all(ranges))
+            self.assertEqual([cut for cuts in ranges for cut in cuts], list(range(last_cut + 1)))
+            self.assertIn(0, ranges[0])
+            self.assertIn(last_cut, ranges[-1])
+
     def test_starlark_emit_splits_store_and_observe_targets(self):
         emitted = []
         starlark_emit.emit_core_and_tool_script_gates(
@@ -235,7 +246,24 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertIn('name = "core-store-s2-eval"', text)
         for backend in ("cranelift", "llvm", "llvm-release"):
             for part in store_disk_tests.DISK_NATIVE_PARTS:
-                self.assertIn(f'name = "core-store-s2-{backend}-{part}"', text)
+                target = f"core-store-s2-{backend}-{part}"
+                artifact = f"//:core-store-disk-crash-{backend}"
+                if part == "tiered":
+                    artifact += "-tiered"
+                split = part == "tiered" or (backend, part) == ("llvm", "c")
+                leaves = [f"{target}-{n}" for n in range(1, store_crash_tests.CUT_SHARDS + 1)] if split else [target]
+                for shard, leaf in enumerate(leaves, 1):
+                    rule, = [rule for rule in emitted if f'name = "{leaf}"' in rule]
+                    self.assertIn(f'"HIRSEL_STORE_CRASH_EXECUTABLE": "{artifact}"', rule)
+                    self.assertIn('"HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"', rule)
+                    if split:
+                        self.assertIn(f'"HIRSEL_STORE_CRASH_TRACE": "{artifact}[trace]"', rule)
+                        self.assertIn(f'"--cut-shard",\n        "{shard}"', rule)
+                if split:
+                    self.assertNotIn(f'name = "{target}"', text)
+            tiered, = [rule for rule in emitted if f'name = "core-store-disk-crash-{backend}-tiered"' in rule]
+            scenarios = re.search(r'trace_scenarios = (\[.*?\]),', tiered, re.S)[1]
+            self.assertEqual(tuple(json.loads(scenarios)), store_crash_tests.TIERED_SCENARIOS)
         self.assertNotIn('name = "core-store-s2"', text)
         for part in store_journal_tests.S3_EVAL_PARTS:
             self.assertIn(f'name = "core-store-s3-{part}"', text)
