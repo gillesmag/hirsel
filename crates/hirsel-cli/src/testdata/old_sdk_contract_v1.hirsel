@@ -1,0 +1,16 @@
+
+type CompatInput: codec + send {
+    value: u32
+}
+
+fn compat_argument(take input: CompatInput) -> Result[u32, Capacity] {
+    Ok(input.value)
+}
+
+type CompatResult: codec + send {
+    value: u32
+}
+
+fn compat_result(take value: u32) -> Result[CompatResult, Capacity] {
+    Ok(CompatResult(value: value * 2u32))
+}

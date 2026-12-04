@@ -1,0 +1,18 @@
+
+type CompatInput: codec + send {
+    value: u32,
+    bonus: u32 = 3
+}
+
+fn compat_argument(take input: CompatInput) -> Result[u32, Capacity] {
+    Ok(input.value + input.bonus)
+}
+
+type CompatResult: codec + send {
+    value: u64
+}
+
+fn compat_result(take value: u32) -> Result[CompatResult, Capacity] {
+    let wide: u64 = int.widen(value)
+    Ok(CompatResult(value: wide * 2u64))
+}

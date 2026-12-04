@@ -498,6 +498,72 @@ fn generated_place_serves_authenticated_rows() {
 }
 
 #[test]
+fn old_sdk_places_entries_after_contract_update() {
+    let law = PackageLaw::new();
+    let command = starter(&law);
+    let source = law.path("app/main.hirsel");
+    let starter = fs::read_to_string(&source).unwrap();
+    let registration = "    runner.allow_bucket_cutover(mut entries)";
+    assert_eq!(starter.matches(registration).count(), 1);
+    let common = starter.replace(
+        registration,
+        concat!(
+            "    runner.allow_bucket_cutover(mut entries)\n",
+            "    runner.compute(mut entries, code.describe(compat_argument), 65536u64, runner.DEFAULT_STEPS)?\n",
+            "    runner.compute(mut entries, code.describe(compat_result), 65536u64, runner.DEFAULT_STEPS)?\n",
+            "    runner.compute(mut entries, code.describe(compat_sibling), 65536u64, runner.DEFAULT_STEPS)?"
+        ),
+    ) + "\nfn compat_sibling(take value: u32) -> Result[u32, Capacity] {\n    Ok(value + 1u32)\n}\n";
+    fs::write(
+        &source,
+        format!(
+            "{common}{}",
+            include_str!("../../testdata/old_sdk_contract_v1.hirsel")
+        ),
+    )
+    .unwrap();
+    let mut dev_command = command("dev");
+    dev_command.args(["--backend", "cranelift"]);
+    let mut dev = start_dev(&law, dev_command, false);
+    dev.wait_for("Sign in http://127.0.0.1:");
+
+    // Keep the entire old SDK, including its generated codecs and Wants.
+    checked(
+        Command::new("cp")
+            .arg("-R")
+            .args([law.path("app/web/dist/sdk"), law.path("old-sdk")]),
+    );
+    law.write(
+        "old_sdk_contract.mjs",
+        include_str!("../../testdata/old_sdk_contract.mjs"),
+    );
+    let dev_output = dev.output.clone();
+    let run_client = |phase: &str| {
+        checked(
+            Command::new(input("HIRSEL_PLACE_TEST_NODE"))
+                .args(["--test", "--test-timeout=30000", "old_sdk_contract.mjs"])
+                .env("HIRSEL_DEV_STDOUT", &dev_output)
+                .env("HIRSEL_CONTRACT_PHASE", phase)
+                .current_dir(law.dir.path()),
+        );
+    };
+    run_client("before");
+
+    fs::write(
+        &source,
+        format!(
+            "{common}{}",
+            include_str!("../../testdata/old_sdk_contract_v2.hirsel")
+        ),
+    )
+    .unwrap();
+    dev.wait_for("serving generation 2, activation");
+    checked(command("dev").args(["wait", "--json"]));
+    run_client("after");
+    dev.stop();
+}
+
+#[test]
 fn public_relay_serves_sequential_writes() {
     const WRITES: u32 = 200;
     let law = PackageLaw::new();
