@@ -1,0 +1,61 @@
+fn drive_clock(take input: sim.world.World) waits {
+    let mut world = take input
+    sim.world.run(mut world)
+}
+
+fn serve_link(take input: (Tasks, Net, Clock, Served[NetOp])) waits {
+    let (tasks, network, clock, take port) = take input
+    let link = sim.net.new(sim.net.Config(queue_bytes: 2, fragment_bytes: 1, latency_ns: 10))
+    let mut plan = sim.world.plan(1)
+    let _ = sim.net.serve(tasks, network, link, mut plan, clock, take port)
+}
+
+fn send_while_full(take input: (WriteHalf, Clock)) -> bool waits {
+    let (take writer, clock) = take input
+    let mut w = take writer
+    let accepted = result.unwrap(host.send_pair(mut w, b"c", b"", At(clock, 20)))
+    let freed_at = host.mono_ns(clock)
+    let reset = match host.send_pair(mut w, b"d", b"", At(clock, 20)) {
+        Error(Reset) => true,
+        _ => false
+    }
+    accepted == 1 && freed_at == 11 && reset && host.mono_ns(clock) == 12
+}
+
+// Arrival wakes readiness at 10. The read at 11 frees one byte for 'c'.
+// Closing the reader at 12 must reset the next full-queue send.
+// expect: run sim_full_send_read_and_close(tasks) = true
+fn sim_full_send_read_and_close(tasks: Tasks) -> bool waits {
+    let (world, c) = sim.world.new(1, 0, 0)
+    let (network, port) = provide.net(bytes 4096)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
+    let server = task.spawn(tasks, bytes 65536, (tasks, network, c, take port), serve_link)
+    let (listener, address) = result.unwrap(host.listen(network, net.localhost(0), 1))
+    let mut l = take listener
+    let (unused_read, writer) = net.split(result.unwrap(host.connect(network, address, Never)))
+    let (accepted, _) = result.unwrap(host.accept(mut l, Never))
+    let (reader, unused_write) = net.split(take accepted)
+    let _ = take unused_read
+    let _ = take unused_write
+    let mut w = take writer
+    let mut r = take reader
+    let a = result.unwrap(host.send_pair(mut w, b"a", b"", Never))
+    let b = result.unwrap(host.send_pair(mut w, b"b", b"", Never))
+    let withdrawn = match host.send_pair(mut w, b"x", b"", At(c, 3)) {
+        Error(TimedOut) => host.mono_ns(c) == 3,
+        _ => false
+    }
+    let sender = task.spawn(tasks, bytes 65536, (take w, c), send_while_full)
+    result.unwrap(host.recv_ready(mut r, At(c, 20)))
+    let ready_at = host.mono_ns(c)
+    host.sleep_until(c, 11)
+    let mut data: Bytes = list.with_capacity(1)
+    let got = result.unwrap(host.recv_bounded(mut r, mut data, 1, At(c, 20)))
+    host.sleep_until(c, 12)
+    let _ = take r
+    let settled = result.unwrap(task.join(take sender))
+    let _ = take l
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    a == 1 && b == 1 && withdrawn && ready_at == 10 && got == 1 && data == b"a" && settled
+}

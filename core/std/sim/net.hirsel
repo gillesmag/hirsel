@@ -399,31 +399,30 @@ fn receive(n: Network, mut state: State, mut plan: sim.world.Plan, id: u64, room
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
-    let (limit, flying): (u64, bool) = match map.get(state.pipes, local.peer) {
-        Some(source) => (order.min(n.config.fragment_bytes, order.min(room, source.landed)),
-            list.len(source.outgoing) != source.landed),
-        None => return reject(mut s, take c, Reset)
-    }
-    let remote = option.unwrap(endpoint(state, local.peer))
-    if local.reset || remote.reset {
-        return reject(mut s, take c, Reset)
-    }
-    match disrupted(n, remote.addr.ip, local.addr.ip, now) {
-        Some(Stall) => return Some(take c),
-        Some(Break) => return reject(mut s, take c, Reset),
-        None => ()
-    }
-    if limit == 0 && room != 0 && (!remote.write_closed || flying) {
-        return Some(take c)
-    }
-    let count = if limit == 0 {
-        0u64
-    } else {
-        let prefix_count = 1 + sim.world.pick(mut plan, limit)
+    let count = {
         let Some(source) = map.get(state.pipes, local.peer) else {
-            fail("sim.net lost its peer")
+            return reject(mut s, take c, Reset)
         }
-        provide.fill(mut s, mut c, list.slice(source.outgoing, 0, prefix_count))
+        let remote = source.info
+        let limit = order.min(n.config.fragment_bytes, order.min(room, source.landed))
+        let flying = list.len(source.outgoing) != source.landed
+        if local.reset || remote.reset {
+            return reject(mut s, take c, Reset)
+        }
+        match disrupted(n, remote.addr.ip, local.addr.ip, now) {
+            Some(Stall) => return Some(take c),
+            Some(Break) => return reject(mut s, take c, Reset),
+            None => ()
+        }
+        if limit == 0 && room != 0 && (!remote.write_closed || flying) {
+            return Some(take c)
+        }
+        if limit == 0 {
+            0u64
+        } else {
+            let prefix_count = 1 + sim.world.pick(mut plan, limit)
+            provide.fill(mut s, mut c, list.slice(source.outgoing, 0, prefix_count))
+        }
     }
     if sim.control.answer(mut s, take c, Count(count)) && count != 0 {
         let _ = map.update(mut state.pipes, local.peer, scoped fn(mut source: Pipe) {
@@ -442,11 +441,10 @@ fn ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp], 
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
-    let (queued, flying): (u64, bool) = match map.get(state.pipes, local.peer) {
-        Some(source) => (source.landed, list.len(source.outgoing) != source.landed),
+    let (remote, queued, flying) = match map.get(state.pipes, local.peer) {
+        Some(p) => (p.info, p.landed, list.len(p.outgoing) != p.landed),
         None => return reject(mut s, take c, Reset)
     }
-    let remote = option.unwrap(endpoint(state, local.peer))
     if local.reset || remote.reset {
         return reject(mut s, take c, Reset)
     }
@@ -800,8 +798,8 @@ fn send_secret(n: Network, mut state: State, id: u64, now: u64, mut s: Served[Ne
 }
 
 fn attempt(n: Network, mut state: State, mut plan: sim.world.Plan, clock: Clock, mut port: Served[
-    NetOp], take c: Call[NetOp]) -> Option[Call[NetOp]] {
-    match provide.net_op(c) {
+    NetOp], op: NetOp, take c: Call[NetOp]) -> Option[Call[NetOp]] {
+    match op {
         Connect(addr: addr, public: public) => connect(n, mut state, addr, public,
             host.mono_ns(clock), mut port, take c),
         Listen(addr: addr, backlog: backlog) => {
@@ -892,6 +890,29 @@ fn same_waiter(old: NetOp, incoming: NetOp) -> bool noalloc {
     }
 }
 
+// With no cuts configured, a waiting Send has filled its pipe. Landing
+// bytes changes their visibility, but only a receive can free that space.
+// Readiness and receive use a different linear half and cannot withdraw it.
+fn dispatch_directly(n: Network, pending: Deque[Call[NetOp]], incoming: NetOp) -> bool noalloc {
+    let count = deque.len(pending)
+    if count == 0 {
+        return true
+    }
+    if count == 1 && !interrupted(n) {
+        match incoming {
+            Ready(..) | Recv(..) => {
+                if let Some(c) = deque.front(pending) {
+                    if let Send(..) = provide.net_op(c) {
+                        return true
+                    }
+                }
+            },
+            _ => ()
+        }
+    }
+    false
+}
+
 /// Serves a port until the run reaches quiescence with no pending timers.
 /// `network` is the Net this port serves: when latency is positive, a timer
 /// task on `clock` dials it as bytes arrive, so a clock driver must run
@@ -913,7 +934,9 @@ pub fn serve(tasks: Tasks, network: Net, n: Network, mut plan: sim.world.Plan, c
         let Some(take incoming) = provide.next(mut port) else {
             break
         }
-        land(net, mut state, host.mono_ns(clock), mut port)
+        if deque.len(state.flight) != 0 {
+            land(net, mut state, host.mono_ns(clock), mut port)
+        }
         let op = provide.net_op(incoming)
         if let ConnectUnix(root, path) = op {
             if let Some((req, take c)) = sim.control.decode_control(mut timers, mut port,
@@ -922,6 +945,18 @@ pub fn serve(tasks: Tasks, network: Net, n: Network, mut plan: sim.world.Plan, c
                 sim.control.reply_change(mut port, take c, applied)
             }
             wake_all_ready(net, mut state, host.mono_ns(clock), mut port)
+        } else if dispatch_directly(net, pending, op) {
+            if let Some(take waiting) = attempt(net, mut state, mut plan, clock, mut port, op,
+                take incoming) {
+                deque.push_back(mut pending, take waiting)
+                continue
+            }
+            if deque.len(pending) == 0 {
+                continue
+            }
+            if let Ready(..) = op {
+                continue
+            }
         } else {
             for _ in 0u64 .. deque.len(pending) {
                 let c = option.unwrap(deque.pop_front(mut pending))
@@ -935,7 +970,8 @@ pub fn serve(tasks: Tasks, network: Net, n: Network, mut plan: sim.world.Plan, c
             let mut progressed = false
             for _ in 0u64 .. deque.len(pending) {
                 let c = option.unwrap(deque.pop_front(mut pending))
-                match attempt(net, mut state, mut plan, clock, mut port, take c) {
+                let pending_op = provide.net_op(c)
+                match attempt(net, mut state, mut plan, clock, mut port, pending_op, take c) {
                     Some(take waiting) => deque.push_back(mut pending, take waiting),
                     None => {
                         progressed = true
