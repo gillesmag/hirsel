@@ -432,6 +432,7 @@ impl ChildSupervisor {
             process: spawned,
             group: prepared.cgroup.take(),
             status: None,
+            oom_kills: None,
         };
         let watch = match poll.watch_exit(&running.process) {
             Ok(watch) => watch,
@@ -897,8 +898,9 @@ impl ChildSupervisor {
             process.watch = Some(watch);
             return Ok(());
         }
+        let oom_kills = running.oom_kills;
         let status = process.child.take().expect("a live child").finish()?;
-        self.ended(child, status, notices)
+        self.ended(child, status, oom_kills, notices)
     }
 
     /// A child has exited: relay its endpoint's last frames, read its report and answer,
@@ -907,6 +909,7 @@ impl ChildSupervisor {
         &mut self,
         child: &Child,
         status: Status,
+        oom_kills: Option<u64>,
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
         self.drain_endpoint(child, notices);
@@ -947,6 +950,7 @@ impl ChildSupervisor {
             status,
             report,
             readable: sample,
+            oom_kills,
         };
         self.log_certs_exit(child, &end);
         self.control.record(control::Change::Ended(child, &end));

@@ -263,6 +263,7 @@ impl Journal {
                         status: Status::Code(127),
                         report: None,
                         readable: false,
+                        oom_kills: None,
                     },
                 ));
             }
@@ -526,6 +527,7 @@ impl Journal {
                     status,
                     report: None,
                     readable: false,
+                    oom_kills: None,
                 },
             ));
             return Ok((out_events, released));

@@ -273,6 +273,7 @@ type Vol {
     retry_at: Option[u64],
     failing: bool,
     failed_before_ready: Option[u64],
+    last_exit: Option[operator.WorkloadExit],
     last: String,
     // The probe was answered with the other pair's activation: its end starts the next
     // probe at once, outside backoff.
@@ -865,6 +866,8 @@ fn apply_end(mut h: Host, name: String, g: GroupRow, gen: u64, e: launcher.End, 
         None => None
     }
     v.run = None
+    v.last_exit = Some(
+        operator.WorkloadExit(generation: gen, status: e.status, oom_kills: e.oom_kills))
     v.failed_before_ready = if option.is_none(ready_ns) {
         Some(gen)
     } else {

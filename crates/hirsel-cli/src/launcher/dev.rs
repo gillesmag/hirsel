@@ -383,6 +383,7 @@ fn spawn_child(
             process,
             group: None,
             status: None,
+            oom_kills: None,
         },
         endpoint: Arc::new(Mutex::new(endpoint)),
         front,

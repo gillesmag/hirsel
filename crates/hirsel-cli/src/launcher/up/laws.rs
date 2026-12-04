@@ -155,6 +155,7 @@ fn units_preserve_defaults_and_support_custom_state_and_ports() {
     assert!(!default.contains_key(FLEET_CONTROL_UNIT));
     let svc = &default["hirsel.service"];
     assert!(svc.starts_with(MANAGED_HEADER));
+    assert!(svc.contains("\nDelegate=yes\nDelegateSubgroup=hirsel-launcher\n"));
     assert!(svc.contains("StateDirectory=hirsel hirsel-credentials\n"));
     assert!(!svc.contains("ReadWritePaths="));
     assert!(svc.contains("WorkingDirectory=/var/lib/hirsel\n"));

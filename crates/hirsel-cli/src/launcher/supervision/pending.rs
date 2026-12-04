@@ -204,6 +204,7 @@ impl ChildSupervisor {
                     process: spawned,
                     group: entry.prepared.cgroup.take(),
                     status: None,
+                    oom_kills: None,
                 };
                 let outcome = self
                     .control
@@ -314,6 +315,7 @@ impl ChildSupervisor {
         let entry = self.draining.remove(child).expect("draining child");
         self.tokens.remove(&entry.watch.token());
         drop(entry.watch);
+        let oom_kills = entry.running.oom_kills;
         entry.running.finish()?;
         let readable = matches!(child.role, Role::Serving(_) | Role::StoreControl(_))
             && self.listener_mut(&child.group).is_some_and(|listener| {
@@ -322,6 +324,7 @@ impl ChildSupervisor {
             });
         let end = End {
             status: Status::Unconfirmed,
+            oom_kills,
             report: None,
             readable,
         };

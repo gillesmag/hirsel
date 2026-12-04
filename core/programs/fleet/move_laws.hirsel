@@ -734,7 +734,8 @@ fn fleet_moved_place_restarts_under_continue(network: Net, clock: Clock, random:
     // The first process ends, and worker 2 comes back as a fresh process.
     cl.w2 = live.open_worker(0, PLACES, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
     let again = platform.event(mut h, Ended(clone(first),
-        platform.launcher.End(status: Code(1i32), report: None, readable: false)), now)
+        platform.launcher.End(status: Code(1i32), report: None, readable: false, oom_kills: None)),
+        now)
     cl.host2 = Some(take h)
     let mut restarted = false
     for request in again {
@@ -799,7 +800,7 @@ fn one_start(requests: List[platform.launcher.Request], why: String) -> (platfor
 }
 
 fn exited(code: i32) -> platform.launcher.End {
-    platform.launcher.End(status: Code(code), report: None, readable: false)
+    platform.launcher.End(status: Code(code), report: None, readable: false, oom_kills: None)
 }
 
 // Every object under place `place`'s prefix, by key and ETag: a PUT of any object, the
@@ -1116,8 +1117,8 @@ fn fleet_round_trip_move_returns_to_its_first_host(network: Net, clock: Clock, r
         check_time(clock, start, "the move to node 2 did not settle from the head")
     }
     await_vacated(mut cl, clock, random, place)
-    let stopped = platform.event(mut h1, Ended(clone(first1),
-        platform.launcher.End(status: Code(0i32), report: Some(None), readable: false)), now)
+    let stopped = platform.event(mut h1, Ended(clone(first1), platform.launcher.End(
+        status: Code(0i32), report: Some(None), readable: false, oom_kills: None)), now)
     if list.len(serving_starts(stopped)) != 0 {
         fail("fixture: node 1's host started the group again after it stopped idle")
     }

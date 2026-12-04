@@ -517,6 +517,7 @@ fn end_samples_listener_before_watch() {
         status: Status::Code(0),
         report: Some(Some(2000)),
         readable: true,
+        oom_kills: None,
     };
     assert_eq!(
         rig.until(|e| ended(e, &serving(1))),
@@ -578,6 +579,7 @@ exit 0"#
                 status: Status::Code(code),
                 report: None,
                 readable: false,
+                oom_kills: None,
             }
         )));
     }

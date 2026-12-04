@@ -1164,7 +1164,7 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     let mut stale: List[launcher.Event] = list.new()
     list.push(mut stale, Ended(child_of("g", grp.incarnation, 1u64),
-        launcher.End(status: Code(0i32), report: Some(None), readable: false)))
+        launcher.End(status: Code(0i32), report: Some(None), readable: false, oom_kills: None)))
     feed(mut lost, take stale)
     expect(is_dirty(lost, "g", 2u64) && gens(lost, "g") == one(2u64),
         "L43: the lost launch's report cleared the row")
@@ -1183,8 +1183,8 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(second.group.incarnation != first.group.incarnation,
         "L43: a re-added group reused its incarnation")
     let mut late: List[launcher.Event] = list.new()
-    list.push(mut late,
-        Ended(clone(first), launcher.End(status: Code(0i32), report: Some(None), readable: false)))
+    list.push(mut late, Ended(clone(first),
+        launcher.End(status: Code(0i32), report: Some(None), readable: false, oom_kills: None)))
     feed(mut re, take late)
     expect(is_dirty(re, "g", 1u64),
         "L43: the old incarnation's late report cleared the re-added group")

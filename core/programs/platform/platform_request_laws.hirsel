@@ -163,7 +163,7 @@ fn operator_capture_crash_restores_ordinary(c: Clock, rnd: Random) -> Result[(),
     expect(list.len(back.sent) == 1 && back.sent[0u64].assembly == image() && serving_ready(back.h,
         "g") == Some(3u64), "recovery reissued the recording selection")
     feed(mut back, [Ended(clone(recorded),
-        launcher.End(status: Code(0i32), report: Some(None), readable: false))])
+        launcher.End(status: Code(0i32), report: Some(None), readable: false, oom_kills: None))])
     expect(serving_ready(back.h, "g") == Some(3u64), "a stale capture end displaced recovery")
     unplug(mut back)
     Ok(())
@@ -911,6 +911,61 @@ fn workload_resident_sample_follows_the_selected_generation(c: Clock, rnd: Rando
         expect(sample.sampled_at == clock && sample.bytes == 4096u64 && row.observed_at !=
             sample.sampled_at, "RSS identity or timestamp lost")
     }
+    unplug(mut r)
+    Ok(())
+}
+
+@test
+fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "p", "t")
+    op_wake(mut r, "p")
+    let first = last(r, "p")
+    let Serving(gen) = first.role else {
+        fail("missing serving generation")
+    }
+    let events = launcher.end(mut r.f, first, Signal(9i32), None)
+    for take notice in events {
+        match take notice {
+            Ended(take child, take e) => {
+                let mut end = take e
+                end.oom_kills = Some(2u64)
+                feed(mut r, [Ended(take child, take end)])
+            },
+            take other => feed(mut r, [take other]),
+        }
+    }
+    let next = last(r, "p")
+    let Serving(retried) = next.role else {
+        fail("missing retry")
+    }
+    expect(retried != gen, "retry did not advance")
+    feed(mut r, [Ended(clone(first),
+        launcher.End(status: Code(17i32), report: None, readable: false, oom_kills: Some(0u64)))])
+    let WorkloadAnswer(row) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+        fail("missing workload after retry")
+    }
+    let Some(end) = row.last_exit else {
+        fail("lost observed exit")
+    }
+    let Signal(signal) = end.status else {
+        fail("lost leader signal")
+    }
+    expect(signal == 9i32 && row.generation == Some(retried) && end.generation == gen &&
+        end.oom_kills == Some(2u64), "stale exit changed selected evidence")
+    answer_opened(mut r, "p", 1u64)
+    idle_stop(mut r, "p", None)
+    let WorkloadAnswer(parked) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+        fail("missing parked workload")
+    }
+    let Some(clean) = parked.last_exit else {
+        fail("missing ordinary exit")
+    }
+    let Code(code) = clean.status else {
+        fail("ordinary exit mislabeled")
+    }
+    expect(code == 0i32 && clean.generation == retried && option.is_none(clean.oom_kills),
+        "unavailable OOM accounting on ordinary exit")
     unplug(mut r)
     Ok(())
 }

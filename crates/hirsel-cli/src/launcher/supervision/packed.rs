@@ -545,7 +545,7 @@ impl ChildSupervisor {
                     pack.launches.remove(&child);
                     let cold = pack.cold.remove(&child);
                     if pack.serving.remove(&child) {
-                        self.ended(&child, status, notices)?;
+                        self.ended(&child, status, None, notices)?;
                         notices.extend(cold.map(ChildNotice::Restart));
                     }
                 }
@@ -604,7 +604,7 @@ impl ChildSupervisor {
                 self.fail_active_start(&child, why, notices);
             }
             for child in serving {
-                self.ended(&child, Status::Signal(libc::SIGKILL), notices)?;
+                self.ended(&child, Status::Signal(libc::SIGKILL), None, notices)?;
             }
         }
         Ok(())

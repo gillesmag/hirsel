@@ -603,7 +603,7 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
         age_ms: 0u64, activation: g.activation, assembly: clone(g.assembly), generation: generation,
         store_id: store_id, health: health, operation: take operation,
         class_rollouts: class_rollouts(h, snap, name)?,
-        template_failure: template_failure(h, snap, name, g)?, rss: None))
+        template_failure: template_failure(h, snap, name, g)?, rss: None, last_exit: v.last_exit))
 }
 
 fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,

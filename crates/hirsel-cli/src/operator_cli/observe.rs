@@ -115,6 +115,16 @@ fn row_json(row: &Workload, authority: u128) -> Value {
             "moved":class.moved, "pending":class.pending, "failed":class.failed
         })).collect::<Vec<_>>(),
         "template_failure":row.template_failure,
+        "last_exit":row.last_exit.as_ref().map(|end| {
+            use crate::launcher::session::Status;
+            let status = match end.status {
+                Status::Code(n) => json!({"code":n}),
+                Status::Signal(n) => json!({"signal":n}),
+                Status::Unconfirmed => json!("unconfirmed"),
+            };
+            json!({"generation":end.generation.to_string(), "status":status,
+                "oom_kills":end.oom_kills.map(|n| n.to_string())})
+        }),
         "rss":row.rss.as_ref().map(|sample| json!({
             "sampled_at":sample.sampled_at.to_string(), "bytes":sample.bytes.to_string()
         }))

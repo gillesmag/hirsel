@@ -859,9 +859,10 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
 fn end_of(ended: Result[runner.Ended, runner.StartError], readable: bool) -> launcher.End {
     match ended {
         Ok(Stopped(next)) => launcher.End(status: Code(0i32), report: Some(next),
-            readable: readable),
-        Ok(Unstarted) => launcher.End(status: Code(0i32), report: None, readable: false),
-        _ => launcher.End(status: Code(1i32), report: None, readable: false),
+            readable: readable, oom_kills: None),
+        Ok(Unstarted) => launcher.End(status: Code(0i32), report: None, readable: false,
+            oom_kills: None),
+        _ => launcher.End(status: Code(1i32), report: None, readable: false, oom_kills: None),
     }
 }
 

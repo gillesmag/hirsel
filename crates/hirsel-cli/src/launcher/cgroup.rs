@@ -51,10 +51,16 @@ fn delegated_from(mountinfo: &str, cgroup: &str, state: &Path) -> io::Result<Pat
             format!("managed launcher requires a delegated cgroup v2 subtree: {error}"),
         )
     })?;
+    let parent = if let Some(unit) = crate::host::workload_delegation(&parent) {
+        enable_workload_memory(unit);
+        unit
+    } else {
+        &parent
+    };
     let state = fs::canonicalize(state)?;
     let key = Sha256::digest(state.as_os_str().as_encoded_bytes());
     let root = parent.join(format!("hirsel-{}", hex::encode(&key)));
-    match fs::create_dir(&root) {
+    let root = match fs::create_dir(&root) {
         Ok(()) => Ok(root),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => Ok(root),
         Err(error) => Err(io::Error::new(
@@ -64,7 +70,10 @@ fn delegated_from(mountinfo: &str, cgroup: &str, state: &Path) -> io::Result<Pat
                 parent.display()
             ),
         )),
-    }
+    }?;
+    // A managed host can still track children when the memory controller is unavailable.
+    enable_workload_memory(&root);
+    Ok(root)
 }
 
 // One deadline covers the population waits in a synchronous cleanup pass.
@@ -72,6 +81,16 @@ const DRAIN_BUDGET: Duration = Duration::from_secs(1);
 
 pub(super) fn drain_deadline() -> Instant {
     Instant::now() + DRAIN_BUDGET
+}
+
+fn enable_workload_memory(directory: &Path) {
+    use std::io::Write;
+    if let Ok(mut control) = File::options()
+        .write(true)
+        .open(directory.join("cgroup.subtree_control"))
+    {
+        let _ = control.write_all(b"+memory");
+    }
 }
 
 pub(super) fn recover(root: &Path) -> io::Result<()> {
@@ -132,9 +151,22 @@ fn is_child_name(name: &str) -> bool {
         && format!("c-{}-{incarnation}-{key}-{role}", hex::encode(&bytes)) == name
 }
 
+fn oom_kill_count(file: &File) -> Option<u64> {
+    let mut bytes = [0; 1024];
+    let count = file.read_at(&mut bytes, 0).ok()?;
+    // Only complete kernel counter lines count, including with a longer future format.
+    bytes[..count]
+        .split_inclusive(|&byte| byte == b'\n')
+        .find_map(|line| {
+            let value = line.strip_suffix(b"\n")?.strip_prefix(b"oom_kill ")?;
+            std::str::from_utf8(value).ok()?.parse().ok()
+        })
+}
+
 pub(super) struct Group {
     path: PathBuf,
     events: File,
+    memory_events: Option<(File, u64)>,
     identity: (u64, u64),
     #[cfg(test)]
     fixture: bool,
@@ -153,6 +185,12 @@ impl Group {
         let events = File::open(path.join("cgroup.events"))?;
         let info = path.metadata()?;
         Ok(Self {
+            memory_events: File::open(path.join("memory.events"))
+                .ok()
+                .and_then(|file| {
+                    let initial = oom_kill_count(&file)?;
+                    Some((file, initial))
+                }),
             path,
             events,
             identity: (info.dev(), info.ino()),
@@ -173,6 +211,11 @@ impl Group {
 
     pub(super) fn directory(&self) -> io::Result<File> {
         File::open(&self.path)
+    }
+
+    pub(super) fn oom_kills(&self) -> Option<u64> {
+        let (file, initial) = self.memory_events.as_ref()?;
+        oom_kill_count(file)?.checked_sub(*initial)
     }
 
     pub(super) fn event_fd(&self) -> RawFd {

@@ -218,6 +218,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                            files_env=TEST_FILES_ENV["hirsel-driver-tests-test-native"],
                            data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**"]) + ["core/front/cases/body/constant-computed-static.hirsel"]')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-cgroup", owner="hirsel-cli", delegated_cgroup=True, case_filter="launcher::laws::cgroup_lifecycle", data=[]))
+    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-workload-oom", owner="hirsel-cli", delegated_cgroup=True, case_filter="launcher::laws::workload_exit_counters_survive_group_removal", data=[]))
     matched = "core/langarena/rust-matched"
     for suite, sources in [
         ("json_tests", ["json.rs", "text_support.rs"]),

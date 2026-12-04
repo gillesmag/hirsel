@@ -79,6 +79,7 @@ impl Link {
                         status: Status::Code(127),
                         report: None,
                         readable: false,
+                        oom_kills: None,
                     },
                 ))
             }
@@ -165,6 +166,7 @@ impl Link {
                 status,
                 report: None,
                 readable: false,
+                oom_kills: None,
             },
         ))
     }

@@ -138,6 +138,7 @@ pub(super) struct RunningChild {
     pub(super) process: Spawned,
     pub(super) group: Option<cgroup::Group>,
     pub(super) status: Option<Status>,
+    pub(super) oom_kills: Option<u64>,
 }
 
 impl RunningChild {
@@ -175,6 +176,7 @@ impl RunningChild {
     pub(super) fn reap_leader(&mut self) -> io::Result<()> {
         if self.status.is_none() {
             self.wait_leader(None)?;
+            self.oom_kills = self.group.as_ref().and_then(cgroup::Group::oom_kills);
             if let Some(group) = &self.group {
                 group.kill()?;
             }

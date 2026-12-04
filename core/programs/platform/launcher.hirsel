@@ -464,7 +464,8 @@ pub type Status: codec + send = Code(i32) | Signal(i32) | Unconfirmed
 pub type End: codec + send {
     status: Status,
     report: Option[Option[u64]],
-    readable: bool
+    readable: bool,
+    oom_kills: Option[u64]
 }
 
 // Hello lists each accepted, unstarted child as Pending, including queued starts.
@@ -1041,7 +1042,7 @@ pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -
         retiring = f.listeners[l].retiring
         f.listeners[l].reported = readable
     }
-    let ended = End(status: status, report: report, readable: readable)
+    let ended = End(status: status, report: report, readable: readable, oom_kills: None)
     supervision.release_claim(mut f.supervisor, c)
     supervision.record(mut f.supervisor, EndedChild(clone(c), clone(ended)))
     push_event(mut out, Ended(clone(c), take ended))

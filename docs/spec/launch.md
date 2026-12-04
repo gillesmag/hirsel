@@ -3702,7 +3702,10 @@ The Linux service uses managed lifecycle. The development launcher tracks direct
   The launcher uses a subtree keyed by its state directory, found through
   `/proc/self/mountinfo`: the cgroup2 mount whose root holds the `0::` path of
   `/proc/self/cgroup`, joined with that path less the root, so a relocated or namespaced
-  mount resolves. Each child is born in its own cgroup with a pidfd. After the leader exits,
+  mount resolves. On systemd 254 and later the installed unit runs its launcher in
+  `hirsel-launcher`. Its marked delegated parent holds the state-keyed workload directory.
+  The launcher enables the available memory controller for this subtree. Older or
+  memory-unaccounted delegations still manage child lifetimes. Each child is born in its own cgroup with a pidfd. After the leader exits,
   the launcher requests `cgroup.kill` and reads `cgroup.events`. If the cgroup is still
   populated, epoll waits for a population change. The launcher reports `Ended` after
   observing `populated 0`, reaping any adopted descendants and removing the cgroup. An

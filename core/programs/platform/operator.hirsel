@@ -798,6 +798,12 @@ pub type ResidentMemory: codec + send {
     bytes: u64,
 }
 
+pub type WorkloadExit: codec + send {
+    generation: u64,
+    status: launcher.Status,
+    oom_kills: Option[u64],
+}
+
 pub type Workload: codec + send {
     group: launcher.Group,
     observed_at: u64,
@@ -811,6 +817,7 @@ pub type Workload: codec + send {
     class_rollouts: List[ClassRollout],
     template_failure: Option[String],
     rss: Option[ResidentMemory],
+    last_exit: Option[WorkloadExit],
 }
 
 pub type EventPosition: codec + send {

@@ -53,6 +53,36 @@ pub(crate) fn with_socket_path<T: Send>(
     operation(&path)
 }
 
+/// The installed system service separates its launcher from the workload subtree.
+#[cfg(target_os = "linux")]
+pub(crate) fn workload_delegation(member: &std::path::Path) -> Option<&std::path::Path> {
+    use std::os::fd::AsRawFd;
+    if member.file_name()? != "hirsel-launcher" {
+        return None;
+    }
+    let unit = member.parent()?;
+    let directory = std::fs::File::open(unit).ok()?;
+    let mut value = 0u8;
+    // SAFETY: the live directory descriptor and the one-byte output outlive the call.
+    let n = unsafe {
+        libc::fgetxattr(
+            directory.as_raw_fd(),
+            c"user.delegate".as_ptr(),
+            (&raw mut value).cast(),
+            1,
+        )
+    };
+    if n != 1 || value != b'1' {
+        return None;
+    }
+    Some(unit)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn workload_delegation(_: &std::path::Path) -> Option<&std::path::Path> {
+    None
+}
+
 pub(crate) mod fleet_clock;
 pub(crate) mod secret_prompt;
 

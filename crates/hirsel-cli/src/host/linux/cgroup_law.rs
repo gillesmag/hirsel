@@ -139,3 +139,141 @@ fn cgroup_lifecycle() {
     );
     assert!(directories().is_empty());
 }
+
+/// A system manager marks delegated system units. A user manager can delegate
+/// the same controllers without setting the marker, so the local gate marks
+/// its own freshly-created test service after checking its exact membership.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires systemd delegation with the memory controller"]
+fn workload_exit_counters_survive_group_removal() {
+    const LAW: &str = "launcher::laws::workload_exit_counters_survive_group_removal";
+    const TEST_UNIT: &str = "HIRSEL_OOM_LAW_UNIT";
+    let membership = hirsel_core_ids::cgroup::resolve(
+        &hirsel_host_tools::mountinfo().unwrap(),
+        &hirsel_host_tools::cgroup_membership(None).unwrap(),
+    )
+    .unwrap();
+    if let Some(unit) = std::env::var_os(TEST_UNIT) {
+        use std::os::fd::AsRawFd;
+        let parent = membership.parent().unwrap();
+        assert_eq!(membership.file_name().unwrap(), "hirsel-launcher");
+        assert_eq!(parent.file_name().unwrap(), unit);
+        let directory = fs::File::open(parent).unwrap();
+        if crate::host::workload_delegation(&membership).is_none() {
+            // SAFETY: both the attribute name and its one-byte value are live for the call.
+            let marked = unsafe {
+                libc::fsetxattr(
+                    directory.as_raw_fd(),
+                    c"user.delegate".as_ptr(),
+                    b"1".as_ptr().cast(),
+                    1,
+                    libc::XATTR_CREATE,
+                )
+            };
+            assert_eq!(
+                marked,
+                0,
+                "mark test delegation: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    } else if crate::host::workload_delegation(&membership).is_none() {
+        let unit = format!("hirsel-oom-law-{}.service", std::process::id());
+        let mut service = std::process::Command::new("systemd-run");
+        service
+            .args([
+                "--user",
+                "--pipe",
+                "--wait",
+                "--collect",
+                "--quiet",
+                "-p",
+                "Type=exec",
+                "-p",
+                "Delegate=yes",
+                "-p",
+                "DelegateSubgroup=hirsel-launcher",
+                "-p",
+                "ExecStartPost=/usr/bin/grep -q -E /[.]control$ /proc/self/cgroup",
+            ])
+            .arg(format!("--unit={unit}"))
+            .arg(format!("--setenv={TEST_UNIT}={unit}"))
+            .arg(format!(
+                "--working-directory={}",
+                std::env::current_dir().unwrap().display()
+            ));
+        for name in ["HIRSEL_TEST_SUPERVISOR", "TMPDIR"] {
+            if std::env::var_os(name).is_some() {
+                service.arg(format!("--setenv={name}"));
+            }
+        }
+        let status = service
+            .arg("--")
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", LAW, "--ignored", "--nocapture"])
+            .status()
+            .unwrap();
+        assert!(status.success(), "delegated memory law: {status}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let scripts = [
+        "while ! test -f release-1; do sleep .01; done; exit 23",
+        "while ! test -f release-2; do sleep .01; done; exec python3 -c 'a = bytearray(64 * 1024 * 1024)'",
+        SINGLE,
+    ];
+    let launcher = Launcher::new(&state, Managed, || Ok(images(dir.path(), &scripts))).unwrap();
+    let root = super::cgroup::delegated(&state).unwrap();
+    assert_eq!(membership.file_name().unwrap(), "hirsel-launcher");
+    assert_eq!(root.parent(), membership.parent());
+    let mut rig = Rig { dir, launcher };
+    rig.bind();
+    let work = rig.work();
+    for (generation, expected, kills) in [
+        (1, Status::Code(23), 0),
+        (2, Status::Signal(libc::SIGKILL), 1),
+        (3, Status::Signal(libc::SIGKILL), 0),
+    ] {
+        let child = serving(generation);
+        let path = root.join(format!("c-67-1-{generation}-serving"));
+        let events = rig.ask(launch(
+            (generation - 1) as u8,
+            &work,
+            Mode::Serving(generation, serve(1, None)),
+        ));
+        assert!(
+            events.contains(&Event::Launched(child.clone(), Phase::Started)),
+            "{events:?}"
+        );
+        if generation == 2 {
+            fs::write(path.join("memory.max"), b"33554432").unwrap();
+            fs::write(path.join("memory.swap.max"), b"0").unwrap();
+        }
+        if generation == 3 {
+            rig.ask(Request::Kill(child.clone()));
+        } else {
+            fs::write(work.join(format!("release-{generation}")), b"").unwrap();
+        }
+        let end = End {
+            status: expected,
+            report: None,
+            readable: false,
+            oom_kills: Some(kills),
+        };
+        let observed = rig.until(|events| ended(events, &child));
+        assert!(
+            observed.contains(&Event::Ended(child.clone(), end.clone())),
+            "{observed:?}"
+        );
+        assert!(!path.exists());
+        assert!(
+            rig.inventory()
+                .0
+                .iter()
+                .any(|entry| entry.child == child && entry.phase == Phase::Exited(end.clone()))
+        );
+        rig.ask(Request::Acknowledge(child));
+    }
+}

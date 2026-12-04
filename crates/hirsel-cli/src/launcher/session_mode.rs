@@ -270,6 +270,7 @@ pub(crate) struct End {
     pub(crate) status: Status,
     pub(crate) report: Option<Option<u64>>,
     pub(crate) readable: bool,
+    pub(crate) oom_kills: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,29 +292,39 @@ pub(crate) enum Refusal {
     FrontCapacity { requested: u64, available: u64 },
 }
 
-impl Wire for End {
+impl Wire for Status {
     fn put(&self, w: &mut Writer) {
-        match self.status {
+        match *self {
             Status::Code(code) => (w.u32(0), w.i32(code)).1,
             Status::Signal(signal) => (w.u32(1), w.i32(signal)).1,
             Status::Unconfirmed => w.u32(2),
         }
-        w.option(&self.report, |w, report| {
-            w.option(report, |w, &due| w.u64(due));
-        });
-        w.bool(self.readable);
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        let status = match r.u32()? {
+        Ok(match r.u32()? {
             0 => Status::Code(r.i32()?),
             1 => Status::Signal(r.i32()?),
             2 => Status::Unconfirmed,
             _ => return Err(malformed("status tag")),
-        };
+        })
+    }
+}
+
+impl Wire for End {
+    fn put(&self, w: &mut Writer) {
+        self.status.put(w);
+        w.option(&self.report, |w, report| {
+            w.option(report, |w, &due| w.u64(due));
+        });
+        w.bool(self.readable);
+        self.oom_kills.put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(Self {
-            status,
+            status: Status::get(r)?,
             report: r.option(|r| r.option(Reader::u64))?,
             readable: r.bool()?,
+            oom_kills: Wire::get(r)?,
         })
     }
 }

@@ -142,6 +142,7 @@ impl<'a> Schema<'a> {
                     "Bytes" => "Vec<u8>".into(),
                     "launcher.Attempt" => "Attempt".into(),
                     "launcher.Group" => "Group".into(),
+                    "launcher.Status" => "crate::launcher::session::Status".into(),
                     "launcher.Grants" => "Grants".into(),
                     "launcher.Binding" => {
                         "hirsel_core_driver::native::recipe_grants::EntryBinding".into()

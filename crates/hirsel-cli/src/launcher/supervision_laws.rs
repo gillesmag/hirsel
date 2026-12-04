@@ -743,6 +743,7 @@ fn pending_kill_cannot_confirm_an_image_that_never_executed() {
         status: Status::Unconfirmed,
         report: None,
         readable: false,
+        oom_kills: None,
     };
     let reply = launcher.wait_start_reply(&child);
     assert!(launcher.take_events().is_empty());

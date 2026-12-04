@@ -428,6 +428,7 @@ StateDirectoryMode=0700
 WorkingDirectory={working_dir}
 UMask=0077
 Delegate=yes
+DelegateSubgroup=hirsel-launcher
 Restart=always
 RestartSec=2
 Sockets={sockets}
