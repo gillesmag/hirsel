@@ -165,6 +165,7 @@ fn library_input_queue_custody_and_hcl2() {
     let mut ctx = hirsel_rt_kernel::context::new(config.root_limit);
     ctx.host_files = files.handle().into();
     ctx.run = &config;
+    hirsel_rt_kernel::causes::task_start(&mut ctx).unwrap();
     let content = hirsel_core_ids::hex::decode(CONTENT).unwrap();
     let mut manifest = 64u64.to_le_bytes().to_vec();
     manifest.extend(ROOT);
@@ -250,6 +251,7 @@ fn library_input_queue_custody_and_hcl2() {
     assert_eq!(cancelled.read(&mut [0]).unwrap(), 0);
     assert!(files.sockets.is_empty());
     assert_eq!(usage(), (0, 0));
+    ctx.release();
 }
 
 fn stopped_generation_retires_input(config: &Config, manifest: &[u8], binding: u64, charged: u64) {
