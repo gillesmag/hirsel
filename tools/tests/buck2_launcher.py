@@ -48,6 +48,11 @@ selected = [name for name, ignored in cases.items()
 if args.list:
     for name in selected: print(name + ': test')
 else:
+    if args.logfile:
+        with open(args.logfile, 'w') as logfile:
+            for name in selected:
+                status = 'ok' if args.ignored or args.include_ignored or not cases[name] else 'ignored'
+                print(status, name, file=logfile)
     with open(os.environ['OBSERVED'], 'w') as output:
         json.dump(dict(argv=sys.argv[1:], bootstrap=os.environ.get('RUSTC_BOOTSTRAP'), threads=os.environ.get('RUST_TEST_THREADS'), jobs=os.environ.get('HIRSEL_JOBS'), llvm=os.environ.get('LLVM_SYS_231_PREFIX'), qemu=os.environ.get('HIRSEL_QEMU_AARCH64'), kit=os.environ.get('HIRSEL_LINK_KIT'), cases=[name for name in selected
                   if args.ignored or args.include_ignored or not cases[name]]), output)
@@ -556,6 +561,28 @@ class LauncherSelection(LauncherFixture):
         observed, _ = self.run_cases('--exact', 'pool::smoke', '--exact', 'pool::smoke')
         self.assertEqual(observed['cases'], ['pool::smoke'])
         self.assertEqual(observed['argv'].count('--exact'), 1)
+
+    def test_scoped_suite_keeps_stock_selection_and_verifies_filtered_bodies(self):
+        stock = ('full_gate_', '--ignored', '--skip', 'host::')
+        self.env['HIRSEL_TEST_SUITE_ARG_COUNT'] = str(len(stock))
+        observed, _ = self.run_cases(*stock)
+        self.assertCountEqual(observed['cases'],
+                              ['pool::full_gate_heap', 'pool::full_gate_prefix', 'pool::full_gate_prefix_host'])
+
+        self.env['TEST_TARGET'] = 'root//:native-shard-1'
+        expected = 'root//:native-shard-1 pool::full_gate_prefix'
+        self.env['HIRSEL_TEST_FILTER_CASES'] = expected + '\nroot//:other pool::smoke'
+        for args in (('--include-ignored', 'full_gate_'),
+                     ('--ignored', '--exact', 'pool::full_gate_prefix')):
+            with self.subTest(args=args):
+                observed, _ = self.run_cases(*stock, *args)
+                self.assertEqual(observed['cases'], ['pool::full_gate_prefix'])
+
+        self.env['HIRSEL_TEST_FILTER_CASES'] = expected + '\nroot//:native-shard-1 removed'
+        _, output = self.run_cases(*stock, '--ignored', '--exact', 'pool::full_gate_prefix',
+                                   expected_status=2)
+        self.assertIn('expected bodies:', output)
+        self.assertIn('completed bodies:\npool::full_gate_prefix', output)
 
     def test_host_required_cases_never_run_on_a_pool_shard_even_with_positive_filters(self):
         before = self.run_cases()[0]['cases']

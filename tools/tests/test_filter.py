@@ -73,6 +73,20 @@ class FilterOwners(unittest.TestCase):
                          ['--format=terse', '--color=never', '--exact', '--skip', 'skip value',
                           '--', '--format=literal'])
 
+    def test_scoped_suite_intersects_caller_selection_and_keeps_dedicated_owners(self):
+        shard, host = 'root//:suite-shard-1', 'root//:suite-openat2-1'
+        self.graph[shard]['extra_env'] = {'HIRSEL_TEST_SUITE_ARG_COUNT': '4'}
+        self.graph[host] = dict(test_binary='suite', labels=['requires-openat2'],
+                                extra_env={'HIRSEL_TEST_DEDICATED_CASE': 'host'})
+
+        def listing(_binary, _graph, _config, _args, *, target=None):
+            return {'native'} if target == shard else {'native', 'excluded', 'unrelated', 'host'}
+
+        with patch.dict(self.globals, listing=listing):
+            targets, cases = self.tool['plan'](['suite'], [], ['--include-ignored'], self.graph)
+        self.assertEqual(cases, {'suite': {'native', 'host'}})
+        self.assertEqual(targets, {shard: ['native'], host: ['host']})
+
     def test_filtered_execution_uses_the_launcher_verdict(self):
         target, name = 'suite-shard-1', 'outer::case'
 

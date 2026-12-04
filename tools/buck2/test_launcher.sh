@@ -259,6 +259,18 @@ RUST_TEST_THREADS="${RUST_TEST_THREADS:-$jobs}" HIRSEL_JOBS="${HIRSEL_JOBS:-$job
 export RUST_TEST_THREADS HIRSEL_JOBS
 harness="$root/$1"
 shift
+suite_selection=false
+if [ -n "${HIRSEL_TEST_FILTER_CASES:-}" ] && [ -n "${HIRSEL_TEST_SUITE_ARG_COUNT:-}" ]; then
+  # The planner already intersected the caller's selection with the compiled
+  # suite inventory. Passing both sets of filters to libtest would OR them.
+  shift "$HIRSEL_TEST_SUITE_ARG_COUNT"
+  suite_selection=true
+fi
+unset HIRSEL_TEST_SUITE_ARG_COUNT
+expected_cases() {
+  printf '%s\n' "$HIRSEL_TEST_FILTER_CASES" |
+    awk -v target="$TEST_TARGET" '$1 == target {print $2}' | LC_ALL=C sort
+}
 # Value-taking options from the pinned libtest --help. Keep values quoted,
 # even when they contain spaces or look like flags.
 takes_value() {
@@ -373,8 +385,7 @@ run_harness() (
     exit $?
   fi
   # libtest writes results directly to this file, even with --nocapture.
-  expected="$(printf '%s\n' "$HIRSEL_TEST_FILTER_CASES" |
-    awk -v target="$TEST_TARGET" '$1 == target {print $2}' | LC_ALL=C sort)"
+  expected="$(expected_cases)"
   unset HIRSEL_TEST_FILTER_CASES
   logfile="$action_scratch/libtest-results"
   status=0
@@ -466,7 +477,7 @@ fi
 excluded_cases="${HIRSEL_TEST_HOST_CASES:-}${HIRSEL_TEST_POOL_CASES:+ $HIRSEL_TEST_POOL_CASES}"
 unset HIRSEL_TEST_HOST_CASES HIRSEL_TEST_POOL_CASES
 if "$discovery" && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then run_harness "$@"; exit $?; fi
-if [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then
+if ! "$suite_selection" && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then
   if [ -n "$test_binary" ] && { "$filtered" || "$restricted"; }; then
     cases="$(list_cases "$@")"
     if [ -z "$cases" ] && ! selection_exists "$@"; then
@@ -495,6 +506,11 @@ if [ -n "$excluded_cases" ]; then
   cases="$(printf '%s\n' "$cases" | awk -v isolated="$excluded_cases" '
     BEGIN { n = split(isolated, names, " "); for (i = 1; i <= n; i++) excluded[names[i]] = 1 }
     !($0 in excluded)')"
+fi
+if "$suite_selection"; then
+  cases="$(printf '%s\n' "$cases" | awk -v selected="$(expected_cases)" '
+    BEGIN { n = split(selected, names, "\n"); for (i = 1; i <= n; i++) keep[names[i]] = 1 }
+    $0 in keep')"
 fi
 if [ -z "$cases" ] && "$filtered" && ! "$discovery"; then
   printf 'test_launcher.sh: selector [%s] matched no test bodies on %s\n' "$*" "$test_binary" >&2

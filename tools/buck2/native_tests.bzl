@@ -60,9 +60,11 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
         return
     # The shape of hirsel_test's host-routed suites, so tools/test-filter and
     # tools/consumers find this suite's shards and inventory by name.
+    skips = [arg for case in cases + exclude for arg in ["--skip", case]]
     _rust_test(
         name = name + "-shard-1",
-        args = [case_filter, "--ignored"] + [arg for case in cases + exclude for arg in ["--skip", case]],
+        args = [case_filter, "--ignored"] + skips,
+        extra_env = {"HIRSEL_TEST_SUITE_ARG_COUNT": str(2 + len(skips))},
         exec_compatible_with = _test_platform(harness),
         pool = not TESTS_ON_HOST,
         test_binary = name,

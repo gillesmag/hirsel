@@ -93,12 +93,12 @@ def listing_arguments(arguments):
     return ['--format=terse', '--color=never', *result]
 
 
-def listing(binary, graph, config, arguments):
-    inventory = 'root//:' + binary + '-inventory' in graph
-    target = '//:' + binary + ('-inventory' if inventory else '')
+def listing(binary, graph, config, arguments, *, target=None):
+    inventory = target is None and 'root//:' + binary + '-inventory' in graph
+    target = target or '//:' + binary + ('-inventory' if inventory else '')
     command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, target, '--',
                *['--test-arg=' + a for a in (([] if inventory else ['--list']) + listing_arguments(arguments))]]
-    print(f'test-filter: compiled selection for {binary}', file=sys.stderr, flush=True)
+    print(f'test-filter: compiled selection on {target}', file=sys.stderr, flush=True)
     with event_logs.recorded('test-filter-list') as log:
         result = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]],
                                 cwd=ROOT, stdout=subprocess.PIPE, text=True)
@@ -144,6 +144,14 @@ def plan(binaries, config, arguments, graph=None):
     inventories, dealt = {}, {}
     for binary in binaries:
         names = listing(binary, graph, config, arguments)
+        shard = 'root//:' + binary + '-shard-1'
+        if names and graph.get(shard, {}).get('extra_env', {}).get('HIRSEL_TEST_SUITE_ARG_COUNT'):
+            # Libtest ORs positive filters. List the suite and caller selections
+            # independently so a caller can only narrow the suite.
+            scope = listing(binary, graph, config, [], target=shard)
+            dedicated = {attrs.get('extra_env', {}).get('HIRSEL_TEST_DEDICATED_CASE')
+                         for attrs in graph.values() if attrs.get('test_binary') == binary}
+            names &= scope | dedicated
         dealt[binary] = names
         if not any(a in ('--ignored', '--include-ignored') for a in arguments):
             names = names - listing(binary, graph, config, [*arguments, '--ignored'])
