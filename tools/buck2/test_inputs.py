@@ -74,6 +74,7 @@ TEST_FILES_ENV = {
     "hirsel-pack-test-pack_export_abi": {
         "HIRSEL_PACK_TEST_TOOLCHAIN": "//:hirsel-toolchain-base",
         "HIRSEL_PREPARED_INSTALL": "//:prepared-install-fixture",
+        "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
         **{f"HIRSEL_MIXED_{engine.upper()}_{kind.upper()}": f"//:mixed-place-{engine}-{kind}"
            for engine in ("cranelift", "llvm")
            for kind in ("place", "callers", "starter", "exe")},

@@ -91,7 +91,7 @@ fn cold_class_children_through_place_route() {
     let control = state.join("c.sock");
 
     let launcher = LauncherGuard(
-        Command::new(input("HIRSEL_COMPILER_WORKER"))
+        Command::new(input("HIRSEL_PLACE_TEST_INSTALL").join("hirsel"))
             .args(["dev", "launcher", "--control"])
             .arg(&control)
             .arg("--state")
