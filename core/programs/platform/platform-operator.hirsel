@@ -349,6 +349,18 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let observed = bucket_cutover_sources(h)
             answer_observation(mut h, conn, take observed)
         },
+        ArchiveAuthorityAsk(authority, signature) => {
+            let observed = accept_archive_authority(mut h, authority, signature)
+            answer_observation(mut h, conn, take observed)
+        },
+        ArchiveAttachmentAsk(challenge) => match principal {
+            Uid(_) => {
+                let observed = archive_attachment(h, challenge)
+                answer_observation(mut h, conn, take observed)
+            },
+            Key(_) => refuse(mut h, conn, DeniedClass,
+                "archive attachment requires the local Fleet controller"),
+        },
         CatalogAttestationAsk => {
             let observed: Result[operator.Answer, Refused] = match catalog_public_key(h) {
                 Ok(take key) => Ok(CatalogAttestationAnswer(take key)),

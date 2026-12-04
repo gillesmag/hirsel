@@ -69,8 +69,61 @@ fn founder_enroll(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_lin
     if node.enrolled != Some(own.node) || node.seed != Some(seed) {
         return Error(PlacementConflict)
     }
+    activate_archive_attachment(c, d, mut db, node, key)?
     c.founder = Some((node.incarnation, node.max_places))
     Ok((own.node, node.incarnation))
+}
+
+fn activate_archive_attachment(c: Control, d: Deliveries, mut db: store.Db,
+    node: platform.operator.Node, key: Bytes) -> Result[(), MoveError] waits {
+    if node.enrolled != Some(1u64) || c.me != 1u64 {
+        return Ok(())
+    }
+    let mut challenge: Bytes = list.with_capacity(32)
+    host.random(d.signer.random, mut challenge)
+    let reply = local_catalog(c, ArchiveAttachmentAsk(clone(challenge)))?
+    let proof = match reply {
+        ArchiveAttachmentAnswer(None) => return Ok(()),
+        ArchiveAttachmentAnswer(Some(signed)) => signed,
+        _ => return Error(PlacementConflict),
+    }
+    let commit = view proof.attachment
+    let coordinates: platform.operator.BucketCoordinates = clone(commit.scope.coordinates)
+    if commit.node != c.me || commit.catalog_incarnation != node.incarnation || Some(coordinates) !=
+        c.bucket || list.len(commit.scope.attachment) != 16u64 || !ed25519.verify(key,
+        platform.operator.archive_attachment_message(commit, challenge), proof.signature) {
+        return Error(PlacementConflict)
+    }
+    // Only the first committed founder attachment can become active here. A
+    // successor must be selected by the migration protocol.
+    let id = store.identity(db)
+    let active = platform.operator.ArchiveAuthority(
+        control: platform.operator.CatalogStore(hi: id.hi, lo: id.lo),
+        catalog: clone(commit.catalog), epoch: 1u64, scope: clone(commit.scope))
+    let ran = store.run(mut db, None,
+        (store.copy_env(d.tables.archive_attachment), store.copy_env(active)), fn(mut tx, e) ->
+        Result[bool, store.Error] {
+        if let Some(prior) = store.cell_fetch(tx, e.0)? {
+            return Ok(prior == e.1)
+        }
+        store.cell_set(mut tx, e.0, clone(e.1))?
+        Ok(true)
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    if !done.value {
+        return Error(PlacementConflict)
+    }
+    store.durable(mut db, done.ticket) ?=> |_| Storage
+    let Some(take signature) = sign_bytes(d.signer,
+        platform.operator.archive_authority_message(active)) else {
+        return Error(Storage)
+    }
+    match local_catalog(c, ArchiveAuthorityAsk(take active, take signature))? {
+        ArchiveAuthorityAccepted => Ok(()),
+        _ => Error(PlacementConflict),
+    }
 }
 
 fn restored_order(o: Order, seat: platform.operator.RestoredSeat) ->

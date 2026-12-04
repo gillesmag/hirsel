@@ -178,7 +178,7 @@ pub type Bounds: codec + cross {
     target: String
 }
 
-pub type CatalogStore: codec + send {
+pub type CatalogStore: codec + key + send {
     hi: u64,
     lo: u64
 }
@@ -404,6 +404,8 @@ pub type Ask: codec + send =
     | StreamGrantAsk(StreamGrant)
     | StreamNonUseAsk(StreamCoverage, Bytes)
     | TapeNextAsk(Bytes, u64)
+    | ArchiveAttachmentAsk(Bytes)
+    | ArchiveAuthorityAsk(ArchiveAuthority, Bytes)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -595,10 +597,47 @@ pub fn worker_bucket_message(grant: WorkerBucket) -> Bytes {
 }
 
 // Read only from the founder launcher's private descriptor.
-pub type ArchiveInspectionScope: codec + send {
+pub type ArchiveInspectionScope: codec + key + send {
     attachment: Bytes,
     coordinates: BucketCoordinates,
     expected_owner: String
+}
+
+// The founder Catalog attests the attachment it committed. Fleet allocates the
+// attachment epoch in its own Store after verifying this observation.
+pub type ArchiveAttachmentCommit: codec + key + send {
+    catalog: CatalogStore,
+    node: u64,
+    catalog_incarnation: u64,
+    scope: ArchiveInspectionScope
+}
+
+pub type ArchiveAttachmentProof: codec + send {
+    attachment: ArchiveAttachmentCommit,
+    signature: Bytes
+}
+
+pub fn archive_attachment_message(commit: ArchiveAttachmentCommit, challenge: Bytes) -> Bytes {
+    let co: std.codec.Codec[ArchiveAttachmentCommit] = std.codec.of()
+    let mut body: Bytes = clone(b"hirsel fleet archive attachment commit v1\x00")
+    list.append(mut body, challenge)
+    result.unwrap(std.codec.encode(co, mut body, commit))
+    take body
+}
+
+// Fleet sends this only after the control Store commits the attachment.
+pub type ArchiveAuthority: codec + key + send {
+    control: CatalogStore,
+    catalog: CatalogStore,
+    epoch: u64,
+    scope: ArchiveInspectionScope
+}
+
+pub fn archive_authority_message(authority: ArchiveAuthority) -> Bytes {
+    let co: std.codec.Codec[ArchiveAuthority] = std.codec.of()
+    let mut body: Bytes = clone(b"hirsel fleet archive authority v1\x00")
+    result.unwrap(std.codec.encode(co, mut body, authority))
+    take body
 }
 
 // The public seed carried in a join token and pinned at enrollment
@@ -1005,6 +1044,8 @@ pub type Answer: codec + send =
     | StreamNeedAnswer(Option[StreamGrant])
     | StreamNonUseAnswer(Bytes)
     | TapePartAnswer(Bytes, u64, Bytes, bool)
+    | ArchiveAttachmentAnswer(Option[ArchiveAttachmentProof])
+    | ArchiveAuthorityAccepted
 
 pub fn terminal(p: Phase) -> bool {
     match p {

@@ -11,6 +11,74 @@ pkg fn attach_archive_inspector(mut h: Host, clock: Clock, network: Net, credent
     h.archive_inspector = Some(ArchiveInspector(clock, network, credential, scope: take scope))
 }
 
+fn committed_archive_scope(h: Host) -> Result[Option[operator.ArchiveInspectionScope],
+    Refused] waits {
+    let Some(inspector) = view h.archive_inspector else {
+        return Ok(None)
+    }
+    let Some(enrollment) = view h.node.enrolled else {
+        return Ok(None)
+    }
+    let Some(coordinates) = fleet_bucket(h) else {
+        return Ok(None)
+    }
+    let reader = st(store.reader(h.db, 0u64))?
+    let attachment = st(store.get(reader, store.snapshot(h.db), h.t.bucket_attachment, 0u64))?
+    if enrollment.node != 1u64 || coordinates != inspector.scope.coordinates || attachment != Some(
+        clone(inspector.scope.attachment)) || list.len(inspector.scope.attachment) != 16u64 {
+        return Error(Denied("archive inspection scope differs from the committed attachment"))
+    }
+    Ok(Some(clone(inspector.scope)))
+}
+
+fn accept_archive_authority(mut h: Host, authority: operator.ArchiveAuthority, signature: Bytes) ->
+    Result[operator.Answer, Refused] waits {
+    let id = store.identity(h.db)
+    let selected = operator.CatalogStore(hi: id.hi, lo: id.lo)
+    if authority.epoch == 0u64 || authority.catalog != selected || committed_archive_scope(h)? !=
+        Some(clone(authority.scope)) || !fleet_signed(h,
+        operator.archive_authority_message(authority), signature) {
+        return Error(Denied("archive authority differs from the committed attachment"))
+    }
+    let made = store.run(mut h.db, None,
+        (store.copy_env(h.t.archive_authority), store.copy_env(authority)), fn(mut tx, e) -> Result[
+        (), Refused] {
+        if let Some(prior) = st(store.cell_fetch(tx, e.0))? {
+            if prior != e.1 {
+                return Error(Denied("archive attachment already selected"))
+            }
+            return Ok(())
+        }
+        st(store.cell_set(mut tx, e.0, clone(e.1)))
+    })
+    decided(mut h, take made)?
+    Ok(ArchiveAuthorityAccepted)
+}
+
+fn archive_attachment(h: Host, challenge: Bytes) -> Result[operator.Answer, Refused] waits {
+    if list.len(challenge) != 32 {
+        return Error(Denied("invalid archive attachment challenge"))
+    }
+    let Some(take scope) = committed_archive_scope(h)? else {
+        return Ok(ArchiveAttachmentAnswer(None))
+    }
+    let id = store.identity(h.db)
+    let commit = operator.ArchiveAttachmentCommit(
+        catalog: operator.CatalogStore(hi: id.hi, lo: id.lo), node: 1u64,
+        catalog_incarnation: h.node.incarnation, scope: take scope)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = catalog_signing_key(h, mut public)?
+    let mut signature: Bytes = list.with_capacity(64)
+    let message = operator.archive_attachment_message(commit, challenge)
+    let wrote = secret.sign(key, Ed25519, h.random, message, mut signature) ?=> |_| Missing(
+        "archive attachment signature")
+    if wrote != 64u64 {
+        return Error(Missing("archive attachment signature"))
+    }
+    Ok(ArchiveAttachmentAnswer(
+        Some(operator.ArchiveAttachmentProof(attachment: take commit, signature: take signature))))
+}
+
 // The current attachment epoch and archive selection must come from the Fleet decision.
 // The private launcher profile proves which founder attachment supplied the inspection role.
 fn verify_archive_open(h: Host, spec: operator.Registration, group: GroupRow, active_epoch: u64,
