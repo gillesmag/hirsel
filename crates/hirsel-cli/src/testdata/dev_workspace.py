@@ -194,7 +194,14 @@ def exercise(cli, host, root):
     for name in names:
         subprocess.run([cli, "new", name, "--place"], cwd=root, env=env, check=True)
         manifest = root / name / "hirsel.hcfg"
-        manifest.write_text(manifest.read_text().replace("local/app", "local/" + name))
+        source = manifest.read_text().replace("local/app", "local/" + name)
+        if name == "studio" and sys.platform == "linux":
+            # The argv assertion below needs the dedicated Place's process.
+            listen = '            Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),\n'
+            udp = '            Net(UdpBind(cidr: "127.0.0.1/32", first_port: 32000, last_port: 32000)),\n'
+            assert source.count(listen) == 1
+            source = source.replace(listen, listen + udp)
+        manifest.write_text(source)
     gateway = root / "gateway"
     gateway.mkdir()
     (gateway / "hirsel.hcfg").write_text('''pkg_v1.Package(
