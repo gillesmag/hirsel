@@ -6,12 +6,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::{SocketAddr, TcpStream},
     sync::{Arc, Mutex, Weak, mpsc::TryRecvError},
-    time::Duration,
 };
 
 use super::{
     Error, stopped,
-    transport::{Bell, Incoming, Request, Socket, Upgrade},
+    transport::{Bell, Incoming, Rejoin, Request, Socket, Upgrade},
 };
 
 pub(super) enum Release {
@@ -187,7 +186,11 @@ impl Session {
     }
 
     fn from_server(&mut self, codec: &Schema, raw: &[u8], client: &Socket) -> Result<(), Error> {
-        let frame = decode(codec, raw)?;
+        self.observe_server(&decode(codec, raw)?)?;
+        client.send(raw)
+    }
+
+    fn observe_server(&mut self, frame: &Value) -> Result<(), Error> {
         let values = &frame["values"];
         match frame["tag"].as_str() {
             Some("Batch" | "Reset") => {
@@ -215,7 +218,7 @@ impl Session {
             Some("LatestPosition") => self.latest = None,
             _ => {}
         }
-        client.send(raw)
+        Ok(())
     }
 
     fn outcomes(
@@ -262,6 +265,7 @@ impl Session {
         upstream: &Socket,
         client: &Socket,
         describe: &Describe,
+        rejoin: &Rejoin<'_>,
     ) -> Result<(), Error> {
         let Some(mut hello) = self.hello.clone() else {
             return Ok(());
@@ -299,10 +303,9 @@ impl Session {
             }
         }
         let replies = 1 + wants.len();
-        send(upstream, codec, &hello)?;
+        upstream.send_rejoin(&encode(codec, &hello)?, rejoin)?;
         for i in 0..replies {
-            let Incoming::Binary(raw) = upstream.incoming.recv_timeout(Duration::from_secs(5))?
-            else {
+            let Incoming::Binary(raw) = rejoin.receive(upstream)? else {
                 return Err("Place closed while restoring a development session".into());
             };
             let frame = decode(codec, &raw)?;
@@ -313,17 +316,18 @@ impl Session {
                 );
             }
             if i >= self.welcomes {
-                self.from_server(codec, &raw, client)?;
+                self.observe_server(&frame)?;
+                client.send_rejoin(&raw, rejoin)?;
             }
         }
         for frame in self.subs.values() {
             let mut fresh = frame.clone();
             // The server must send a complete group even if the old group was resumable.
             fresh["values"][3] = json!({"tag":"None"});
-            send(upstream, codec, &fresh)?;
+            upstream.send_rejoin(&encode(codec, &fresh)?, rejoin)?;
         }
         for raw in self.ping.iter().chain(&self.latest) {
-            upstream.send(raw)?;
+            upstream.send_rejoin(raw, rejoin)?;
         }
         Ok(())
     }
@@ -413,9 +417,22 @@ fn serve_request(
             session.interrupted(&codec, &client)?;
             observed = release;
             if let Some(Release::Place(describe)) = observed.as_deref() {
-                let installed = Socket::open(backend, &request, Arc::clone(&bell))?;
-                session.rejoin(&codec, &installed, &client, describe)?;
-                upstream = Some(installed);
+                let is_stopped = || {
+                    // Check under the same lock used to ring the stop bell.
+                    let _releases = current.lock().unwrap();
+                    stopped()
+                };
+                let rejoin = Rejoin::new(&wait, &is_stopped);
+                let mut restore = || {
+                    let installed = Socket::open(backend, &request, Arc::clone(&bell), &rejoin)?;
+                    session.rejoin(&codec, &installed, &client, describe, &rejoin)?;
+                    Ok::<_, Error>(installed)
+                };
+                match restore() {
+                    Ok(installed) => upstream = Some(installed),
+                    Err(_) if stopped() => return Ok(()),
+                    Err(error) => return Err(error),
+                }
             }
         }
         let mut idle = true;

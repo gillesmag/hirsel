@@ -4,14 +4,92 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, TryLockError, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{CONTROL_POLL, Error, stopped};
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
+
+pub(super) struct Rejoin<'a> {
+    deadline: Instant,
+    wait: &'a mpsc::Receiver<()>,
+    stopped: &'a dyn Fn() -> bool,
+}
+
+impl<'a> Rejoin<'a> {
+    pub(super) fn new(wait: &'a mpsc::Receiver<()>, stopped: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            deadline: Instant::now() + HANDSHAKE,
+            wait,
+            stopped,
+        }
+    }
+
+    fn remaining(&self) -> io::Result<Duration> {
+        if (self.stopped)() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "development stopped",
+            ));
+        }
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(rejoin_timeout)
+    }
+
+    fn io<T>(&self, mut operation: impl FnMut(Duration) -> io::Result<T>) -> io::Result<T> {
+        loop {
+            let wait = self.remaining()?.min(CONTROL_POLL);
+            match operation(wait) {
+                Err(error) if timed_out(&error) || error.kind() == io::ErrorKind::Interrupted => {}
+                result => return result,
+            }
+        }
+    }
+
+    fn write(&self, mut stream: &TcpStream, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            let count = self.io(|wait| {
+                stream.set_write_timeout(Some(wait))?;
+                stream.write(bytes)
+            })?;
+            if count == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            bytes = &bytes[count..];
+        }
+        self.remaining().map(|_| ())
+    }
+
+    pub(super) fn receive(&self, upstream: &Socket) -> Result<Incoming, Error> {
+        loop {
+            self.remaining()?;
+            match upstream.incoming.try_recv() {
+                Ok(message) => return Ok(message),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err("Place closed while restoring a development session".into());
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            match self.wait.recv_timeout(self.remaining()?) {
+                Ok(()) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => return Err(rejoin_timeout().into()),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+fn rejoin_timeout() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "timed out restoring a development session",
+    )
+}
 
 struct Reader {
     stream: TcpStream,
@@ -63,8 +141,16 @@ impl Reader {
 
     /// Reads more bytes. False means the peer closed, or dev stopped while a
     /// client connection waited.
-    fn fill(&mut self) -> Result<bool, Error> {
+    fn fill(&mut self, rejoin: Option<&Rejoin<'_>>) -> Result<bool, Error> {
         let mut data = [0; 8192];
+        if let Some(rejoin) = rejoin {
+            let count = rejoin.io(|wait| {
+                self.stream.set_read_timeout(Some(wait))?;
+                self.stream.read(&mut data)
+            })?;
+            self.buffered.extend_from_slice(&data[..count]);
+            return Ok(count != 0);
+        }
         loop {
             match self.stream.read(&mut data) {
                 Ok(0) => return Ok(false),
@@ -91,7 +177,7 @@ impl Reader {
     }
 
     fn more(&mut self) -> Result<(), Error> {
-        if self.fill()? {
+        if self.fill(None)? {
             Ok(())
         } else {
             Err(io::Error::from(io::ErrorKind::UnexpectedEof).into())
@@ -99,7 +185,7 @@ impl Reader {
     }
 
     /// The next head, or None if the stream ended before its first byte.
-    fn head(&mut self) -> Result<Option<Vec<u8>>, Error> {
+    fn head(&mut self, rejoin: Option<&Rejoin<'_>>) -> Result<Option<Vec<u8>>, Error> {
         loop {
             if let Some(end) = upgrade_head_end(&self.buffered) {
                 return Ok(Some(self.buffered.drain(..end).collect()));
@@ -109,7 +195,7 @@ impl Reader {
                     format!("WebSocket request head exceeds {UPGRADE_HEAD_LIMIT} bytes").into(),
                 );
             }
-            if !self.fill()? {
+            if !self.fill(rejoin)? {
                 if self.buffered.is_empty() {
                     return Ok(None);
                 }
@@ -185,10 +271,10 @@ impl Reader {
                     partial = Some(payload);
                 }
                 8 => {
-                    other.frame(8, &payload)?;
+                    other.frame(8, &payload, None)?;
                     return Ok(Incoming::Close(payload));
                 }
-                9 => other.frame(10, &payload)?,
+                9 => other.frame(10, &payload, None)?,
                 10 => {}
                 _ => return Err("expected a binary WebSocket message".into()),
             }
@@ -204,8 +290,21 @@ struct Sender {
 }
 
 impl Sender {
-    fn frame(&self, opcode: u8, payload: &[u8]) -> Result<(), Error> {
-        let mut close_sent = self.close_sent.lock().unwrap();
+    fn frame(&self, opcode: u8, payload: &[u8], rejoin: Option<&Rejoin<'_>>) -> Result<(), Error> {
+        let mut close_sent = if let Some(rejoin) = rejoin {
+            loop {
+                let left = rejoin.remaining()?;
+                match self.close_sent.try_lock() {
+                    Ok(guard) => break guard,
+                    Err(TryLockError::WouldBlock) => {
+                        thread::sleep(left.min(Duration::from_millis(1)))
+                    }
+                    Err(TryLockError::Poisoned(error)) => panic!("{error}"),
+                }
+            }
+        } else {
+            self.close_sent.lock().unwrap()
+        };
         if *close_sent {
             return Ok(());
         }
@@ -225,7 +324,14 @@ impl Sender {
                 head.extend_from_slice(&(len as u64).to_be_bytes());
             }
         }
-        let mut writer = &self.stream;
+        let write = |bytes: &[u8]| match rejoin {
+            Some(rejoin) => {
+                let result = rejoin.write(&self.stream, bytes);
+                let reset = self.stream.set_write_timeout(Some(HANDSHAKE));
+                result.and(reset)
+            }
+            None => (&self.stream).write_all(bytes),
+        };
         if self.mask {
             let mut mask = [0; 4];
             SystemRandom::new()
@@ -238,10 +344,10 @@ impl Sender {
                     .enumerate()
                     .map(|(i, byte)| byte ^ mask[i % 4]),
             );
-            writer.write_all(&head)?;
+            write(&head)?;
         } else {
-            writer.write_all(&head)?;
-            writer.write_all(payload)?;
+            write(&head)?;
+            write(payload)?;
         }
         Ok(())
     }
@@ -272,7 +378,7 @@ impl Request {
     /// or dev stopped before the request arrived.
     pub(super) fn read(stream: TcpStream) -> Result<Option<Self>, Error> {
         let mut reader = Reader::new(stream, true)?;
-        Ok(reader.head()?.map(|head| Self { reader, head }))
+        Ok(reader.head(None)?.map(|head| Self { reader, head }))
     }
 
     /// The request target: the second word of the request line.
@@ -355,7 +461,7 @@ impl Request {
             relay_http(reader, backend, String::from_utf8(head)?)?;
             return Ok(None);
         }
-        let (mut upstream, response) = upstream_upgrade(backend, &head)?;
+        let (mut upstream, response) = upstream_upgrade(backend, &head, None)?;
         reader.stream.write_all(&response)?;
         if !response.starts_with(b"HTTP/1.1 101 ") {
             reader.stream.write_all(&upstream.buffered)?;
@@ -383,11 +489,24 @@ pub(super) struct Upgrade {
     pub(super) wait: mpsc::Receiver<()>,
 }
 
-fn upstream_upgrade(backend: SocketAddr, request: &[u8]) -> Result<(Reader, Vec<u8>), Error> {
-    let mut upstream = Reader::new(TcpStream::connect_timeout(&backend, HANDSHAKE)?, false)?;
-    upstream.stream.write_all(request)?;
+fn upstream_upgrade(
+    backend: SocketAddr,
+    request: &[u8],
+    rejoin: Option<&Rejoin<'_>>,
+) -> Result<(Reader, Vec<u8>), Error> {
+    let stream = match rejoin {
+        Some(rejoin) => rejoin.io(|wait| TcpStream::connect_timeout(&backend, wait))?,
+        None => TcpStream::connect_timeout(&backend, HANDSHAKE)?,
+    };
+    let mut upstream = Reader::new(stream, false)?;
+    if let Some(rejoin) = rejoin {
+        rejoin.write(&upstream.stream, request)?;
+        upstream.stream.set_write_timeout(Some(HANDSHAKE))?;
+    } else {
+        upstream.stream.write_all(request)?;
+    }
     let response = upstream
-        .head()?
+        .head(rejoin)?
         .ok_or("the Place closed the connection before answering the WebSocket upgrade")?;
     Ok((upstream, response))
 }
@@ -428,20 +547,26 @@ impl Socket {
         backend: SocketAddr,
         request: &[u8],
         bell: Arc<Bell>,
+        rejoin: &Rejoin<'_>,
     ) -> Result<Self, Error> {
-        let (reader, response) = upstream_upgrade(backend, request)?;
+        let (reader, response) = upstream_upgrade(backend, request, Some(rejoin))?;
         if !response.starts_with(b"HTTP/1.1 101 ") {
             return Err("the place refused the WebSocket upgrade".into());
         }
+        rejoin.remaining()?;
         Self::new(reader, true, bell)
     }
 
     pub(super) fn send(&self, raw: &[u8]) -> Result<(), Error> {
-        self.sender.frame(2, raw)
+        self.sender.frame(2, raw, None)
+    }
+
+    pub(super) fn send_rejoin(&self, raw: &[u8], rejoin: &Rejoin<'_>) -> Result<(), Error> {
+        self.sender.frame(2, raw, Some(rejoin))
     }
 
     pub(super) fn close(&self, payload: &[u8]) -> Result<(), Error> {
-        self.sender.frame(8, payload)
+        self.sender.frame(8, payload, None)
     }
 }
 
@@ -590,3 +715,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "dev_transport/rejoin_tests.rs"]
+mod rejoin_tests;
