@@ -328,10 +328,26 @@ def distribution_gates(out, call, Raw, reads, slots):
     land_sources = ["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"]
     land_sources += [f"core/programs/{package}/**/{pattern}" for package in sorted(land_packages)
                      for pattern in ("*.hirsel", "*.hcfg")]
-    out.append("\n" + call("hirsel_script_test", name="land-combined-tree", script="tools/tests/land_combined_tree.py",
-                            args=sorted(land_packages),
-                            data=Raw(f'glob({land_sources!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])'),
-                            files_env={"HIRSEL_LAND_BASE": "//:hirsel-toolchain-base"}, needs_llvm=False))
+    land_driver = "tools/tests/land_combined_tree.py"
+    out.append("\n" + call(
+        "genrule", name="land-combined-tree-inputs", out="combined-tree",
+        srcs=Raw(f'glob({land_sources!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])'
+                 f' + {[land_driver, "//tools/lib:__init__.py", "//tools/lib:hcfg.py"]!r}'),
+        cmd=f'python3 "$SRCDIR/{land_driver}" stage "$SRCDIR/core" "$OUT" '
+            '"$(location //:hirsel-toolchain-base)" ' + " ".join(sorted(land_packages))))
+    land_leaves = {
+        "check-runner": ["check", "runner"],
+        "check-platform": ["check", "platform"],
+        "cranelift-sse": ["witness", "cranelift", "runner@1/runner/app_http_refuses_sse_handoff_over_budget"],
+        "llvm-release-sse": ["witness", "llvm", "runner@1/runner/app_http_refuses_sse_handoff_over_budget", "--release"],
+        "llvm-release-budget": ["witness", "llvm", "runner@1/runner/operate_derived_budgets", "--release"],
+    }
+    for suffix, args in land_leaves.items():
+        out.append("\n" + call("hirsel_script_test", name=f"land-combined-tree-{suffix}", script=land_driver,
+                                args=args, data=[], files_env={"HIRSEL_LAND_TREE": ":land-combined-tree-inputs"},
+                                needs_llvm=False))
+    out.append("\n" + call("suite", name="land-combined-tree",
+                            tests=[f":land-combined-tree-{suffix}" for suffix in land_leaves]))
     out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",
                             host=True, data=[], files_env={"HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"}))
     out.append("\n" + call("hirsel_script_test", name="operator-remote", script="tools/tests/operator_remote.py",

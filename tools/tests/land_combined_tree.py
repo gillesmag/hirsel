@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check and execute the package witnesses used by the speculative land gate."""
+"""Stage the proposed combined package tree and run an exact witness against it."""
 
 import json
 import os
@@ -13,18 +13,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.lib import hcfg
 
 
-SSE = "runner@1/runner/app_http_refuses_sse_handoff_over_budget"
-BUDGET = "runner@1/runner/operate_derived_budgets"
-
-
-def stage_libraries(root, packages):
+def stage_libraries(source, root, packages):
     programs = root / "programs"
     for package in packages:
-        shutil.copytree(Path("core/programs") / package, programs / package,
+        shutil.copytree(source / "programs" / package, programs / package,
                         ignore=shutil.ignore_patterns("hirsel.lock", "corpus"))
     hcfg.workspace(programs, packages)
     for library in ("core", "std"):
-        (root / library).symlink_to((Path("core") / library).resolve(strict=True), target_is_directory=True)
+        shutil.copytree(source / library, root / library)
+
+
+def stage_tree(source, tree, base, packages):
+    install = tree / "install"
+    install.mkdir(parents=True)
+    subprocess.run(["tar", "-mxf", base, "-C", install], check=True)
+    stage_libraries(source, tree / "libraries", packages)
+    return 0
 
 
 def run(compiler, libraries, verb, package, *args):
@@ -48,24 +52,25 @@ def witness(compiler, libraries, backend, selector, *profile):
     return True
 
 
-def main(packages):
+def main(args):
+    verb, *arguments = args
+    if verb == "stage":
+        source, tree, base, *packages = arguments
+        return stage_tree(Path(source), Path(tree), Path(base), packages)
+    tree = Path(os.environ["HIRSEL_LAND_TREE"]).resolve(strict=True)
+    compiler = tree / "install" / "hirsel"
     with tempfile.TemporaryDirectory(prefix="hirsel-land-", dir=os.environ["XDG_CACHE_HOME"]) as directory:
-        work = Path(directory)
-        install = work / "install"
-        install.mkdir()
-        subprocess.run(["tar", "-mxf", os.environ["HIRSEL_LAND_BASE"], "-C", install], check=True)
-        compiler = install / "hirsel"
-        libraries = work / "libraries"
-        stage_libraries(libraries, packages)
-        checks = []
-        for package in ("runner", "platform"):
+        libraries = Path(directory) / "libraries"
+        # A compiler invocation can resolve a lockfile in its private copy.
+        shutil.copytree(tree / "libraries", libraries)
+        if verb == "check":
+            package, = arguments
             result = run(compiler, libraries, "check", package)
             print(result.stdout, end="", flush=True)
-            checks.append(result.returncode == 0)
-        witnesses = [witness(compiler, libraries, "cranelift", SSE),
-                     witness(compiler, libraries, "llvm", SSE, "--release"),
-                     witness(compiler, libraries, "llvm", BUDGET, "--release")]
-        return 0 if all(checks + witnesses) else 1
+            return result.returncode
+        if verb == "witness":
+            return int(not witness(compiler, libraries, *arguments))
+        raise ValueError(f"unknown combined-tree action {verb!r}")
 
 
 if __name__ == "__main__":
