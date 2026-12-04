@@ -87,6 +87,9 @@ jobs:
     needs: package
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: editors/vscode
@@ -103,12 +106,7 @@ jobs:
           path: ${{ runner.temp }}/vsix
       - run: npm ci --ignore-scripts
       - name: Publish to Open VSX
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: |
-          : "${OVSX_PAT:?Set the OVSX_PAT repository secret}"
-          ./node_modules/.bin/ovsx create-namespace hirsel || true
-          ./node_modules/.bin/ovsx publish "$RUNNER_TEMP"/vsix/*.vsix
+        run: ./node_modules/.bin/ovsx publish --trusted-publishing "$RUNNER_TEMP"/vsix/*.vsix
 
   github:
     needs: package

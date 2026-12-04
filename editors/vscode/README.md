@@ -40,12 +40,12 @@ From a clean checkout of origin/main, run
 it from the run's artifacts. This dispatch needs no publishing credentials.
 
 For a release, set the extension version in `package.json` and
-`package-lock.json`. The `hirsel` Marketplace publisher authorizes
-`editor-release.yml` through Trusted Publishing. Open VSX uses the `OVSX_PAT`
-Actions secret for the `hirsel` namespace. After landing the version,
-run `tools/ci-dispatch editor-release.yml editor-vVERSION --push-tag` from
-the repository root. The VS Code Marketplace, Open VSX and the editor's
-GitHub Release each receive the VSIX built by the package job.
+`package-lock.json`. Trusted publishing authorizes `editor-release.yml` for
+both the `hirsel` Marketplace publisher and the `hirsel` Open VSX namespace,
+so neither publish job stores a token. After landing the version, run
+`tools/ci-dispatch editor-release.yml editor-vVERSION --push-tag` from the
+repository root. The VS Code Marketplace, Open VSX and the editor's GitHub
+Release each receive the VSIX built by the package job.
 
 ## Format on save
 
