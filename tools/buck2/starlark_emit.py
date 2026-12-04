@@ -456,5 +456,8 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
                     "HIRSEL_TEST_PRIVATE_NATIVE_INPUTS": "//tools/buck2:private_native_inputs.py",
                     **{f"HIRSEL_TEST_{name.upper()}": f"//tools/buck2:{name}.bzl"
                        for name in ("platforms", "test_sizes", "exec_sizes", "pool_execution")}})
+    emit(out, "hirsel_script_test", name="test-qualification-coordinator",
+         script="tools/tests/qualification_coordinator.py", data=[], needs_llvm=False,
+         files_env={"HIRSEL_TEST_COORDINATOR": "//tools/buck2:test_coordinator.py"})
     emit(out, "hirsel_script_test", name="gate-native-toolchain-pin", script="tools/native-toolchain/check",
          data=Raw(f"glob({starlark(['tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/llvm_lock.py', 'tools/native-toolchain/check', 'tools/native-toolchain/fixtures/**', 'Cargo.lock'], 4)})"))
