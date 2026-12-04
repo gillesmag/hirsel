@@ -96,17 +96,19 @@ def export_resident(root, built):
     subprocess.run([built[HARNESS], "resident_link::tests::"], check=True, env=env)
 
 
-def manifest(root, part):
+def manifest(root, part, images_only):
     counts, _ = PARTS[part]
     paths = images(root, counts)
-    if part == "contained":
+    if part == "contained" and not images_only:
         paths.append(root / ARCHIVE)
     return {path.relative_to(root).as_posix(): sha256(path) for path in paths}
 
 
-def export(root, part):
+def export(root, part, images_only=False):
     root.mkdir(parents=True)
     _, targets = PARTS[part]
+    if images_only:
+        targets = tuple(target for target in targets if target != RUNTIME)
     built = json.loads(subprocess.check_output(
         [BUCK, "build", "-j4", "--show-json-output", *targets], text=True,
     ))
@@ -114,21 +116,26 @@ def export(root, part):
         export_resident(root, built)
     else:
         export_contained(root, *(Path(built[key]).resolve() for key in (COMPILER, MAC_RUNTIME, KIT)))
-        shutil.copyfile(built[RUNTIME], root / ARCHIVE)
-    (root / f"sha256-{part}.json").write_text(json.dumps(manifest(root, part), indent=2, sort_keys=True) + "\n")
+        if not images_only:
+            shutil.copyfile(built[RUNTIME], root / ARCHIVE)
+    rows = manifest(root, part, images_only)
+    (root / f"sha256-{part}.json").write_text(json.dumps(rows, indent=2, sort_keys=True) + "\n")
 
 
-def verify(root):
+def verify(root, images_only=False):
     count = 0
     for part in PARTS:
-        actual = manifest(root, part)
+        actual = manifest(root, part, images_only)
         expected = json.loads((root / f"sha256-{part}.json").read_text())
         if actual != expected:
             mismatch = sorted(name for name in actual.keys() | expected.keys()
                               if actual.get(name) != expected.get(name))
             raise SystemExit(f"Linux artifact digest mismatch ({part}): {mismatch}")
         count += len(actual)
-    print(f"Verified {count - 1} Linux image digests and the native C fixture archive")
+    if images_only:
+        print(f"Verified {count} Linux image digests")
+    else:
+        print(f"Verified {count - 1} Linux image digests and the native C fixture archive")
 
 
 def run(root):
@@ -165,15 +172,18 @@ def main():
     parser.add_argument("command", choices=("export", "verify", "run"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--part", choices=PARTS)
+    parser.add_argument("--images-only", action="store_true", help="omit the release C fixture archive")
     args = parser.parse_args()
     if (args.command == "export") != bool(args.part):
         parser.error("--part is required for export only")
+    if args.images_only and args.command == "run":
+        parser.error("--images-only applies to export and verify")
     root = args.root.resolve()
     match args.command:
         case "export":
-            export(root, args.part)
+            export(root, args.part, args.images_only)
         case "verify":
-            verify(root)
+            verify(root, args.images_only)
         case "run":
             return run(root)
     return 0

@@ -1,65 +1,123 @@
-"""Exercise the Mac CI result, workflow job derivation, and planned exclusions."""
+"""Exercise the strict result for each Mac CI route."""
 
 from pathlib import Path
 import tempfile
 import unittest
 
 import mac_aggregate
-from mac_aggregate import aggregate
+from mac_aggregate import aggregate, plan
 
 
-def regular_run():
-    return {
-        "plan": {"result": "success", "outputs": {
-            "packed_places_reason": "manual dispatch only",
-            "nightly_cross_reason": "scheduled only",
-            "nightly_native_reason": "scheduled only",
-        }},
-        "cross": {"result": "success"},
-        "mac": {"result": "success"},
-        "mac_driver_inputs": {"result": "success"},
-        "mac_driver_build": {"result": "success"},
-        "packed_places": {"result": "skipped"},
-        "mac_driver": {"result": "success", "outputs": {"tests": "success"}},
-        "mac_compute": {"result": "success"},
-        "nightly_cross": {"result": "skipped"},
-        "nightly_native": {"result": "skipped"},
-        "ios_inputs": {"result": "success"},
-        "ios_simulator": {"result": "success"},
-    }
+RELEASE_JOBS = {
+    "plan", "cross", "mac", "mac_driver_inputs", "mac_driver_build", "mac_driver",
+    "mac_compute", "nightly_cross", "nightly_native", "ios_inputs", "ios_simulator",
+}
+ROUTES = {
+    "fast": {"plan", "cross", "mac"},
+    "images": {"plan", "cross", "mac"},
+    "host-laws": {"plan", "mac"},
+    "apfs-cycle": {"plan", "cross", "mac"},
+    "packed-places": {"plan", "mac_driver_inputs", "packed_places"},
+}
+COMMON = {"platform", "hygiene"}
+IMAGES = {"download", "digests", "images"}
+HOST_LAWS = {"keychain", "build", "laws"}
+APFS = {"apfs_download", "apfs", "apfs_evidence", "apfs_upload"}
+ROUTE_STEPS = {
+    "fast": COMMON | IMAGES | HOST_LAWS | APFS,
+    "images": COMMON | IMAGES,
+    "host-laws": COMMON | HOST_LAWS,
+    "apfs-cycle": COMMON | APFS,
+    "packed-places": set(),
+    "release": COMMON | IMAGES | HOST_LAWS,
+}
+SOURCE = "a" * 40
+SHARDS = {f"{index}.sha": SOURCE for index in range(8)}
+
+
+def run_state(scope="fast", *, release_cut=False, control="none", public=True):
+    job_names, _ = mac_aggregate.parse_workflow()
+    required = RELEASE_JOBS if release_cut else ROUTES[scope]
+    step_names = ROUTE_STEPS["release" if release_cut else scope]
+    if not public:
+        step_names = step_names - APFS
+    jobs = {job: {"result": "success" if job in required else "skipped"} for job in job_names}
+    jobs["plan"]["outputs"] = plan(scope, release_cut, control, public)
+    if "mac" in required:
+        jobs["mac"]["outputs"] = dict.fromkeys(step_names, "success")
+    if "packed_places" in required:
+        jobs["packed_places"]["outputs"] = {"tests": "success"}
+    return jobs
 
 
 class AggregateTest(unittest.TestCase):
-    def test_regular_run_requires_all_driver_and_ios_jobs(self):
-        jobs = regular_run()
-        self.assertEqual(aggregate(jobs)[0], {})
-        for job in ("mac_driver_inputs", "mac_driver_build", "mac_driver",
-                    "ios_inputs", "ios_simulator"):
-            with self.subTest(job=job):
-                missing = jobs.copy()
-                del missing[job]
-                self.assertIn(f"mac-{job}", aggregate(missing)[0])
+    def test_timer_and_each_diagnostic_route(self):
+        for scope in ROUTES:
+            with self.subTest(scope=scope):
+                self.assertEqual(aggregate(run_state(scope), scope=scope)[0], {})
+        private = run_state(public=False)
+        failures, rows = aggregate(private, public=False)
+        self.assertEqual(failures, {})
+        self.assertIn("- APFS cycle: skipped · Fast APFS requires a public repository.", rows)
+        with self.assertRaisesRegex(ValueError, "public repository"):
+            plan("apfs-cycle", False, "none", False)
+        with self.assertRaisesRegex(ValueError, "unknown Mac CI scope"):
+            plan("full", False, "none", True)
 
-    def test_ios_failure_and_unexpected_skip_fail_aggregate(self):
-        for job in ("ios_inputs", "ios_simulator"):
-            for result in ("failure", "cancelled", "skipped"):
+    def test_each_route_requires_its_mac_steps_even_on_job_success(self):
+        for scope in (*ROUTES, "release"):
+            release = scope == "release"
+            lane = "fast" if release else scope
+            for step in ROUTE_STEPS[scope]:
+                for result in (None, "skipped"):
+                    with self.subTest(scope=scope, step=step, result=result):
+                        jobs = run_state(lane, release_cut=release)
+                        jobs["mac"]["outputs"][step] = result
+                        failures, _ = aggregate(jobs, scope=lane, release_cut=release,
+                                                driver_receipts=SHARDS, source_commit=SOURCE)
+                        self.assertEqual(set(failures), {f"mac-{step}"})
+
+    def test_release_requires_all_jobs_and_exact_shard_receipts(self):
+        jobs = run_state(release_cut=True)
+        kwargs = {"release_cut": True, "source_commit": SOURCE}
+        self.assertEqual(aggregate(jobs, driver_receipts=SHARDS, **kwargs)[0], {})
+        for job in RELEASE_JOBS - {"plan"}:
+            for result in ("cancelled", "skipped", "missing"):
                 with self.subTest(job=job, result=result):
-                    jobs = regular_run()
-                    jobs["plan"]["outputs"].pop(f"{job}_reason", None)
-                    jobs[job] = {"result": result}
-                    self.assertIn(f"mac-{job}", aggregate(jobs)[0])
+                    changed = jobs | {job: {"result": result}}
+                    self.assertIn(f"mac-{job}", aggregate(changed, driver_receipts=SHARDS, **kwargs)[0])
+        for shard in SHARDS:
+            with self.subTest(shard=shard):
+                absent = {name: digest for name, digest in SHARDS.items() if name != shard}
+                wrong_source = SHARDS | {shard: "b" * 40}
+                for receipts in (absent, wrong_source):
+                    failures, _ = aggregate(jobs, driver_receipts=receipts, **kwargs)
+                    self.assertIn("mac-mac_driver", failures)
+
+    def test_planner_cannot_excuse_required_release_job(self):
+        jobs = run_state(release_cut=True)
+        jobs["plan"]["outputs"]["ios_simulator_reason"] = "unexpected exclusion"
+        jobs["ios_simulator"] = {"result": "skipped"}
+        failures, _ = aggregate(jobs, release_cut=True, driver_receipts=SHARDS, source_commit=SOURCE)
+        self.assertEqual(set(failures), {"mac-plan", "mac-ios_simulator"})
+
+    def test_planned_exclusions_refuse_unexpected_execution(self):
+        jobs = run_state()
+        jobs["mac_driver"]["result"] = "success"
+        failures, _ = aggregate(jobs)
+        self.assertEqual(set(failures), {"mac-mac_driver"})
+
+    def test_packed_places_requires_measurement_step(self):
+        jobs = run_state("packed-places")
+        jobs["packed_places"]["outputs"]["tests"] = "skipped"
+        self.assertEqual(set(aggregate(jobs, scope="packed-places")[0]), {"mac-packed_places"})
 
     def test_mac_step_failures_report_named_cases(self):
-        jobs = regular_run()
-        jobs["mac"] = {
-            "result": "failure",
-            "outputs": {
-                "images": "failure",
-                "images_failures": '["patch_macho_image"]',
-                "laws": "failure",
-                "laws_failures": '["darwin_abi_law"]',
-            },
-        }
+        jobs = run_state()
+        jobs["mac"] = {"result": "failure", "outputs": {
+            "images": "failure", "images_failures": '["patch_macho_image"]',
+            "laws": "failure", "laws_failures": '["darwin_abi_law"]',
+        }}
         failures, _ = aggregate(jobs)
         self.assertEqual(set(failures), {"mac-patch_macho_image", "mac-darwin_abi_law"})
 
@@ -73,49 +131,21 @@ class AggregateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             workflow = Path(tmp) / "mac-ci.yml"
             workflow.write_text(workflow_text, encoding="utf-8")
-            failures, _ = aggregate(regular_run(), workflow=workflow)
-            self.assertIn("mac-workflow-needs", failures)
+            failures, _ = aggregate(run_state(), workflow=workflow)
             self.assertIn("unwired_gate", failures["mac-workflow-needs"])
             self.assertIn("mac-unwired_gate", failures)
 
-    def test_failed_and_cancelled_driver_cannot_use_an_exclusion(self):
-        for result in ("failure", "cancelled"):
-            with self.subTest(result=result):
-                jobs = regular_run()
-                jobs["plan"]["outputs"]["mac_driver_reason"] = "intentional control"
-                jobs["mac_driver"]["result"] = result
-                self.assertIn(f"mac-mac_driver", aggregate(jobs)[0])
-
-    def test_successful_job_cannot_hide_a_skipped_test_step(self):
-        jobs = regular_run()
-        jobs["mac_driver"]["outputs"]["tests"] = "skipped"
-        self.assertIn("mac-mac_driver", aggregate(jobs)[0])
-
-    def test_unexplained_skip_control_flags_both_unplanned_skips(self):
-        jobs = regular_run()
-        jobs["plan"]["outputs"].update({
-            "control": "unexplained-skip",
-            "mac_reason": "fixture build deliberately skipped",
-            "mac_driver_inputs_reason": "negative control needs no fixtures",
-            "mac_driver_build_reason": "negative control needs no binaries",
-            "mac_compute_reason": "negative control needs no compute toolchain",
-            "ios_inputs_reason": "negative control needs no Apple embed packages",
-            "ios_simulator_reason": "negative control needs no iOS simulator run",
-        })
-        for job in ("cross", "mac", "mac_driver_inputs", "mac_driver_build", "mac_driver", "mac_compute",
-                    "ios_inputs", "ios_simulator"):
-            jobs[job] = {"result": "skipped"}
-        failures, _ = aggregate(jobs)
-        self.assertEqual(set(failures), {"mac-cross", "mac-mac_driver"})
-
-    def test_declared_driver_exclusions_are_visible(self):
-        jobs = regular_run()
-        for job in ("mac_driver_inputs", "mac_driver_build", "mac_driver"):
-            jobs["plan"]["outputs"][f"{job}_reason"] = "platform control"
-            jobs[job] = {"result": "skipped"}
-        failures, rows = aggregate(jobs)
-        self.assertEqual(failures, {})
-        self.assertIn("- Run native Mac driver unittests: skipped · platform control", rows)
+    def test_controls_carry_the_expected_failures(self):
+        jobs = run_state(control="linux-platform")
+        jobs["cross"] = {"result": "skipped"}
+        jobs["mac"] = {"result": "failure", "outputs": {"platform": "failure"}}
+        failures, _ = aggregate(jobs, control="linux-platform")
+        self.assertEqual(set(failures), {"mac-platform"})
+        jobs = run_state(control="unexplained-skip")
+        jobs["cross"] = {"result": "skipped"}
+        jobs["mac"] = {"result": "skipped"}
+        failures, _ = aggregate(jobs, control="unexplained-skip")
+        self.assertEqual(set(failures), {"mac-cross"})
 
 
 if __name__ == "__main__":

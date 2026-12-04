@@ -2,7 +2,7 @@
 
 No workflow, nightly script or tool creates or comments on GitHub issues; failures surface as red jobs, logs, artifacts and the board.
 
-Linux CI and Mac CI do not run on pushes to `main`. Both run on pull requests and manual dispatch; Linux CI runs every six hours at minute 0, and Mac CI runs every six hours at minute 30 plus its nightly 03:30Z cron. Scheduled and manual runs do not cancel a scheduled run. A lane's own build and lint are the landing gate; do not wait for a push CI run.
+Linux CI runs on pull requests, manual dispatch and every six hours at minute 0. Mac CI allocates one Mac at 03:30 UTC for signed Mach-O execution, selected Darwin host laws and one APFS cycle in the public repository. Manual Mac CI dispatch selects `fast`, `images`, `host-laws`, `apfs-cycle`, or `packed-places`. Use `tools/ci-dispatch` on the exact ref. The complete Mac matrix, including all driver shards, iOS and corpus parity, runs through the exact release call. Timer, ordinary branch diagnostic and exact release runs use separate concurrency groups. A lane's own build and lint are the landing gate.
 
 Nightly (`nightly.yml`) runs at 01:40Z and on manual dispatch, on `main` only. It builds and qualifies a rolling `nightly` tag without profiles and holds no key or catalog credential; the signing host checks its artifacts with `tools/toolchain-dist/sign-release nightly --run <id>`.
 
@@ -12,8 +12,9 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
 - `tree-sitter.yml`: daily at 04:05Z (and on grammar, spec, or README SVG pull requests).
 - `darwin-antirot.yml`: daily at 04:15Z.
 - `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
-- `store-apfs.yml`: 75 minutes on Mondays at 05:15Z. Scoped Darwin provider and runtime changes on pull requests or direct pushes to `main`, and macOS releases, run three 180-minute shards. Manual dispatch defaults to one complete cycle. The job uses standard arm64 `macos-26` runners in the public repository.
 - `rust-advisories.yml`: weekly on Mondays at 05:17Z.
+
+`store-apfs.yml` accepts an explicit public-repository dispatch. The default runs one cycle. The deep mode runs three 180-minute shards from an exact release ref or through the macOS release call, with all checkouts pinned to the planned source SHA.
 
 Secret scanning runs on pull requests and pushes to `main`. On Linux x86-64,
 install the CI scanner with `tools/install-gitleaks ~/.local/bin`. With

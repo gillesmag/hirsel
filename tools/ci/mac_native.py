@@ -14,6 +14,22 @@ import subprocess
 import sys
 import tempfile
 
+RUNTIME_TESTS = ("--lib", (
+    "host::tls::tests::platform::system_trust_laws",
+    "provider_tests::exec_group_identity_and_early_exit_schedules",
+    "provider_tests::exec_release_and_signal_under_transport_backpressure",
+    "provider_tests::exec_helper_releases_groups_on_caller_death",
+    "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
+    "provider_tests::paths_cannot_escape_grants_and_tree_drop_never_follows_links",
+    "host::entry::startup_host_tests::sealed_grant_enters_only_with_its_pipe_right",
+))
+FAST_SUITES = {
+    "hirsel-cli": ("--lib", (
+        "launcher::supervision_laws::old_readiness_batch_cannot_fire_a_replacement_watch",
+        "launcher::supervision_laws::slow_exec_does_not_block_unrelated_start",
+    )),
+    "hirsel-core-rt": RUNTIME_TESTS,
+}
 SUITES = {
     "hirsel-guard": ("--lib", (
         "tests::an_eight_mib_limit_cannot_allow_a_nine_mib_allocation",
@@ -21,13 +37,7 @@ SUITES = {
     "hirsel-core-net": ("--lib", (
         "reactor::socket_send::tests::socket_send_buffer_law",
     )),
-    "hirsel-core-rt": ("--lib", (
-        "host::tls::tests::platform::system_trust_laws",
-        "provider_tests::exec_group_identity_and_early_exit_schedules",
-        "provider_tests::exec_release_and_signal_under_transport_backpressure",
-        "provider_tests::exec_helper_releases_groups_on_caller_death",
-        "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
-    )),
+    "hirsel-core-rt": RUNTIME_TESTS,
     "hirsel-native-link": ("--lib", (
         "incremental_link::tests::a_patched_link_is_the_lld_link_of_the_edited_objects",
         "incremental_link::tests::an_edited_static_patches_beside_another_members_static_of_its_index",
@@ -119,9 +129,9 @@ def cargo_executable(command, env, *, test):
         return candidates[0]
 
 
-def build(destination):
+def build(destination, suites=SUITES):
     harnesses = {}
-    for package, (selection, _) in SUITES.items():
+    for package, (selection, _) in suites.items():
         command = ["cargo", "test", "--locked", "--no-run", "-p", package, selection]
         env = os.environ.copy()
         if package == "hirsel-core-rt":
@@ -132,17 +142,23 @@ def build(destination):
     destination.write_text(json.dumps(harnesses) + "\n")
 
 
-def run(source):
+def one_pass(output):
+    summary = re.findall(r"^test result: ((?:ok|FAILED)\. .*)$", output, re.MULTILINE)
+    return len(summary) == 1 and re.fullmatch(
+        r"ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out;.*", summary[0]) is not None
+
+
+def run(source, suites=SUITES):
     binaries = json.loads(source.read_text())
     failures = []
-    for package, (_, cases) in SUITES.items():
+    for package, (_, cases) in suites.items():
         for case in cases:
             print(f"{package}: {case}", flush=True)
             try:
                 result = subprocess.run([binaries[package], "--exact", case, "--nocapture"],
                                         stdout=subprocess.PIPE, text=True, timeout=300)
                 print(result.stdout, end="", flush=True)
-                if result.returncode == 0 and "test result: ok. 1 passed;" in result.stdout:
+                if result.returncode == 0 and one_pass(result.stdout):
                     continue
             except (OSError, subprocess.SubprocessError) as error:
                 print(error, flush=True)
@@ -342,9 +358,7 @@ def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
                 status = "timeout"
         log.seek(0)
         output = log.read()
-    summary = re.findall(r"^test result: ((?:ok|FAILED)\. .*)$", output, re.MULTILINE)
-    if status == 0 and len(summary) == 1 and re.fullmatch(
-            r"ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out;.*", summary[0]):
+    if status == 0 and one_pass(output):
         return None
     return f"{case} (exit {status})\n{output}"
 
@@ -439,6 +453,7 @@ def main():
     parser.add_argument("path", type=Path)
     parser.add_argument("inputs", type=Path, nargs="?")
     parser.add_argument("--release-runtimes", type=Path)
+    parser.add_argument("--fast", action="store_true")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
@@ -446,13 +461,15 @@ def main():
         parser.error("build-driver and run-driver require a driver inputs directory")
     if args.release_runtimes is not None and args.command != "export-driver-inputs":
         parser.error("--release-runtimes requires export-driver-inputs")
+    if args.fast and args.command not in ("build", "run"):
+        parser.error("--fast requires build or run")
     if not 0 <= args.shard < args.shards:
         parser.error("shard must be in 0..shards")
     match args.command:
         case "build":
-            build(args.path)
+            build(args.path, FAST_SUITES if args.fast else SUITES)
         case "run":
-            return run(args.path)
+            return run(args.path, FAST_SUITES if args.fast else SUITES)
         case "export-driver-inputs":
             export_driver_inputs(args.path, args.release_runtimes)
         case "build-driver":

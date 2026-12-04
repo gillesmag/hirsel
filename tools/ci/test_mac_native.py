@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import signal
@@ -150,6 +151,57 @@ class NativeDriverTest(unittest.TestCase):
                   patch.object(mac_native, "driver_inventory", side_effect=[all_cases, ignored])):
                 with self.assertRaisesRegex(SystemExit, "Unexpected Mac driver inventory"):
                     mac_native.driver_cases(self.harness, {})
+
+
+class FastMacTest(unittest.TestCase):
+    def test_build_uses_only_cli_and_asan_runtime_harnesses(self):
+        with tempfile.TemporaryDirectory() as scratch, patch.object(
+            mac_native, "cargo_executable", side_effect=["cli", "runtime"],
+        ) as cargo:
+            manifest = Path(scratch) / "native-tests.json"
+            mac_native.build(manifest, mac_native.FAST_SUITES)
+            self.assertEqual(json.loads(manifest.read_text()), {"hirsel-cli": "cli", "hirsel-core-rt": "runtime"})
+            cli, runtime = cargo.call_args_list
+            self.assertEqual(cli.args[0], ["cargo", "test", "--locked", "--no-run", "-p", "hirsel-cli", "--lib"])
+            self.assertEqual(runtime.args[0], ["cargo", "test", "--locked", "--no-run", "-p",
+                                               "hirsel-core-rt", "--lib", "--target=aarch64-apple-darwin"])
+            self.assertIn("-Zsanitizer=address", runtime.args[1]["RUSTFLAGS"])
+
+    def test_runs_every_fast_selector_and_refuses_a_zero_body(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            harness = root / "harness"
+            harness.write_text(f"#!{sys.executable}\n" + '''\
+import os, sys
+flag, case, capture = sys.argv[1:]
+assert flag == "--exact" and capture == "--nocapture"
+with open(os.environ["FAST_TEST_TRACE"], "a") as trace:
+    print(case, file=trace)
+count = int(case != os.environ["ZERO_BODY"])
+print(f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0s")
+''')
+            harness.chmod(0o755)
+            manifest = root / "native-tests.json"
+            manifest.write_text(json.dumps({"hirsel-cli": str(harness), "hirsel-core-rt": str(harness)}))
+            trace = root / "trace"
+            output = root / "output"
+            absent = "launcher::supervision_laws::slow_exec_does_not_block_unrelated_start"
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(output), FAST_TEST_TRACE=str(trace), ZERO_BODY=absent):
+                with redirect_stdout(StringIO()):
+                    self.assertTrue(mac_native.run(manifest, mac_native.FAST_SUITES))
+            self.assertCountEqual(trace.read_text().splitlines(), (
+                "launcher::supervision_laws::old_readiness_batch_cannot_fire_a_replacement_watch",
+                absent,
+                "host::tls::tests::platform::system_trust_laws",
+                "provider_tests::exec_group_identity_and_early_exit_schedules",
+                "provider_tests::exec_release_and_signal_under_transport_backpressure",
+                "provider_tests::exec_helper_releases_groups_on_caller_death",
+                "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
+                "provider_tests::paths_cannot_escape_grants_and_tree_drop_never_follows_links",
+                "host::entry::startup_host_tests::sealed_grant_enters_only_with_its_pipe_right",
+            ))
+            self.assertEqual(json.loads(output.read_text().removeprefix("failures=")),
+                             ["slow_exec_does_not_block_unrelated_start"])
 
 
 if __name__ == "__main__":

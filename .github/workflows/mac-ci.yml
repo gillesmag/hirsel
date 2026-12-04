@@ -1,18 +1,16 @@
 name: Mac CI
 on:
   schedule:
-    - cron: '30 */6 * * *'
     - cron: '30 3 * * *'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
-      packed_places:
-        description: Measure the resident cost of 50,000 packed Places
-        type: boolean
-        default: false
+      lane:
+        description: Select one Mac diagnostic
+        type: choice
+        default: fast
+        options: [fast, images, host-laws, apfs-cycle, packed-places]
       control:
-        description: Manual negative control
+        description: Negative control for the fast diagnostic
         type: choice
         default: none
         options: [none, linux-platform, unexplained-skip]
@@ -23,11 +21,16 @@ on:
         required: true
       source_commit:
         type: string
-        required: false
+        required: true
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.schedule }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    mac-ci-${{ (inputs.release_cut || github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/ci/')) &&
+    format('exact-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'schedule' && 'timer' ||
+    format('diagnostic-{0}-{1}-{2}', github.ref, inputs.lane || 'fast', inputs.control || 'none') }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'workflow_dispatch' && !inputs.release_cut && github.ref_type == 'branch' &&
+    !startsWith(github.ref, 'refs/heads/ci/') }}
 
 permissions:
   contents: read
@@ -36,7 +39,14 @@ jobs:
   plan:
     name: Plan Mac CI
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      parts: ${{ steps.plan.outputs.parts }}
+      images: ${{ steps.plan.outputs.images }}
+      native: ${{ steps.plan.outputs.native }}
+      apfs: ${{ steps.plan.outputs.apfs }}
+      apfs_reason: ${{ steps.plan.outputs.apfs_reason }}
       control: ${{ steps.plan.outputs.control }}
       cross_reason: ${{ steps.plan.outputs.cross_reason }}
       mac_reason: ${{ steps.plan.outputs.mac_reason }}
@@ -45,67 +55,23 @@ jobs:
       packed_places_reason: ${{ steps.plan.outputs.packed_places_reason }}
       mac_driver_reason: ${{ steps.plan.outputs.mac_driver_reason }}
       mac_compute_reason: ${{ steps.plan.outputs.mac_compute_reason }}
-      nightly_cross_reason: ${{ steps.plan.outputs.nightly_reason }}
-      nightly_native_reason: ${{ steps.plan.outputs.nightly_reason }}
+      nightly_cross_reason: ${{ steps.plan.outputs.nightly_cross_reason }}
+      nightly_native_reason: ${{ steps.plan.outputs.nightly_native_reason }}
       ios_inputs_reason: ${{ steps.plan.outputs.ios_inputs_reason }}
       ios_simulator_reason: ${{ steps.plan.outputs.ios_simulator_reason }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: ${{ github.event.schedule == '30 3 * * *' }}
         with:
           persist-credentials: false
           ref: ${{ inputs.source_commit || github.sha }}
       - name: Record planned exclusions
         id: plan
         env:
+          LANE: ${{ inputs.lane || 'fast' }}
           CONTROL: ${{ inputs.control || 'none' }}
-          EVENT: ${{ github.event_name }}
-          PACKED_PLACES: ${{ inputs.packed_places || false }}
           RELEASE_CUT: ${{ inputs.release_cut || false }}
-          SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          {
-            echo "control=$CONTROL"
-            case "$CONTROL" in
-              linux-platform)
-                echo 'cross_reason=The platform negative control needs no image artifacts.'
-                echo 'mac_driver_inputs_reason=The platform negative control needs no driver fixtures.'
-                echo 'mac_driver_build_reason=The platform negative control needs no driver binaries.'
-                echo 'mac_compute_reason=The platform negative control needs no compute toolchain.'
-                echo 'mac_driver_reason=The platform negative control exercises the Mac laws job.'
-                echo 'ios_inputs_reason=The platform negative control needs no Apple embed packages.'
-                echo 'ios_simulator_reason=The platform negative control needs no iOS simulator run.'
-                ;;
-              unexplained-skip)
-                echo 'mac_reason=The aggregator negative control skips the Linux image build.'
-                echo 'mac_driver_inputs_reason=The aggregator negative control needs no driver fixtures.'
-                echo 'mac_driver_build_reason=The aggregator negative control needs no driver binaries.'
-                echo 'mac_compute_reason=The aggregator negative control needs no compute toolchain.'
-                echo 'ios_inputs_reason=The aggregator negative control needs no Apple embed packages.'
-                echo 'ios_simulator_reason=The aggregator negative control needs no iOS simulator run.'
-                ;;
-            esac
-            if [[ "$EVENT" != workflow_dispatch || "$PACKED_PLACES" != true || "$CONTROL" != none ]]; then
-              echo 'packed_places_reason=Dormant packed Places measurement runs only when requested on manual dispatch.'
-            fi
-            if [[ "$EVENT" != workflow_dispatch && "$RELEASE_CUT" != true ]]; then
-              echo 'mac_compute_reason=The freestanding Wasm toolchain is qualified on manual runs and release cuts.'
-            fi
-            if [[ "$SCHEDULE" == '30 3 * * *' ]]; then
-              echo 'cross_reason=Mac laws run separately from the nightly corpus comparison.'
-              echo 'mac_reason=Mac laws run separately from the nightly corpus comparison.'
-              rustup toolchain install --no-self-update
-              cargo fetch --locked
-              HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
-              export HIRSEL_CONFIG_EXPORTER
-              dist_help=$(tools/toolchain-dist/build --help)
-              if ! grep -Eq -- '(^|[[:space:]])--host([=[:space:]]|$)' <<< "$dist_help"; then
-                echo 'nightly_reason=Waiting for R4: toolchain-dist/build --host aarch64-apple-darwin.'
-              fi
-            else
-              echo 'nightly_reason=Cross/native comparison runs only on the nightly schedule.'
-            fi
-          } >> "$GITHUB_OUTPUT"
+          PUBLIC_REPO: ${{ github.event.repository.private == false }}
+        run: python3 tools/ci/mac_aggregate.py >> "$GITHUB_OUTPUT"
 
   cross:
     name: Cross-build Linux artifacts (${{ matrix.part }})
@@ -116,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [resident, contained]
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -130,22 +96,46 @@ jobs:
           echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Cross-build the Mach-O law images
+        if: matrix.part != 'apfs'
         env:
           PART: ${{ matrix.part }}
-        run: python3 tools/ci/mac_images.py export "$RUNNER_TEMP/mac-artifacts" --part "$PART"
+          SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          options=()
+          if [[ "$SCOPE" != release ]]; then options+=(--images-only); fi
+          python3 tools/ci/mac_images.py export "$RUNNER_TEMP/mac-artifacts" --part "$PART" "${options[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.part != 'apfs'
         with:
           name: linux-mac-images-${{ matrix.part }}
           path: ${{ runner.temp }}/mac-artifacts
           if-no-files-found: error
           retention-days: 3
+      - name: Cross-link the fast APFS fixture
+        if: needs.plan.outputs.apfs == 'true' && matrix.part != 'resident'
+        run: |
+          python3 tools/store-chaos/test_apfs.py
+          bash tools/store-chaos/apfs_build.sh "$RUNNER_TEMP/fast-apfs-build"
+          mkdir "$RUNNER_TEMP/fast-apfs-input"
+          cp "$RUNNER_TEMP/fast-apfs-build/fixture" "$RUNNER_TEMP/fast-apfs-input/fixture"
+          cd "$RUNNER_TEMP/fast-apfs-input"
+          sha256sum fixture > sha256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: needs.plan.outputs.apfs == 'true' && matrix.part != 'resident'
+        with:
+          name: mac-fast-apfs-fixture-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fast-apfs-input
+          if-no-files-found: error
+          retention-days: 1
 
   mac:
     name: Run Mac laws
     needs: [plan, cross]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.mac_reason == '' }}
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac_reason == '' &&
+      (needs.cross.result == 'success' || needs.plan.outputs.cross_reason != '') }}
     runs-on: ${{ needs.plan.outputs.control == 'linux-platform' && 'ubuntu-24.04' || 'macos-26' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ needs.plan.outputs.scope == 'release' && 30 || 20 }}
     outputs:
       platform: ${{ steps.platform.outcome }}
       download: ${{ steps.download.outcome }}
@@ -156,6 +146,10 @@ jobs:
       build: ${{ steps.build.outcome }}
       laws: ${{ steps.laws.outcome }}
       laws_failures: ${{ steps.laws.outputs.failures }}
+      apfs_download: ${{ steps.apfs_download.outcome }}
+      apfs: ${{ steps.apfs.outcome }}
+      apfs_evidence: ${{ steps.apfs_evidence.outcome }}
+      apfs_upload: ${{ steps.apfs_upload.outcome }}
       hygiene: ${{ steps.hygiene.outcome }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -167,27 +161,65 @@ jobs:
         run: tools/ci/mac_assert.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: download
-        if: ${{ needs.cross.result == 'success' }}
+        if: needs.plan.outputs.images == 'true'
         with:
           pattern: linux-mac-images-*
           merge-multiple: true
           path: ${{ runner.temp }}/mac-artifacts
       - name: Verify Linux-image digests
         id: digests
-        if: ${{ needs.cross.result == 'success' }}
-        run: tools/ci/mac_scrub.sh python3 tools/ci/mac_images.py verify "$RUNNER_TEMP/mac-artifacts"
+        if: needs.plan.outputs.images == 'true'
+        env:
+          SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          options=()
+          if [[ "$SCOPE" != release ]]; then options+=(--images-only); fi
+          tools/ci/mac_scrub.sh python3 tools/ci/mac_images.py verify "$RUNNER_TEMP/mac-artifacts" "${options[@]}"
       - name: Bootstrap a throwaway keychain
         id: keychain
+        if: needs.plan.outputs.native == 'true'
         run: tools/ci/mac_keychain.sh
       - name: Run the Linux-built Mach-O laws with the SDK environment scrubbed
         id: images
-        if: ${{ needs.cross.result == 'success' }}
+        if: needs.plan.outputs.images == 'true'
         run: tools/ci/mac_scrub.sh python3 tools/ci/mac_images.py run "$RUNNER_TEMP/mac-artifacts"
+      - name: Identify the fast native build environment
+        id: apple
+        if: needs.plan.outputs.native == 'true' && needs.plan.outputs.scope != 'release'
+        run: |
+          apple=$(python3 tools/buck2/apple_records.py macos deployment_env floor)
+          identity=$({
+            printf '%s\n' "$ImageOS" "$ImageVersion" "$(uname -m)" "$apple" "$GITHUB_WORKSPACE"
+            sw_vers -buildVersion
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-path
+            xcrun --sdk macosx --show-sdk-version
+            printf '%s\n' 'debug, runtime -Zsanitizer=address'
+          } | shasum -a 256 | cut -d ' ' -f1)
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+      - name: Cache fast Mac Cargo downloads
+        if: steps.apple.outcome == 'success'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: mac-fast-downloads-v1-${{ hashFiles('Cargo.lock') }}
+      - name: Cache exact fast Mac native test builds
+        if: steps.apple.outcome == 'success'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            target
+            tools/buck2/toolchains/llvm-files
+          key: mac-fast-native-v1-${{ steps.apple.outputs.identity }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/native.lock.json', 'tools/native-toolchain/apple-targets.json', 'tools/buck2/bootstrap_llvm.py') }}-${{ github.sha }}
       - name: Build the host test binaries and independent C compiler fixture
         id: build
-        if: ${{ !cancelled() && steps.platform.outcome == 'success' && steps.digests.outcome == 'success' }}
+        if: needs.plan.outputs.native == 'true'
         env:
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/tools/buck2/toolchains/llvm-files/lib
+          SCOPE: ${{ needs.plan.outputs.scope }}
         run: |
           apple=$(python3 tools/buck2/apple_records.py macos deployment_env floor)
           read -r deployment_env floor <<< "$apple"
@@ -200,7 +232,9 @@ jobs:
           clang=$(xcrun --sdk macosx --find clang)
           printf '#!/bin/bash\nexec %q -isysroot %q "$@"\n' "$clang" "$sdk" > "$RUNNER_TEMP/fixture-cc"
           chmod +x "$RUNNER_TEMP/fixture-cc"
-          python3 tools/ci/mac_native.py build "$RUNNER_TEMP/native-tests.json"
+          options=()
+          if [[ "$SCOPE" != release ]]; then options+=(--fast); fi
+          python3 tools/ci/mac_native.py build "$RUNNER_TEMP/native-tests.json" "${options[@]}"
       - name: Run the native Darwin backend laws
         id: laws
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -208,7 +242,43 @@ jobs:
           CC: ${{ runner.temp }}/fixture-cc
           LLVM_SYS_231_PREFIX: ${{ github.workspace }}/tools/buck2/toolchains/llvm-files
           HIRSEL_CORE_RT_ARCHIVE: ${{ runner.temp }}/mac-artifacts/libcore_cranelift_fixture.a
-        run: tools/ci/mac_scrub.sh python3 tools/ci/mac_native.py run "$RUNNER_TEMP/native-tests.json"
+          SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          options=()
+          if [[ "$SCOPE" != release ]]; then options+=(--fast); fi
+          tools/ci/mac_scrub.sh python3 tools/ci/mac_native.py run "$RUNNER_TEMP/native-tests.json" "${options[@]}"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        id: apfs_download
+        if: needs.plan.outputs.apfs == 'true'
+        with:
+          name: mac-fast-apfs-fixture-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fast-apfs-input
+      - name: Run one native APFS cycle
+        id: apfs
+        if: steps.apfs_download.outcome == 'success'
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          cd "$RUNNER_TEMP/fast-apfs-input"
+          shasum -a 256 -c sha256.txt
+          chmod 700 fixture
+          cd "$GITHUB_WORKSPACE"
+          python3 tools/store-chaos/apfs.py run "$RUNNER_TEMP/fast-apfs-input/fixture" \
+            "$RUNNER_TEMP/fast-apfs-receipts/store-apfs-evidence-$ATTEMPT-0" qualification 0
+      - name: Validate the fast APFS receipt
+        id: apfs_evidence
+        if: steps.apfs.outcome == 'success'
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: python3 tools/store-chaos/apfs.py aggregate "$RUNNER_TEMP/fast-apfs-receipts" qualification "$ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: apfs_upload
+        if: ${{ !cancelled() && (steps.apfs.outcome == 'success' || steps.apfs.outcome == 'failure') }}
+        with:
+          name: mac-fast-apfs-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fast-apfs-receipts
+          if-no-files-found: error
+          retention-days: 3
       - name: Remove temporary credentials and check tracked files
         id: hygiene
         if: ${{ always() && steps.platform.outcome == 'success' }}
@@ -316,6 +386,8 @@ jobs:
     env:
       RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/tools/buck2/toolchains/llvm-files/lib
       LLVM_SYS_231_PREFIX: ${{ github.workspace }}/tools/buck2/toolchains/llvm-files
+    outputs:
+      tests: ${{ steps.packed_places_checks.outcome }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -386,15 +458,13 @@ jobs:
   mac_driver:
     name: Run native Mac driver unittests (${{ matrix.shard }})
     needs: [plan, mac_driver_build]
-    if: ${{ needs.plan.outputs.mac_driver_reason == '' && needs.plan.outputs.control != 'unexplained-skip' }}
+    if: ${{ needs.plan.outputs.mac_driver_reason == '' }}
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: macos-26
     timeout-minutes: 60
-    outputs:
-      tests: ${{ steps.driver_tests.outcome }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -445,6 +515,20 @@ jobs:
           tools/ci/mac_scrub.sh python3 tools/ci/mac_native.py run-driver \
             "$RUNNER_TEMP/driver-binaries" "$RUNNER_TEMP/driver-inputs" \
             --shard "${{ matrix.shard }}" --shards "${{ strategy.job-total }}"
+      - name: Require this driver's test step and record the source
+        if: ${{ !cancelled() }}
+        env:
+          TESTS: ${{ steps.driver_tests.outcome }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          test "$TESTS" = success
+          git rev-parse HEAD > "$RUNNER_TEMP/$SHARD.sha"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-driver-pass-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/${{ matrix.shard }}.sha
+          if-no-files-found: error
+          retention-days: 3
       - name: Remove temporary credentials and check tracked files
         if: ${{ always() && steps.driver_platform.outcome == 'success' }}
         run: |
@@ -499,9 +583,9 @@ jobs:
             "$prefix/hirsel" "$RUNNER_TEMP"
 
   nightly_cross:
-    name: Build the nightly corpus on Linux
+    name: Build the release comparison corpus on Linux
     needs: plan
-    if: ${{ github.event_name == 'schedule' && needs.plan.outputs.nightly_cross_reason == '' }}
+    if: ${{ needs.plan.outputs.nightly_cross_reason == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -547,9 +631,9 @@ jobs:
           retention-days: 3
 
   nightly_native:
-    name: Compare the nightly Mac corpus with Linux
+    name: Compare the native Mac release corpus with Linux
     needs: [plan, nightly_cross]
-    if: ${{ github.event_name == 'schedule' && needs.plan.outputs.nightly_native_reason == '' }}
+    if: ${{ needs.plan.outputs.nightly_native_reason == '' }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -672,8 +756,20 @@ jobs:
         run: |
           python3 tools/ci/test_mac_aggregate.py
           python3 tools/ci/test_mac_native.py
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.release_cut && needs.mac_driver.result == 'success'
+        with:
+          pattern: mac-driver-pass-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/driver-receipts
       - name: Require a result or a planned exclusion for every job
         id: aggregate
         env:
+          LANE: ${{ inputs.lane || 'fast' }}
+          CONTROL: ${{ inputs.control || 'none' }}
+          RELEASE_CUT: ${{ inputs.release_cut || false }}
+          PUBLIC_REPO: ${{ github.event.repository.private == false }}
+          SOURCE_COMMIT: ${{ inputs.source_commit || github.sha }}
+          DRIVER_RECEIPTS: ${{ runner.temp }}/driver-receipts
           NEEDS: ${{ toJSON(needs) }}
         run: python3 tools/ci/mac_aggregate.py
