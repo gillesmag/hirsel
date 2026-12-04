@@ -247,7 +247,7 @@ fn lang_2_lang_4_lang_5_statement_boundaries_and_recovery() {
             include_str!("../../../core/front/cases/LANG-5-nonassociative.hirsel"),
             "LANG-5",
         ),
-        ("fn f() { match 1 { A | B => 0 } }\nfn next() {}", "LANG-5"),
+        ("fn f() { match 1 { A | => 0 } }\nfn next() {}", "LANG-5"),
         (
             include_str!("../../../core/front/cases/LANG-2-keyword-name.hirsel"),
             "LANG-2",
@@ -299,8 +299,8 @@ fn lang_2_lang_4_lang_5_statement_boundaries_and_recovery() {
             "fn f() { let y: u64\n = a\n + b }",
         ),
         (
-            "fn f() { match x { A => a + b, -1 => c } }",
-            "fn f() { match x { A => a\n + b\n -1 => c } }",
+            "fn f() { match x { A | B | C => a + b, -1 => c } }",
+            "fn f() { match x { A\n | B |\n C => a\n + b\n -1 => c } }",
         ),
         ("type T = A | B(u64) | C", "type T = A\n | B(u64)\n | C"),
         ("fn f() { return a + b }", "fn f() { return a\n + b }"),
