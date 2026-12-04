@@ -849,8 +849,8 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: 
         fail("the default place did not start")
     }
     let Ok(client) = runner.fixture.client(place, runner.client.worker_cost(SocketWorkers),
-        Some(with_prefix("Bearer ", T_BASE)), 5000u64) else {
-        fail("a default place did not welcome a valid JWT: its owner could not hold the bind child")
+        Some(clone(string.as_bytes(T_BASE))), 5000u64) else {
+        fail("a default place did not welcome a valid JWT")
     }
     let welcome = runner.fixture.bound_caller(client)
     check(welcome.issuer == 9u8 && welcome.subject == b"user-42",
