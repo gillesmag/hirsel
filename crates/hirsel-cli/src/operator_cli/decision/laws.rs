@@ -11,9 +11,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 #[test]
 fn approve_held_leaves_store_migration_awaiting_decision() {
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT")
+        .unwrap_or_else(|| std::env::temp_dir().into_os_string());
     let root = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in(parent)
         .unwrap();
     let state = root.path().join("state");
     fs::create_dir(&state).unwrap();
@@ -260,9 +262,11 @@ fn reply(client: &mut UnixStream, answer: Answer) {
 
 #[test]
 fn remote_recording_paths_are_only_prepared_on_the_host() {
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT")
+        .unwrap_or_else(|| std::env::temp_dir().into_os_string());
     let root = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in(parent)
         .unwrap();
     let pin = root.path().join("contexts.json");
     let recording = root.path().join("recording");

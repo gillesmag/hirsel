@@ -1,5 +1,32 @@
 """Semantic CPU requirements of the surviving test harnesses."""
 
+# These laws need an operator-owned fixture root and loopback isolation.
+_OPERATOR_ROOT_EXISTING_CASES = [
+    "operator_cli::pairing::laws::consumed_file_removal_preserves_a_replacement",
+    "operator_cli::pairing::laws::pairing_refuses_modified_file_fields_and_protects_the_file",
+    "operator_cli::laws::slice1_resolve_identify_read",
+    "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
+    "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",
+    "native::tests::exec_test_and_deploy_require_the_exact_profile_approval",
+]
+
+_OPERATOR_ROOT_ROUTED_CASES = [
+    "launcher::spawn::tests::socket_activation_works_without_operator_listen_and_refuses_unlistened",
+    "operator_cli::asset_staging_law::deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_refused",
+    "operator_cli::decision::laws::approve_held_leaves_store_migration_awaiting_decision",
+    "operator_cli::decision::laws::remote_recording_paths_are_only_prepared_on_the_host",
+    "operator_cli::deploy_ergonomics_law::dogfood::deploy_already_at_single_and_mixed_stack",
+    "operator_cli::deploy_ergonomics_law::saved_plan_approve_and_auto_approve_populate_held_paths",
+    "operator_cli::laws::slice1_builtin_certs_group_parity_across_ps_status_and_logs",
+    "operator_cli::slice2_law::attested_submission_filters_grants_and_new_group_requires_trusted_flag",
+    "operator_cli::slice2_law::op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric",
+    "operator_cli::stack_rollback_law::stack_rollback_revision_end_to_end_without_manifest",
+    "operator_cli::template_stream_law::exchange_streams_fixed_class_template_and_reports_missing_template",
+    "sealed_laws::secret_status_manifest_reconciliation",
+]
+
+OPERATOR_ROOT_TEST_CASES = _OPERATOR_ROOT_EXISTING_CASES + _OPERATOR_ROOT_ROUTED_CASES
+
 # The profiler exercises perf_event_open on a child of the test process.
 HOST_TEST_BINARIES = ["hirsel-prof-unittest"]
 
@@ -204,13 +231,9 @@ OPENAT2_TEST_CASES = {
     ],
     "hirsel-cli-unittest": [
         "launcher::source_laws::publication_laws::restored_publication_keeps_its_member_and_refuses_private_hashes",
-        "operator_cli::pairing::laws::consumed_file_removal_preserves_a_replacement",
-        "operator_cli::pairing::laws::pairing_refuses_modified_file_fields_and_protects_the_file",
-        "operator_cli::laws::slice1_resolve_identify_read",
-        "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
-        "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",
-        "native::tests::exec_test_and_deploy_require_the_exact_profile_approval",
-    ] + DEV_TEST_CASES + ["native::tests::exec_child_records_its_own_replayable_output"],
+    ] + _OPERATOR_ROOT_EXISTING_CASES + DEV_TEST_CASES + [
+        "native::tests::exec_child_records_its_own_replayable_output",
+    ] + _OPERATOR_ROOT_ROUTED_CASES,
     "hirsel-core-driver-unittest": [
         "native::tests::profiler_replay_memory_peaks_match_the_runtime_metrics",
         "native::tests::profiler_replays_an_explicit_inputs_entry_and_checks_its_identity",

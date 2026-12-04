@@ -25,36 +25,32 @@ only_lo() {
 # A bubblewrap user namespace maps the operator UID but shows all other owners
 # (including root) as the same overflow UID. Give operator-pin tests a real
 # operator-owned ancestor for their pins while preserving loopback isolation.
-case "${HIRSEL_TEST_DEDICATED_CASE:-}|${1:-}" in
-  operator_cli::pairing::laws::consumed_file_removal_preserves_a_replacement\|* | \
-  operator_cli::pairing::laws::pairing_refuses_modified_file_fields_and_protects_the_file\|* | \
-  operator_cli::laws::slice1_resolve_identify_read\|* | \
-  operator_cli::laws::slice1_ready_age_survives_backward_wall_step\|* | \
-  native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads\|* | \
-  native::tests::exec_test_and_deploy_require_the_exact_profile_approval\|* | \
-  *\|*/operator_remote.py | *\|operator_remote.py | \
-  *\|*/deploy_e2e_golden_path.py | *\|deploy_e2e_golden_path.py | \
-  *\|*/store_archive.py | *\|store_archive.py | \
-  *\|*/store_preview.py | *\|store_preview.py | \
-  *\|*/store_host_recovery.py | *\|store_host_recovery.py | \
-  *\|*/cold_wake_probe.py | *\|cold_wake_probe.py | \
-  *\|*/ingress_front.py | *\|ingress_front.py | \
-  *\|*/fleet_deploy_delivery.py | *\|fleet_deploy_delivery.py | \
-  *\|*/fleet_host_erase.py | *\|fleet_host_erase.py | \
-  *\|*/fleet_host_move.py | *\|fleet_host_move.py | \
-  *\|*/fleet_journal_law.py | *\|fleet_journal_law.py | \
-  *\|*/fleet_archive_maintenance.py | *\|fleet_archive_maintenance.py | \
-  *\|*/fleet_link_grant.py | *\|fleet_link_grant.py | \
-  *\|*/core_store_no_sync.py | *\|core_store_no_sync.py | \
-  *\|*/runner_tests.py | *\|runner_tests.py)
-    if [ -z "${HIRSEL_OPERATOR_TEST_ROOT:-}" ] && [ -z "${HIRSEL_TEST_POOL:-}" ]; then
-      set -- sh "$0" "$@"
-      for entry in /*; do
-        set -- --dev-bind "$entry" "$entry" "$@"
-      done
-      HIRSEL_OPERATOR_TEST_ROOT=/ HIRSEL_TEST_NETNS_ENTERED=1 exec bwrap --unshare-net --die-with-parent --tmpfs / "$@"
-    fi ;;
+operator_root="${HIRSEL_TEST_OPERATOR_ROOT:-}"
+case "${1:-}" in
+  */operator_remote.py | operator_remote.py | \
+  */deploy_e2e_golden_path.py | deploy_e2e_golden_path.py | \
+  */store_archive.py | store_archive.py | \
+  */store_preview.py | store_preview.py | \
+  */store_host_recovery.py | store_host_recovery.py | \
+  */cold_wake_probe.py | cold_wake_probe.py | \
+  */ingress_front.py | ingress_front.py | \
+  */fleet_deploy_delivery.py | fleet_deploy_delivery.py | \
+  */fleet_host_erase.py | fleet_host_erase.py | \
+  */fleet_host_move.py | fleet_host_move.py | \
+  */fleet_journal_law.py | fleet_journal_law.py | \
+  */fleet_archive_maintenance.py | fleet_archive_maintenance.py | \
+  */fleet_link_grant.py | fleet_link_grant.py | \
+  */core_store_no_sync.py | core_store_no_sync.py | \
+  */runner_tests.py | runner_tests.py)
+    operator_root=1 ;;
 esac
+if [ -n "$operator_root" ] && [ -z "${HIRSEL_OPERATOR_TEST_ROOT:-}" ] && [ -z "${HIRSEL_TEST_POOL:-}" ]; then
+  set -- sh "$0" "$@"
+  for entry in /*; do
+    set -- --dev-bind "$entry" "$entry" "$@"
+  done
+  HIRSEL_OPERATOR_TEST_ROOT=/ HIRSEL_TEST_NETNS_ENTERED=1 exec bwrap --unshare-net --die-with-parent --tmpfs / "$@"
+fi
 # HIRSEL_TEST_SMALL_TMPFS=BYTES asks for a tmpfs of that size, mounted in the same
 # bwrap namespace at HIRSEL_TEST_SMALL_TMPFS_DIR, for laws that need a nearly full
 # filesystem. bwrap cannot nest, so such a test runs on the host, never the pool.
