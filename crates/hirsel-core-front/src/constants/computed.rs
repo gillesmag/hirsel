@@ -77,21 +77,64 @@ impl Program<'_> {
     }
 
     /// Why a constant may not have type `ty`: it is neither plain, `string` nor
-    /// FrozenBytes. Bytes is a List, and no List is static.
-    pub(crate) fn constant_type_refusal(
-        &self,
-        ty: TyId,
-        string: Option<TyId>,
-    ) -> Option<&'static str> {
+    /// FrozenBytes. Bytes is a List, and no List is static. When a part of the type
+    /// is what makes it non-plain, the refusal names that part.
+    pub(crate) fn constant_type_refusal(&self, ty: TyId, string: Option<TyId>) -> Option<String> {
         let role = self.role_of(ty);
         if string == Some(ty) || role == Some(Role::FrozenBytes) || self.kind(ty) == Kind::Plain {
             return None;
         }
         Some(if role == Some(Role::List) {
-            "a Bytes or other List is never static: static bytes are FrozenBytes"
+            "a Bytes or other List is never static: static bytes are FrozenBytes".to_owned()
+        } else if let Some(part) = self.non_plain_part(ty) {
+            format!(
+                "a constant type must be plain, String or FrozenBytes: it holds `{}`, which is not plain",
+                self.decl_name(part)
+            )
         } else {
-            "a constant type must be plain, String or FrozenBytes"
+            "a constant type must be plain, String or FrozenBytes".to_owned()
         })
+    }
+
+    /// The first declared part of `ty` below its root that is not plain, the component
+    /// a constant's type is refused for.
+    fn non_plain_part(&self, ty: TyId) -> Option<TyId> {
+        let mut stack = vec![ty];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(part) = stack.pop() {
+            if !seen.insert(part) {
+                continue;
+            }
+            match self.types.kind(part) {
+                TyKind::Tuple(xs) => stack.extend(xs.iter().rev().copied()),
+                TyKind::Array(x, _) => stack.push(*x),
+                TyKind::View(x) | TyKind::Anchored(x, _) => stack.push(*x),
+                TyKind::Adt(d, args) => {
+                    if part != ty && self.kind(part) != Kind::Plain {
+                        return Some(part);
+                    }
+                    let decl = &self.decls[d.index()];
+                    let args = args.clone();
+                    let fields: Vec<TyId> = decl.all_fields().map(|f| f.ty).collect();
+                    stack.extend(args.iter().rev().copied());
+                    for field in fields.into_iter().rev() {
+                        if !matches!(self.types.kind(field), TyKind::Param(_)) {
+                            stack.push(field);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// A declared type's name, as a diagnostic writes it.
+    fn decl_name(&self, ty: TyId) -> String {
+        match self.types.kind(ty) {
+            TyKind::Adt(d, _) => self.decls[d.index()].path.0.name.clone(),
+            _ => String::new(),
+        }
     }
 
     /// Declare constant `i` computed: refuse a type that holds a function, and

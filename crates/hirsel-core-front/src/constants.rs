@@ -137,7 +137,7 @@ impl Program<'_> {
             if let Some(why) = self.constant_type_refusal(ty, string) {
                 let item = self.item(at);
                 let kids = item.tree.children(item.root);
-                self.const_refuse(at, kids[kids.len() - 2], why);
+                self.const_refuse(at, kids[kids.len() - 2], &why);
                 self.constants[i].ty = ERROR;
                 continue;
             }

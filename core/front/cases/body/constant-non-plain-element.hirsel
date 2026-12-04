@@ -1,0 +1,31 @@
+// LANG-20: a constant's type is plain, `String` or `FrozenBytes`, and SEM-9 keeps an
+// `Inline` array plain only when its element is. An `Inline` of pairs holding a `String`
+// is none of them, so it is refused at the type, naming the `String` that makes it
+// non-plain; the same array of plain pairs is a manifest constant. A tuple, a record
+// field and an `Option` payload are refused the same way.
+// expect: refuse LANG-20 at 17:15
+// expect: message LANG-20 at 17:15 | a constant type must be plain, String or FrozenBytes: it holds `String`, which is not plain
+// expect: refuse LANG-20 at 21:13
+// expect: refuse LANG-20 at 23:14
+// expect: refuse LANG-20 at 25:14
+// expect: run pair_byte(1) = 5
+type Named {
+    label: String,
+    n: u64
+}
+
+const LABELS: Inline[(u8, String), 3] = [(0u8, "ar"), (1u8, "smg"), (2u8, "lmg")]
+
+const PAIRS: Inline[(u8, u8), 3] = [(0u8, 4u8), (1u8, 5u8), (2u8, 6u8)]
+
+const PAIR: (String, u64) = ("a", 1)
+
+const NAMED: Named = Named(label: "x", n: 1)
+
+const MAYBE: Option[String] = Some("a")
+
+fn pair_byte(i: u64) -> u64 {
+    let (_, v) = PAIRS[i]
+    int.widen(v)
+}
+
