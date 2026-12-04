@@ -34,6 +34,16 @@ pub(super) fn native_sealer(
     domain: u64,
     floor: u64,
 ) -> Result<NativeSealer, Answer> {
+    native_sealer_with_room(schedule, space, domain, floor, u64::MAX)
+}
+
+pub(super) fn native_sealer_with_room(
+    schedule: &mut Schedule<()>,
+    space: u64,
+    domain: u64,
+    floor: u64,
+    room: u64,
+) -> Result<NativeSealer, Answer> {
     let space = Space::from_tag(space).map_err(Answer::issue)?;
     let epoch = schedule.epoch(space).map_err(Answer::issue)?;
     let Sealer {
@@ -42,7 +52,13 @@ pub(super) fn native_sealer(
         key,
         ..
     } = epoch
-        .sealer(domain, floor, |_| Ok(((), ())))
+        .sealer(domain, floor, |requested| {
+            if requested > room {
+                Err(room)
+            } else {
+                Ok(((), ()))
+            }
+        })
         .map_err(Answer::issue)?;
     let cipher = Cipher::new(algorithm, key.expect("live send key")).unwrap();
     Ok(NativeSealer {
@@ -53,6 +69,14 @@ pub(super) fn native_sealer(
 }
 
 pub(super) fn native_opener(schedule: &Schedule<()>, space: u64) -> Result<NativeOpener, Answer> {
+    native_opener_with_room(schedule, space, u64::MAX)
+}
+
+pub(super) fn native_opener_with_room(
+    schedule: &Schedule<()>,
+    space: u64,
+    room: u64,
+) -> Result<NativeOpener, Answer> {
     let space = Space::from_tag(space).map_err(Answer::issue)?;
     let epoch = schedule.view_epoch(space).map_err(Answer::issue)?;
     let Opener {
@@ -60,7 +84,9 @@ pub(super) fn native_opener(schedule: &Schedule<()>, space: u64) -> Result<Nativ
         algorithm,
         key,
         ..
-    } = epoch.opener(|_| Ok(())).map_err(Answer::issue)?;
+    } = epoch
+        .opener(|requested| if requested > room { Err(room) } else { Ok(()) })
+        .map_err(Answer::issue)?;
     let cipher = Cipher::new(algorithm, key.expect("live receive key")).unwrap();
     Ok(NativeOpener {
         nonce,

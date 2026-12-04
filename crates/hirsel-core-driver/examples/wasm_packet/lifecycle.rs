@@ -38,6 +38,17 @@ pub(super) fn reset_and_exhaustion(w: &mut Wasm) {
     let live = w.snapshot();
     let unwritten = 0x1122_3344_5566_7788u64;
     w.write(HANDLE, &unwritten.to_le_bytes());
+    assert_eq!(
+        w.import_with_room(TLS13, AES128_GCM, SEND, &secret, 511),
+        (
+            Answer {
+                tag: CAPACITY | CUSTODY_RETURNED,
+                value: 512,
+                written: 511,
+            },
+            unwritten,
+        ),
+    );
     for input in [&secret[..], &secret[..31]] {
         assert_eq!(
             w.import(TLS13, AES128_GCM, SEND, input),

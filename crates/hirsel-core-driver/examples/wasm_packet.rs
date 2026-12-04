@@ -7,6 +7,8 @@
 mod lifecycle;
 #[path = "wasm_packet/native.rs"]
 mod native;
+#[path = "wasm_packet/payer.rs"]
+mod payer;
 #[path = "wasm_packet/vectors.rs"]
 mod vectors;
 use hirsel_core_contained::wasmtime::{
@@ -126,7 +128,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     issue_rules(&mut fresh()?);
     import_rules(&mut fresh()?);
     duplicates(&mut fresh()?);
-    capacity(&mut fresh()?);
+    payer::capacity(&mut fresh()?);
+    payer::refusal_order(&mut fresh()?);
     isolation(&mut fresh()?, &mut fresh()?);
     zeroization(&mut fresh()?);
     lifecycle::reset_and_exhaustion(&mut fresh()?);
@@ -201,9 +204,9 @@ fn structure(engine: &Engine, bytes: &[u8]) -> Result<Module, Box<dyn Error>> {
 struct Wasm {
     store: Store<()>,
     memory: Memory,
-    import: TypedFunc<(u64, u64, u64, u32, u64, u32, u32), u64>,
-    sealer: TypedFunc<(u64, u64, u64, u64, u32, u32), u64>,
-    opener: TypedFunc<(u64, u64, u32, u32), u64>,
+    import: TypedFunc<(u64, u64, u64, u32, u64, u64, u32, u32), u64>,
+    sealer: TypedFunc<(u64, u64, u64, u64, u64, u32, u32), u64>,
+    opener: TypedFunc<(u64, u64, u64, u32, u32), u64>,
     retire: TypedFunc<(u64, u64), u64>,
     #[allow(clippy::type_complexity)]
     seal: TypedFunc<(u64, u64, u32, u64, u32, u64, u32, u64, u32, u64, u32), u64>,
@@ -280,6 +283,17 @@ impl Wasm {
     }
 
     fn import(&mut self, profile: u64, suite: u64, side: u64, secret: &[u8]) -> (Answer, u64) {
+        self.import_with_room(profile, suite, side, secret, u64::MAX)
+    }
+
+    fn import_with_room(
+        &mut self,
+        profile: u64,
+        suite: u64,
+        side: u64,
+        secret: &[u8],
+        room: u64,
+    ) -> (Answer, u64) {
         self.write(SECRET, secret);
         let args = (
             profile,
@@ -287,6 +301,7 @@ impl Wasm {
             side,
             SECRET as u32,
             secret.len() as u64,
+            room,
             HANDLE as u32,
             RESULT as u32,
         );
@@ -295,13 +310,36 @@ impl Wasm {
     }
 
     fn sealer(&mut self, schedule: u64, space: u64, domain: u64, floor: u64) -> (Answer, u64) {
-        let args = (schedule, space, domain, floor, HANDLE as u32, RESULT as u32);
+        self.sealer_with_room(schedule, space, domain, floor, u64::MAX)
+    }
+
+    fn sealer_with_room(
+        &mut self,
+        schedule: u64,
+        space: u64,
+        domain: u64,
+        floor: u64,
+        room: u64,
+    ) -> (Answer, u64) {
+        let args = (
+            schedule,
+            space,
+            domain,
+            floor,
+            room,
+            HANDLE as u32,
+            RESULT as u32,
+        );
         let tag = self.sealer.call(&mut self.store, args).unwrap();
         (self.answer(tag), self.word(HANDLE))
     }
 
     fn opener(&mut self, schedule: u64, space: u64) -> (Answer, u64) {
-        let args = (schedule, space, HANDLE as u32, RESULT as u32);
+        self.opener_with_room(schedule, space, u64::MAX)
+    }
+
+    fn opener_with_room(&mut self, schedule: u64, space: u64, room: u64) -> (Answer, u64) {
+        let args = (schedule, space, room, HANDLE as u32, RESULT as u32);
         let tag = self.opener.call(&mut self.store, args).unwrap();
         (self.answer(tag), self.word(HANDLE))
     }
@@ -776,65 +814,6 @@ fn duplicates(w: &mut Wasm) {
     assert_eq!(a, b);
     first.release(w);
     second.release(w);
-}
-
-/// Fixed tables refuse with the native charge when full and reuse released slots.
-fn capacity(w: &mut Wasm) {
-    let secret = [0x33; 32];
-    let mut schedules: Vec<_> = (0..TABLE)
-        .map(|_| {
-            let (a, h) = w.import(TLS13, AES128_GCM, SEND, &secret);
-            assert_eq!(a, Answer::OK);
-            h
-        })
-        .collect();
-    let (a, _) = w.import(TLS13, AES128_GCM, SEND, &secret);
-    assert_eq!(
-        a,
-        Answer {
-            tag: CAPACITY | CUSTODY_RETURNED,
-            value: 512,
-            written: 0
-        }
-    );
-    assert_eq!(w.read(SECRET, 32), secret);
-    let sealers: Vec<_> = schedules
-        .iter()
-        .map(|&s| {
-            let (a, h) = w.sealer(s, APPLICATION, 0, 0);
-            assert_eq!(a, Answer::OK);
-            h
-        })
-        .collect();
-    let last = schedules.pop().unwrap();
-    assert_eq!(w.release(SCHEDULE, last), OK);
-    let (a, extra) = w.import(TLS13, AES128_GCM, SEND, &secret);
-    assert_eq!(a, Answer::OK);
-    assert_eq!(
-        w.sealer(extra, APPLICATION, 0, 0).0,
-        Answer {
-            tag: CAPACITY,
-            value: 1040,
-            written: 0
-        }
-    );
-    assert_eq!(w.release(SEALER, sealers[0]), OK);
-    assert_eq!(w.sealer(extra, APPLICATION, 0, 0).0, Answer::OK);
-    let (_, receive) = {
-        assert_eq!(w.release(SCHEDULE, extra), OK);
-        w.import(TLS13, AES128_GCM, RECEIVE, &secret)
-    };
-    for _ in 0..TABLE {
-        assert_eq!(w.opener(receive, APPLICATION).0, Answer::OK);
-    }
-    assert_eq!(
-        w.opener(receive, APPLICATION).0,
-        Answer {
-            tag: CAPACITY,
-            value: 1024,
-            written: 0
-        }
-    );
 }
 
 /// Separate instances own their keys and counters even when their handle numbers match.

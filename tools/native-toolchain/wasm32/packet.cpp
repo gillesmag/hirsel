@@ -762,7 +762,7 @@ constexpr size_t OPENERS = 16;
 // Native charges, reported as `requested` when a table is full.
 constexpr uint64_t SCHEDULE_CHARGE = 512;
 constexpr uint64_t CIPHER_CHARGE = 1024;
-constexpr uint64_t DOMAIN_CHARGE = 16;
+constexpr uint64_t SEALER_CHARGE = CIPHER_CHARGE + 16;  // Includes the schedule's domain ledger.
 
 enum Direction : uint8_t { SEND = 1, RECEIVE = 2 };
 
@@ -855,10 +855,11 @@ bool span(uint64_t len) { return len <= 0xffffffffu; }
 
 extern "C" {
 
-// Imports one traffic direction. The secret is consumed (zeroed) once the import
-// passes its before-issue checks; earlier refusals return it untouched.
+// The caller passes its active payer's room and settles a successful issue
+// synchronously. A refusal returns before changing the payer or a table slot.
+// Import consumes (zeroes) the secret only after payer and slot admission.
 uint64_t hirsel_core_packet_import_traffic(uint64_t profile, uint64_t suite, uint64_t use,
-                                           uint8_t *secret, uint64_t secret_len,
+                                           uint8_t *secret, uint64_t secret_len, uint64_t room,
                                            uint64_t *schedule_out, uint64_t *result) {
     if (!span(secret_len)) return answer(result, FAULT, 0, 0);
     if (use != USE_TRAFFIC_SEND && use != USE_TRAFFIC_RECEIVE)
@@ -867,6 +868,8 @@ uint64_t hirsel_core_packet_import_traffic(uint64_t profile, uint64_t suite, uin
     if (profile >= PROFILES || suite >= SUITES || profile != PROFILE_TLS13 ||
         suite != SUITE_AES128_GCM)
         return answer(result, INVALID | CUSTODY_RETURNED, 0, 0);
+    if (room < SCHEDULE_CHARGE)
+        return answer(result, CAPACITY | CUSTODY_RETURNED, SCHEDULE_CHARGE, room);
     size_t slot = available_slot(schedules);
     if (slot == SCHEDULES)
         return answer(result, CAPACITY | CUSTODY_RETURNED, SCHEDULE_CHARGE, 0);
@@ -886,14 +889,16 @@ uint64_t hirsel_core_packet_import_traffic(uint64_t profile, uint64_t suite, uin
 }
 
 uint64_t hirsel_core_packet_sealer(uint64_t schedule, uint64_t space, uint64_t domain,
-                                   uint64_t floor, uint64_t *sealer_out, uint64_t *result) {
+                                   uint64_t floor, uint64_t room, uint64_t *sealer_out,
+                                   uint64_t *result) {
     ScheduleSlot *s = find(schedules, schedule);
     if (!s) return answer(result, FAULT, 0, 0);
     if (space >= SPACE_COUNT || space != SPACE_APPLICATION) return answer(result, INVALID, 0, 0);
     if (s->direction != SEND || domain != 0) return answer(result, INVALID, 0, 0);
     if (s->sealer_issued) return answer(result, ISSUED, 0, 0);
+    if (room < SEALER_CHARGE) return answer(result, CAPACITY, SEALER_CHARGE, room);
     size_t slot = available_slot(sealers);
-    if (slot == SEALERS) return answer(result, CAPACITY, CIPHER_CHARGE + DOMAIN_CHARGE, 0);
+    if (slot == SEALERS) return answer(result, CAPACITY, SEALER_CHARGE, 0);
     SealerSlot *t = &sealers[slot];
     t->key.setup(s->key, s->iv);
     t->floor = floor;
@@ -905,12 +910,13 @@ uint64_t hirsel_core_packet_sealer(uint64_t schedule, uint64_t space, uint64_t d
     return answer(result, OK, 0, 0);
 }
 
-uint64_t hirsel_core_packet_opener(uint64_t schedule, uint64_t space, uint64_t *opener_out,
-                                   uint64_t *result) {
+uint64_t hirsel_core_packet_opener(uint64_t schedule, uint64_t space, uint64_t room,
+                                   uint64_t *opener_out, uint64_t *result) {
     ScheduleSlot *s = find(schedules, schedule);
     if (!s) return answer(result, FAULT, 0, 0);
     if (space >= SPACE_COUNT || space != SPACE_APPLICATION) return answer(result, INVALID, 0, 0);
     if (s->direction != RECEIVE) return answer(result, INVALID, 0, 0);
+    if (room < CIPHER_CHARGE) return answer(result, CAPACITY, CIPHER_CHARGE, room);
     size_t slot = available_slot(openers);
     if (slot == OPENERS) return answer(result, CAPACITY, CIPHER_CHARGE, 0);
     OpenerSlot *t = &openers[slot];
