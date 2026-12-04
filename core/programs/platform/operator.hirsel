@@ -115,6 +115,7 @@ pub type Registration: codec + send {
     desired: Bytes,
     // Static-asset directories staged read-only under `workdir` before release cutover.
     assets: Option[AssetManifest],
+    pitr_days: Option[u32],
 }
 
 // What a Begin or Register deploys (launch.md "The operator socket"): an attested recipe R,
@@ -840,6 +841,10 @@ pub type Class: codec + send =
     | ExhaustedClass
     | RedClass
     | UnknownActivationClass
+    | InvalidRetentionClass
+    | RegistrationMismatchClass
+    | BucketRequiredClass
+    | LifecycleUnknownClass
 
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
 // every fact after prepare. A class stage holds a deploy whose group document changes, adds

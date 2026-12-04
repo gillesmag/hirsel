@@ -67,7 +67,7 @@ impl<'a> SavedPlan<'a> {
             "store archive expire" => result["plan"].is_object() && result["archive"].is_object(),
             "host adopt" => result["recovery"].is_object(),
             "host retire" => result["facts"]["stage"] == "retirement",
-            _ => result["domain"] == "hirsel.host.deploy.plan.v1" && result["recovery"].is_null(),
+            _ => result["domain"] == "hirsel.host.deploy.plan.v2" && result["recovery"].is_null(),
         };
         if !shape {
             return Err(Failure::input(

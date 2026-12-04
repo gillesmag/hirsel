@@ -38,7 +38,7 @@ fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
         workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
         store: string.from(g.store), memory: g.memory, args: clone(g.args), record: clone(g.record),
         fronts: clone(g.fronts), packages: clone(g.packages), classes: list.new(),
-        desired: clone(g.desired), assets: None)
+        desired: clone(g.desired), assets: None, pitr_days: None)
 }
 
 // Classes have their own approval. A Begin can replace the desired revision only
@@ -57,7 +57,7 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
         store: string.from(spec.store), memory: spec.memory, args: clone(spec.args),
         record: clone(spec.record), fronts: resolve_fronts(spec.fronts),
         packages: clone(spec.packages), classes: list.new(), desired: clone(spec.desired),
-        assets: None)
+        assets: None, pitr_days: spec.pitr_days)
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -115,7 +115,7 @@ fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
     let catalog = store.identity(h.db)
     let domain = match facts.stage {
         RetirementStage(_) => "hirsel.host.retire.plan.v1",
-        _ => "hirsel.host.deploy.plan.v1"
+        _ => "hirsel.host.deploy.plan.v2"
     }
     let recovery: Option[operator.Recovery] = match row.input {
         RecoveredInput(evidence) => Some(clone(evidence)),
@@ -363,6 +363,10 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
             return
         }
         reattach(mut h, conn, d, r, now, mut out)
+        return
+    }
+    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
+        refuse(mut h, conn, kind, why)
         return
     }
     expire_registering(mut h, spec.name, now)

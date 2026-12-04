@@ -97,7 +97,7 @@ fn approve_held_leaves_store_migration_awaiting_decision() {
     ] {
         let plan = DeployPlan {
             recovery: None,
-            domain: "hirsel.host.deploy.plan.v1".into(),
+            domain: "hirsel.host.deploy.plan.v2".into(),
             authority: CatalogStore { hi: 0, lo: 1 },
             request: request.clone(),
             intent_digest: vec![3; 32],

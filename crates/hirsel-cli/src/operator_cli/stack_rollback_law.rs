@@ -164,6 +164,7 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         fronts: vec![],
         classes: vec![],
         assets: None,
+        pitr_days: None,
         desired: vec![],
     };
 

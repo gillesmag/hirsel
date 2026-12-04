@@ -136,7 +136,6 @@ pub(crate) struct GroupPlan {
     pub job: bool,
     pub recipe: Option<String>,
     pub manifest_digest: [u8; 32],
-    pub pitr_days: Option<u32>,
     pub spread: Option<Vec<String>>,
     pub assets: Vec<h::Asset>,
 }
@@ -635,6 +634,9 @@ impl Declaration {
             None => None,
         };
         let pitr_days = deploy.keep.as_ref().and_then(|k| k.pitr_days);
+        if pitr_days == Some(0) {
+            return Err("pitr_days must be positive".into());
+        }
         let member = self.member_settings.get(name);
         let group_dir = state.join("groups").join(name);
         let global_workdir = settings.take("deploy.workdir");
@@ -785,13 +787,13 @@ impl Declaration {
                 record,
                 fronts,
                 assets: None,
+                pitr_days,
             },
             desired_digest: desired.digest,
             approvals,
             sealed,
             recipe,
             manifest_digest: self.manifest_digest,
-            pitr_days,
             spread,
             assets: deploy.assets.unwrap_or_default(),
         })

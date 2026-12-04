@@ -899,3 +899,58 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
     unplug(mut r)
     Ok(())
 }
+
+@test
+fn pitr_catalog_refuses_review_without_effective_bucket(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let name = "absent"
+    let id = request_id(91u64)
+    let first = must(subject_of(r.h, name), "absence")
+    let before = store.version(store.snapshot(r.h.db))
+    let mut spec = registration(name, "s")
+    spec.desired =
+        b"[\"hirsel.deploy.desired.v1\",{\"absent\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]"
+    let mut conflicting: operator.Registration = clone(spec)
+    conflicting.pitr_days = Some(31u32)
+    send(mut r, 35, RegisterAsk(clone(id), take conflicting, AttestedInput(image_two(), b"recipe"),
+        list.new(), list.new(), clone(first), true))
+    expect(errored(r, 35, RegistrationMismatchClass), "Catalog accepted different reviewed days")
+    let omitted: operator.Registration = clone(spec)
+    send(mut r, 36, RegisterAsk(clone(id), take omitted, AttestedInput(image_two(), b"recipe"),
+        list.new(), list.new(), clone(first), true))
+    expect(errored(r, 36, RegistrationMismatchClass), "Catalog accepted omitted reviewed days")
+    let mut zero: operator.Registration = clone(spec)
+    zero.pitr_days = Some(0u32)
+    send(mut r, 37, RegisterAsk(clone(id), take zero, AttestedInput(image_two(), b"recipe"),
+        list.new(), list.new(), clone(first), true))
+    expect(errored(r, 37, InvalidRetentionClass), "Catalog accepted zero retention")
+    spec.pitr_days = Some(30u32)
+    send(mut r, 38, RegisterAsk(clone(id), clone(spec), AttestedInput(image_two(), b"recipe"),
+        list.new(), list.new(), take first, true))
+    expect(errored(r, 38, BucketRequiredClass), "Catalog did not require a bucket for Register")
+    expect(option.is_none(must(request_row(r.h, id), "PITR Register request")) && admits(r) ==
+        0u64 && store.version(store.snapshot(r.h.db)) == before,
+        "Catalog durably recorded or admitted a PITR review without a bucket")
+    add(mut r, name, "t")
+    let before_edit = store.version(store.snapshot(r.h.db))
+    let target = must(subject_of(r.h, name), "existing group")
+    let mut existing = fixture_policy(r, name)
+    existing.desired = clone(spec.desired)
+    existing.pitr_days = spec.pitr_days
+    let edit: operator.Ask = BeginAsk(clone(id), take target, AttestedBegin(image_two(), b"recipe"),
+        list.new(), list.new(), take existing, true)
+    send(mut r, 39, clone(edit))
+    expect(errored(r, 39, BucketRequiredClass), "Catalog did not require a bucket for Begin")
+    expect(option.is_none(must(request_row(r.h, id), "PITR Begin request")) && admits(r) == 0u64 &&
+        store.version(store.snapshot(r.h.db)) == before_edit,
+        "Catalog durably recorded or admitted a PITR edit without a bucket")
+    let frame = operator.ask_bytes(edit)
+    send(mut r, 40, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 1u64,
+        roots: [operator.StackRoot(begin: clone(frame), intent_digest: digest_of(frame),
+        dependencies: list.new(), job: false)])))
+    expect(errored(r, 40, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) ==
+        before_edit, "StackSave durably recorded a PITR edit without a bucket")
+    unplug(mut r)
+    Ok(())
+}

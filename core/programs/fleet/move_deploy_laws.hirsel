@@ -99,7 +99,7 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
     let registration = platform.operator.Registration(name: "moving", tenant: "t",
         workdir: "moving", trusted: true, listen: "127.0.0.1:0", store: "", memory: None,
         args: list.new(), record: None, fronts: list.new(), packages: list.new(),
-        classes: list.new(), desired: b"move pending v2", assets: None)
+        classes: list.new(), desired: b"move pending v2", assets: None, pitr_days: None)
     let mut pending = seat_op(mut h, 101, BeginAsk(clone(id), take observed,
         AttestedBegin(seat_hash(8u8), b"v2 admitted recipe"), list.new(), list.new(),
         take registration, false), env.time)

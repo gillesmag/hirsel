@@ -57,6 +57,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
             };
             json!({"names": names, "forward": forward})
         }).collect::<Vec<_>>(),
+        "pitr_days":g.pitr_days,
         "assets": g.assets.as_ref().map(|a| json!({"roots": a.roots, "files": a.files.len()})),
     }));
     let mut facts = super::decision_json(&p.facts);
@@ -94,7 +95,7 @@ pub(super) fn validate(
         || plan.domain
             != match plan.facts.stage {
                 crate::operator::DecisionStage::Retirement(_) => "hirsel.host.retire.plan.v1",
-                _ => "hirsel.host.deploy.plan.v1",
+                _ => "hirsel.host.deploy.plan.v2",
             }
         || (u128::from(plan.authority.hi) << 64 | u128::from(plan.authority.lo)) != authority
         || Sha256::digest(plan.encode()).as_slice() != hash

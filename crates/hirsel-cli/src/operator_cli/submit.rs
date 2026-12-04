@@ -735,7 +735,7 @@ pub(super) fn save_intent(
     Ok(ask)
 }
 
-fn registration_json(g: &Registration, pitr_days: Option<u32>, spread: Option<&[String]>) -> Value {
+fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
     json!({
         "name": g.name,
         "tenant": g.tenant,
@@ -750,7 +750,7 @@ fn registration_json(g: &Registration, pitr_days: Option<u32>, spread: Option<&[
             "dir": r.dir,
             "retention_seconds": r.retention_s.to_string(),
         })),
-        "pitr_days": pitr_days,
+        "pitr_days": g.pitr_days,
         "spread": spread,
         "places": g.classes.iter().map(|c| json!({
             "param": c.param,
@@ -883,7 +883,6 @@ fn offline_plan(
                 first_root = Some(member.to_owned());
             }
             desired = Some(hex::encode(&group.desired_digest));
-            let pitr_days = group.pitr_days;
             let spread = group.spread.clone();
             let dependencies = group
                 .dependencies
@@ -910,7 +909,7 @@ fn offline_plan(
             });
             let registration =
                 offline_resolve_member(&member_inputs, &bounds, group, &mut root, &mut env.text)?;
-            root["create"] = registration_json(&registration, pitr_days, spread.as_deref());
+            root["create"] = registration_json(&registration, spread.as_deref());
             roots.push(root);
         }
         let stack_name = declaration
@@ -936,14 +935,13 @@ fn offline_plan(
         .group(single, offline_state)
         .map_err(|why| Failure::input("manifest", why))?;
     let desired = hex::encode(&group.desired_digest);
-    let pitr_days = group.pitr_days;
     let spread = group.spread.clone();
     let mut result = json!({
         "mode": "offline",
         "desired_digest": desired,
     });
     let registration = offline_resolve_member(&inputs, &bounds, group, &mut result, &mut env.text)?;
-    result["create"] = registration_json(&registration, pitr_days, spread.as_deref());
+    result["create"] = registration_json(&registration, spread.as_deref());
     env.result = result;
     Ok(())
 }

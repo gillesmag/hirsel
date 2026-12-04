@@ -43,7 +43,7 @@ fn terminal_and_document_choose_identical_wire_bytes() {
     let operation = vec![0x42; 16];
     let plan = DeployPlan {
         recovery: None,
-        domain: "hirsel.host.deploy.plan.v1".into(),
+        domain: "hirsel.host.deploy.plan.v2".into(),
         authority: CatalogStore { hi: 1, lo: 2 },
         request: operation.clone(),
         intent_digest: vec![3; 32],
@@ -190,7 +190,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     let plan = decl
         .group("web", std::path::Path::new("/srv/host"))
         .unwrap();
-    assert_eq!(plan.pitr_days, Some(30));
+    assert_eq!(plan.registration.pitr_days, Some(30));
     assert_eq!(plan.spread.as_deref(), Some(&["fr-par".to_owned()][..]));
     assert!(plan.registration.record.is_none());
 
@@ -332,7 +332,7 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
 
     let uncomputed_plan = DeployPlan {
         recovery: None,
-        domain: "hirsel.host.deploy.plan.v1".into(),
+        domain: "hirsel.host.deploy.plan.v2".into(),
         authority: CatalogStore { hi, lo },
         request: REQ.to_vec(),
         intent_digest: vec![0x11; 32],
@@ -360,6 +360,7 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
                 retire: Disposal::Keep,
             }],
             assets: None,
+            pitr_days: None,
         }),
         entries: None,
         incarnation: Some(9),

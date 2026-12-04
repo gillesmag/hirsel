@@ -222,7 +222,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     let make_plan = |stage: DecisionStage, held_paths: &[&[u8]]| -> (DeployPlan, Vec<u8>) {
         let plan = DeployPlan {
             recovery: None,
-            domain: "hirsel.host.deploy.plan.v1".into(),
+            domain: "hirsel.host.deploy.plan.v2".into(),
             authority: CatalogStore { hi, lo },
             request: operation.clone(),
             intent_digest: vec![3; 32],

@@ -421,6 +421,88 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
     }
 }
 
+fn registration_policy_refusal(h: Host, spec: operator.Registration) -> Option[(operator.Class,
+    String)] {
+    if spec.pitr_days == Some(0u32) {
+        return Some((InvalidRetentionClass, "pitr_days must be positive"))
+    }
+    if !retention_matches_desired(spec) {
+        return Some((RegistrationMismatchClass, "retention differs from the reviewed member"))
+    }
+    if option.is_some(spec.pitr_days) {
+        if option.is_none(fleet_bucket(h)) {
+            return Some((BucketRequiredClass, "pitr_days requires an effective Fleet bucket"))
+        }
+        return Some((LifecycleUnknownClass, "the current Fleet bucket lifecycle is unverified"))
+    }
+    None
+}
+
+fn retention_matches_desired(spec: operator.Registration) -> bool {
+    let optional = spec.pitr_days == None
+    let Ok(input) = string.from_utf8(clone(spec.desired)) else {
+        return optional
+    }
+    region r {
+        let Ok(doc) = std.json.parse(r, input) else {
+            return optional
+        }
+        let Some(tag) = std.json.pointer(doc, "/0") else {
+            return optional
+        }
+        if std.json.as_text(tag) != Some("hirsel.deploy.desired.v1") {
+            return optional
+        }
+        let Some(Obj(members)) = std.json.pointer(doc, "/1") else {
+            return false
+        }
+        let index = std.json.index(members)
+        if std.json.has_duplicates(index) {
+            return false
+        }
+        let Some(row) = std.json.get(index, spec.name) else {
+            return optional
+        }
+        let Some(deploy) = std.json.pointer(row, "/package/deploy/fields/0") else {
+            return optional
+        }
+        let Some(keep) = std.json.pointer(deploy, "/keep") else {
+            return false
+        }
+        if desired_case(keep, "None", 0) {
+            return optional
+        }
+        if !desired_case(keep, "Some", 1) {
+            return false
+        }
+        let Some(days) = std.json.pointer(keep, "/fields/0/pitr_days") else {
+            return false
+        }
+        match spec.pitr_days {
+            None => desired_case(days, "None", 0),
+            Some(n) => {
+                let Some(number) = std.json.pointer(days, "/fields/0") else {
+                    return false
+                }
+                desired_case(days, "Some", 1) && std.json.as_u64(number) == Some(int.widen(n))
+            },
+        }
+    }
+}
+
+fn desired_case(node: std.json.Json, name: String, arity: u64) -> bool {
+    let Some(tag) = std.json.pointer(node, "/case") else {
+        return false
+    }
+    let Some(Arr(fields)) = std.json.pointer(node, "/fields") else {
+        return false
+    }
+    let Some(actual) = std.json.as_text(tag) else {
+        return false
+    }
+    actual == name && seq.len(fields) == arity
+}
+
 // Canonical digest of a single group's full desired release state: host bindings,
 // Place classes, Foreign/Exec approval lines, and its own desired catalog row.
 fn release_desired_digest(name: String, spec: operator.Registration, foreign: List[String],
