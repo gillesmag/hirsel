@@ -51,10 +51,12 @@ fn accept_operators(take seed: Accepter) -> () waits {
             continue
         }
         let asked: live.OperatorAsk = if placement {
-            let Some(PlacementAsk(take command)) = platform.operator.decode_ask(body) else {
-                continue
+            match platform.operator.decode_ask(body) {
+                Some(PlacementAsk(take command)) => PlaceCommand(take command),
+                Some(ArchiveSignAsk(take request)) => SignArchiveDecision(take request),
+                Some(ArchiveSelectAsk(take request)) => SelectArchiveLaunch(take request),
+                _ => continue,
             }
-            PlaceCommand(take command)
         } else {
             let co: std.codec.Codec[live.OperatorAsk] = std.codec.of()
             let Ok(take admin) = std.codec.decode(co, body) else {
@@ -503,6 +505,22 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
                     current_archive_owner(mut observer, pinned),
                 CheckMaintenanceClaim(expected) if expected == pinned => current_archive_owner(
                     mut observer, pinned),
+                SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
+                    let claim_answer = current_archive_owner(mut observer, pinned)
+                    if let MaintenanceCurrent(_) = claim_answer {
+                        live.select_archive_launch(control, deliveries, mut db, request)
+                    } else {
+                        MaintenanceFenced
+                    }
+                },
+                SignArchiveDecision(request) if host_links.can_configure(hub) => {
+                    let claim_answer = current_archive_owner(mut observer, pinned)
+                    if let MaintenanceCurrent(_) = claim_answer {
+                        live.sign_archive_decision(control, deliveries, mut db, request)
+                    } else {
+                        MaintenanceFenced
+                    }
+                },
                 _ => live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
             }
             if let DeployRefused(Storage) = answer {
@@ -511,6 +529,15 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
             if let PlaceCommand(command) = asked {
                 let wire: platform.operator.Answer = PlacementAnswer(clone(command.request),
                     placement_verdict(answer))
+                if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
+                    let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
+                }
+            } else if let SignArchiveDecision(_) | SelectArchiveLaunch(_) = asked {
+                let wire: platform.operator.Answer = match answer {
+                    ArchiveLaunchSelected => ArchiveSelectionDelivered,
+                    ArchiveDecisionSigned(_) => ArchivePolicyForwarded,
+                    _ => ErrorAnswer(BusyClass, "Fleet refused the archive policy decision"),
+                }
                 if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
                     let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
                 }

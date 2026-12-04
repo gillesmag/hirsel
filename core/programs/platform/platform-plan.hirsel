@@ -24,7 +24,11 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
             Some((hi, lo)) => Some(operator.CatalogStore(hi: hi, lo: lo)),
             None => None,
         }
-        subject.policy_digest = digest_of(plan_bytes(installed_policy(name, g)))
+        let mut current_policy = installed_policy(name, g)
+        if let Some(intent) = st(store.get(rd, snap, h.t.archive_intents, g.incarnation))? {
+            current_policy.pitr_days = intent.opening.policy.pitr_days
+        }
+        subject.policy_digest = digest_of(plan_bytes(current_policy))
     }
     Ok(take subject)
 }
@@ -365,9 +369,17 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         reattach(mut h, conn, d, r, now, mut out)
         return
     }
-    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
+    if let Some((kind, why)) = registration_policy_refusal(h, spec, true) {
         refuse(mut h, conn, kind, why)
         return
+    }
+    let proposed_archive: Option[ArchiveIntent] = match archive_register_intent(h, d, spec,
+        requested) {
+        Ok(take selection) => take selection,
+        Error(class) => {
+            refuse(mut h, conn, class, "the Fleet refused the reviewed archive selection")
+            return
+        },
     }
     expire_registering(mut h, spec.name, now)
     if expected.name != spec.name || option.is_some(expected.predecessor) || !matches_subject(h,
@@ -424,8 +436,11 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         approved_entries: None, fates: None, shown: list.new(), gate: None, assets_staged: false)
     let saved = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
-            fn(mut tx, env) -> Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal),
+            store.copy_env(proposed_archive)), fn(mut tx, env) -> Result[(), Refused] {
+            if let Some(intent) = view env.3 {
+                st(store.put(mut tx, env.0.archive_proposals, env.1, intent))?
+            }
             st(store.put(mut tx, env.0.requests, env.1, env.2))
         })
     }
@@ -467,13 +482,21 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
+    let requested_archive: Option[ArchiveIntent] = match archive_register_intent(h, d, spec,
+        requested) {
+        Ok(take selection) => take selection,
+        Error(class) => {
+            refuse(mut h, conn, class, "the Fleet refused the reviewed archive selection")
+            return
+        },
+    }
     let classes = approved_classes(h, spec.name, spec.store, spec.classes)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), deadline,
             store.copy_env(spec), store.copy_env(canonical), store.copy_env(t), store.copy_env(
-            classes), store.copy_env(proposal.principal)), fn(mut tx, call_env) -> Result[(GroupRow,
-            launcher.Attempt), Refused] {
+            classes), store.copy_env(proposal.principal), store.copy_env(requested_archive)), fn(
+            mut tx, call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
             if let Some(_) = st(store.fetch(tx, call_env.5.groups, call_env.3.name))? {
                 return Error(Exists)
             }
@@ -498,6 +521,16 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
             }
             let mut meta = meta_of(tx, call_env.5)?
             let g = registered_row(call_env.3, meta.next_incarnation)
+            if let Some(intent) = view call_env.8 {
+                let reviewed = st(store.fetch(tx, call_env.5.archive_proposals,
+                    call_env.0))? ?=> |_| Missing("reviewed archive proposal")
+                if intent.opening.binding.group_incarnation != g.incarnation || !same_archive_open(
+                    reviewed.opening, intent.opening) {
+                    return Error(Denied("archive selection changed before creation"))
+                }
+                st(store.put(mut tx, call_env.5.archive_intents, g.incarnation, intent))?
+                let _ = st(store.delete(mut tx, call_env.5.archive_proposals, call_env.0))?
+            }
             meta.next_incarnation += 1u64
             st(store.put(mut tx, call_env.5.meta, 0u64, meta))?
             st(store.put(mut tx, call_env.5.name_generations, call_env.3.name, g.incarnation))?

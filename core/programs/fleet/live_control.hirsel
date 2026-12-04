@@ -631,6 +631,8 @@ pub type OperatorAsk: codec + send =
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
     | ReadMaintenanceClaim(u64, u64)
     | CheckMaintenanceClaim(MaintenanceClaim)
+    | SignArchiveDecision(Bytes)
+    | SelectArchiveLaunch(Bytes)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -663,6 +665,8 @@ pub type OperatorAnswer: codec + send =
     | PendingStream(Option[platform.operator.StreamEntry])
     | MaintenanceCurrent(MaintenanceClaim)
     | MaintenanceFenced
+    | ArchiveDecisionSigned(store.ArchivePolicyDecisionProof)
+    | ArchiveLaunchSelected
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -678,6 +682,8 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
         // The controller process checks this request against its open authority.
         ReadMaintenanceClaim(_, _) => MaintenanceFenced,
         CheckMaintenanceClaim(_) => MaintenanceFenced,
+            SignArchiveDecision(_)
+            | SelectArchiveLaunch(_) => MaintenanceFenced,
         ReadFleetTime => {
             if !host_links.can_configure(hub) {
                 return NotController

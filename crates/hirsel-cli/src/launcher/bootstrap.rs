@@ -263,7 +263,8 @@ impl Bootstrap {
         else {
             return Ok(None);
         };
-        let Some(material) = crate::sealed_store::Vault::at(&self.cwd).catalog_inspector()? else {
+        let vault = crate::sealed_store::Vault::at(&self.cwd);
+        let Some(material) = vault.catalog_inspector()? else {
             return Ok(None);
         };
         let mut resolver = hirsel_launch::resolver::Ceiling::default();
@@ -278,7 +279,12 @@ impl Bootstrap {
         rights.push(SecretRight {
             label: secret_rights::label(role.set(), ARCHIVE_INSPECTION_SCOPE),
             policy: "codec".into(),
-            material: scope.encode().into(),
+            material: crate::operator::ArchiveCatalogRights {
+                scope,
+                roles: vault.catalog_archive_roles()?,
+            }
+            .encode()
+            .into(),
         });
         Ok(Some((rights, resolver)))
     }

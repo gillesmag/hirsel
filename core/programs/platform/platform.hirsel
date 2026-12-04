@@ -654,8 +654,11 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     }
     let (g, gen, assembly, activation, witness) = decided(mut h, take made)?
     let c = host_config(h)?
-    list.push(mut out, serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness,
-        serving_seat(h, name, g.incarnation)?))
+    let req = serving_launch(name, g, gen, activation, assembly, c.idle_ms, None, witness,
+        serving_seat(h, name, g.incarnation)?)
+    if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
+        list.push(mut out, take selected)
+    }
     let mut v = vol_read(h, name)
     v.run = Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: activation, assembly: clone(assembly))))
@@ -696,8 +699,11 @@ fn activate(mut h: Host, name: String, mut out: List[launcher.Request]) -> Resul
     }
     let (g, gen) = decided(mut h, take made)?
     let c = host_config(h)?
-    list.push(mut out, serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None, None,
-        serving_seat(h, name, g.incarnation)?))
+    let req = serving_launch(name, g, gen, g.activation, g.assembly, c.idle_ms, None, None,
+        serving_seat(h, name, g.incarnation)?)
+    if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
+        list.push(mut out, take selected)
+    }
     set_run(mut h, name, Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, name)

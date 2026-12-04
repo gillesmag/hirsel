@@ -499,6 +499,9 @@ fn admit_request(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.A
 fn reattach(mut h: Host, conn: u64, d: Bytes, r: RequestRow, now: Now, mut out: List[
     launcher.Request]) waits {
     let p = phase_of(h, d, r)
+    if let AwaitStorePhase(_) = p {
+        retry_archive_open(h, r.group, d)
+    }
     if let Some(other) = owner_of(h, d) {
         if other != conn {
             say(mut h, conn, state_answer(d, r, p), true)

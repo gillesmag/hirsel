@@ -118,6 +118,24 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 intent.activation = call_env.3.version
                 st(store.put(mut tx, call_env.4.restored_groups, found.incarnation, intent))?
             }
+            if call_env.0 {
+                if let Some(intent) = st(
+                    store.fetch(tx, call_env.4.archive_intents, found.incarnation))? {
+                    let request = view intent.request
+                    let cut = st(store.fetch(tx, call_env.4.archive_decisions,
+                        request))? ?=> |_| Missing("durable archive cut")
+                    let Some(receipt) = view cut.receipt else {
+                        return Error(Missing("first archive policy receipt"))
+                    }
+                    let pending = st(store.fetch(tx, call_env.4.requests, request))? ?=> |_| Unknown
+                    if let Done(AwaitStorePhase(report)) = pending.status {
+                        let mut final_report: operator.Report = clone(report)
+                        final_report.archive = Some(clone(receipt))
+                        finish_request(mut tx, call_env.4, call_env.2, request, InstalledPhase(
+                            call_env.3.version, clone(found.assembly), take final_report))?
+                    }
+                }
+            }
             let mut g = found
             g.store_id = Some((call_env.3.store_hi, call_env.3.store_lo))
             if let Some(pair) = call_env.6 {
@@ -676,6 +694,14 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         return
     }
     let name = string.from(c.group.name)
+    if let PlaceArchivePolicy(receipt) = reply {
+        if let Ok(installed) = receipt {
+            if let Ok(Some(take opened)) = settle_archive_policy(mut h, c, gen, installed) {
+                placed(mut h, c, PlaceOpened(take opened), now, mut out)
+            }
+        }
+        return
+    }
     if let Some(fence) = g.capture_gen {
         // An open delivered after recovery requested Stop must never route the survivor.
         if gen == fence || gen == fence - 1 {
@@ -761,6 +787,14 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                 if is_current {
                     unsuccessful(mut h, name, "restored release mismatch", false, now, mut out)
                 }
+                list.push(mut out, Kill(clone(c)))
+                return
+            },
+        }
+        match archive_opened(mut h, c, gen, g, ready, now) {
+            Ok(true) => (),
+            Ok(false) => return,
+            Error(_) => {
                 list.push(mut out, Kill(clone(c)))
                 return
             },

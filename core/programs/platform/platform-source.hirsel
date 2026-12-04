@@ -421,8 +421,8 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
     }
 }
 
-fn registration_policy_refusal(h: Host, spec: operator.Registration) -> Option[(operator.Class,
-    String)] {
+fn registration_policy_refusal(h: Host, spec: operator.Registration, allow_archive: bool) -> Option[
+    (operator.Class, String)] {
     if spec.pitr_days == Some(0u32) {
         return Some((InvalidRetentionClass, "pitr_days must be positive"))
     }
@@ -433,7 +433,9 @@ fn registration_policy_refusal(h: Host, spec: operator.Registration) -> Option[(
         if option.is_none(fleet_bucket(h)) {
             return Some((BucketRequiredClass, "pitr_days requires an effective Fleet bucket"))
         }
-        return Some((LifecycleUnknownClass, "the current Fleet bucket lifecycle is unverified"))
+        if !allow_archive {
+            return Some((LifecycleUnknownClass, "the current Fleet bucket lifecycle is unverified"))
+        }
     }
     None
 }

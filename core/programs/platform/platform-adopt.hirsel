@@ -152,8 +152,9 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
             st(store.put(mut tx, call_env.5.wake, call_env.4, WakeRow(wake: Clean(None),
                 gen: 0u64)))?
             let report = operator.Report(fetch_ns: Some(call_env.2), assemble_ns: Some(call_env.0),
-                pause: NotStarted, preview: operator.no_preview())
-            if let Some(_) = call_env.6 {
+                pause: NotStarted, preview: operator.no_preview(), archive: None)
+            if option.is_some(call_env.6) || option.is_some(
+                st(store.fetch(tx, call_env.5.archive_intents, g.incarnation))?) {
                 let Some(found_request) = st(
                     store.fetch(tx, call_env.5.requests, call_env.1.request))? else {
                     return Error(Unknown)
@@ -169,7 +170,11 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
     list.push(mut out, Release(d.attempt))
     match decided(mut h, take made) {
         Ok(()) => {
-            let _ = wake_cause(mut h, name, Operator, now, mut out)
+            if let Ok(Some(intent)) = archive_intent(h, d.incarnation) {
+                queue_archive_placement(h, name, intent)
+            } else {
+                let _ = wake_cause(mut h, name, Operator, now, mut out)
+            }
         },
         Error(e) => fail_request(mut h, d.request, class_of(e), refused_text(e)),
     }

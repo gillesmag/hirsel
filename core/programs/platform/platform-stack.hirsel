@@ -270,7 +270,7 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
     if let Some(_) = stack_request(h, id)? {
         return Error(StackConflict("a root request ID already belongs to an operator operation"))
     }
-    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
+    if let Some((kind, why)) = registration_policy_refusal(h, spec, false) {
         return Error(StackRegistration(kind, take why))
     }
     if let Some(why) = class_refusal(spec.classes) {
@@ -362,7 +362,7 @@ fn stack_root_already_at(h: Host, root: operator.StackRoot) -> Result[Option[(By
             }
         }
     }
-    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
+    if let Some((kind, why)) = registration_policy_refusal(h, spec, false) {
         return Error(StackRegistration(kind, take why))
     }
     Ok(group_already_at(h, subject.name, g, input, foreign, exec, spec))

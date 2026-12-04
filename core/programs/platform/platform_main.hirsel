@@ -359,9 +359,9 @@ fn attach_archive_inspector(mut h: platform.Host, clock: Clock) {
     let Some((network, credential, take raw)) = runner.fleet_archive_inspection_rights() else {
         return
     }
-    let codec: std.codec.Codec[operator.ArchiveInspectionScope] = std.codec.of()
-    if let Ok(take scope) = std.codec.decode(codec, raw) {
-        platform.attach_archive_inspector(mut h, clock, network, credential, take scope)
+    let codec: std.codec.Codec[operator.ArchiveCatalogRights] = std.codec.of()
+    if let Ok(take rights) = std.codec.decode(codec, raw) {
+        platform.attach_archive_inspector(mut h, clock, network, credential, take rights)
     }
 }
 

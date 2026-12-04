@@ -353,6 +353,32 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let observed = accept_archive_authority(mut h, authority, signature)
             answer_observation(mut h, conn, take observed)
         },
+        ArchiveSignAsk(_) | ArchiveSelectAsk(_) => refuse(mut h, conn, DeniedClass,
+            "archive signing is a Fleet operation"),
+        ArchiveSelectionReadAsk(request, challenge) => match principal {
+            Uid(_) => {
+                let observed = archive_selection_read(h, request, challenge)
+                answer_observation(mut h, conn, take observed)
+            },
+            Key(_) => refuse(mut h, conn, DeniedClass,
+                "archive selection requires the local Fleet controller"),
+        },
+        ArchiveSelectionSignedAsk(request, signature) => {
+            let observed = archive_selection_signed(mut h, request, signature, mut out)
+            answer_observation(mut h, conn, take observed)
+        },
+        ArchivePolicyProofAsk(serving, proof) => {
+            let observed = archive_policy_proof(mut h, serving, proof, mut out)
+            answer_observation(mut h, conn, take observed)
+        },
+        ArchiveDecisionAsk(request, challenge) => match principal {
+            Uid(_) => {
+                let observed = archive_decision(h, request, challenge)
+                answer_observation(mut h, conn, take observed)
+            },
+            Key(_) => refuse(mut h, conn, DeniedClass,
+                "archive decision requires the local Fleet controller"),
+        },
         ArchiveAttachmentAsk(challenge) => match principal {
             Uid(_) => {
                 let observed = archive_attachment(h, challenge)
@@ -927,11 +953,15 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
             return
         },
     }
+    if let Ok(Some(_)) = archive_intent(h, row.incarnation) {
+        refuse(mut h, conn, BusyClass, "a managed archive requires a verified policy cutover")
+        return
+    }
     if option.is_some(row.class) {
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }
-    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
+    if let Some((kind, why)) = registration_policy_refusal(h, spec, false) {
         refuse(mut h, conn, kind, why)
         return
     }

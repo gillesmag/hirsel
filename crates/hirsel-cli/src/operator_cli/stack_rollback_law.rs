@@ -291,6 +291,7 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
                     3,
                     vec![0x11; 32],
                     Report {
+                        archive: None,
                         pause: Pause::NotStarted,
                         fetch_ns: None,
                         assemble_ns: None,
@@ -322,6 +323,7 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
                     3,
                     vec![0x12; 32],
                     Report {
+                        archive: None,
                         pause: Pause::NotStarted,
                         fetch_ns: None,
                         assemble_ns: None,

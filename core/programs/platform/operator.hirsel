@@ -406,6 +406,12 @@ pub type Ask: codec + send =
     | TapeNextAsk(Bytes, u64)
     | ArchiveAttachmentAsk(Bytes)
     | ArchiveAuthorityAsk(ArchiveAuthority, Bytes)
+    | ArchiveDecisionAsk(Bytes, Bytes)
+    | ArchivePolicyProofAsk(ArchiveServingCut, store.ArchivePolicyDecisionProof)
+    | ArchiveSignAsk(Bytes)
+    | ArchiveSelectAsk(Bytes)
+    | ArchiveSelectionReadAsk(Bytes, Bytes)
+    | ArchiveSelectionSignedAsk(Bytes, Bytes)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -603,6 +609,19 @@ pub type ArchiveInspectionScope: codec + key + send {
     expected_owner: String
 }
 
+pub type ArchiveRoles: codec + key + send {
+    read: store.ArchiveGrantHandle,
+    write: store.ArchiveGrantHandle,
+    expire: store.ArchiveGrantHandle
+}
+
+// The launcher provides only grant handles to the Catalog. The credential
+// material for installing and expiring archives stays in the launcher vault.
+pub type ArchiveCatalogRights: codec + send {
+    scope: ArchiveInspectionScope,
+    roles: Option[ArchiveRoles]
+}
+
 // The founder Catalog attests the attachment it committed. Fleet allocates the
 // attachment epoch in its own Store after verifying this observation.
 pub type ArchiveAttachmentCommit: codec + key + send {
@@ -631,6 +650,54 @@ pub type ArchiveAuthority: codec + key + send {
     catalog: CatalogStore,
     epoch: u64,
     scope: ArchiveInspectionScope
+}
+
+pub type ArchiveServingCut: codec + key + send {
+    group: String,
+    place: u64,
+    catalog: CatalogStore,
+    node: u64,
+    catalog_incarnation: u64,
+    assignment_generation: u64,
+    serving_generation: u64,
+    attachment: Bytes
+}
+
+pub type ArchiveLaunchSelection: codec + send {
+    request: Bytes,
+    serving: ArchiveServingCut,
+    opening: store.ArchiveOpen
+}
+
+pub fn archive_selection_message(selection: ArchiveLaunchSelection, challenge: Bytes) -> Bytes {
+    let co: std.codec.Codec[ArchiveLaunchSelection] = std.codec.of()
+    let mut body: Bytes = clone(b"hirsel fleet archive opening v1\x00")
+    list.append(mut body, challenge)
+    result.unwrap(std.codec.encode(co, mut body, selection))
+    take body
+}
+
+pub type ArchiveCatalogCut: codec + key + send {
+    serving: ArchiveServingCut,
+    activation: store.ArchiveActivationReceipt,
+    decision: store.ArchivePolicyDecision
+}
+
+pub fn archive_catalog_cut_message(cut: ArchiveCatalogCut, challenge: Bytes) -> Bytes {
+    let co: std.codec.Codec[ArchiveCatalogCut] = std.codec.of()
+    let mut body: Bytes = clone(b"hirsel fleet archive serving cut v1\x00")
+    list.append(mut body, challenge)
+    result.unwrap(std.codec.encode(co, mut body, cut))
+    take body
+}
+
+pub fn archive_sink(bucket: BucketCoordinates, binding: u64) -> store.ArchiveSink {
+    let mut prefix = string.from(bucket.prefix)
+    string.push(mut prefix, "archive/")
+    string.push_u64(mut prefix, binding)
+    string.push(mut prefix, "/")
+    store.ArchiveSink(endpoint: clone(bucket.endpoint), aws_region: clone(bucket.aws_region),
+        bucket: clone(bucket.name), prefix: take prefix)
 }
 
 pub fn archive_authority_message(authority: ArchiveAuthority) -> Bytes {
@@ -864,7 +931,8 @@ pub type Report: codec + send {
     fetch_ns: Option[u64],
     assemble_ns: Option[u64],
     pause: Pause,
-    preview: Preview
+    preview: Preview,
+    archive: Option[store.ArchivePolicyReceipt]
 }
 
 // The error and failure classes. Tags 0 Protocol, 1 Denied, 2 UnknownRequest,
@@ -1046,6 +1114,10 @@ pub type Answer: codec + send =
     | TapePartAnswer(Bytes, u64, Bytes, bool)
     | ArchiveAttachmentAnswer(Option[ArchiveAttachmentProof])
     | ArchiveAuthorityAccepted
+    | ArchiveDecisionAnswer(ArchiveCatalogCut, Bytes)
+    | ArchivePolicyForwarded
+    | ArchiveSelectionAnswer(ArchiveLaunchSelection, Bytes)
+    | ArchiveSelectionDelivered
 
 pub fn terminal(p: Phase) -> bool {
     match p {
@@ -1057,7 +1129,8 @@ pub fn terminal(p: Phase) -> bool {
 }
 
 pub fn no_report() -> Report {
-    Report(fetch_ns: None, assemble_ns: None, pause: NotStarted, preview: no_preview())
+    Report(fetch_ns: None, assemble_ns: None, pause: NotStarted, preview: no_preview(),
+        archive: None)
 }
 
 pub fn decode_ask(body: Bytes) -> Option[Ask] {

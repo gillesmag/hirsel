@@ -1114,8 +1114,12 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
         return Ok(take out)
     }
     let c = host_config(h)?
-    list.push(mut out, serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None,
-        None, (group_seat(h, a.group)?, false)))
+    let seat = group_seat(h, a.group)?
+    let req = serving_launch(a.group, g, gen, g.activation, g.assembly, c.idle_ms, None, None, (
+        take seat, false))
+    if let Some(take selected) = archive_start(mut h, a.group, gen, g, take req)? {
+        list.push(mut out, take selected)
+    }
     set_run(mut h, a.group, Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)))))
     dequeue(mut h, a.group)

@@ -2,7 +2,7 @@
 //! Deploy and decisions use the selected login context over Unix or QUIC.
 //! `hirsel tape replay --state` resolves a recording's pin on the host or from its
 //! retained local records.
-use crate::launcher::session::{Attempt, Group};
+use crate::launcher::session::{Attempt, Group, Wire};
 use crate::operator::{self, Answer, Ask, Class, Pause, Phase, Report};
 use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, Request};
 use hirsel_core_driver::code_store::CodeStore;
@@ -252,12 +252,16 @@ fn report_json(report: &Report) -> serde_json::Value {
         Pause::MeasurementLost => serde_json::json!({"state": "measurement lost"}),
         Pause::StartFailed(why) => serde_json::json!({"state": "start failed", "detail": why}),
     };
-    serde_json::json!({
+    let mut result = serde_json::json!({
         "fetch_ns": report.fetch_ns.map(|v| v.to_string()),
         "assemble_ns": report.assemble_ns.map(|v| v.to_string()),
         "pause": pause,
         "preview": preview_json(&report.preview),
-    })
+    });
+    if let Some(archive) = &report.archive {
+        result["archive_policy_receipt"] = serde_json::json!(hex::encode(&archive.encode()));
+    }
+    result
 }
 
 fn attempt_hex(a: &Attempt) -> String {

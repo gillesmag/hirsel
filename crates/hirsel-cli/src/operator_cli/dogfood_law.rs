@@ -537,6 +537,7 @@ fn deploy_already_at_single_and_mixed_stack() {
                     2,
                     vec![0x99; 32],
                     Report {
+                        archive: None,
                         pause: Pause::NotStarted,
                         fetch_ns: None,
                         assemble_ns: None,

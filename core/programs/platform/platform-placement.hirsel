@@ -1,9 +1,9 @@
 // Only the authenticated operator dispatch queues placements. The Fleet link
 // listener grants the worker its Node view and signed orders only.
-pub type PlacementCall: send {
-    conn: u64,
-    command: operator.Placement
-}
+pub type PlacementCall: send =
+    PlaceCall(u64, operator.Placement)
+    | ArchiveSignCall(Bytes)
+    | ArchiveSelectCall(Bytes)
 
 pub type PlacementLane: send {
     network: Net,
@@ -19,7 +19,7 @@ pub fn attach_placement(mut h: Host, take queue: Sender[PlacementCall]) {
 
 fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) {
     let queued = match view h.placement {
-        Some(queue) => match channel.try_send(queue, PlacementCall(conn, command: clone(command))) {
+        Some(queue) => match channel.try_send(queue, PlaceCall(conn, clone(command))) {
             Ok(()) => true,
             Error(_) => false,
         },
@@ -36,17 +36,29 @@ pub fn placement_loop(take lane: PlacementLane) waits {
     while let Ok(take call) = channel.receive(lane.calls) {
         let until: Until = At(lane.clock,
             std.clock.deadline_after_ms(host.mono_ns(lane.clock), 5000))
-        let found = operator.exchange(lane.network, lane.root, "placement.sock",
-            PlacementAsk(clone(call.command)), 1048576, until)
-        let placement_reply: operator.Answer = match take found {
-            Some(PlacementAnswer(take id, take verdict)) if id == call.command.request =>
-                PlacementAnswer(take id, take verdict),
-            _ => ErrorAnswer(BusyClass,
-                "Fleet controller unavailable; retry the same placement request ID"),
-        }
-        if let Error(_) = channel.send(lane.replies,
-            PlacementReply(call.conn, take placement_reply)) {
-            return
+        match take call {
+            PlaceCall(conn, take command) => {
+                let found = operator.exchange(lane.network, lane.root, "placement.sock",
+                    PlacementAsk(clone(command)), 1048576, until)
+                let placement_reply: operator.Answer = match take found {
+                    Some(PlacementAnswer(take id, take verdict)) if id == command.request =>
+                        PlacementAnswer(take id, take verdict),
+                    _ => ErrorAnswer(BusyClass,
+                        "Fleet controller unavailable; retry the same placement request ID"),
+                }
+                if let Error(_) = channel.send(lane.replies,
+                    PlacementReply(conn, take placement_reply)) {
+                    return
+                }
+            },
+            ArchiveSelectCall(take request) => {
+                let _ = operator.exchange(lane.network, lane.root, "placement.sock",
+                    ArchiveSelectAsk(take request), 1048576, until)
+            },
+            ArchiveSignCall(take request) => {
+                let _ = operator.exchange(lane.network, lane.root, "placement.sock",
+                    ArchiveSignAsk(take request), 1048576, until)
+            },
         }
     }
 }

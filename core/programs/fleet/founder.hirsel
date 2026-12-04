@@ -126,6 +126,164 @@ fn activate_archive_attachment(c: Control, d: Deliveries, mut db: store.Db,
     }
 }
 
+fn archive_assignment(c: Control, d: Deliveries, reader: store.Reader, snap: store.Snapshot,
+    serving: platform.operator.ArchiveServingCut) -> Result[PlaceRow, MoveError] waits {
+    let sent = (store.get(reader, snap, d.tables.orders,
+        serving.place) ?=> |_| Storage) ?=> |_| UnknownPlace
+    let place = (store.get(reader, snap, c.tables.places,
+        serving.place) ?=> |_| Storage) ?=> |_| UnknownPlace
+    let current = view place.kernel
+    if sent.order.group != serving.group || sent.order.node != serving.node ||
+        sent.order.incarnation != serving.catalog_incarnation || sent.order.generation !=
+        serving.assignment_generation || current.incumbent_node != serving.node ||
+        current.incumbent_incarnation != serving.catalog_incarnation || current.desired_node !=
+        serving.node || current.desired_generation != serving.assignment_generation ||
+        current.frozen || option.is_some(
+        store.get(reader, snap, c.tables.removals, serving.place) ?=> |_| Storage) {
+        return Error(PlacementConflict)
+    }
+    Ok(clone(place))
+}
+
+pub fn select_archive_launch(c: Control, d: Deliveries, mut db: store.Db, request: Bytes) ->
+    OperatorAnswer waits {
+    match selected_archive_launch(c, d, mut db, request) {
+        Ok(()) => ArchiveLaunchSelected,
+        Error(e) => DeployRefused(e),
+    }
+}
+
+fn selected_archive_launch(c: Control, d: Deliveries, mut db: store.Db, request: Bytes) -> Result[
+    (), MoveError] waits {
+    if c.me != 1u64 || option.is_none(d.local_catalog_net) || list.len(request) != 16u64 {
+        return Error(InvalidRequest)
+    }
+    let mut challenge: Bytes = list.with_capacity(32)
+    host.random(d.signer.random, mut challenge)
+    let ArchiveSelectionAnswer(selection, signature) = local_catalog(c,
+        ArchiveSelectionReadAsk(clone(request), clone(challenge)))? else {
+        return Error(PlacementConflict)
+    }
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let active = (store.cell_get(reader, snap,
+        d.tables.archive_attachment) ?=> |_| Storage) ?=> |_| NoHead
+    let catalog_key = (store.get(reader, snap, d.tables.catalog_keys,
+        c.me) ?=> |_| Storage) ?=> |_| PlacementConflict
+    let serving = view selection.serving
+    let binding = view selection.opening.binding
+    let id = store.identity(db)
+    let selected_bucket: platform.operator.BucketCoordinates = clone(active.scope.coordinates)
+    if active.control.hi != id.hi || active.control.lo != id.lo || c.bucket != Some(
+        take selected_bucket) || serving.catalog != active.catalog || serving.node != c.me ||
+        serving.attachment != active.scope.attachment || binding.attachment_epoch != active.epoch ||
+        binding.fleet != d.signer.public || binding.id != serving.place || binding.sink !=
+        platform.operator.archive_sink(active.scope.coordinates, serving.place) ||
+        selection.request != request || serving.serving_generation == 0u64 || !ed25519.verify(
+        catalog_key, platform.operator.archive_selection_message(selection, challenge), signature) {
+        return Error(PlacementConflict)
+    }
+    let place = archive_assignment(c, d, reader, snap, serving)?
+    let known: Option[(u64, u64)] = match place.head_store {
+        Some(head_id) => Some((head_id.hi, head_id.lo)),
+        None => None,
+    }
+    if !store.valid_archive_open(selection.opening, binding.group_incarnation, known) {
+        return Error(PlacementConflict)
+    }
+    if let (None, Existing(_)) = (known, binding.target) {
+        return Error(PlacementConflict)
+    }
+    let Some(take signed) = sign_bytes(d.signer,
+        platform.operator.archive_selection_message(selection, b"")) else {
+        return Error(Storage)
+    }
+    match local_catalog(c, ArchiveSelectionSignedAsk(clone(request), take signed))? {
+        ArchiveSelectionDelivered => Ok(()),
+        _ => Error(PlacementConflict),
+    }
+}
+
+pub fn sign_archive_decision(c: Control, d: Deliveries, mut db: store.Db, request: Bytes) ->
+    OperatorAnswer waits {
+    let (serving, proof) = match signed_archive_cut(c, d, mut db, request) {
+        Ok(take attested) => take attested,
+        Error(e) => return DeployRefused(e),
+    }
+    match local_catalog(c, ArchivePolicyProofAsk(take serving, clone(proof))) {
+        Ok(ArchivePolicyForwarded) => ArchiveDecisionSigned(take proof),
+        Ok(_) => DeployRefused(PlacementConflict),
+        Error(e) => DeployRefused(e),
+    }
+}
+
+fn signed_archive_cut(c: Control, d: Deliveries, mut db: store.Db, request: Bytes) -> Result[(
+    platform.operator.ArchiveServingCut, store.ArchivePolicyDecisionProof), MoveError] waits {
+    if c.me != 1u64 || option.is_none(d.local_catalog_net) || list.len(request) != 16u64 {
+        return Error(InvalidRequest)
+    }
+    let mut challenge: Bytes = list.with_capacity(32)
+    host.random(d.signer.random, mut challenge)
+    let ArchiveDecisionAnswer(cut, signature) = local_catalog(c,
+        ArchiveDecisionAsk(clone(request), clone(challenge)))? else {
+        return Error(PlacementConflict)
+    }
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let active = (store.cell_get(reader, snap,
+        d.tables.archive_attachment) ?=> |_| Storage) ?=> |_| NoHead
+    let catalog_key = (store.get(reader, snap, d.tables.catalog_keys,
+        c.me) ?=> |_| Storage) ?=> |_| PlacementConflict
+    let serving = view cut.serving
+    let decision = view cut.decision
+    let binding = view decision.binding
+    let id = store.identity(db)
+    let selected_bucket: platform.operator.BucketCoordinates = clone(active.scope.coordinates)
+    if active.control.hi != id.hi || active.control.lo != id.lo || c.bucket != Some(
+        take selected_bucket) || serving.catalog != active.catalog || serving.node != c.me ||
+        serving.attachment != active.scope.attachment || binding.attachment_epoch != active.epoch ||
+        binding.fleet != d.signer.public || binding.id != serving.place || binding.sink !=
+        platform.operator.archive_sink(active.scope.coordinates, serving.place) ||
+        decision.request != request || serving.serving_generation == 0u64 ||
+        decision.policy.revision == 0u64 || decision.policy.pitr_days == Some(0u32) ||
+        cut.activation.binding != binding || cut.activation.store_id != decision.store_id ||
+        cut.activation.base_ordinal == 0u64 || !ed25519.verify(catalog_key,
+        platform.operator.archive_catalog_cut_message(cut, challenge), signature) {
+        return Error(PlacementConflict)
+    }
+    let place = archive_assignment(c, d, reader, snap, serving)?
+    match (binding.target, place.head_store) {
+        (Genesis, None) => (),
+        (Genesis, Some(actual)) if actual == decision.store_id => (),
+        (Existing(expected), Some(actual)) if expected == actual && actual == decision.store_id =>
+            (),
+        _ => return Error(PlacementConflict),
+    }
+    let ran = store.run(mut db, None,
+        (store.copy_env(d.tables.archive_decisions), store.copy_env(decision)), fn(mut tx, e) ->
+        Result[bool, store.Error] {
+        let request_id = view e.1.request
+        if let Some(prior) = store.fetch(tx, e.0, request_id)? {
+            return Ok(prior == e.1)
+        }
+        store.put(mut tx, e.0, request_id, clone(e.1))?
+        Ok(true)
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    if !done.value {
+        return Error(PlacementConflict)
+    }
+    store.durable(mut db, done.ticket) ?=> |_| Storage
+    let Some(take signed) = sign_bytes(d.signer, store.archive_policy_decision_message(
+        decision)) else {
+        return Error(Storage)
+    }
+    Ok((clone(serving), store.ArchivePolicyDecisionProof(decision: clone(decision),
+        signature: take signed)))
+}
+
 fn restored_order(o: Order, seat: platform.operator.RestoredSeat) ->
     platform.operator.RestoredAssignment {
     platform.operator.RestoredAssignment(group: clone(o.group), place: o.place, node: o.node,

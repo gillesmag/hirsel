@@ -1722,6 +1722,26 @@ Compare the sibling's object keys and tags across the sweep before issuing a
 new sibling write. Read back an acknowledged sibling value through its route
 and exercise the Hub through its serving endpoint.
 
+## Managed archive enrollment
+
+A founder Catalog can register a new Bucket-backed Place with a reviewed
+`pitr_days` policy. The Fleet controller pins the first attachment epoch in its
+control Store after the enrolled Catalog attests its committed attachment and
+bucket owner. The attachment epoch identifies the archive binding. The Place
+Store's writer epoch fences its live writer.
+
+The Catalog checks lifecycle under the enrolled owner with the founder's
+inspection credential. Fleet signs the binding for the selected assignment and
+serving generation. After that generation reports `PlaceOpened`, the Catalog
+commits the cut with the actual StoreId and its commit time. The current Fleet
+controller verifies the cut and signs the policy decision. Runner installs it
+through its scoped archive writer before accepting ordinary serving controls.
+
+The Catalog records the first matching policy receipt before it acknowledges the
+Store and reports the deployment installed. A retry of an unsettled request uses
+the original decision and commit time. Replay of a completed request returns the
+recorded receipt without contacting the archive.
+
 ## Fleet time used for managed archive expiry
 
 A maintenance owner can issue `ReadFleetTime` on the controller socket. The

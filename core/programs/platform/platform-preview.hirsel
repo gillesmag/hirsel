@@ -603,7 +603,7 @@ fn migration_of(m: runner.ImportedMigration) -> operator.Migration {
 
 fn report_of(row: DeployRow, pause: operator.Pause) -> operator.Report {
     operator.Report(fetch_ns: row.fetch_ns, assemble_ns: row.assemble_ns, pause: clone(pause),
-        preview: clone(row.preview))
+        preview: clone(row.preview), archive: None)
 }
 
 fn same_attempt(a: launcher.Attempt, b: launcher.Attempt) -> bool {

@@ -248,6 +248,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                         );
 
                         let empty_report = Report {
+                            archive: None,
                             fetch_ns: None,
                             assemble_ns: None,
                             pause: Pause::NotStarted,
@@ -280,6 +281,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                         let got_recipe = read_stream(&mut socket, &req_id, a1);
                         assert!(got_recipe.is_empty(), "missing recipe must send empty End");
                         let empty_report = Report {
+                            archive: None,
                             fetch_ns: None,
                             assemble_ns: None,
                             pause: Pause::NotStarted,

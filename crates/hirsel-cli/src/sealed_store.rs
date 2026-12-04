@@ -293,6 +293,33 @@ impl Vault {
         Ok(Some(material))
     }
 
+    pub(crate) fn catalog_archive_roles(
+        &self,
+    ) -> io::Result<Option<crate::operator::ArchiveRoles>> {
+        use hirsel_core_net::secret_rights::ArchiveRole;
+        let recipient = self.recipient()?;
+        let seat = self.resolve(FLEET_WORKER)?;
+        let seat_id = crate::operator_cli::bucket_access_key(&seat)?;
+        let mut principals = std::collections::BTreeSet::from([seat_id.to_owned()]);
+        let mut handle = |role: ArchiveRole| -> Option<crate::operator::ArchiveGrantHandle> {
+            let value: Value = read(&self.path(role.name()).ok()?).ok()?;
+            let handle = crate::operator::ArchiveGrantHandle {
+                recipient: recipient.to_vec(),
+                generation: value.generation,
+            };
+            let material = self.archive_grant(role, &handle).ok()?;
+            let principal = crate::operator_cli::bucket_access_key(&material).ok()?;
+            principals.insert(principal.to_owned()).then_some(handle)
+        };
+        Ok((|| {
+            Some(crate::operator::ArchiveRoles {
+                read: handle(ArchiveRole::Read)?,
+                write: handle(ArchiveRole::Write)?,
+                expire: handle(ArchiveRole::Expire)?,
+            })
+        })())
+    }
+
     pub(crate) fn archive_grant(
         &self,
         role: hirsel_core_net::secret_rights::ArchiveRole,

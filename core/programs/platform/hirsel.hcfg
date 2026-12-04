@@ -43,6 +43,7 @@ pkg_v1.Package(
         ("platform-registration.hirsel", "platform"),
         ("platform-fleet.hirsel", "platform"),
         ("platform-archive-lifecycle.hirsel", "platform"),
+        ("platform-archive-settlement.hirsel", "platform"),
         ("platform-erase.hirsel", "platform"),
         ("platform-placement.hirsel", "platform"),
         ("platform-journal.hirsel", "platform"),

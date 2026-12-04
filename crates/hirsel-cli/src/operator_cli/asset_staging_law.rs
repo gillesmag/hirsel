@@ -322,6 +322,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
                                 1,
                                 vec![0x99; 32],
                                 Report {
+                                    archive: None,
                                     pause: Pause::NotStarted,
                                     fetch_ns: None,
                                     assemble_ns: None,
