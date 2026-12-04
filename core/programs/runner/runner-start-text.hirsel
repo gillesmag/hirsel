@@ -115,6 +115,7 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Lost => string.push(mut line, "the bucket store writer claim was lost"),
         PlaceRemoved => string.push(mut line, "the Bucket Place was removed"),
         BelowFloor => string.push(mut line, "the archive floor passed the boundary being read"),
+        WindowsBacked(text) => string.push(mut line, text),
         UnsupportedArchiveBacking => string.push(mut line,
             "the selected Store backing cannot provide an independent archive"),
         PitrWindowConflict => string.push(mut line,

@@ -92,6 +92,7 @@ pub type Failure: shareable + cross =
     | PitrWindowConflict
     | UnsupportedArchiveBacking
     | NewStore(PlatformNumberRep)
+    | WindowsBacked(String)
 
 pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 

@@ -424,6 +424,7 @@ pub fn refusal_name(e: Error) -> String {
         Corrupt(_) => "Corrupt",
         Unsupported(_) => "Unsupported",
         Io(_) => "Io",
+        WindowsBacked(text) => string.from(text),
         Full(cause) => full_refusal(cause),
         Missing(_) => "Missing",
         Stale(_) => "Stale",

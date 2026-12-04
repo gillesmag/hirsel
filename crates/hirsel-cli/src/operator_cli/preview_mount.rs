@@ -7,6 +7,7 @@ use super::{
     pitr::{Point, attempt, selector},
     pitr_decision, receipt,
 };
+use crate::host::wsl_storage;
 use hirsel_cli_args::{Request, StoreOption};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,9 @@ fn create(
             .map_err(Failure::damaged)?;
     let child = attempt()?;
     let (path, mount) = paths(&child)?;
+    if bucket.is_none() {
+        wsl_storage::reject_destination(&mount, "Store preview target").map_err(Failure::io)?;
+    }
     env.target = json!({"child":child,"mount":mount});
     let mut args = point.pinned();
     args.extend([child.clone(), until.to_string()]);
@@ -144,12 +148,12 @@ fn create(
                 .mode(0o700)
                 .create(&mount)
                 .map_err(Failure::io)?;
-            admitted.archive.invoke_role(
-                &File::open(&mount).map_err(Failure::io)?,
-                "preview-mount",
-                &args,
-                READ,
-            )?
+            let target = File::open(&mount).map_err(Failure::io)?;
+            wsl_storage::reject_opened(&mount, "Store preview target", &target)
+                .map_err(Failure::io)?;
+            admitted
+                .archive
+                .invoke_role(&target, "preview-mount", &args, READ)?
         };
         if point["child"] != child || point["boundary"] != admitted.point.boundary {
             return Err(Failure::damaged(

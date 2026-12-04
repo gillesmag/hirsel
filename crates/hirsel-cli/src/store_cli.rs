@@ -7,10 +7,12 @@
 //! image into `TARGET` with `EXPORT` last.
 
 use super::dry_run::copy_store;
+use crate::host::wsl_storage;
 use crate::launcher::session::Group;
 use crate::operator::{self, Answer, Ask, Class};
 use hirsel_cli_args::{Request, StoreOption as Opt};
 use hirsel_core_ids::hex;
+use rustix::fs::{CWD, Dir, Mode, OFlags, openat, renameat};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -29,13 +31,16 @@ fn open_dir(path: impl AsRef<Path>) -> io::Result<File> {
         .open(path)
 }
 
-fn ensure_empty_target(to: &Path) -> Result<bool, Error> {
+fn backup_target(to: &Path) -> io::Result<File> {
+    wsl_storage::reject_destination(to, "Store backup target")?;
     match fs::create_dir(to) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(error),
     }
-    Ok(fs::read_dir(to)?.next().is_none())
+    let target = open_dir(to)?;
+    wsl_storage::reject_opened(to, "Store backup target", &target)?;
+    Ok(target)
 }
 
 fn valid_export_name(name: &str) -> bool {
@@ -56,16 +61,24 @@ fn scratch_dir_for(state: &Path, group: &Group, export_name: &str) -> PathBuf {
         .join(export_name)
 }
 
-fn move_or_copy_file(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::rename(from, to) {
+fn move_or_copy_file(from: &Path, to: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    match renameat(CWD, from, to, name) {
         Ok(()) => {}
-        Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
-            fs::copy(from, to)?;
-            let file = OpenOptions::new().read(true).open(to)?;
-            file.sync_all()?;
+        Err(rustix::io::Errno::XDEV) => {
+            let mut source = File::open(from)?;
+            let permissions = source.metadata()?.permissions();
+            let mut target = File::from(openat(
+                to,
+                name,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )?);
+            io::copy(&mut source, &mut target)?;
+            target.set_permissions(permissions)?;
+            target.sync_all()?;
             fs::remove_file(from)?;
         }
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     }
     Ok(())
 }
@@ -73,7 +86,7 @@ fn move_or_copy_file(from: &Path, to: &Path) -> io::Result<()> {
 /// Moves every file from the host's scratch backup directory `from` into the empty `to`
 /// directory, moving `EXPORT` last and fsyncing `to` so an interrupted copy never looks
 /// like a finished backup (STORE-SPEC §15.3/§15.4). Removes `from` when finished.
-fn materialize_backup(from: &Path, to: &Path) -> io::Result<()> {
+fn materialize_backup(from: &Path, to: &File) -> io::Result<()> {
     let mut names = Vec::new();
     let mut has_export = false;
     for entry in fs::read_dir(from)? {
@@ -92,11 +105,11 @@ fn materialize_backup(from: &Path, to: &Path) -> io::Result<()> {
         ));
     }
     for name in names {
-        move_or_copy_file(&from.join(&name), &to.join(&name))?;
+        move_or_copy_file(&from.join(&name), to, &name)?;
     }
-    open_dir(to)?.sync_all()?;
-    move_or_copy_file(&from.join("EXPORT"), &to.join("EXPORT"))?;
-    open_dir(to)?.sync_all()?;
+    to.sync_all()?;
+    move_or_copy_file(&from.join("EXPORT"), to, "EXPORT".as_ref())?;
+    to.sync_all()?;
     let _ = fs::remove_dir_all(from);
     Ok(())
 }
@@ -168,9 +181,12 @@ pub(in crate::request) fn online_snapshot(
 }
 
 fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error> {
-    if !ensure_empty_target(to)? {
-        eprintln!("hirsel store: refused: Exists");
-        return Ok(1);
+    let target = backup_target(to)?;
+    for entry in Dir::read_from(&target)? {
+        if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
+            eprintln!("hirsel store: refused: Exists");
+            return Ok(1);
+        }
     }
     let answer = match ask_host(state, &Ask::Backup(group_name.to_owned()))? {
         Ok(answer) => answer,
@@ -183,13 +199,12 @@ fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error
                 return Ok(1);
             }
             let src = scratch_dir_for(state, &group, &export_name);
-            materialize_backup(&src, to)?;
+            materialize_backup(&src, &target)?;
             println!("backup {store_hi:016x}{store_lo:016x} head {head}");
             Ok(0)
         }
         Some(Answer::BackupOffline(store_path)) => {
             let source = open_dir(store_path)?;
-            let target = open_dir(to)?;
             store_tool("backup", source, target)
         }
         other => host_refused(other, "backup"),
@@ -254,7 +269,9 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         };
         // In place, like `--release`: the open takes the store's LOCK and the
         // helper exits 75 when a writer holds it. The image is only read.
-        return store_tool("repair", open_dir(store)?, open_dir(image)?);
+        let target = open_dir(store)?;
+        wsl_storage::reject_opened(Path::new(store), "Store repair target", &target)?;
+        return store_tool("repair", target, open_dir(image)?);
     }
     if !invocation.options.is_empty() {
         return Err(format!("usage: hirsel {usage}").into());
@@ -279,12 +296,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         return Err(format!("usage: hirsel {usage}").into());
     };
     let source = open_dir(from)?;
-    match fs::create_dir(to) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error.into()),
-    }
-    let target = open_dir(to)?;
+    let target = backup_target(Path::new(to))?;
     store_tool(verb, source, target)
 }
 
@@ -295,6 +307,10 @@ fn store_tool(verb: &str, source: File, target: File) -> Result<i32, Error> {
     drop((source, target));
     Ok(status.code().unwrap_or(1))
 }
+
+#[cfg(test)]
+#[path = "host/wsl_store_tests.rs"]
+mod wsl_tests;
 
 #[cfg(test)]
 mod tests {
@@ -341,15 +357,23 @@ mod tests {
         let dst = root.path().join("dst");
         fs::create_dir(&src).unwrap();
         fs::create_dir(&dst).unwrap();
+        let target = open_dir(&dst).unwrap();
         fs::write(src.join("MANIFEST"), b"manifest-bytes").unwrap();
         fs::write(src.join("j-1"), b"journal-bytes").unwrap();
-        assert!(materialize_backup(&src, &dst).is_err());
+        assert!(materialize_backup(&src, &target).is_err());
 
         fs::write(src.join("EXPORT"), b"export-bytes").unwrap();
-        materialize_backup(&src, &dst).unwrap();
+        let opened = root.path().join("opened");
+        fs::rename(&dst, &opened).unwrap();
+        fs::create_dir(&dst).unwrap();
+        materialize_backup(&src, &target).unwrap();
         assert!(!src.exists());
-        assert_eq!(fs::read(dst.join("MANIFEST")).unwrap(), b"manifest-bytes");
-        assert_eq!(fs::read(dst.join("j-1")).unwrap(), b"journal-bytes");
-        assert_eq!(fs::read(dst.join("EXPORT")).unwrap(), b"export-bytes");
+        assert!(fs::read_dir(dst).unwrap().next().is_none());
+        assert_eq!(
+            fs::read(opened.join("MANIFEST")).unwrap(),
+            b"manifest-bytes"
+        );
+        assert_eq!(fs::read(opened.join("j-1")).unwrap(), b"journal-bytes");
+        assert_eq!(fs::read(opened.join("EXPORT")).unwrap(), b"export-bytes");
     }
 }

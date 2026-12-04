@@ -347,7 +347,11 @@ pub(super) fn spawn_child(
             ));
         }
     };
-    std::fs::create_dir_all(&workdir)?;
+    if matches!(&launch.mode, Mode::Serving(_, serve) if serve.seat.is_none()) {
+        crate::host::wsl_storage::create_store_dir_all(&workdir)?;
+    } else {
+        std::fs::create_dir_all(&workdir)?;
+    }
     let n_place = format!("--hirsel-n-place={}", image.n_place);
     let mut command = Command::new(path);
     crate::operator_cli::store_process::hide_credentials(&mut command);

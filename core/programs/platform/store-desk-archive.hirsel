@@ -184,6 +184,9 @@ fn desk_opening() -> store.Opening {
 fn desk_mount(work: Dir, name: String, c: Clock, r: Random, archive: s3.Opener,
     point: store.RestorePoint, take other: Option[store.RestorePoint], err: scoped fn(
     String) waits) -> Result[(store.ReadOnly, Option[store.Snapshot]), Exit] waits {
+    if let Error(e) = store.require_writable_directory(work, name) {
+        return Error(desk_failure(err, e))
+    }
     if let Error(_) = host.mkdir(work, name) {
         return Error(desk_refusal(err, "Io"))
     }

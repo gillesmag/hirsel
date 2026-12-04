@@ -468,6 +468,7 @@ fn restore_from_archive_selected(tasks: Tasks, take sink: s3.Client, parent: Sto
 fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, r: Random,
     options: RestoreFunding, selected: RestorePoint, attempt: Inline[u8, 16], exact_retry: bool) ->
     Result[Restored, DeployError] waits {
+    scratch_result(require_writable_directory(to, "Store restore target"))?
     let (_, poll_ns) = restore_lock_settings(options)?
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
     let published = deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))?

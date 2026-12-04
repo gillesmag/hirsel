@@ -292,6 +292,11 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
         limits: page_record.limits))
 }
 
+/// Checks the opened grant before a Store operation writes to it.
+pub fn require_writable_directory(d: Dir, target: String) -> Result[(), Error] waits {
+    failure_result_from_rep(manifest.require_writable_directory(d, target))
+}
+
 fn selected_directory_lock(d: Dir, clock: Clock, wait_ms: u64, poll_ns: u64,
     require_existing: bool) -> Result[HostFile, Error] waits {
     if failure_result_from_rep(manifest.manifest_exists(d))? {
@@ -352,6 +357,7 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
     } else {
         false
     }
+    require_writable_directory(d, "Store directory")?
     let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0),
         lock_poll(supplied.journal), check_plan)?
     let selected = read_page_manifest_file(d)
@@ -387,6 +393,7 @@ fn selected_directory_limits(supplied: Settings, expected: Option[StoreId], sele
 
 fn disk_session_with_mode(d: Dir, clock: Clock, r: Random, options: OpenPlan,
     mode: ArchiveOpenMode) -> Result[journal.DiskSession, Error] waits {
+    require_writable_directory(d, "Store directory")?
     let lock = selected_directory_lock(d, clock, options.lock_wait_ms, options.lock_poll_ns, false)?
     let startup = disk_start_with_mode(d, clock, r, options, mode)?
     Ok(journal.DiskSession(lock: take lock, startup: take startup))
@@ -428,6 +435,7 @@ pub fn cleanup_directory(d: Dir, c: Clock, supplied: Settings, expected: Option[
     if let Some(key) = invalid_store_setting(Directory, supplied) {
         return Error(Missing(take key))
     }
+    require_writable_directory(d, "Store cleanup target")?
     let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0),
         lock_poll(supplied.journal), false)?
     let (id, take page_record) = read_page_manifest_file(d)?

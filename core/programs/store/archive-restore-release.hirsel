@@ -81,6 +81,7 @@ pub fn verify_restore_point(tasks: Tasks, mut src: RestoreSource, work: Dir, c: 
 fn verify_restore_point_selected(tasks: Tasks, mut src: RestoreSource, work: Dir, c: Clock,
     options: RestoreFunding, selected: RestorePoint, verify: fn(Db) -> Result[RestoreRelease,
     Error] waits) -> Result[RestorePoint, DeployError] waits {
+    scratch_result(require_writable_directory(work, "Store recovery scratch"))?
     let mut point = selected
     let stamp = restore_stage(tasks, mut src, work, point)?
     let plan = staged_restore_plan(options, work)?

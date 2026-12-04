@@ -212,6 +212,7 @@ fn advance_object_export(mut db: Db, scratch: Dir, attempt: Bytes, lease: Arc[
     }
     match captured? {
         ObjectTailRenew => {
+            scratch_result(require_writable_directory(scratch, "Store export scratch"))?
             release_export(mut db, attempt)
             let renewed = begin_copy(mut db, Scratch(scratch),
                 deploy_result(failure_result_from_rep(types.copied(attempt)))?,

@@ -455,6 +455,14 @@ pub fn disk_io[T](take r: Result[T, IoError]) -> Result[T, types.Failure] {
     }
 }
 
+pub fn require_writable_directory(d: Dir, target: String) -> Result[(), types.Failure] waits {
+    if disk_io(host.dir_windows_backed(d))? {
+        return Error(WindowsBacked(
+            "Cannot write \(target) on a Windows-backed WSL mount. Use a directory under ~/src on the distro filesystem."))
+    }
+    Ok(())
+}
+
 pub fn disk_path(lead: String, seq: u64, suffix: String) -> Result[String, Capacity] {
     let mut path = string.from(lead)
     string.push(mut path, "\(seq)\(suffix)")

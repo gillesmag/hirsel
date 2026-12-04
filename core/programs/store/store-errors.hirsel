@@ -71,3 +71,4 @@ pub type Error: shareable + cross =
     | PitrWindowConflict
     | UnsupportedArchiveBacking
     | NewStore(PlatformNumber)
+    | WindowsBacked(String)

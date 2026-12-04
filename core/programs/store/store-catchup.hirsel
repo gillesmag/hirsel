@@ -25,6 +25,7 @@ pub type RowRound: codec + send {
 // A declined round leaves the child's base at the previous successful round.
 pub fn catch_up_rows(d: Dir, mut source: Preparation, mut staged: StagedMigration, budget: Option[
     u64]) -> Result[RowRound, DeployError] waits {
+    scratch_result(require_writable_directory(d, "Store catch-up target"))?
     let stamp = read_export_stamp(d)?
     let base: ExportStamp = clone(source.stamp)
     if stamp.attempt != base.attempt || stamp.store_hi != base.store_hi || stamp.store_lo !=

@@ -201,6 +201,7 @@ fn preview_stage_files(archive: s3.Opener, source: pager.PreviewRead, foundation
 /// the boundary's base is `BelowFloor`; any other missing object is `Lost`.
 pub fn mount_timeline_directory(archive: s3.Opener, point: RestorePoint, to: Dir, r: Random,
     input: Opening, op_ms: u64) -> Result[(), Error] waits {
+    require_writable_directory(to, "Store timeline scratch")?
     if point.token.capture_attempt != [0u8; 16] {
         return Error(Foreign)
     }
@@ -294,6 +295,7 @@ fn mount_preview_directory_funded(tasks: Tasks, archive: s3.Opener, hold: Previe
 fn mount_preview_directory_selected(tasks: Tasks, archive: s3.Opener, hold: PreviewHold,
     point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random,
     options: RestoreFunding, op_ms: u64) -> Result[Restored, DeployError] waits {
+    scratch_result(require_writable_directory(to, "Store preview target"))?
     let origin = deploy_result(preview_origin(hold, point, attempt))?
     let source = deploy_result(preview_source(archive, hold.record.child, origin, op_ms))?
     let work = restore_work_name(origin)?

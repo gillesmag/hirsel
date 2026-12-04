@@ -4,14 +4,17 @@ pub opaque type CaptureLock: send {
 }
 
 pub fn check_lock(d: Dir, c: Clock) -> Result[CaptureLock, types.Failure] waits {
-    let lock = journal.disk_lock(d, c, 0, 0)?
+    let lock = journal.disk_lock_existing(d, c, 0, 0)?
     Ok(CaptureLock(dir: d, file: take lock))
 }
 
 pub fn backup_lock(d: Dir) -> Result[CaptureLock, types.Failure] waits {
     let mut handle = match host.open(d, "LOCK", Read) {
         Ok(take file) => take file,
-        Error(NotFound) => manifest.disk_io(host.open(d, "LOCK", ReadWrite))?,
+        Error(NotFound) => {
+            manifest.require_writable_directory(d, "Store backup source LOCK")?
+            manifest.disk_io(host.open(d, "LOCK", ReadWrite))?
+        },
         Error(problem) => return Error(Io(problem)),
     }
     if !manifest.disk_io(host.try_lock(mut handle))? {

@@ -436,10 +436,9 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     }
     let built: Result[LaunchBacking, Refused] = match take bucket_session {
         None => {
-            let _ = std.dir.create_dir(a.root, workdir)
-            match workdir_of(mut a, workdir) {
-                Some(dir) => Ok(LaunchDisk(dir)),
-                None => Error(Failed(string.from("workdir"))),
+            match local_store_directory(mut a, workdir) {
+                Error(take problem) => Error(take problem),
+                Ok(dir) => Ok(LaunchDisk(dir)),
             }
         },
         Some(take session) => match a.journal {
@@ -475,6 +474,19 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     list.push(mut a.pending, Launch(job: job, name: string.from(group.name),
         backing: take launch_backing, claim: clone(serve.move_envelope), sizing: a.sizing,
         version: serve.activation, idle: serve.idle, sessions: a.sessions, available: 0u64))
+}
+
+fn local_store_directory(mut a: Actor, name: String) -> Result[Dir, Refused] waits {
+    if let Some(dir) = workdir_of(mut a, name) {
+        return Ok(dir)
+    }
+    store.require_writable_directory(a.root, name) ?=> |e| Failed(
+        store_text("session store parent: ", e))
+    let _ = std.dir.create_dir(a.root, name)
+    let Some(dir) = workdir_of(mut a, name) else {
+        return Error(Failed("workdir"))
+    }
+    Ok(dir)
 }
 
 // The session's workdir root/<name>, narrowed only the first time it is used. Its entry
@@ -1014,15 +1026,22 @@ fn open_sessions(mut db: store.Db, max_places: u64) -> Result[Option[(Sessions, 
 fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: store.Opening,
     first: platform.Policy) -> Result[(platform.Host, Sessions, List[launcher.Request]),
     Refused] waits {
-    let _ = std.dir.create_dir(root, "host")
-    let Ok(dir) = std.dir.narrow(root, "host") else {
-        return Error(Failed(string.from("host dir")))
+    let dir = match std.dir.narrow(root, "host") {
+        Ok(opened) => opened,
+        Error(NotFound) => {
+            store.require_writable_directory(root, "host") ?=> |e| Failed(
+                store_text("host store parent: ", e))
+            let _ = std.dir.create_dir(root, "host")
+            std.dir.narrow(root, "host") ?=> |_| Failed("host dir")
+        },
+        Error(_) => return Error(Failed("host dir")),
     }
     let Some(catalog) = catalog_options(options, platform.max_places_of(first)) else {
         return Error(Full)
     }
     let mut db = match store.open(tasks, dir, clock, random, take catalog) {
         Ok(take v) => take v,
+        Error(WindowsBacked(text)) => return Error(Failed(string.from(text))),
         Error(_) => return Error(Failed(string.from("host store")))
     }
     let (sessions, tables) = match open_sessions(mut db, platform.max_places_of(first)) {

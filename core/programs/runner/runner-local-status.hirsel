@@ -93,6 +93,7 @@ fn place_open_refusal(problem: StartError) -> HostReply {
         Open(NotCurrent(Empty)) => PlaceRefused("Empty"),
         Seated => PlaceRefused("Seated"),
         MissingArchiveGrant(role) => PlaceRefused("MissingArchiveGrant(\(role))"),
+        Open(Store(WindowsBacked(text))) => PlaceRefused(string.from(text)),
         Open(Store(UnsupportedArchiveBacking)) => PlaceRefused("UnsupportedArchiveBacking"),
         Open(Store(Foreign)) => PlaceRefused("Foreign"),
         Open(Store(Lost)) => PlaceRefused("Lost"),

@@ -7,12 +7,13 @@ pub opaque type PreparedBackup: send {
 
 pub fn prepare_backup(from: Dir, target: Dir, c: Clock) -> Result[(PreparedBackup, Need),
     DeployError] waits {
+    scratch_result(require_writable_directory(target, "Store backup target"))?
     let lock = deploy_result(failure_result_from_rep(capture.backup_lock(from)))?
     let (_, take image) = deploy_result(read_page_manifest_file(from))?
     deploy_result(failure_result_from_rep(manifest.independent_source(image.origin)))?
     transfer_result(transfer.require_empty(target, "backup target"))?
-    let state = deploy_result(failure_result_from_rep(capture.prepare_locked(c,
-        DEFAULT_LOCK_POLL_NS, take lock)))?
+    let state = deploy_result(
+        failure_result_from_rep(capture.prepare_locked(c, DEFAULT_LOCK_POLL_NS, take lock)))?
     let selected = PreparedCapture(purpose: Copy, state: take state)
     let budget = capture_need(selected)
     Ok((PreparedBackup(capture: take selected, target: target), take budget))
@@ -39,8 +40,8 @@ pub fn backup_offline(take p: PreparedBackup, take attempt: Bytes) -> Result[Opt
         Error(Corrupt(clone(found)))
     }) ?=> BackupCheck
     let written = bound bytes format.REPLAY_CHUNK_CHARGE + capture.CAPTURE_SCRATCH {
-        scratch_result(failure_result_from_rep(capture.copy_backup_journal(mut selected.state,
-            target)))
+        scratch_result(
+            failure_result_from_rep(capture.copy_backup_journal(mut selected.state, target)))
     } ?=> |cause| BackupCheck(CheckBudget(cause))
     written ?=> BackupDeploy
     let stamp = ExportStamp(attempt: take attempt, store_hi: capture.prepared_id(selected.state).hi,
@@ -59,6 +60,7 @@ pub fn backup_with_writer(tasks: Tasks, from: Dir, target: Dir, c: Clock, r: Ran
     take given: Opening, take attempt: Bytes) -> Result[ExportStamp, DeployError] waits {
     let mut options = take given
     options.settings.create = Some(false)
+    scratch_result(require_writable_directory(target, "Store backup target"))?
     let db = deploy_result(open(tasks, from, c, r, options))?
     finish_writer_backup(take db, target, take attempt)
 }
@@ -67,6 +69,7 @@ fn backup_with_writer_funded(tasks: Tasks, from: Dir, target: Dir, c: Clock, r: 
     take given: OpenPlan, take attempt: Bytes) -> Result[ExportStamp, DeployError] waits {
     let mut options = take given
     options.create = false
+    scratch_result(require_writable_directory(target, "Store backup target"))?
     let db = deploy_result(open_funded(tasks, from, c, r, options))?
     finish_writer_backup(take db, target, take attempt)
 }
@@ -75,7 +78,7 @@ fn finish_writer_backup(take opened: Db, target: Dir, take attempt: Bytes) -> Re
     DeployError] waits {
     let mut db = take opened
     let kept: Bytes = clone(attempt)
-    let outcome = match begin_backup(mut db, target, take attempt) {
+    let outcome = match begin_copy(mut db, Target(target), take attempt, None) {
         Ok(take job) => {
             let exported = export_copy(take job)
             release_export(mut db, kept)

@@ -27,6 +27,7 @@ fn store_refusal(e: store.Error) -> String {
         Corrupt(_) => "Corrupt",
         Unsupported(_) => "Unsupported",
         Io(_) => "Io",
+        WindowsBacked(text) => string.from(text),
         Full(cause) => store.full_refusal(cause),
         Exists(_) => "Exists",
         PreviewSource => "PreviewSource",

@@ -52,6 +52,7 @@ pub type Shortage: send { need: u64, have: u64, parts: List[(String, u64)] }
 pub fn directory_writer_need(o: Settings) -> u64
 pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage]
 pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Error] waits
+pub fn require_writable_directory(d: Dir, target: String) -> Result[(), Error] waits
 pub opaque type PlacePlan: send
 pub fn planned(kind: Kind, share: u64, o: Settings) -> Result[PlacePlan, Shortage]
 pub fn planned_bytes(p: PlacePlan) -> u64
@@ -192,6 +193,7 @@ pub type Error: shareable + cross =
     | PitrWindowConflict
     | UnsupportedArchiveBacking
     | NewStore(PlatformNumber)     // a catalog snapshot of another platform: FormatWord or DescribeLayout (store's, release's); §1.2 "The catalog snapshot"
+    | WindowsBacked(String)         // the opened write destination is on a Windows-backed WSL mount
 pub type PlatformNumber: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 pub type Limit: shareable + cross = Key | Value | Transaction | Name | Ids | Manifest | Triggers
 pub type Fault: shareable + cross { file: String, offset: u64, why: Why }

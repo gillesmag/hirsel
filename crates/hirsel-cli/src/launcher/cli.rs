@@ -371,7 +371,7 @@ pub(crate) fn run(
             launcher.supervise_journal(janitor, config, state.clone());
         }
         // The host's one Dir is STATE/catalog; it creates the catalog store inside it.
-        std::fs::create_dir_all(state.join("catalog"))?;
+        crate::host::wsl_storage::create_store_dir_all(&state.join("catalog"))?;
         launcher.bootstrap = Some(bootstrap::Bootstrap::new(
             program,
             args,

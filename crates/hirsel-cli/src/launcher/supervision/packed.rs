@@ -192,7 +192,12 @@ impl PackHost {
         };
         let packed = image.place().expect("a packed image");
         std::fs::create_dir_all(&scratch)?;
-        std::fs::create_dir_all(self.cwd.join(&launch.workdir))?;
+        let workdir = self.cwd.join(&launch.workdir);
+        if self.dev_store.is_none() && serve.seat.is_none() {
+            crate::host::wsl_storage::create_store_dir_all(&workdir)?;
+        } else {
+            std::fs::create_dir_all(&workdir)?;
+        }
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
         // A Hub's `places` stream follows its lifecycle and Front streams.

@@ -1,0 +1,114 @@
+type AdmissionPort: send {
+    port: core.Served[DirOp],
+    error: bool
+}
+
+fn directory_admission_serve(take fixture: AdmissionPort) -> u64 waits {
+    let AdmissionPort(port: take port, error) = take fixture
+    let mut served = take port
+    let mut probes = 0u64
+    // Unbounded: serves requests until the tested grant closes.
+    while let Some(take call) = provide.next(mut served) forever {
+        let reply: DirReply = match provide.dir_op(call) {
+            OpenDir(dir: 0, path: 5) => Dir(17),
+            DirWindowsBacked(dir: 17) => {
+                probes += 1
+                if error {
+                    Failed(Other(5))
+                } else {
+                    WindowsBacked(true)
+                }
+            },
+            Open(mode: Read, ..) | Stat(..) => Failed(NotFound),
+            Released(..) => continue,
+            _ => fail(
+                "a refused Store directory received a mutation or a probe of the wrong handle"),
+        }
+        result.unwrap(provide.reply(mut served, take call, provide.dir_reply(reply)))
+    }
+    probes
+}
+
+fn assert_directory_refusal[T](take answer: Result[T, Error], error: bool) {
+    match take answer {
+        Error(Io(Other(5))) if error => (),
+        Error(WindowsBacked(text)) if !error => {
+            assert(string.contains(text, "Store"))
+            assert(string.contains(text, "~/src"))
+        },
+        _ => fail("the Store entry did not propagate the directory classification"),
+    }
+}
+
+fn assert_directory_scratch[T](take answer: Result[T, DeployError], error: bool) {
+    match take answer {
+        Error(Scratch(take cause)) => {
+            let refused: Result[(), Error] = Error(take cause)
+            assert_directory_refusal(take refused, error)
+        },
+        _ => fail("the Store mutation did not refuse its destination"),
+    }
+}
+
+@test
+fn store_directory_admission_refuses_before_mutation(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
+    let native = disk_test_directory(d)
+    let backup = disk_test_directory(d)
+    let options = writer_opening(Directory, 2147483648u64, default_settings())
+    let mut writer = open(tasks, native, c, r, options)?
+    let attempt = restore_attempt(r)
+    let _ = result.unwrap(
+        export_copy(result.unwrap(begin_backup(mut writer, backup, b"mount-check-law!"))))
+    close(take writer)?
+    for error in [false, true] {
+        let (root, port) = provide.dir(bytes 4096)
+        let server = task.spawn(tasks, bytes 65536, AdmissionPort(port: take port, error),
+            directory_admission_serve)
+        let alias = result.unwrap(host.open_dir(root, "alias"))
+        assert_directory_refusal(open(tasks, alias, c, r, options), error)
+        let mut existing: Opening = clone(options)
+        existing.evolution = Some(EvolutionOpen(describe_magic: 0, describe_layout: 0, plan: Some((
+            list.new(), list.new()))))
+        assert_directory_refusal(open(tasks, alias, c, r, existing), error)
+        assert_directory_refusal(repair_open(tasks, alias, backup, c, r), error)
+        assert_directory_refusal(cleanup_directory(alias, c, default_settings(), None), error)
+        assert_directory_scratch(restore(tasks, backup, alias, c, r, options, Latest, attempt),
+            error)
+        assert_directory_scratch(prepare_backup(native, alias, c), error)
+        match prepare_backup(alias, native, c) {
+            Error(Store(take cause)) => {
+                let refused: Result[(), Error] = Error(take cause)
+                assert_directory_refusal(take refused, error)
+            },
+            _ => fail("offline backup tried to create a source LOCK"),
+        }
+        match open_read_only(host.read_only(alias), c, options) {
+            Error(NotFound) => (),
+            _ => fail("the read-only recovery unexpectedly classified the directory"),
+        }
+        match prepare(host.read_only(alias), c, Check) {
+            Error(Io(NotFound)) => (),
+            _ => fail("the read-only check unexpectedly classified or created a LOCK"),
+        }
+        drop(take alias)
+        drop(take root)
+        assert(result.unwrap(task.join(take server)) == 7)
+    }
+    Ok(())
+}
+
+@test
+fn store_directory_admission_native(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let target = disk_test_directory(d)
+    let options = writer_opening(Directory, 2147483648u64, default_settings())
+    let writer = open(tasks, target, c, r, options)?
+    let id = identity(writer)
+    close(take writer)?
+    let readonly = open_read_only(host.read_only(target), c, options)?
+    let (observed, _, _) = read.read_only_identity(readonly.inner)
+    assert(store_key_from_rep(observed) == id)
+    let _ = prepare(host.read_only(target), c, Check)?
+    Ok(())
+}

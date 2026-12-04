@@ -212,6 +212,7 @@ impl Directory {
                     check_overlap(&supplied, source)?;
                 }
             }
+            wsl_storage::reject_destination(&supplied, "Store")?;
             fs::create_dir_all(&supplied)?;
             let dir = open_dir(&supplied)?;
             wsl_storage::reject_opened(&supplied, "Store", &dir)?;
@@ -230,6 +231,7 @@ impl Directory {
             }
             (path, dir)
         } else {
+            wsl_storage::reject_opened(&stores, "Store parent", &open_dir(&stores)?)?;
             let (number, path) = next_directory(&stores)?;
             let dir = open_dir(&path)?;
             wsl_storage::reject_opened(&path, "Store", &dir)?;
@@ -385,6 +387,7 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
     if !owned(&dir, path)? {
         return Ok(());
     }
+    wsl_storage::reject_opened(path, "retired Store", &dir)?;
     let (device, inode) = id(&dir)?;
     let supervisor = open_regular(&runtime.join(format!("{device}-{inode}.lock")), true)?;
     if !try_lock(&supervisor)? || !try_lock(&dir)? {

@@ -5,7 +5,7 @@ use super::{
     pitr_decision::StorePlan,
     store_process,
 };
-use crate::operator::Ask;
+use crate::{host::wsl_storage, operator::Ask};
 use hirsel_cli_args::{Request, StoreOption as O};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
@@ -394,34 +394,29 @@ impl RestorePlan {
                 .as_encoded_bytes(),
         )
         .map_err(|_| Failure::input("to", "invalid path"))?;
-        use std::os::fd::{AsRawFd, FromRawFd};
-        if create && self.existing_destination.is_none() {
-            // SAFETY: par owns the directory and name is one NUL-terminated component.
-            if unsafe { libc::mkdirat(par.as_raw_fd(), name.as_ptr(), 0o700) } < 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() != io::ErrorKind::AlreadyExists {
-                    return Err(Failure::io(e));
-                }
-            }
-            par.sync_all().map_err(Failure::io)?;
-        }
-        // SAFETY: openat resolves the final component under the checked directory.
-        let fd = unsafe {
-            libc::openat(
-                par.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        use rustix::fs::{Mode, OFlags, mkdirat, openat};
+        let open = || {
+            openat(
+                &par,
+                name.as_c_str(),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
             )
         };
-        if fd < 0 {
-            let e = io::Error::last_os_error();
-            if !create && e.kind() == io::ErrorKind::NotFound {
-                return Ok(None);
+        let to = match open() {
+            Ok(dir) => File::from(dir),
+            Err(rustix::io::Errno::NOENT) if !create => return Ok(None),
+            Err(rustix::io::Errno::NOENT) if self.existing_destination.is_none() => {
+                wsl_storage::reject_opened(&self.destination, "Store restore target", &par)
+                    .map_err(Failure::io)?;
+                match mkdirat(&par, name.as_c_str(), Mode::RWXU) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                    Err(e) => return Err(Failure::io(e.into())),
+                }
+                File::from(open().map_err(|e| Failure::io(e.into()))?)
             }
-            return Err(Failure::io(e));
-        }
-        // SAFETY: openat returned a fresh owned descriptor.
-        let to = unsafe { File::from_raw_fd(fd) };
+            Err(e) => return Err(Failure::io(e.into())),
+        };
         let actual = DirectoryId::read(&to)?;
         if self
             .existing_destination
@@ -430,6 +425,13 @@ impl RestorePlan {
             || self.source_dir == actual
         {
             return Err(Failure::input("to", "destination identity changed"));
+        }
+        if create {
+            wsl_storage::reject_opened(&self.destination, "Store restore target", &to)
+                .map_err(Failure::io)?;
+            if self.existing_destination.is_none() {
+                par.sync_all().map_err(Failure::io)?;
+            }
         }
         Ok(Some(to))
     }

@@ -6,6 +6,11 @@ use std::os::{fd::AsFd, unix::fs::OpenOptionsExt};
 /// For a missing destination, inspect the nearest directory its creation would write to.
 #[cfg(target_os = "linux")]
 pub(crate) fn destination(path: &Path) -> Option<&'static str> {
+    inspect_destination(path).ok().flatten()
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_destination(path: &Path) -> io::Result<Option<&'static str>> {
     for parent in path.ancestors() {
         let parent = if parent.as_os_str().is_empty() {
             Path::new(".")
@@ -20,10 +25,10 @@ pub(crate) fn destination(path: &Path) -> Option<&'static str> {
             Ok(dir) => return opened(&dir),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             // The caller reports its usual path or permission error.
-            Err(_) => return None,
+            Err(_) => return Ok(None),
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -31,28 +36,44 @@ pub(crate) fn destination(_: &Path) -> Option<&'static str> {
     None
 }
 
+#[cfg(not(target_os = "linux"))]
+fn inspect_destination(_: &Path) -> io::Result<Option<&'static str>> {
+    Ok(None)
+}
+
 #[cfg(target_os = "linux")]
-fn opened(file: &File) -> Option<&'static str> {
+fn opened(file: &File) -> io::Result<Option<&'static str>> {
     #[cfg(test)]
     if let Some(probe) = TEST_MOUNT.get() {
         return probe(file);
     }
     hirsel_rt_host::host::linux::wsl_mount::windows_backed(file.as_fd())
-        .ok()
-        .flatten()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn opened(_: &File) -> Option<&'static str> {
-    None
+fn opened(_: &File) -> io::Result<Option<&'static str>> {
+    Ok(None)
 }
 
 pub(crate) fn reject_destination(path: &Path, use_for: &str) -> io::Result<()> {
-    reject(path, use_for, destination(path))
+    reject(path, use_for, inspect_destination(path)?)
 }
 
 pub(crate) fn reject_opened(path: &Path, use_for: &str, directory: &File) -> io::Result<()> {
-    reject(path, use_for, opened(directory))
+    reject(path, use_for, opened(directory)?)
+}
+
+pub(crate) fn create_store_dir_all(path: &Path) -> io::Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    reject_destination(path, "Store")?;
+    std::fs::create_dir_all(path)?;
+    let dir = open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    reject_opened(path, "Store", &File::from(dir))
 }
 
 fn reject(path: &Path, use_for: &str, mount: Option<&str>) -> io::Result<()> {
@@ -69,7 +90,7 @@ fn reject(path: &Path, use_for: &str, mount: Option<&str>) -> io::Result<()> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-type Probe = fn(&File) -> Option<&'static str>;
+type Probe = fn(&File) -> io::Result<Option<&'static str>>;
 
 #[cfg(all(test, target_os = "linux"))]
 thread_local! {
@@ -90,12 +111,12 @@ pub(crate) fn with_test_mount<T>(probe: Probe, check: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) fn test_windows_drive(file: &File) -> Option<&'static str> {
-    let mounted = std::fs::read_link(hirsel_host_tools::fd_path(file).unwrap()).unwrap();
-    mounted
+pub(crate) fn test_windows_drive(file: &File) -> io::Result<Option<&'static str>> {
+    let mounted = std::fs::read_link(hirsel_host_tools::fd_path(file)?)?;
+    Ok(mounted
         .components()
         .any(|part| part.as_os_str() == "Windows drive")
-        .then_some("9p")
+        .then_some("9p"))
 }
 
 #[cfg(all(test, target_os = "linux"))]

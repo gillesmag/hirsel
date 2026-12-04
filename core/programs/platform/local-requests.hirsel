@@ -35,6 +35,7 @@ fn store_text(which: String, e: store.Error) -> String {
         Limit(Transaction) => string.push(mut s, "a transaction over its frame limit"),
         Limit(_) => string.push(mut s, "a store limit"),
         Io(_) => string.push(mut s, "io"),
+        WindowsBacked(text) => string.push(mut s, text),
         Poisoned(_) => string.push(mut s, "poisoned"),
         Conflict(name) => {
             string.push(mut s, "conflict on ")
@@ -165,6 +166,12 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
     }
     let mut db = match take bucket_session {
         None => {
+            store.require_writable_directory(a.root, name) ?=> |e| Failed(
+                store_text("session store parent: ", e))
+            if let Ok(existing) = std.dir.narrow(a.root, name) {
+                store.require_writable_directory(existing, name) ?=> |e| Failed(
+                    store_text("session store: ", e))
+            }
             let _ = map.remove(mut a.workdirs, name)
             let _ = std.dir.remove_all(a.root, name)
             if let Error(_) = std.dir.create_dir(a.root, name) {

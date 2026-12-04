@@ -1,6 +1,7 @@
 // Ships the whole preparation; later catch-up rounds ship ROUND deltas onto it.
 pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
     take target: PreparedTarget, take plan_digest: Bytes) -> Result[(), DeployError] waits {
+    scratch_result(require_writable_directory(d, "Store preparation target"))?
     if list.len(plan_digest) != 32u64 {
         return Error(ImportMalformed)
     }

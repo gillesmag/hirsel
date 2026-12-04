@@ -150,6 +150,7 @@ pub fn begin_export(mut db: Db, tasks: Tasks, scratch: Dir, take attempt: Bytes,
 
 pub fn begin_export_copy(mut db: Db, scratch: Dir, take attempt: Bytes, activation: u64) -> Result[
     ExportCopy, DeployError] waits {
+    scratch_result(require_writable_directory(scratch, "Store export scratch"))?
     begin_copy(mut db, Scratch(scratch), take attempt, Some(activation))
 }
 
@@ -157,6 +158,7 @@ pub fn begin_export_copy(mut db: Db, scratch: Dir, take attempt: Bytes, activati
 // activation. The caller runs export_copy, then release_export.
 pub fn begin_backup(mut db: Db, target: Dir, take attempt: Bytes) -> Result[ExportCopy,
     DeployError] waits {
+    scratch_result(require_writable_directory(target, "Store backup target"))?
     begin_copy(mut db, Target(target), take attempt, None)
 }
 
@@ -294,6 +296,7 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
     // Past 1/100 of what a full copy re-reads, the Memory and Tiered bytes,
     // replaying costs more than copying again (§3.5a).
     if tail > int.saturating_add(db.accounting.resident, db.accounting.tiered) / 100 {
+        scratch_result(require_writable_directory(scratch, "Store export scratch"))?
         release_export(mut db, attempt)
         let renewed = begin_copy(mut db, Scratch(scratch),
             deploy_result(failure_result_from_rep(types.copied(attempt)))?, Some(lease.activation))?
@@ -324,6 +327,7 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
 // Bucket the resealed GROUP frames from the entries committed since the
 // previous round (including across checkpoints) plus any direct blob packs.
 pub fn copy_export_tail(take tail: ExportTail, to: Dir) -> Result[u64, DeployError] waits {
+    scratch_result(require_writable_directory(to, "Store export target"))?
     let ExportTail(frame_batch, source: take source, stamp: take stamp, terminal: terminal,
         end: end, steps: take steps) = take tail
     let id = StoreId(hi: stamp.store_hi, lo: stamp.store_lo)

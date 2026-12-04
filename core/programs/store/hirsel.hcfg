@@ -400,6 +400,7 @@ pkg_v1.Package(
             ("manifest_manifest_page_laws_2_white_box.hirsel", "manifest"),
             ("manifest_manifest_page_laws_white_box.hirsel", "manifest"),
             ("store_capture_laws.hirsel", "store"),
+            ("store_directory_admission_laws.hirsel", "store"),
             ("store_trust_laws.hirsel", "store"),
             ("store_size_laws.hirsel", "store"),
             ("location_laws.hirsel", "store"),
@@ -551,6 +552,8 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
+            ("store@1/store/store_directory_admission_refuses_before_mutation", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/store_directory_admission_native", TestRun(root_limit: Some(268435456))),
             ("store@1/store/journal_follow_publishes_once", TestRun(root_limit: Some(134217728))),
             ("store@1/store/journal_follow_publishes_byte_cap_prefix", TestRun(root_limit: Some(134217728))),
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
