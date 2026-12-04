@@ -1,6 +1,28 @@
-# Logs
+# Logs and crash dumps
 *.log
 *.log.*
+*.dmp
+*.dump
+!/core/programs/store/corpus/**/*.dump
+
+# Scratch directories and temporary files
+/scratch/
+/tmp/
+*.tmp
+*.temp
+
+# Native build debris. Keep checked-in archive input fixtures visible.
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+!/core/front/cases/ffi/admission/*.a
+!/core/programs/ffi_laws/libffi_laws*.a
+!/core/programs/store/corpus/**/MANIFEST.a
 
 # Cargo build output
 /target/
