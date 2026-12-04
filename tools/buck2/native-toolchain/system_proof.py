@@ -29,6 +29,7 @@ def darwin_symbols(clang, lld, kit, work):
     for library, symbol in (
         ("QuartzCore", "_OBJC_CLASS_$_CAMetalLayer"),
         ("Foundation", "_OBJC_CLASS_$_NSMutableData"),
+        ("Foundation", "_OBJC_CLASS_$_NSOperationQueue"),
         ("AudioToolbox", "_AudioUnitRender"),
         ("CoreFoundation", "_NSRunLoopCommonModes"),
     ):

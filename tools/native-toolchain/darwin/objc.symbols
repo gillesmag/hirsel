@@ -15,6 +15,7 @@
     "_objc_autoreleaseReturnValue": {"kind":"function"},
     "_objc_copyWeak": {"kind":"function"},
     "_objc_destroyWeak": {"kind":"function"},
+    "_objc_enumerationMutation": {"kind":"function"},
     "_objc_getClass": {"kind":"function"},
     "_objc_getProtocol": {"kind":"function"},
     "_objc_initWeak": {"kind":"function"},
