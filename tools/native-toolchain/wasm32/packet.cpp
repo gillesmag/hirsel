@@ -753,7 +753,7 @@ struct PacketKey {
 //
 // A handle is (issue << 32) | (slot + 1). Issue numbers come from one counter
 // shared by all three tables, so a handle names exactly one live resource.
-// Release zeroes the whole slot, including its issue number.
+// Release and reset zero slots. The issue counter lasts for the instance.
 
 constexpr size_t SCHEDULES = 16;
 constexpr size_t SEALERS = 16;
@@ -790,12 +790,11 @@ struct OpenerSlot {
 ScheduleSlot schedules[SCHEDULES];
 SealerSlot sealers[SEALERS];
 OpenerSlot openers[OPENERS];
-uint32_t next_issue;
+uint32_t last_issue;
 
 uint64_t issue(uint32_t *slot_issue, size_t slot) {
-    if (++next_issue == 0) next_issue = 1;
-    *slot_issue = next_issue;
-    return (uint64_t)next_issue << 32 | (slot + 1);
+    *slot_issue = ++last_issue;
+    return (uint64_t)last_issue << 32 | (slot + 1);
 }
 
 template <typename Slot, size_t N>
@@ -808,7 +807,8 @@ Slot *find(Slot (&table)[N], uint64_t handle) {
 }
 
 template <typename Slot, size_t N>
-size_t free_slot(Slot (&table)[N]) {
+size_t available_slot(Slot (&table)[N]) {
+    if (last_issue == UINT32_MAX) return N;
     for (size_t i = 0; i < N; i++)
         if (table[i].issue == 0) return i;
     return N;
@@ -867,7 +867,7 @@ uint64_t hirsel_core_packet_import_traffic(uint64_t profile, uint64_t suite, uin
     if (profile >= PROFILES || suite >= SUITES || profile != PROFILE_TLS13 ||
         suite != SUITE_AES128_GCM)
         return answer(result, INVALID | CUSTODY_RETURNED, 0, 0);
-    size_t slot = free_slot(schedules);
+    size_t slot = available_slot(schedules);
     if (slot == SCHEDULES)
         return answer(result, CAPACITY | CUSTODY_RETURNED, SCHEDULE_CHARGE, 0);
     if (secret_len != SECRET_LEN) {
@@ -892,7 +892,7 @@ uint64_t hirsel_core_packet_sealer(uint64_t schedule, uint64_t space, uint64_t d
     if (space >= SPACE_COUNT || space != SPACE_APPLICATION) return answer(result, INVALID, 0, 0);
     if (s->direction != SEND || domain != 0) return answer(result, INVALID, 0, 0);
     if (s->sealer_issued) return answer(result, ISSUED, 0, 0);
-    size_t slot = free_slot(sealers);
+    size_t slot = available_slot(sealers);
     if (slot == SEALERS) return answer(result, CAPACITY, CIPHER_CHARGE + DOMAIN_CHARGE, 0);
     SealerSlot *t = &sealers[slot];
     t->key.setup(s->key, s->iv);
@@ -911,7 +911,7 @@ uint64_t hirsel_core_packet_opener(uint64_t schedule, uint64_t space, uint64_t *
     if (!s) return answer(result, FAULT, 0, 0);
     if (space >= SPACE_COUNT || space != SPACE_APPLICATION) return answer(result, INVALID, 0, 0);
     if (s->direction != RECEIVE) return answer(result, INVALID, 0, 0);
-    size_t slot = free_slot(openers);
+    size_t slot = available_slot(openers);
     if (slot == OPENERS) return answer(result, CAPACITY, CIPHER_CHARGE, 0);
     OpenerSlot *t = &openers[slot];
     t->key.setup(s->key, s->iv);
@@ -1005,6 +1005,13 @@ uint64_t hirsel_core_packet_opener_release(uint64_t handle) {
     if (!t) return FAULT;
     wipe(t, sizeof(*t));
     return OK;
+}
+
+// The compute instance is idle. No packet operation or drop is in flight.
+void hirsel_core_packet_reset(void) {
+    wipe(schedules, sizeof(schedules));
+    wipe(sealers, sizeof(sealers));
+    wipe(openers, sizeof(openers));
 }
 
 }  // extern "C"

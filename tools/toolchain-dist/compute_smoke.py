@@ -671,6 +671,8 @@ if __name__ == '__main__':
         subprocess.run([compiler, 'core-product', '--install', root, '--target', os.environ['HIRSEL_NATIVE_TARGET'],
                         '--runtime', runtime, '--link-kit', link_kit], env=env, check=True)
         shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
+        packet_oracle = Path(os.environ['HIRSEL_WASM_PACKET_ORACLE']).resolve()
+        subprocess.run([packet_oracle, root / 'compute'], env=env, check=True)
         shutil.copyfile(os.environ['HIRSEL_RESERVATION_PACKAGE'], root / 'core-packages/reservation-1.hpkg')
         node = Path(os.environ['HIRSEL_NODE']).resolve()
         check_reservation(root / 'hirsel', scratch, env, node)

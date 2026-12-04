@@ -1,9 +1,10 @@
 //! Qualify the freestanding Tls13(Aes128GcmSha256) packet provider against hirsel-core-net.
 //!
-//! Builds `tools/native-toolchain/wasm32/packet.cpp` with the compute kit under the
-//! runtime archive's flags, links it with fixed memory and no imports, then runs it
-//! in raw Wasmtime beside the native schedule, sealer and opener.
-//! Usage: wasm_packet CHECKOUT COMPUTE_KIT
+//! Links the installed compute runtime with the shared linker and fixed memory,
+//! then runs its packet operations in Wasmtime beside the native providers.
+//! Usage: wasm_packet INSTALLED_COMPUTE_KIT
+#[path = "wasm_packet/lifecycle.rs"]
+mod lifecycle;
 #[path = "wasm_packet/native.rs"]
 mod native;
 #[path = "wasm_packet/vectors.rs"]
@@ -42,6 +43,7 @@ const ENTRIES: &[&str] = &[
     "hirsel_core_packet_schedule_release",
     "hirsel_core_packet_sealer_release",
     "hirsel_core_packet_opener_release",
+    "hirsel_core_packet_reset",
 ];
 
 // Provider codes. Refusal tags are the native adapters' (media::schedule::refusal,
@@ -110,10 +112,10 @@ impl Answer {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [checkout, kit] = &args[..] else {
-        return Err("expected CHECKOUT COMPUTE_KIT".into());
+    let [kit] = &args[..] else {
+        return Err("expected INSTALLED_COMPUTE_KIT".into());
     };
-    let bytes = build(Path::new(checkout), &ComputeKit::open(Path::new(kit))?)?;
+    let bytes = build(&ComputeKit::open(Path::new(kit))?)?;
     let engine = Engine::default();
     let module = structure(&engine, &bytes)?;
     let fresh = || Wasm::new(&engine, &module);
@@ -127,57 +129,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     capacity(&mut fresh()?);
     isolation(&mut fresh()?, &mut fresh()?);
     zeroization(&mut fresh()?);
+    lifecycle::reset_and_exhaustion(&mut fresh()?);
     println!(
-        "wasm_packet: {} vectors and the provider rules match hirsel-core-net",
+        "wasm_packet: {} vectors match hirsel-core-net, provider rules and reset/exhaustion passed",
         vectors::VECTORS.len()
     );
     Ok(())
 }
 
-fn build(checkout: &Path, kit: &ComputeKit) -> Result<Vec<u8>, Box<dyn Error>> {
+fn build(kit: &ComputeKit) -> Result<Vec<u8>, Box<dyn Error>> {
     let kit = kit.directory();
-    let units = checkout
-        .canonicalize()?
-        .join("tools/native-toolchain/wasm32");
+    let prefix = kit
+        .parent()
+        .ok_or("the compute kit needs its installed prefix")?;
     let dir = tempfile::tempdir()?;
-    let mut objects = Vec::new();
-    for unit in ["packet", "sha"] {
-        let object = dir.path().join(format!("{unit}.bc"));
-        // The runtime archive's C++ flags, with the kit's headers in place of the LLVM tree.
-        run(Command::new(kit.join("bin/clang"))
-            .current_dir(&units)
-            .env("LD_LIBRARY_PATH", kit.join("lib"))
-            .args([
-                "--driver-mode=g++",
-                "--no-default-config",
-                "--target=wasm32-unknown-unknown",
-                "-mcpu=mvp",
-                "-mbulk-memory",
-                "-msign-ext",
-                "-mnontrapping-fptoint",
-                "-ffreestanding",
-                "-ffp-contract=off",
-                "-Oz",
-                "-flto=full",
-                "-c",
-                "-std=c++17",
-                "-fno-exceptions",
-                "-fno-rtti",
-                "-nostdinc",
-                "-isystem",
-            ])
-            .arg(kit.join("include"))
-            .arg(format!("{unit}.cpp"))
-            .arg("-o")
-            .arg(&object))?;
-        objects.push(object);
-    }
     let wasm = dir.path().join("packet.wasm");
     let memory = PAGES * 65536;
     // The product link profile (compute/raw.rs LINK_PROFILE) with fixed memory.
-    run(Command::new(kit.join("bin/wasm-ld"))
+    run(Command::new(prefix.join("bin/ld.lld"))
+        .env_clear()
         .env("LD_LIBRARY_PATH", kit.join("lib"))
         .args([
+            "-flavor",
+            "wasm",
             "--no-entry",
             "--gc-sections",
             "--strip-all",
@@ -189,7 +163,7 @@ fn build(checkout: &Path, kit: &ComputeKit) -> Result<Vec<u8>, Box<dyn Error>> {
         .args(ENTRIES.iter().map(|name| format!("--export={name}")))
         .arg(format!("--initial-memory={memory}"))
         .arg(format!("--max-memory={memory}"))
-        .args(&objects)
+        .arg(kit.join("compute-rt.a"))
         .arg("-o")
         .arg(&wasm))?;
     Ok(std::fs::read(wasm)?)
@@ -236,6 +210,7 @@ struct Wasm {
     #[allow(clippy::type_complexity)]
     open: TypedFunc<(u64, u64, u64, u32, u64, u32, u64, u32, u64, u32, u64, u32), u64>,
     release: [TypedFunc<u64, u64>; 3],
+    reset: TypedFunc<(), ()>,
 }
 
 impl Wasm {
@@ -265,6 +240,7 @@ impl Wasm {
             f(ENTRIES[5])?,
         );
         let release = [f(ENTRIES[6])?, f(ENTRIES[7])?, f(ENTRIES[8])?];
+        let reset = f("hirsel_core_packet_reset")?.typed(&store)?;
         Ok(Self {
             import: import.typed(&store)?,
             sealer: sealer.typed(&store)?,
@@ -277,6 +253,7 @@ impl Wasm {
                 release[1].typed(&store)?,
                 release[2].typed(&store)?,
             ],
+            reset,
             store,
             memory,
         })
@@ -405,6 +382,10 @@ impl Wasm {
 
     fn release(&mut self, kind: usize, handle: u64) -> u64 {
         self.release[kind].call(&mut self.store, handle).unwrap()
+    }
+
+    fn reset(&mut self) {
+        self.reset.call(&mut self.store, ()).unwrap();
     }
 
     fn snapshot(&self) -> Vec<u8> {
