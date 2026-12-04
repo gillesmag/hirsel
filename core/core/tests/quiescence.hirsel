@@ -136,8 +136,8 @@ fn idle_past_connection_waits_across_units(tasks: Tasks) -> u32 waits {
     let waiter = task.spawn(tasks, bytes 65536, take poked, conn_waiter)
     let backs: Result[(Client[Client[u32]], Inbox[Client[u32]]), Capacity] = conn.new(1, bytes 0)
     let (back, take answers) = result.unwrap(take backs)
-    let helper = result.unwrap(task.spawn_unit(tasks, bytes 4096, Across(back: take back,
-        poke: take poke), across_helper))
+    let helper = result.unwrap(
+        task.spawn_unit(tasks, bytes 4096, Across(back: take back, poke: take poke), across_helper))
     let there = result.unwrap(conn.receive(answers))
     host.sleep_until(c, 1000000)
     send_last(take there, 7u32)
@@ -146,4 +146,22 @@ fn idle_past_connection_waits_across_units(tasks: Tasks) -> u32 waits {
     result.unwrap(channel.send(stop, ()))
     result.unwrap(task.join(take driver))
     got + sent
+}
+
+// An idle host listener leaves the net poller installed. The internal connection
+// waiter must still let the served port return None before the root sends its reply.
+// test-net: Listen 127.0.0.1/32 1-65535
+// expect: run served_port_quiesces_with_host_listener(network) = true
+fn served_port_quiesces_with_host_listener(n: Net, _real: Clock, tasks: Tasks) -> bool waits {
+    let (listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
+    let made: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
+    let (client, take inbox) = result.unwrap(take made)
+    let waiter = task.spawn(tasks, bytes 65536, take inbox, conn_waiter)
+    let (_, port) = provide.dir(bytes 64)
+    let server = task.spawn(tasks, bytes 65536, take port, idle_server)
+    let ended = result.unwrap(task.join(take server))
+    result.unwrap(conn.send(client, 7u32))
+    let got = result.unwrap(task.join(take waiter))
+    let _ = take listener
+    ended && got == 7
 }

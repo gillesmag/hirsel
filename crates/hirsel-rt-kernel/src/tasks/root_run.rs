@@ -696,7 +696,9 @@ impl RunPtr {
                             && run.cancels.is_empty()
                             && !run.readies.has_pending()
                             && !(untied && crate::units::has_xready())
-                            && (run.has_outside_wait() || run.lang_waits());
+                            // A connection between Units participates in run quiescence,
+                            // even when a previous host operation opened the net poller.
+                            && run.has_outside_wait();
                         if wait_for_net {
                             trim_run_heap(root);
                         }
