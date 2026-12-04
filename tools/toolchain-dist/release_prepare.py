@@ -129,6 +129,21 @@ def seal(directory, request, checkout, lock, timed):
 def prepare(queue, directory, request, lock):
     if ready := read_json(directory / "ready.json"):
         return ready
+    status = directory / "preparation.json"
+    started = time.time()
+    write_json(status, {"started_at": started, "result": "running"})
+    try:
+        ready = build_candidate(queue, directory, request, lock)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        write_json(status, {"started_at": started, "finished_at": time.time(),
+                            "result": "failed", "reason": str(error)})
+        raise
+    write_json(directory / "ready.json", ready)
+    write_json(status, {"started_at": started, "finished_at": time.time(), "result": "ready"})
+    return ready
+
+
+def build_candidate(queue, directory, request, lock):
     check(available_memory() >= MEMORY_FLOOR, "release builder is short of memory")
     check(shutil.disk_usage(directory).free >= 12 * 1024**3, "release builder needs 12 GiB free")
     for scratch in directory.iterdir():
@@ -148,7 +163,6 @@ def prepare(queue, directory, request, lock):
         builds = {X86: x86_build.result(), ARM: arm_build.result()}
     ready = seal(directory, request, x86, lock, {"gates": proven, "builds": builds})
     ready["attempt_seconds"] = round(time.monotonic() - started, 3)
-    write_json(directory / "ready.json", ready)
     return ready
 
 

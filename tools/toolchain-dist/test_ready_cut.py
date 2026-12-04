@@ -123,6 +123,19 @@ class ReadyCutTest(unittest.TestCase):
         self.assertEqual(self.queue.ready_canary(later, time.time())[1]["commit"], later)
         self.assertEqual(self.queue.ready_canary(later, time.time(), self.first)[1]["commit"], self.first)
 
+    def test_exact_status_persists_a_failed_attempt_and_keeps_original_request_on_retry(self):
+        tag = self.tag(self.first)
+        with patch.object(release_prepare, "build_candidate", side_effect=ValueError("build failed")):
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                self.main("prepare", "canary", self.first, tag)
+        directory, request = self.queue.get(tag)
+        self.assertEqual(read_json(directory / "preparation.json")["result"], "failed")
+        self.assertFalse((directory / "ready.json").exists())
+        with patch.object(release_prepare, "build_candidate", return_value={"candidate": request}):
+            self.main("prepare", "canary", self.first, tag)
+        self.assertEqual(self.queue.get(tag)[1], request)
+        self.assertEqual(read_json(directory / "preparation.json")["result"], "ready")
+
     def test_interrupted_public_install_resumes_once_with_original_clock(self):
         directory, request = self.ready()
         promote = self.controller["promote"]

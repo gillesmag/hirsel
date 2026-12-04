@@ -190,7 +190,8 @@ def main():
         write_json(directory / "local-install.json", timing)
         display(dict(candidate=request, local_install=timing))
     else:
-        display(dict(candidate=request, evidence=read_json(directory / "ready.json"),
+        display(dict(candidate=request, preparation=read_json(directory / "preparation.json"),
+                     evidence=read_json(directory / "ready.json"),
                      local_install=read_json(directory / "local-install.json"),
                      publication=read_json(directory / "promotion.json")))
 
