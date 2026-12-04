@@ -180,15 +180,13 @@ fn sse_law_render(batch: HttpRenderBatch, previous: Bytes) -> HttpRendered {
 fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute[()]] {
     let mut handlers: List[HttpHandlerRoute[()]] = list.new()
     if key == app_http_law_query_key() {
-        // A render uses 216 B (128 B image, 32 B event, 32 B isolate cell, 24 B returned pair).
-        // A delta retains the 128 B previous image, so its render uses 344 B.
-        // The one-row complete stages at 32 + 60 = 92 B. The insert delta stages at
-        // 40 + 56 = 96 B. A delete omits the value length, so its delta stages at 32 + 56 = 88 B.
-        // "/short-delta" fits the complete at 216 + 92 = 308 B and leaves no room for a delta.
-        // "/short-initial" is 8 B below that. "/render" fits the insert at 344 + 96 = 440 B.
-        // "/stall" fits a delete rendered while two deletes are staged (344 + 2 * 88 = 520 B).
-        for (path, allowance) in [("/render", 440u64), ("/short-initial", 300u64), ("/short-delta",
-            308u64), ("/stall", 520u64)] {
+        // A render needs 192 B: a 128 B image, a 32 B event and a 32 B isolate cell.
+        // The one-row Complete reserves 92 B (32 + 60), so it fits at 284 B and refuses at 283 B.
+        // An insert Delta retains the 128 B previous image and reserves 96 B (40 + 56), so it fits at 416 B.
+        // A delete Delta omits the value length and reserves 88 B (32 + 56).
+        // The first of two staged deletes fits at 496 B (128 + 2 * 88 + 192).
+        for (path, allowance) in [("/render", 416u64), ("/short-initial", 283u64), ("/short-delta",
+            284u64), ("/stall", 496u64)] {
             let selected = HttpRenderer(allowance, steps: DEFAULT_STEPS, render: sse_law_render,
                 withdraw: arc.new(std.http.copy_bytes(string.as_bytes(SSE_LAW_WITHDRAW))))
             let mut allowed: List[Bytes] = list.new()
@@ -235,9 +233,17 @@ fn sse_law_rendered(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         sse_law_render_rows(events, 1u64, true, take rows)
         result.unwrap(std.http_client.finish_request(mut client, 65536u64))
         if path == "/short-initial" {
-            if std.http_client.status(std.http_client.head(client)) != 503u16 || sse_law_body(
-                mut client) != b"{\"refused\":\"reset\"}" {
-                fail("render overflow committed headers before the initial complete")
+            let status = std.http_client.status(std.http_client.head(client))
+            if status != 503u16 {
+                fail(
+                    "render overflow committed headers before the initial complete. Status \(status)")
+            }
+            let body = sse_law_body(mut client)
+            if body != b"{\"refused\":\"reset\"}" {
+                let mut problem = string.from(
+                    "render overflow returned an unexpected refusal. Body ")
+                string.push(mut problem, result.unwrap(string.from_utf8(take body)))
+                fail(take problem)
             }
             std.http_client.close(take client)
             continue
@@ -631,9 +637,10 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     }
     sse_law_check_read(n, c, address, sse_law_vector(vectors.empty, removed))
     std.http_client.close(take resumed)
-    let (limited_addr, take limited_stop, take limited_server, take _limited_server_owner) =
-        sse_law_start(pub_in, n, c, r, tasks, 40u64)
-    let mut reset_client = sse_law_dial(n, c, limited_addr, "/events", false)
+    // An empty Complete needs the 36-byte Batch and 16-byte Complete headers.
+    let (reset_addr, take reset_stop, take reset_server, take reset_owner) = sse_law_start(pub_in,
+        n, c, r, tasks, 52u64)
+    let mut reset_client = sse_law_dial(n, c, reset_addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut reset_client, 65536u64))
     if std.http_client.status(std.http_client.head(reset_client)) != 200u16 || sse_law_event(
         mut reset_client) != sse_law_vector(vectors.empty, removed) {
@@ -647,6 +654,11 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         fail("L16 Reset must end after one complete event")
     }
     std.http_client.close(take reset_client)
+    result.unwrap(channel.send(reset_stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take reset_server)))
+    let _ = take reset_owner
+    let (limited_addr, take limited_stop, take limited_server, take _limited_server_owner) =
+        sse_law_start(pub_in, n, c, r, tasks, 40u64)
     let mut limited = sse_law_dial(n, c, limited_addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut limited, 4096u64))
     let limited_status = std.http_client.status(std.http_client.head(limited))
@@ -823,8 +835,8 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let net_task = task.spawn(tasks, bytes 4194304u64,
         SseLawProvider(port: take port, clock: c, tasks, network: n), sse_law_sim_net)
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, random, tasks,
-        65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start_place(to, n, c, random,
+        tasks, 65536u64, 60000u64, code.describe(sse_law_place), ProvidedSockets)
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
@@ -841,10 +853,8 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     if sse_law_event(mut client) != sse_law_vector(empty, 1u64) {
         fail("L16 slow client missed initial Batch")
     }
-    let terminal = owe(mut frames, 1u64, 2u64)
-    frames.rows[terminal].body = Reset(reset_reasons(false, false))
-    result.unwrap(port_send(events, wire_event(
-        FromRunner(update(2u64, Some(list.remove(mut frames.rows, terminal)), list.new())))))
+    result.unwrap(port_send(events,
+        wire_event(FromRunner(update(2u64, Some(reset_owe(1u64, 2u64, false)), list.new())))))
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 1001u64)
     host.sleep_until(c, until)
     let mut partial: Bytes = list.with_capacity(4096u64)
@@ -878,8 +888,8 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let net_task = task.spawn(tasks, bytes 4194304u64,
         SseLawProvider(port: take port, clock: c, tasks, network: n), sse_law_sim_net)
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, random, tasks,
-        65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start_place(to, n, c, random,
+        tasks, 65536u64, 60000u64, code.describe(sse_law_place), ProvidedSockets)
     let mut client = sse_law_dial(n, c, addr, "/stall", false)
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
