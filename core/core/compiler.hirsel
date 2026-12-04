@@ -145,8 +145,8 @@ pub fn library_input(c: Compiler) -> Result[(LibraryProducer, LibraryInput), Ref
 
 fn library_input_credit(mut writer: LibraryWriter) -> Result[(), NetError] waits {
     list.clear(mut writer.credit)
-    let count = host.recv_bounded(mut writer.input, mut writer.credit, 1, Never)?
-    if count == 0 || writer.credit[0u64] != 1 {
+    let received = host.recv_bounded(mut writer.input, mut writer.credit, 1, Never)?
+    if received == 0 || writer.credit[0u64] != 1 {
         return Error(Reset)
     }
     Ok(())
@@ -185,7 +185,7 @@ fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) ->
 pub fn write_library_chunk(mut writer: LibraryWriter, chunk: Bytes) ->
     Result[(), NetError] waits {
     if list.len(chunk) == 0 || list.len(chunk) > 65536 {
-        return Error(Oversize(65536))
+        return Error(Oversize(max: 65536))
     }
     let size: u32 = int.narrow(list.len(chunk))
     send_library_frame(mut writer, size, chunk)?
