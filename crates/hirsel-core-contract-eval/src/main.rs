@@ -297,7 +297,7 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
             .map_err(|e| e.to_string())?;
             let description =
                 hirsel_sdk::Describe::read(&description).map_err(|e| e.to_string())?;
-            hirsel_sdk::write_with_frame(&description, &bytes, Path::new(out), None)
+            hirsel_sdk::write_with_frame(&description, &bytes, Path::new(out))
                 .map_err(|e| e.to_string())?;
         }
         Ok(report)
