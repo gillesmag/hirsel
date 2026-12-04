@@ -1,9 +1,28 @@
+/// The one request field a trusted peer uses to name the source.
+pub type SourceHeader: send = ForwardedFor | FlyClientIp
+
 // Only a trusted peer can name a request's source.
-pub fn policy(take prefixes: List[std.net.Prefix]) -> Option[Arc[std.http.SourcePolicy]] {
+pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader) -> Option[Arc[
+    std.http.SourcePolicy]] {
     if list.len(prefixes) == 0 {
         return None
     }
-    Some(arc.new(std.http.SourcePolicy(prefixes: take prefixes, resolve: source_for_head)))
+    let resolve: fn(Bytes, std.http1.Head, Ip, List[std.net.Prefix]) -> Result[Ip, u16] noalloc =
+        match header {
+        ForwardedFor => forwarded_for_head,
+        FlyClientIp => fly_client_head,
+    }
+    Some(arc.new(std.http.SourcePolicy(prefixes: take prefixes, resolve)))
+}
+
+fn forwarded_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) ->
+    Result[Ip, u16] noalloc {
+    source_for_head(b, h, peer, ingress, ForwardedFor)
+}
+
+fn fly_client_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) -> Result[
+    Ip, u16] noalloc {
+    source_for_head(b, h, peer, ingress, FlyClientIp)
 }
 
 pub fn parse_ip(s: String) -> Option[Ip] noalloc {
@@ -25,12 +44,15 @@ pub fn trusted(peer: Ip, ingress: List[std.net.Prefix]) -> bool noalloc {
     false
 }
 
-fn forwarded_source(b: Bytes, h: std.http1.Head) -> Result[Ip, u16] noalloc {
+fn forwarded_source(b: Bytes, h: std.http1.Head, header: SourceHeader) -> Result[Ip, u16] noalloc {
+    let name = match header {
+        ForwardedFor => string.as_bytes("x-forwarded-for"),
+        FlyClientIp => string.as_bytes("fly-client-ip"),
+    }
     let mut value: Option[std.http1.Span] = None
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if std.http1.equal_ascii(list.slice(b, f.name.start, f.name.end),
-            string.as_bytes("x-forwarded-for")) {
+        if std.http1.equal_ascii(list.slice(b, f.name.start, f.name.end), name) {
             if value != None {
                 return Error(400)
             }
@@ -48,19 +70,21 @@ fn forwarded_source(b: Bytes, h: std.http1.Head) -> Result[Ip, u16] noalloc {
 }
 
 /// Source key from a head the caller has already parsed. Error is HTTP 400.
-pub fn source_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) ->
-    Result[Ip, u16] noalloc {
+pub fn source_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix],
+    header: SourceHeader) -> Result[Ip, u16] noalloc {
     if trusted(peer, ingress) {
-        forwarded_source(b, h)
+        forwarded_source(b, h, header)
     } else {
         Ok(std.net.unmap_v4(peer))
     }
 }
 
 /// Source key for a complete HTTP request. Trusted ingress must supply one
-/// canonical XFF literal; other peers' XFF is ignored. Error is HTTP 400.
-/// O(head + ingress prefixes), no allocation. Ex: `ingress_policy.source(b, peer, ingress)`.
-pub fn source(b: Bytes, peer: Ip, ingress: List[std.net.Prefix]) -> Result[Ip, u16] noalloc {
+/// canonical literal in the selected field; other peers' fields are ignored. Error is HTTP 400.
+/// O(head + ingress prefixes), no allocation.
+/// Ex: `ingress_policy.source(b, peer, ingress, FlyClientIp)`.
+pub fn source(b: Bytes, peer: Ip, ingress: List[std.net.Prefix], header: SourceHeader) -> Result[Ip,
+    u16] noalloc {
     if !trusted(peer, ingress) {
         return Ok(std.net.unmap_v4(peer))
     }
@@ -68,5 +92,5 @@ pub fn source(b: Bytes, peer: Ip, ingress: List[std.net.Prefix]) -> Result[Ip, u
     if std.http1.request(b, mut h) != Complete {
         return Error(400)
     }
-    forwarded_source(b, h)
+    forwarded_source(b, h, header)
 }

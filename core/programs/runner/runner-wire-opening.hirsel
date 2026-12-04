@@ -139,7 +139,8 @@ fn opening_reply(input: Bytes, head: std.http1.Head, peer: Ip, config: std.wsock
     match std.wsock.upgrade_head(input, clone(head), config.origin) {
         Error(code) => (None, clone(string.as_bytes(std.wsock.refusal_head(code)))),
         Ok((current, take response)) => {
-            let ip = match ingress_policy.source_for_head(input, head, peer, proxies) {
+            let ip = match ingress_policy.source_for_head(input, head, peer, proxies,
+                ForwardedFor) {
                 Ok(ip) => ip,
                 Error(code) => return (None, clone(string.as_bytes(std.wsock.refusal_head(code)))),
             }

@@ -43,7 +43,12 @@ fn ingress_sanitized() -> Result[(), u64] {
 }
 
 fn ingress_value(b: Bytes, peer: Ip, trusted: List[std.net.Prefix]) -> (u16, u64, u64) {
-    match ingress_policy.source(b, peer, trusted) {
+    source_value(b, peer, trusted, ForwardedFor)
+}
+
+fn source_value(b: Bytes, peer: Ip, trusted: List[std.net.Prefix],
+    header: ingress_policy.SourceHeader) -> (u16, u64, u64) {
+    match ingress_policy.source(b, peer, trusted, header) {
         Ok(ip) => match std.net.v4_bits(ip) {
             Some(v) => (4, 0, int.widen(v)),
             None => {
@@ -150,7 +155,8 @@ fn ingress_keepalive_and_mapped_prefix(n: Net, c: Clock, tasks: Tasks) -> bool w
         result.unwrap(
             std.http.serve(take ingress, time, group, http_law_log(), take config, take built, ()))
     }
-    let intake: std.http.Ingress = Listeners(take listeners, ingress_policy.policy(take trusted))
+    let intake: std.http.Ingress = Listeners(take listeners,
+        ingress_policy.policy(take trusted, ForwardedFor))
     let server = task.spawn(tasks, bytes 262144,
         (take intake, take cfg, result.unwrap(std.router.build(take routes)), c, tasks), serve)
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 1000))
@@ -222,8 +228,8 @@ fn ingress_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
     let (take port, clock, tasks, network) = take job
     let config = std.sim.net.Config(queue_bytes: 1024, fragment_bytes: 1024, latency_ns: 0)
     // Maximum draws keep each send and receive whole.
-    let mut draws: List[u64] = list.with_capacity(128)
-    list.fill(mut draws, 128, 18446744073709551615u64)
+    let mut draws: List[u64] = list.with_capacity(512)
+    list.fill(mut draws, 512, 18446744073709551615u64)
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
     let mut plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0,
@@ -240,6 +246,156 @@ fn http_ingress_keepalive_and_mapped_prefix(tasks: Tasks) -> Result[(), u64] wai
     let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
     let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
     let passed = ingress_keepalive_and_mapped_prefix(n, time, tasks)
+    result.unwrap(task.join(take link))
+    result.unwrap(task.join(take ticker))
+    assert(passed)
+    Ok(())
+}
+
+// Fly sends Fly-Client-IP with one address and X-Forwarded-For as a list
+// (https://fly.io/docs/networking/request-headers/). Each mode reads only its own field.
+@test
+fn ingress_fly_client_ip_fields() -> Result[(), u64] {
+    let peer = std.net.LOCALHOST_V4
+    let mut trusted: List[std.net.Prefix] = list.new()
+    list.push(mut trusted, option.unwrap(std.net.prefix(peer, 32)))
+    let refused = (400u16, 0u64, 0u64)
+    assert(fly_value("Fly-Client-IP: 192.0.2.1\r\nX-Forwarded-For: 198.51.100.7, 10.0.0.1\r\n",
+        trusted) == (4u16, 0u64, 0xc0000201u64) && fly_value("fly-CLIENT-ip: 2001:db8::1\r\n",
+        trusted) == (6u16, 0x20010db800000000u64, 1u64) && fly_value(
+        "Fly-Client-IP: ::ffff:192.0.2.1\r\n", trusted) == (4u16, 0u64, 0xc0000201u64) && fly_value(
+        "X-Forwarded-For: 192.0.2.1\r\n", trusted) == refused && fly_value("", trusted) ==
+        refused && fly_value("Fly-Client-IP: 192.0.2.1\r\nFly-Client-IP: 192.0.2.1\r\n", trusted) ==
+        refused && fly_value("Fly-Client-IP: 192.0.2.1, 192.0.2.2\r\n", trusted) == refused &&
+        fly_value("Fly-Client-IP: 192.0.2.01\r\n", trusted) == refused && fly_value(
+        "Fly-Client-IP: 2001:0db8::1\r\n", trusted) == refused && fly_value("Fly-Client-IP: \r\n",
+        trusted) == refused && fly_value("Fly-Client-IP: unknown\r\n", trusted) == refused)
+    // The XFF mode ignores Fly-Client-IP, and an untrusted peer names only itself.
+    assert(ingress_value(ingress_request("Fly-Client-IP: 192.0.2.1\r\n"), peer, trusted) ==
+        refused && source_value(
+        ingress_request("Fly-Client-IP: 192.0.2.1\r\nX-Forwarded-For: 192.0.2.2\r\n"),
+        V4(3, 3, 3, 3), trusted, FlyClientIp) == (4u16, 0u64, 0x03030303u64))
+    Ok(())
+}
+
+fn fly_value(extra: String, trusted: List[std.net.Prefix]) -> (u16, u64, u64) {
+    source_value(ingress_request(extra), std.net.LOCALHOST_V4, trusted, FlyClientIp)
+}
+
+fn serve_fly(n: Net, c: Clock, tasks: Tasks, take trusted: List[std.net.Prefix]) -> (Task[()],
+    Addr) waits {
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 8
+    cfg.http_max = 8
+    cfg.conns_max = 8
+    cfg.ip_sockets_max = 1
+    cfg.head_max = 1024
+    cfg.pipeline_max = 1024
+    cfg.body_inline = 256
+    cfg.out_cap = 512
+    cfg.refuse_max = 0
+    cfg.handler_bytes = 4096
+    cfg.drain_max = 16
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: std.router.Builder[()] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/ok", std.router.raw(ingress_ok)))
+    let serve = fn(take job: (std.http.Ingress, std.http.Config, std.router.Router[()], Clock,
+        Tasks)) waits {
+        let (take ingress, take config, take built, time, group) = take job
+        result.unwrap(
+            std.http.serve(take ingress, time, group, http_law_log(), take config, take built, ()))
+    }
+    let intake: std.http.Ingress = Listeners(take listeners,
+        ingress_policy.policy(take trusted, FlyClientIp))
+    let server = task.spawn(tasks, bytes 262144,
+        (take intake, take cfg, result.unwrap(std.router.build(take routes)), c, tasks), serve)
+    (take server, addr)
+}
+
+fn fly_get(ip: String) -> Bytes {
+    let mut request = string.from("GET /ok HTTP/1.1\r\nHost: a\r\nFly-Client-IP: ")
+    string.push(mut request, ip)
+    string.push(mut request, "\r\nX-Forwarded-For: 198.51.100.7, 10.0.0.1\r\n\r\n")
+    clone(string.as_bytes(request))
+}
+
+fn ingress_fly_listener(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000))
+    let mut trusted: List[std.net.Prefix] = list.with_capacity(1)
+    list.push(mut trusted, option.unwrap(std.net.prefix(std.net.LOCALHOST_V4, 32)))
+    let (take server, addr) = serve_fly(n, c, tasks, take trusted)
+    // ingress_ok answers 204 only while peer_ip is still the loopback transport peer.
+    let (take r_a, take w_a) = std.net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut in_a = take r_a
+    let mut out_a = take w_a
+    if keepalive_status(mut out_a, mut in_a, fly_get("192.0.2.1"), until) != (204u16, true) {
+        let _ = task.cancel_join(take server)
+        return false
+    }
+    // Same Fly client over the per-source cap; a distinct client through the same proxy fits.
+    let over = {
+        let (take r, take w) = std.net.split(result.unwrap(host.connect(n, addr, until)))
+        let mut input = take r
+        let mut output = take w
+        keepalive_status(mut output, mut input, fly_get("192.0.2.1"), until)
+    }
+    let (take r_c, take w_c) = std.net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut in_c = take r_c
+    let mut out_c = take w_c
+    // A rekeys on keep-alive, which frees 192.0.2.1 for C.
+    if over != (503u16, true) || keepalive_status(mut out_c, mut in_c, fly_get("192.0.2.2"),
+        until) != (204u16, true) || keepalive_status(mut out_a, mut in_a, fly_get("192.0.2.3"),
+        until) != (204u16, true) || keepalive_status(mut out_c, mut in_c, fly_get("192.0.2.1"),
+        until) != (204u16, true) {
+        let _ = task.cancel_join(take server)
+        return false
+    }
+    // Missing, duplicate, list-valued and malformed fields refuse on a keep-alive head.
+    let invalid = [b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.9\r\n\r\n",
+        b"GET /ok HTTP/1.1\r\nHost: a\r\nFly-Client-IP: 192.0.2.9\r\nFly-Client-IP: 192.0.2.9\r\n\r\n",
+        b"GET /ok HTTP/1.1\r\nHost: a\r\nFly-Client-IP: 192.0.2.9, 192.0.2.8\r\n\r\n",
+        b"GET /ok HTTP/1.1\r\nHost: a\r\nFly-Client-IP: 192.0.2.09\r\n\r\n"]
+    let seeds = ["192.0.2.20", "192.0.2.21", "192.0.2.22", "192.0.2.23"]
+    for i in 0u64 .. 4u64 {
+        let (take r, take w) = std.net.split(result.unwrap(host.connect(n, addr, until)))
+        let mut input = take r
+        let mut output = take w
+        if keepalive_status(mut output, mut input, fly_get(seeds[i]), until) != (204u16, true) ||
+            keepalive_status(mut output, mut input, invalid[i], until) != (400u16, true) {
+            let _ = task.cancel_join(take server)
+            return false
+        }
+    }
+    let _ = task.cancel_join(take server)
+    // An untrusted peer's Fly-Client-IP is ignored: both sockets charge 127.0.0.1.
+    let mut elsewhere: List[std.net.Prefix] = list.with_capacity(1)
+    list.push(mut elsewhere, option.unwrap(std.net.prefix(V4(10, 0, 0, 0), 8)))
+    let (take spoofed, spoof_addr) = serve_fly(n, c, tasks, take elsewhere)
+    let (take r_s, take w_s) = std.net.split(result.unwrap(host.connect(n, spoof_addr, until)))
+    let mut in_s = take r_s
+    let mut out_s = take w_s
+    let first = keepalive_status(mut out_s, mut in_s, fly_get("192.0.2.1"), until)
+    let second = {
+        let (take r, take w) = std.net.split(result.unwrap(host.connect(n, spoof_addr, until)))
+        let mut input = take r
+        let mut output = take w
+        keepalive_status(mut output, mut input, fly_get("192.0.2.2"), until)
+    }
+    let _ = task.cancel_join(take spoofed)
+    first == (204u16, true) && second == (0u16, false)
+}
+
+// 30252: Fly-Client-IP mode through the real listener: attribution, per-source cap,
+// keep-alive rekey, refusals, untrusted spoofing, and the transport peer as peer evidence.
+@test
+fn http_ingress_fly_client_ip(tasks: Tasks) -> Result[(), u64] waits {
+    let (take world, time) = std.sim.world.new(1, 0, 0)
+    let (n, take port) = provide.net(bytes 65536)
+    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
+    let passed = ingress_fly_listener(n, time, tasks)
     result.unwrap(task.join(take link))
     result.unwrap(task.join(take ticker))
     assert(passed)
