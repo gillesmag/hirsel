@@ -436,9 +436,62 @@ fn finish_bg_cut(mut db: Db) -> Result[(), Error] waits {
     }
 }
 
-fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
+// What a threshold request for a background cut did. Only a refused worker
+// spawn hands the cut to the writer (AP16 Cut triggers): the job and its
+// buffers have unwound, and no rotation or pack frontier was sent.
+type BgCutStart = BgCutHandled | BgCutSpawnRefused(problem: Capacity)
+
+// The automatic cut a crossing requests, with the path it took (AP16).
+type ThresholdCut =
+    ThresholdBelow
+    | ThresholdBackground(started: Result[(), Error])
+    | ThresholdInline(cut: Result[Ticket, Error])
+    | ThresholdWriter(spawn: Capacity, cut: Result[Ticket, Error])
+
+fn threshold_due(db: Db) -> bool {
+    is_disk(db) && (queue_accounting(disk_state(db)).since_cut > disk_state(
+        db).options.checkpoint_bytes || object_cut_due(db))
+}
+
+fn threshold_cut(mut db: Db) -> ThresholdCut waits {
+    if !threshold_due(db) {
+        return ThresholdBelow
+    }
+    if !bg_cut_eligible(db) {
+        return ThresholdInline(cut: cut_install(mut db, NoHolderChange))
+    }
+    match start_bg_cut(mut db) {
+        Ok(BgCutHandled) => ThresholdBackground(started: Ok(())),
+        Ok(BgCutSpawnRefused(problem)) => ThresholdWriter(spawn: problem,
+            cut: cut_install(mut db, NoHolderChange)),
+        Error(take problem) => ThresholdBackground(started: Error(take problem)),
+    }
+}
+
+// AP16: a refused automatic cut is not the triggering call's failure. Its
+// pre-publication refusals, Full and the stamp draw's Limit(Ids), leave the
+// call's own outcome; I/O poison and every other error still return.
+fn threshold_refusal[T](take attempted: Result[T, Error]) -> Result[(), Error] {
+    match take attempted {
+        Ok(_) => Ok(()),
+        Error(Full(_)) => Ok(()),
+        Error(Limit(Ids)) => Ok(()),
+        Error(take problem) => Error(take problem),
+    }
+}
+
+fn threshold_result(take done: ThresholdCut) -> Result[(), Error] {
+    match take done {
+        ThresholdBelow => Ok(()),
+        ThresholdBackground(started: take started) => threshold_refusal(take started),
+        ThresholdInline(cut: take cut) => threshold_refusal(take cut),
+        ThresholdWriter(cut: take cut, ..) => threshold_refusal(take cut),
+    }
+}
+
+fn start_bg_cut(mut db: Db) -> Result[BgCutStart, Error] waits {
     let Some(ops) = bg_cut_driver(db) else {
-        return Ok(())
+        return Ok(BgCutHandled)
     }
     let spawn = ops.spawn
     let join = ops.join
@@ -448,7 +501,7 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
             BgCutRemoving(worker: take worker) => bg_cut_join_error(mut db, join(take worker))?,
             take running => {
                 put_bg_cut(mut db, take running)
-                return Ok(())
+                return Ok(BgCutHandled)
             },
         }
     }
@@ -499,9 +552,13 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
         let buffers = failure_result_from_rep(
             manifest.cut_output_buffers(cut_plan, manifest_bytes, limit))?
         Ok((take cut_plan, take buffers))
-    })?
+    })
+    // A refused plan leaves its drawn stamps consumed (AP6), as inline.
     pages.set_next_node(mut db.holders, next_stamp - 1)
-    let (take cut_plan, take buffers) = take cut_attempt
+    let (take cut_plan, take buffers) = match take cut_attempt {
+        Ok(take prepared) => take prepared,
+        Error(take problem) => return Error(take problem),
+    }
     let meta = bg_cut_manifest_meta(db, generation, seq, prev_first, next_stamp, base.account)?
     let (take rotate_tx, take rotate_rx) = failure_result_from_rep(journal.rotate_bg_pair())?
     let (take result_tx, take result_rx): (Sender[Result[BgCutDone, types.Failure]], Receiver[
@@ -524,7 +581,7 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
         rotate_wait: take rotate_rx, result_to: take result_tx, unlink_from: take unlink_rx)
     let worker = match spawn(tasks, bg_grant, take job) {
         Ok(take running) => take running,
-        Error(problem) => return Error(Full(Allocation(problem))),
+        Error(problem) => return Ok(BgCutSpawnRefused(problem)),
     }
     let previous = file_end(db)
     let cut_uncovered = queue_accounting(disk_state(db)).uncovered
@@ -544,7 +601,8 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
     if closed {
         let _ = channel.try_send(unlink_tx, None)
         let _ = join(take worker)
-        return failed_handoff(mut db)
+        failed_handoff(mut db)?
+        return Ok(BgCutHandled)
     }
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         if let DirBackend(mut directory) = state.backend {
@@ -553,5 +611,5 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
     })
     put_bg_cut(mut db, BgCutRunning(worker: take worker, result: take result_rx,
         unlink: take unlink_tx, cut_uncovered, cut_resident_before, cut_changes))
-    Ok(())
+    Ok(BgCutHandled)
 }

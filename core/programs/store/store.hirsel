@@ -847,35 +847,14 @@ fn handoff(mut db: Db, take frame: Option[format.DraftFrame]) -> Result[(), Erro
 }
 
 fn maybe_checkpoint(mut db: Db) -> Result[(), Error] waits {
-    poll_bg_cut(mut db)?
-    if is_disk(db) && (queue_accounting(disk_state(db)).since_cut > disk_state(
-        db).options.checkpoint_bytes || object_cut_due(db)) {
-        if bg_cut_eligible(db) {
-            match start_bg_cut(mut db) {
-                Error(Full(_)) => (),
-                Error(take problem) => return Error(take problem),
-                Ok(()) => (),
-            }
-        } else {
-            match cut_install(mut db, NoHolderChange) {
-                Error(Full(_)) => (),
-                Error(take problem) => return Error(take problem),
-                Ok(_) => (),
-            }
-        }
-    }
-    Ok(())
+    threshold_refusal(poll_bg_cut(mut db))?
+    threshold_result(threshold_cut(mut db))
 }
 
 fn maybe_checkpoint_sync(mut db: Db) -> Result[(), Error] waits {
-    finish_bg_cut(mut db)?
-    if is_disk(db) && (queue_accounting(disk_state(db)).since_cut > disk_state(
-        db).options.checkpoint_bytes || object_cut_due(db)) {
-        match cut_install(mut db, NoHolderChange) {
-            Error(Full(_)) => (),
-            Error(take problem) => return Error(take problem),
-            Ok(_) => (),
-        }
+    threshold_refusal(finish_bg_cut(mut db))?
+    if threshold_due(db) {
+        threshold_refusal(cut_install(mut db, NoHolderChange))?
     }
     Ok(())
 }

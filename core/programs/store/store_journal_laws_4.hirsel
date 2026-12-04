@@ -1303,25 +1303,55 @@ fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, task
     let mut db = open_funded(tasks, child, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let _ = checkpoint(mut db)?
     let gen0 = db.accounting.checkpointed
     let seg0 = file_seq(db)
-    for k in 1u64 .. 8 {
+    if !typed_put(mut db, rows, 1, 10) {
+        return Error(Missing("background cut prefix"))
+    }
+    let second_in_prefix = file_seq(db) == seg0
+    if second_in_prefix && !typed_put(mut db, rows, 2, 20) {
+        return Error(Missing("background cut crossing"))
+    }
+    let Some(BgCutRunning(worker: take worker, result: take actual, unlink: take unlink,
+        cut_uncovered, cut_resident_before, cut_changes)) = take_bg_cut(mut db) else {
+        return Error(Missing("threshold did not start a worker"))
+    }
+    let captured_seq = db.frame_seq
+    let start = file_end(db)
+    // Keep the worker waiting for permission to reclaim. The writer polls an
+    // empty result channel until its next commit has crossed the threshold.
+    let (release, gated): (Sender[Result[BgCutDone, types.Failure]], Receiver[Result[BgCutDone,
+        types.Failure]]) = channel.new(1)
+    put_bg_cut(mut db, BgCutRunning(worker: take worker, result: take gated, unlink: take unlink,
+        cut_uncovered, cut_resident_before, cut_changes))
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+        state.options.checkpoint_bytes = 1
+    })
+    let first_later = if second_in_prefix {
+        3u64
+    } else {
+        2u64
+    }
+    for k in first_later .. 15 {
         if !typed_put(mut db, rows, k, k * 10) {
-            return Error(Foreign)
+            return Error(Missing("background suffix did not commit"))
         }
     }
-    if file_seq(db) <= seg0 {
-        return Error(Foreign)
+    let suffix = journal_put_ticket(mut db, rows, 15)?
+    durable(mut db, suffix)?
+    let suffix_bytes = file_end(db) - start
+    if suffix_bytes == 0 || db.frame_seq != captured_seq + (16 - first_later) || file_seq(db) !=
+        seg0 + 1 || db.accounting.checkpointed != gen0 || queue_accounting(disk_state(
+        db)).uncovered != cut_uncovered + suffix_bytes {
+        return Error(Missing("a crossing with the worker in flight changed the captured prefix"))
     }
-    // Commit additional rows while the background cut may still be in flight.
-    for k in 8u64 .. 16 {
-        if !typed_put(mut db, rows, k, k * 10) {
-            return Error(Foreign)
-        }
-    }
+    let built = channel.receive(actual) ?=> |_| Missing("background result closed")
+    let _ = channel.send(release, take built)
     finish_bg_cut(mut db)?
-    if db.accounting.checkpointed <= gen0 {
-        return Error(Foreign)
+    if db.accounting.checkpointed != gen0 + 1 || queue_accounting(disk_state(db)).uncovered !=
+        suffix_bytes {
+        return Error(Missing("install charged a different suffix"))
     }
     let resident_live = db.accounting.resident
     let uncovered_live = queue_accounting(disk_state(db)).uncovered
@@ -1334,13 +1364,12 @@ fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, task
         return Error(Foreign)
     }
     let checked = run(mut reopened, None, rows2, fn(mut tx, tbl) -> Result[bool, Error] {
-        for k in 1u64 .. 16 {
-            match fetch(tx, tbl, k)? {
-                Some(v) if v == k * 10 => (),
-                _ => return Ok(false),
+        for k in 1u64 .. 15 {
+            if fetch(tx, tbl, k)? != Some(k * 10) {
+                return Ok(false)
             }
         }
-        Ok(true)
+        Ok(fetch(tx, tbl, 15)? == Some(25))
     })?
     let Committed(done) = checked else {
         return Error(Foreign)
