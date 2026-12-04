@@ -1,11 +1,49 @@
 """Check the evidence oracle rejects incomplete native APFS execution."""
 
+from contextlib import redirect_stderr
+import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, check_cut, publication_trace
+from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, check_cut, image_command, publication_trace
+
+
+class ApfsImageCommands(unittest.TestCase):
+    def test_create_and_detach_retry_only_the_busy_operation(self):
+        for operation, status, message in (
+            ('create', 1, b'hdiutil: create failed - Resource busy\n'),
+            ('detach', 16, b'hdiutil: couldn\'t eject "disk7" - Resource busy\n'),
+        ):
+            with self.subTest(operation=operation):
+                args = ('hdiutil', operation, Path('fixture'))
+                busy = subprocess.CalledProcessError(status, args, stderr=message)
+                with (patch('apfs.command', side_effect=[busy, b'completed']) as command,
+                      patch('apfs.time.sleep') as sleep,
+                      redirect_stderr(io.StringIO()) as stderr):
+                    self.assertEqual(image_command(*args[1:]), b'completed')
+                self.assertEqual(command.call_count, 2)
+                command.assert_called_with(*args, stderr=subprocess.PIPE)
+                sleep.assert_called_once_with(0.25)
+                self.assertEqual(stderr.getvalue().encode(), message)
+
+    def test_non_busy_failure_and_persistent_busy_remain_errors(self):
+        args = ('hdiutil', 'detach', Path('fixture'))
+        for message, attempts in ((b'hdiutil: detach failed - Permission denied', 1),
+                                  (b'hdiutil: detach failed - Resource busy', 5)):
+            with self.subTest(message=message):
+                failure = subprocess.CalledProcessError(16, args, stderr=message)
+                with (patch('apfs.command', side_effect=failure) as command,
+                      patch('apfs.time.sleep') as sleep,
+                      redirect_stderr(io.StringIO()),
+                      self.assertRaises(subprocess.CalledProcessError) as raised):
+                    image_command(*args[1:])
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(command.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
 
 
 class ApfsEvidence(unittest.TestCase):

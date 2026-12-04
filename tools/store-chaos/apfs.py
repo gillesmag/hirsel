@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -26,6 +27,22 @@ def command(*args, **kwargs):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, **kwargs).stdout
 
 
+def image_command(*args):
+    # DiskImages may briefly report a busy image during create or detach.
+    for delay in (0.25, 0.5, 1, 2, None):
+        try:
+            return command('hdiutil', *args, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            diagnostic = error.stderr.decode(errors='replace').rstrip()
+            print(diagnostic, file=sys.stderr, flush=True)
+            busy = (error.returncode in (1, errno.EBUSY)
+                    and any(line.startswith('hdiutil: ') and line.endswith(' - Resource busy')
+                            for line in diagnostic.splitlines()))
+            if delay is None or not busy:
+                raise
+            time.sleep(delay)
+
+
 def attach(image, volume):
     command('hdiutil', 'attach', '-nobrowse', '-mountpoint', volume, image)
     try:
@@ -33,7 +50,7 @@ def attach(image, volume):
         require(info['FilesystemType'] == 'apfs' and Path(info['MountPoint']).resolve() == volume,
                 f'expected a mounted APFS image at {volume}')
     except Exception:
-        command('hdiutil', 'detach', volume)
+        image_command('detach', volume)
         raise
 
 
@@ -42,14 +59,14 @@ def scratch_image(root):
     image = root / 'scratch.sparseimage'
     volume = root / 'volume'
     volume.mkdir()
-    command('hdiutil', 'create', '-size', '96m', '-type', 'SPARSE', '-fs', 'APFS',
-            '-volname', 'Hirsel APFS qualification', image)
+    image_command('create', '-size', '96m', '-type', 'SPARSE', '-fs', 'APFS',
+                  '-volname', f'Hirsel APFS {root.name}', image)
     attach(image, volume)
     try:
         yield image, volume
     finally:
         if os.path.ismount(volume):
-            command('hdiutil', 'detach', volume)
+            image_command('detach', volume)
 
 
 def fixture(image, witness, store, mode, data=b'', **settings):
@@ -187,7 +204,7 @@ def recovery_case(executable, witness, root, case, op):
                 if offset == 0 and case == 'mirrored':
                     last = current
 
-        command('hdiutil', 'detach', volume)
+        image_command('detach', volume)
         attach(image, volume)
         cold = manifests(store)
         if case == 'enospc':
