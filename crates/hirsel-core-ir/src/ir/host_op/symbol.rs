@@ -25,7 +25,9 @@ impl HostOp {
             Self::Resolve => native_import::hirsel_core_host_resolve,
             Self::CheckLibrary => native_import::hirsel_core_check_library,
             Self::CompilerLibraryPipe => native_import::hirsel_core_compiler_library_pipe,
-            Self::CompilerCheckLibraryInput => native_import::hirsel_core_compiler_check_library_input,
+            Self::CompilerCheckLibraryInput => {
+                native_import::hirsel_core_compiler_check_library_input
+            }
             Self::AdmitModule => native_import::hirsel_core_admit_module,
             Self::CompileModule => native_import::hirsel_core_compile_module,
             Self::PlacesCall => native_import::hirsel_core_places_call,
