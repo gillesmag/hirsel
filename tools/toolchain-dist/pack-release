@@ -34,6 +34,8 @@ def main():
         parser.error('--linux-target must name one of the published Linux hosts')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     build = json.loads((prefix / 'hirsel-build.json').read_bytes())
+    if build.get('embedded_version') != args.release.removeprefix('v'):
+        parser.error('prefix lacks its embedded release version')
     if (build['commit'] != revision or build['patch_sha256'] != hashlib.sha256(b'').hexdigest()
             or build['hirsel_sha256'] != sha256(prefix / 'hirsel')):
         parser.error('prefix must be built from this compiler commit with an unmodified compiler')

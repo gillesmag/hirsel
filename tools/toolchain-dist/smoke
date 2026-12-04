@@ -23,6 +23,20 @@ reported=$(hirsel --version)
 printf '%s\n' "$reported"
 test "$(printf '%s\n' "$reported" | sed -n '1p')" = "hirsel $version"
 
+# A new release carries its version even when the compiler has no registration.
+# Historical packages predate the embedding field and retain their own smoke.
+record=$(find "$HOME/.hirsel/toolchains/v$version" -type f -name hirsel-build.json -print)
+test -f "$record"
+if grep -q '^  "embedded_version":' "$record"; then
+    root=${record%/*}
+    detached=$(mktemp -d)
+    trap 'rm -rf "$detached"; cat "$stderr" >&3' EXIT
+    cp "$root/hirsel" "$detached/hirsel"
+    ln -s "$root/lib" "$detached/lib"
+    observed=$(env -i HOME="$detached" PATH=/usr/bin:/bin "$detached/hirsel" --version)
+    test "$(printf '%s\n' "$observed" | sed -n '1p')" = "hirsel $version"
+fi
+
 hirsel new demo
 cd demo
 hirsel test

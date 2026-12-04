@@ -7,10 +7,9 @@
     tools/toolchain-dist/build --check-link generate|off --local
 
 A bundle build requires RELEASE_TAG. For an unpublished build, set
-RELEASE_TAG=v0.0.0-local. The tag reaches only the bundle's build record
-(`hirsel-build.json` `version`), which the compiler reads beside itself, so the
-compiler, its release std and every other built byte are the same for every
-tag built from one commit, and profiles do not depend on the tag.
+RELEASE_TAG=v0.0.0-local. Stamping happens after the cached build and profile
+use, before the bundle inventory and digests are recorded. The tag never enters
+a compiler build action.
 
 Training counts differ from run to run, so a release never trains: it takes a
 PGO profile and a BOLT profile, each trained once and named by its SHA-256, and
@@ -45,6 +44,7 @@ import time
 
 import compute_smoke
 import notices
+from version_stamp import stamp
 from product import (HOST_INVENTORY, compiler_bolted, host_target, inventory_at, load,
                      prebuilt_runtimes, runtime_flavour, runtime_slots)
 
@@ -580,6 +580,7 @@ def train(output, work, options, cpu, profdata, jobs):
 
 def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_TARGET, thin=False, linux_only=False):
     try:
+        stamp(output / "hirsel", release_tag, darwin=darwin_llvm is not None)
         inventory = inventory_at(PRODUCT, target, output)
         (output / HOST_INVENTORY).write_text(json.dumps(inventory, sort_keys=True, indent=2) + '\n')
         if darwin_llvm is None:
@@ -594,6 +595,7 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
     digest = notices.sha256
     rustc = str(ROOT / 'tools/buck2/toolchains/rust-files/bin/rustc') if darwin_llvm is None else 'rustc'
     record = dict(version=release_tag.removeprefix('v'),
+                  embedded_version=release_tag.removeprefix('v'),
                   commit=command('git', 'rev-parse', 'HEAD'),
                   patch_sha256=hashlib.sha256(command('git', 'diff', 'HEAD').encode()).hexdigest(),
                   rustc=command(rustc, '-vV'),

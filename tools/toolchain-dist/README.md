@@ -78,11 +78,11 @@ Training checks the retained native hello source and builds it with Cranelift an
 The PGO pipeline retains the existing tsrs training structure: instrument, run ordinary source commands, require nonempty profiles, merge, and rebuild with matching symbol metadata.
 
 Set `RELEASE_TAG` for bundle builds. Use an explicit unpublished tag, such as
-`v0.0.0-local`, for local builds. The tag reaches only `hirsel-build.json`
-(`version`), written after Buck builds the bundle; the compiler reads its
-version from that record beside it. No build action takes the tag, so every
-tag built from one commit (each canary tick, the nightly and the release)
-reuses the same compiler, release std and bundle actions from the cache.
+`v0.0.0-local`, for local builds. The final bundle writes the tag into
+the compiler's reserved version slot and records the same version in
+`hirsel-build.json` before hashing. The untagged compiler, release std,
+and other build actions remain reusable across versions. Apple Silicon
+bundles re-sign and verify the stamped compiler before sealing.
 
 An unprofiled Linux bundle links on Kiln against the pinned glibc 2.28
 sysroot. The profiled build and training use `--local` inside the pinned
