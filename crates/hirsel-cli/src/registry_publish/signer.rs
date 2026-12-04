@@ -18,10 +18,13 @@ use hirsel_pkg::registry_verify::{Action, Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 const KEY_LIMIT: usize = 64 * 1024;
 
@@ -190,7 +193,7 @@ impl Signers {
             scoped: BTreeMap::new(),
             local: Vec::new(),
         };
-        match (key, agent_key) {
+        match (key.map(Zeroizing::new), agent_key) {
             (Some(_), Some(_)) => return Err("give --key or --agent-key, not both".into()),
             (Some(path), None) => {
                 if path.trim_start().starts_with("-----BEGIN ") {
@@ -198,10 +201,11 @@ impl Signers {
                         "--key takes a file path; use HIRSEL_SIGNING_KEY for PEM text".into(),
                     );
                 }
-                let text = read_file(Path::new(&path))?;
+                let text = read_file(Path::new(path.as_str()))?;
+                let key = keys::parse(&text, &path)?;
                 signers
                     .environment
-                    .push(Candidate::key(path.clone(), keys::parse(&text, &path)?));
+                    .push(Candidate::key(path.to_string(), key));
                 return Ok(signers);
             }
             (None, Some(fingerprint)) => {
@@ -226,14 +230,11 @@ impl Signers {
         }
         for var in ["HIRSEL_OWNER_KEY", "HIRSEL_SIGNING_KEY"] {
             if let Some(value) = std::env::var_os(var) {
-                let text = if value
-                    .as_encoded_bytes()
-                    .trim_ascii_start()
-                    .starts_with(b"-----BEGIN ")
-                {
-                    value.into_encoded_bytes()
+                let value = Zeroizing::new(value.into_encoded_bytes());
+                let text = if value.trim_ascii_start().starts_with(b"-----BEGIN ") {
+                    value
                 } else {
-                    read_file(Path::new(&value))
+                    read_file(Path::new(OsStr::from_bytes(&value)))
                         .map_err(|_| format!("{var}: cannot read the configured key file"))?
                 };
                 signers
@@ -537,7 +538,7 @@ fn agent_socket() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {
+fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, Failure> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
@@ -546,17 +547,25 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {
     read_open(file, path)
 }
 
-fn read_open(mut file: File, path: &Path) -> Result<Vec<u8>, Failure> {
+fn read_open(mut file: File, path: &Path) -> Result<Zeroizing<Vec<u8>>, Failure> {
     if !file.metadata()?.is_file() {
         return Err(format!("{} must be a regular file", path.display()).into());
     }
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(KEY_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > KEY_LIMIT {
+    // Read into one guarded allocation so neither growth nor a read probe copies key bytes.
+    let mut bytes = Zeroizing::new(vec![0; KEY_LIMIT + 1]);
+    let mut len = 0;
+    while len < bytes.len() {
+        match file.read(&mut bytes[len..]) {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if len > KEY_LIMIT {
         return Err(format!("{} exceeds {KEY_LIMIT} bytes", path.display()).into());
     }
+    bytes.truncate(len);
     Ok(bytes)
 }
 

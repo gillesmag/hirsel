@@ -409,9 +409,33 @@ fn a_publish_signs_with_the_least_privileged_discovered_key() {
     );
     fs::set_permissions(&scoped, fs::Permissions::from_mode(0o600)).unwrap();
 
+    for (text, diagnostic) in [
+        (
+            format!(
+                "-----BEGIN PRIVATE KEY-----\n{}!!!=\n-----END PRIVATE KEY-----",
+                "A".repeat(64)
+            ),
+            "HIRSEL_SIGNING_KEY is not a PEM PKCS#8 or OpenSSH private key",
+        ),
+        (
+            pem("PRIVATE KEY", b"invalid DER"),
+            "HIRSEL_SIGNING_KEY is neither an Ed25519 (RFC 8410) nor an ML-DSA-65 seed-only (RFC 9881) PKCS#8 key",
+        ),
+        (
+            pem("OPENSSH PRIVATE KEY", b"openssh-key-v1\0"),
+            "HIRSEL_SIGNING_KEY is a malformed OpenSSH private key",
+        ),
+    ] {
+        let refused = fixture.publish_as("workspace/base", &[], &[("HIRSEL_SIGNING_KEY", text)]);
+        assert_eq!(refused.0, Some(2), "{refused:?}");
+        assert!(refused.2.contains(diagnostic), "{refused:?}");
+    }
+
     let unknown = dir.join("unknown.pem");
     let unknown_pkcs8 = Ed25519KeyPair::generate_pkcs8(&random).unwrap();
-    fs::write(&unknown, pem("PRIVATE KEY", unknown_pkcs8.as_ref())).unwrap();
+    let mut at_limit = pem("PRIVATE KEY", unknown_pkcs8.as_ref()).into_bytes();
+    at_limit.resize(64 * 1024, b' ');
+    fs::write(&unknown, &at_limit).unwrap();
     let explicit = fixture.publish_as(
         "workspace/base",
         &["--key", unknown.to_str().unwrap()],
@@ -421,6 +445,13 @@ fn a_publish_signs_with_the_least_privileged_discovered_key() {
         explicit.0 != Some(0) && explicit.2.contains("no signer holds a grant"),
         "{explicit:?}"
     );
+
+    at_limit.push(b' ');
+    fs::write(&unknown, &at_limit).unwrap();
+    let oversized =
+        fixture.publish_as("workspace/base", &["--key", unknown.to_str().unwrap()], &[]);
+    assert_eq!(oversized.0, Some(2), "{oversized:?}");
+    assert!(oversized.2.contains("exceeds 65536 bytes"), "{oversized:?}");
     assert!(peer.state.lock().unwrap().signed.is_empty());
 
     let published = fixture.publish_as("workspace/base", &[], &owner_env);

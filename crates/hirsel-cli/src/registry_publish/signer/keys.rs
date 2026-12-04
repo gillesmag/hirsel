@@ -7,6 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 pub(crate) enum Key {
     /// A key-store or environment Ed25519 key, which signs the intent bytes raw.
@@ -14,7 +15,7 @@ pub(crate) enum Key {
     /// An OpenSSH Ed25519 key file, which signs SSHSIG under the intent namespace.
     OpenSsh(Ed25519KeyPair),
     MlDsa65 {
-        seed: [u8; 32],
+        seed: Box<Zeroizing<[u8; 32]>>,
         public: Vec<u8>,
     },
 }
@@ -25,6 +26,13 @@ pub(crate) fn mldsa65_subject(public: &[u8]) -> Value {
 
 impl Key {
     pub(in crate::registry_publish) fn mldsa65(seed: [u8; 32]) -> Self {
+        Self::from_mldsa65_seed(&Zeroizing::new(seed))
+    }
+
+    fn from_mldsa65_seed(source: &[u8; 32]) -> Self {
+        // Moving a signer between collection slots only moves the pointer to its seed.
+        let mut seed = Box::new(Zeroizing::new([0; 32]));
+        seed.copy_from_slice(source);
         let public = hirsel_core_net::mldsa65::public(&seed);
         Self::MlDsa65 { seed, public }
     }
@@ -82,18 +90,23 @@ pub(crate) fn parse(text: &[u8], what: &str) -> Result<Key, Failure> {
     Err(format!("{what} is not a PEM PKCS#8 or OpenSSH private key").into())
 }
 
-fn pem(text: &str, label: &str) -> Option<Vec<u8>> {
+fn pem(text: &str, label: &str) -> Option<Zeroizing<Vec<u8>>> {
     let body = text
         .strip_prefix(&format!("-----BEGIN {label}-----"))?
         .strip_suffix(&format!("-----END {label}-----"))?;
-    let body: String = body.split_ascii_whitespace().collect();
-    BASE64.decode(body).ok()
+    let mut compact = Zeroizing::new(String::with_capacity(body.len()));
+    for part in body.split_ascii_whitespace() {
+        compact.push_str(part);
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    BASE64.decode_vec(compact.as_bytes(), &mut bytes).ok()?;
+    Some(bytes)
 }
 
 fn pkcs8(der: &[u8]) -> Option<Key> {
     // RFC 9881's seed form exactly (tls.md's signing keys).
     if let Some(seed) = hirsel_core_net::mldsa65::seed(der) {
-        return Some(Key::mldsa65(*seed));
+        return Some(Key::from_mldsa65_seed(seed));
     }
     Ed25519KeyPair::from_pkcs8_maybe_unchecked(der)
         .ok()
