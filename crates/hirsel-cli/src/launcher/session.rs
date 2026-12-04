@@ -279,6 +279,7 @@ pub(crate) enum Request {
     StartCapture(Launch, Attempt, Vec<u8>),
     ReadCapture(Attempt, u64, u64),
     DropCapture(Attempt),
+    SampleResidents(u64, Vec<Child>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -364,6 +365,7 @@ pub(crate) enum Event {
     AssetsFailed(Attempt, String),
     CapturePart(Attempt, u64, Vec<u8>, bool),
     CaptureFailed(Attempt, String),
+    ResidentsSampled(u64, Vec<(Child, u64, u64)>),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -795,6 +797,15 @@ session_wire!(Request, "request tag", w, r;
     33 => StartCapture(l, a, ordinary) { l.put(w); a.put(w); w.bytes(ordinary); }
         => Self::StartCapture(Launch::get(r)?, Attempt::get(r)?, r.bytes()?),
     34 => ReadCapture(a, offset, room) { a.put(w); w.u64(*offset); w.u64(*room); } => Self::ReadCapture(Attempt::get(r)?, r.u64()?, r.u64()?),
+    36 => SampleResidents(conn, children) {
+        w.u64(*conn);
+        w.len(children.len());
+        for child in children { child.put(w); }
+    } => {
+        let conn = r.u64()?;
+        let n = r.count(16)?;
+        Self::SampleResidents(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
+    },
     35 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
 );
 

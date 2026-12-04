@@ -793,6 +793,11 @@ pub type ClassRollout: codec + send {
     failed: u32,
 }
 
+pub type ResidentMemory: codec + send {
+    sampled_at: u64,
+    bytes: u64,
+}
+
 pub type Workload: codec + send {
     group: launcher.Group,
     observed_at: u64,
@@ -805,6 +810,7 @@ pub type Workload: codec + send {
     operation: Option[OperationObservation],
     class_rollouts: List[ClassRollout],
     template_failure: Option[String],
+    rss: Option[ResidentMemory],
 }
 
 pub type EventPosition: codec + send {

@@ -217,6 +217,22 @@ impl ChildSupervisor {
         }
     }
 
+    pub(super) fn resident_memory(&self, child: &Child) -> Option<(u64, u64)> {
+        if !matches!(child.role, Role::Serving(_)) {
+            return None;
+        }
+        let running = self.children.get(child)?.process.as_ref()?.child.as_ref()?;
+        if running.status.is_some() {
+            return None;
+        }
+        let bytes = hirsel_core_driver::host::process_resident_bytes(running.process.pid() as u32)?;
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        // The unreaped leader pins the PID. Discard a sample taken as it exited.
+        (!running.process.exited()).then_some((at.as_millis().try_into().ok()?, bytes))
+    }
+
     fn group_live_count(&self, group: &Group) -> usize {
         self.group_live.get(group).copied().unwrap_or(0)
     }

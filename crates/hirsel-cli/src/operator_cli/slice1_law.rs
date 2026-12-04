@@ -182,6 +182,7 @@ fn workload(observed_at: u64, age_ms: u64) -> Answer {
         operation: None,
         class_rollouts: Vec::new(),
         template_failure: None,
+        rss: None,
     })
 }
 
@@ -486,6 +487,10 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
         operation: None,
         class_rollouts: Vec::new(),
         template_failure: None,
+        rss: Some(operator::ResidentMemory {
+            sampled_at: 1_700_000_000_007,
+            bytes: 32_768,
+        }),
     };
 
     let peer = std::thread::spawn(move || {
@@ -589,6 +594,10 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
     assert_eq!(status["target"]["incarnation"], "2");
     assert_eq!(status["result"]["group"], "certs@1");
     assert_eq!(status["result"]["health"], "Serving");
+    for row in [&status["result"], &ps_all["result"]["groups"][0]] {
+        assert_eq!(row["rss"]["sampled_at"], "1700000000007");
+        assert_eq!(row["rss"]["bytes"], "32768");
+    }
 
     let status_inc = document(&run(&["status", "--group", "certs@1@2", "--json"], 0), 0);
     assert_eq!(status_inc["target"]["group"], "certs@1");

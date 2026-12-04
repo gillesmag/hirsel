@@ -655,6 +655,7 @@ fn confirm(mut h: Host, conn: u64, d: Bytes, a: launcher.Attempt, hash: Bytes, m
 // still missing loses its admission: the launcher releases the attempt, and an identical
 // Begin repeats it under a fresh one. A complete input goes on without its observer.
 pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
+    let _ = map.remove(mut h.sampling, conn)
     backup_detach(mut h, conn)
     desk_detach(mut h, conn)
     let mut out: List[launcher.Request] = list.new()

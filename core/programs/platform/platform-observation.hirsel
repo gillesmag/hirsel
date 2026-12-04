@@ -1,0 +1,65 @@
+// Keep the catalog snapshot and its clock while the launcher samples the selected leaders.
+fn sample_child(h: Host, row: operator.Workload, mut children: List[launcher.Child]) {
+    if let Some(gen) = run_gen(h, row.group.name) {
+        list.push(mut children, launcher.Child(group: clone(row.group), role: Serving(gen)))
+    }
+}
+
+fn observe_residents(mut h: Host, conn: u64, take observed: Result[operator.Answer, Refused],
+    mut out: List[launcher.Request]) {
+    let mut children: List[launcher.Child] = list.new()
+    match observed {
+        Ok(WorkloadAnswer(row)) => sample_child(h, row, mut children),
+        Ok(WorkloadsAnswer(rows, _)) => for row in rows {
+            sample_child(h, row, mut children)
+        },
+        _ => (),
+    }
+    if list.len(children) == 0u64 {
+        answer_observation(mut h, conn, take observed)
+        return
+    }
+    let Ok(take reply) = take observed else {
+        return
+    }
+    map.insert(mut h.sampling, conn,
+        Sent(conn, answer: take reply, close: true, observed_mono_ns: Some(h.observed_mono_ns)))
+    list.push(mut out, SampleResidents(conn, take children))
+}
+
+fn sampled_row(mut row: operator.Workload, samples: Map[launcher.Child, operator.ResidentMemory]) {
+    if let Some(gen) = row.generation {
+        let child = launcher.Child(group: clone(row.group), role: Serving(gen))
+        if let Some(value) = map.get(samples, child) {
+            row.rss = Some(clone(value))
+        }
+    }
+}
+
+fn residents_sampled(mut h: Host, conn: u64, take readings: List[(launcher.Child, u64, u64)]) {
+    let Some(take pending) = map.remove(mut h.sampling, conn) else {
+        return
+    }
+    let mut samples: Map[launcher.Child, operator.ResidentMemory] = map.new()
+    for take reading in readings {
+        let (take child, at, size) = take reading
+        map.insert(mut samples, take child, operator.ResidentMemory(sampled_at: at, bytes: size))
+    }
+    let Sent(answer: take input, observed_mono_ns, ..) = take pending
+    let reply: operator.Answer = match take input {
+        WorkloadAnswer(take row) => {
+            let mut sampled = take row
+            sampled_row(mut sampled, samples)
+            WorkloadAnswer(take sampled)
+        },
+        WorkloadsAnswer(take rows, take next) => {
+            let mut sampled = take rows
+            for i in 0u64 .. list.len(sampled) {
+                sampled_row(mut sampled[i], samples)
+            }
+            WorkloadsAnswer(take sampled, take next)
+        },
+        take other => take other,
+    }
+    list.push(mut h.outbox, Sent(conn, answer: take reply, close: true, observed_mono_ns))
+}

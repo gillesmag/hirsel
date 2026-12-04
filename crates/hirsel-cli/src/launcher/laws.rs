@@ -457,6 +457,41 @@ fn group_one_head() {
     rig.until(|e| ended(e, &serving(4)));
 }
 
+#[test]
+fn workload_residents_sample_only_the_requested_live_leader() {
+    let mut rig = rig(&[SINGLE]);
+    let work = rig.work();
+    rig.bind();
+    let live = serving(7);
+    assert_eq!(
+        rig.ask(launch(0, &work, Mode::Serving(7, serve(1, None)))),
+        [Event::Launched(live.clone(), Phase::Started)]
+    );
+    let mut foreign = live.clone();
+    foreign.group.incarnation += 1;
+    let query = Request::SampleResidents(15, vec![foreign, serving(6), live.clone()]);
+    let clock = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let before = clock();
+    let sampled = rig.ask(query.clone());
+    let [Event::ResidentsSampled(15, samples)] = sampled.as_slice() else {
+        panic!("{sampled:?}")
+    };
+    let [(child, at, bytes)] = samples.as_slice() else {
+        panic!("{samples:?}")
+    };
+    assert_eq!(child, &live);
+    assert!((before..=clock()).contains(at));
+    assert!(*bytes > 0);
+    rig.ask(Request::Kill(live.clone()));
+    rig.until(|events| ended(events, &live));
+    assert_eq!(rig.ask(query), [Event::ResidentsSampled(15, vec![])]);
+}
+
 /// L46 as amended (RUNNER-SPEC §14.3 "Event order"): a serving child's end carries the
 /// listener sample taken after it ended, and an `Arrived` can only follow that end. The
 /// watch is level-triggered and reports a readable listener once; each inventory repeats it.

@@ -114,7 +114,10 @@ fn row_json(row: &Workload, authority: u128) -> Value {
             "assembly":class.assembly.as_ref().map(|assembly| hex::encode(assembly)),
             "moved":class.moved, "pending":class.pending, "failed":class.failed
         })).collect::<Vec<_>>(),
-        "template_failure":row.template_failure
+        "template_failure":row.template_failure,
+        "rss":row.rss.as_ref().map(|sample| json!({
+            "sampled_at":sample.sampled_at.to_string(), "bytes":sample.bytes.to_string()
+        }))
     })
 }
 

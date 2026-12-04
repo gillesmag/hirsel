@@ -449,6 +449,7 @@ pub type Request: codec + send =
     | StartCapture(Launch, Attempt, Bytes)
     | ReadCapture(Attempt, u64, u64)
     | DropCapture(Attempt)
+    | SampleResidents(u64, List[Child])
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -555,6 +556,7 @@ pub type Event: codec + send =
     | AssetsFailed(Attempt, String)
     | CapturePart(Attempt, u64, Bytes, bool)
     | CaptureFailed(Attempt, String)
+    | ResidentsSampled(u64, List[(Child, u64, u64)])
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {
@@ -993,6 +995,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         StartCapture(take launch, _, _) => return handle(mut f, Start(take launch)),
         ReadCapture(_, _, _) => (),
         DropCapture(_) => (),
+        SampleResidents(conn, _) => push_event(mut out, ResidentsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),

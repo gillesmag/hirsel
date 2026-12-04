@@ -537,6 +537,16 @@ impl<I: Images> Launcher<I> {
             Request::Start(launch) => self.start(launch),
             Request::StartCapture(launch, a, ordinary) => self.start_capture(launch, a, &ordinary),
             Request::ReadCapture(a, offset, room) => self.read_capture(a, offset, room),
+            Request::SampleResidents(conn, children) => {
+                let samples = children
+                    .into_iter()
+                    .filter_map(|child| {
+                        let (at, bytes) = self.supervisor.resident_memory(&child)?;
+                        Some((child, at, bytes))
+                    })
+                    .collect();
+                self.emit(Event::ResidentsSampled(conn, samples));
+            }
             Request::DropCapture(a) => self.captures.forget(a),
             Request::SelectServing(child, cut) => self.supervisor.select_serving(&child, cut),
             Request::SuspendServing(child) => self.supervisor.suspend_serving(&child),

@@ -870,6 +870,51 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     Ok(())
 }
 
+@test
+fn workload_resident_sample_follows_the_selected_generation(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "p", "t")
+    op_wake(mut r, "p")
+    answer_opened(mut r, "p", 1u64)
+    let live = last(r, "p")
+    for page in [false, true] {
+        r.conns += 1u64
+        let conn = r.conns
+        let ask: operator.Ask = if page {
+            WorkloadsAsk(None)
+        } else {
+            WorkloadAsk("p", None)
+        }
+        let reqs = asked(mut r.h, conn, Uid(1001u32), operator.ask_bytes(ask), r.now)
+        expect(list.len(reqs) == 1u64, "expected one bounded sample request")
+        let SampleResidents(id, children) = reqs[0u64] else {
+            fail("missing sampling request")
+        }
+        expect(id == conn && children == [clone(live)], "RSS requested for another child")
+        let mut foreign: launcher.Child = clone(live)
+        foreign.group.incarnation += 1u64
+        let clock = r.now.wall_ms + 17u64
+        let mut readings: List[(launcher.Child, u64, u64)] = list.new()
+        list.push(mut readings, (take foreign, clock, 900u64))
+        list.push(mut readings, (clone(live), clock, 4096u64))
+        feed(mut r, [ResidentsSampled(conn, take readings)])
+        let replies = got_on(r, conn)
+        let row: operator.Workload = match replies[0u64] {
+            WorkloadAnswer(single) => clone(single),
+            WorkloadsAnswer(rows, None) => clone(rows[0u64]),
+            _ => fail("missing workload"),
+        }
+        let Some(sample) = row.rss else {
+            fail("live sample lost")
+        }
+        expect(sample.sampled_at == clock && sample.bytes == 4096u64 && row.observed_at !=
+            sample.sampled_at, "RSS identity or timestamp lost")
+    }
+    unplug(mut r)
+    Ok(())
+}
+
 // `ps` and `status` project a parked Place from the host catalog (launch.md "Observing
 // workloads"): observing a group whose place stopped clean sends the launcher nothing, leaves
 // its wake row Clean (no wake, no Dirty lease) and still reports the group, as Cold.
@@ -893,6 +938,7 @@ fn observing_a_parked_place_leaves_it_parked(c: Clock, rnd: Random) -> Result[()
         ColdHealth => true,
         _ => false
     }, "ps did not report a parked place Cold")
+    expect(option.is_none(row.rss) && option.is_none(rows[0u64].rss), "parked RSS present")
     expect(match row.health {
         ColdHealth => true,
         _ => false

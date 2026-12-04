@@ -117,6 +117,9 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
+    if option.is_some(map.get(h.sampling, conn)) {
+        return out
+    }
     if let Key(key) = principal {
         let reader = result.unwrap(store.reader(h.db, 0u64))
         match store.get(reader, store.snapshot(h.db), h.t.operator_keys, key) {
@@ -312,11 +315,11 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         },
         WorkloadsAsk(after) => {
             let observed = workloads(h, after)
-            answer_observation(mut h, conn, take observed)
+            observe_residents(mut h, conn, take observed, mut out)
         },
         WorkloadAsk(name, incarnation) => {
             let observed = workload(h, name, incarnation)
-            answer_observation(mut h, conn, take observed)
+            observe_residents(mut h, conn, take observed, mut out)
         },
         EventsAsk(group, after) => {
             let observed = lifecycle_page(h, group, after)
@@ -600,7 +603,7 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
         age_ms: 0u64, activation: g.activation, assembly: clone(g.assembly), generation: generation,
         store_id: store_id, health: health, operation: take operation,
         class_rollouts: class_rollouts(h, snap, name)?,
-        template_failure: template_failure(h, snap, name, g)?))
+        template_failure: template_failure(h, snap, name, g)?, rss: None))
 }
 
 fn selected_group(h: Host, name: String, incarnation: Option[u64]) -> Result[GroupRow,

@@ -1251,7 +1251,9 @@ when the session starts.
 authority. A page includes the current activation, health and observation age. The host
 computes that age from its monotonic clock when it writes the answer. The `observed_at`
 field records the observation's wall-clock timestamp. `ps` and `status` read the host catalog
-only: they send a parked group's place no wake, take no lease on it and report it `Cold`.
+and sample the resident memory of each selected live, dedicated serving process. The optional
+`rss` record contains bytes and its own Unix millisecond `sampled_at`. A packed Place shares
+a process and has no attributable RSS. A parked group stays `Cold` and takes no lease.
 
 `hirsel host show [--context NAME|/FILE] [--json]` reads the selected host's Fleet node
 ledger (RUNNER-SPEC §14.12): its enrolled node ID, pinned Fleet key and bucket

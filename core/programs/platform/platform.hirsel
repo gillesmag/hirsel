@@ -314,6 +314,7 @@ pub opaque type Host {
     owners: Map[Bytes, u64],
     shown: Map[Bytes, Bytes],
     outbox: List[Sent],
+    sampling: Map[u64, Sent],
     // Requests decided where no request list is at hand (a failed registration's Close and
     // Release), sent after the input that decided them.
     later: List[launcher.Request],
@@ -1206,6 +1207,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AssetsStaged(a) => assets_staged(mut h, a, now, mut out),
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
+        ResidentsSampled(conn, take samples) => residents_sampled(mut h, conn, take samples),
         RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
         TelemetryRefusedSettings => {
