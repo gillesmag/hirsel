@@ -216,6 +216,7 @@ pub fn lower_release<R: Send, E: Send>(
     closed_executable: bool,
     bound: usize,
     workers: usize,
+    scratch: impl FnOnce() -> std::io::Result<std::fs::File>,
     each: &(dyn Fn(ReleasePartition<'_>) -> Result<R, E> + Sync),
 ) -> Result<Vec<R>, ReleaseStop<E>> {
     let neutral = core::step_neutral_program(&[&module]);
@@ -233,6 +234,7 @@ pub fn lower_release<R: Send, E: Send>(
         &neutral,
         bound,
         workers,
+        scratch,
         &|visit| {
             each(ReleasePartition {
                 index: visit.index,

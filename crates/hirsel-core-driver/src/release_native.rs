@@ -720,6 +720,7 @@ fn emit_release_image(
                 closed_executable,
                 partition_bound(),
                 workers,
+                || tempfile::tempfile_in(store.root()),
                 &partition,
             );
             #[cfg(test)]

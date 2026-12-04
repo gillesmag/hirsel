@@ -84,7 +84,8 @@ impl Projection {
         analyses: &Analyses,
         roles: &hirsel_core_ir::roles::Facts,
         members: &[FuncId],
-    ) -> Self {
+        sealed: &bodies::Bodies,
+    ) -> std::io::Result<Self> {
         let mut map = Intern {
             types: Rows::new(module.types.len()),
             signatures: Rows::new(module.signatures.len()),
@@ -99,18 +100,15 @@ impl Projection {
         }
         // No lowering reads another body than its own: the others are
         // declared from their signatures and analyses ([`foreign_symbols`]).
-        let bodies: Vec<_> = members
-            .iter()
-            .map(|&f| {
-                let mut body = module.functions[f.index()]
-                    .body
-                    .clone()
-                    .expect("a partition's body");
-                body.debug = Default::default();
-                renumber::body(&mut map, &mut body);
-                body
-            })
-            .collect();
+        let mut bytes = Vec::new();
+        let mut bodies = Vec::with_capacity(members.len());
+        for &member in members {
+            let mut body = sealed.read(member, &mut bytes)?;
+            body.debug = Default::default();
+            renumber::body(&mut map, &mut body);
+            bodies.push(body);
+        }
+        drop(bytes);
         let descriptors = project_descriptors(module, analyses, &member, &mut map);
         // Each function's rows, then each row's, until no row names another.
         let mut functions = Vec::new();
@@ -283,7 +281,7 @@ impl Projection {
             no_jump_tables: analyses.no_jump_tables,
         };
         let items = std::sync::Arc::from(sub.items.clone());
-        Self {
+        Ok(Self {
             members: (0..sub.functions.len())
                 .map(|f| f < members.len())
                 .collect(),
@@ -292,7 +290,7 @@ impl Projection {
             analyses,
             roles: roles.project(&order),
             items,
-        }
+        })
     }
 
     /// The link symbols of every function the partition defines or declares.

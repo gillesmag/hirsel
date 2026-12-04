@@ -68,6 +68,7 @@ b0(v0: ptr):
         true,
         1,
         1,
+        tempfile::tempfile,
         &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
     ) else {
         panic!("the unit lowers");

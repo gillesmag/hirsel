@@ -613,6 +613,8 @@ fn owned(module: &Module, own: &hirsel_core_ids::PackageId) -> Vec<bool> {
 }
 
 #[cfg(hirsel_lazy_core)]
+mod bodies;
+#[cfg(hirsel_lazy_core)]
 mod project;
 
 #[cfg(hirsel_lazy_core)]
@@ -642,6 +644,7 @@ struct Prepared<'u> {
     analyses: &'u Analyses,
     roles: &'u hirsel_core_ir::roles::Facts,
     plan: Option<&'u [Vec<FuncId>]>,
+    bodies: Option<&'u bodies::Bodies>,
     debug_items: Option<&'u std::sync::Arc<[hirsel_core_ids::DefPath]>>,
     printed: Option<&'u std::ffi::OsStr>,
     target: Target,
@@ -676,9 +679,14 @@ impl Prepared<'_> {
             )
         });
         let (input, key, symbols) = match members {
-            Some(members) if self.module.coverage.is_none() => {
-                let projection =
-                    project::Projection::new(self.module, self.analyses, self.roles, members);
+            Some(members) if let Some(bodies) = self.bodies => {
+                let projection = project::Projection::new(
+                    self.module,
+                    self.analyses,
+                    self.roles,
+                    members,
+                    bodies,
+                )?;
                 let key = self
                     .printed
                     .is_none()
@@ -817,7 +825,6 @@ impl<E> From<Error> for Stop<E> {
 
 #[cfg(hirsel_lazy_core)]
 impl<E> From<std::io::Error> for Stop<E> {
-    /// A worker thread that could not start.
     fn from(error: std::io::Error) -> Self {
         Self::Lower(Error::Llvm(error.to_string()))
     }
@@ -834,8 +841,7 @@ const WORKER_STACK: usize = 16 << 20;
 /// link order. A partition's key is available before its LLVM context or
 /// module exists, and each partition lowers from its projection alone, so the
 /// threads change no partition's output. One worker visits the partitions in
-/// link order on the calling thread and frees each partition's bodies once
-/// `each` returns ([`release_bodies`]).
+/// link order on the calling thread.
 #[cfg(hirsel_lazy_core)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_release_unit<R: Send, E: Send>(
@@ -848,6 +854,7 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
     bound: usize,
     workers: usize,
+    scratch: impl FnOnce() -> std::io::Result<std::fs::File>,
     each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
 ) -> std::result::Result<Vec<R>, Stop<E>> {
     let versions = match target.arch() {
@@ -876,6 +883,9 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     let facts = facts_enabled();
     let analyses = Analyses::new(&module, &recipes, source, provided, facts, observe_charge);
     let plan = partitions(&module, &analyses.items.function_symbols, own, bound);
+    let bodies = (plan.is_some() && module.coverage.is_none())
+        .then(|| bodies::Bodies::seal(module.to_mut(), scratch()?))
+        .transpose()?;
     let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE");
     let count = plan.as_ref().map_or(1, Vec::len);
     // The printed oracle writes each partition's text as it lowers.
@@ -884,39 +894,15 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     } else {
         workers.clamp(1, count)
     };
-    if workers == 1 {
-        let mut made = Vec::with_capacity(count);
-        for partition in 0..count {
-            let prepared = Prepared {
-                module: &module,
-                recipes: &recipes,
-                analyses: &analyses,
-                roles,
-                plan: plan.as_deref(),
-                debug_items: debug_items.as_ref(),
-                printed: printed.as_deref(),
-                target,
-                observe_charge,
-                number_sites,
-                facts,
-                source,
-                provided,
-            };
-            made.push(prepared.visit(partition, each)?);
-            if let Some(plan) = &plan {
-                release_bodies(module.to_mut(), &plan[partition]);
-            }
-        }
-        return Ok(made);
-    }
     let prepared = Prepared {
         module: &module,
         recipes: &recipes,
         analyses: &analyses,
         roles,
         plan: plan.as_deref(),
+        bodies: bodies.as_ref(),
         debug_items: debug_items.as_ref(),
-        printed: None,
+        printed: printed.as_deref(),
         target,
         observe_charge,
         number_sites,
@@ -924,6 +910,11 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
         source,
         provided,
     };
+    if workers == 1 {
+        return (0..count)
+            .map(|partition| prepared.visit(partition, each))
+            .collect();
+    }
     // The first stop in link order is the unit's.
     hirsel_guard::in_order_on(
         hirsel_guard::Pool {
@@ -933,23 +924,6 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
         (0..count).collect(),
         |partition| prepared.visit(partition, each),
     )
-}
-
-/// Free the bodies of a lowered partition's `members`: a later partition
-/// reads only its own bodies, and of another's only that it is one
-/// ([`foreign_symbols`]). Every analysis that reads the whole unit's bodies
-/// ran before the first partition ([`Analyses`]); a coverage build's records
-/// read every body in each partition, so it keeps them.
-#[cfg(hirsel_lazy_core)]
-fn release_bodies(module: &mut Module, members: &[FuncId]) {
-    if module.coverage.is_some() {
-        return;
-    }
-    for f in members {
-        if let Some(body) = &mut module.functions[f.index()].body {
-            *body = Body::default();
-        }
-    }
 }
 
 /// Define the statics a partition's bodies read, declare the other

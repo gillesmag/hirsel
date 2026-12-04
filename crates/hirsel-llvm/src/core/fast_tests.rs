@@ -167,6 +167,7 @@ fn byte_scope_partition_key_tracks_the_consumed_callee_proof() {
             true,
             1,
             1,
+            tempfile::tempfile,
             &|part| {
                 let key = part.key.expect("the unit has separate partitions");
                 part.print().map(|ir| (key, ir))
