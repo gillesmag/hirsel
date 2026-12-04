@@ -665,7 +665,7 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
 
 
     def test_build_diagnostics_keep_execution_and_upload_separate_from_hits(self):
-        from perf_board.build_diagnostics import observe
+        from perf_board.build_diagnostics import action_groups, observe
 
         def event(cached, execution, upload, *, failed=False):
             report = {"details": {
@@ -678,8 +678,8 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
                              "wall_time_us": execution + upload + 300000},
             }}
             action = {"key": {"owner": {"TargetLabel": {
-                "label": {"package": "root//", "name": "toolchain-packages"},
-            }}}, "name": {"category": "toolchain_packages", "identifier": ""},
+                "label": {"package": "root//", "name": "toolchain-package-store"},
+            }}}, "name": {"category": "toolchain_packages", "identifier": "store"},
                       "commands": [report], "failed": failed}
             return {"Event": {"data": {"SpanEnd": {"data": {"ActionExecution": action}}}}}
 
@@ -687,25 +687,27 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
         with tempfile.TemporaryDirectory() as temporary:
             log = Path(temporary) / "build.jsonl"
             log.write_text("".join(json.dumps(item) + "\n" for item in [*events, *events]))
-            packing = observe(log)["packing"]
+            groups = action_groups(["root//:toolchain-package-store (release#fixture)"])
+            packing = observe(log, groups)["packing"]["toolchain-package-store"]
         self.assertEqual((packing["wall"], packing["upload"], packing["cached"]), (903.689909, 432.629715, False))
 
     def test_build_diagnostics_classify_treats_cache_hits_as_satisfied_not_missing(self):
-        from perf_board.build_diagnostics import classify
+        from perf_board.build_diagnostics import action_groups, classify
 
+        groups = action_groups(["root//:toolchain-package-store (release#fixture)"])
         all_cached = {
-            "driver": {"cached": True, "failed": False},
-            "packing": {"cached": True, "failed": False},
-            "bundle": {"cached": True, "failed": False},
+            stem: {target: {"cached": True, "failed": False} for target, _, _ in keys}
+            for stem, keys in groups.items()
         }
-        self.assertEqual(classify(all_cached), {
+        self.assertEqual(classify(all_cached, groups), {
             "executed": [], "cached": ["bundle", "driver", "packing"], "failed": [], "absent": [],
         })
         mixed_red = {
-            "driver": {"cached": True, "failed": False},
-            "packing": {"cached": False, "failed": True},
+            "driver": all_cached["driver"],
+            "packing": {"toolchain-package-store": {"cached": False, "failed": True}},
+            "bundle": {},
         }
-        self.assertEqual(classify(mixed_red), {
+        self.assertEqual(classify(mixed_red, groups), {
             "executed": [], "cached": ["driver"], "failed": ["packing"], "absent": ["bundle"],
         })
 

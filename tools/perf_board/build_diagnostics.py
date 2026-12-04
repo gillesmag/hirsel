@@ -1,4 +1,5 @@
 """Select measured Buck phases from the shared build event log."""
+import json
 from pathlib import Path
 import sys
 
@@ -8,40 +9,58 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "buck2"))
 from event_logs import commands
 
 
-BUILD_PHASES = {
-    ("hirsel-core-driver", "rustc", "rlib [pic]"): "driver",
-    ("toolchain-packages", "toolchain_packages", ""): "packing",
-    ("hirsel-toolchain", "toolchain_bundle", ""): "bundle",
-}
+BUILD_PHASES = ("driver", "packing", "bundle")
+PACKAGE_TARGET = "toolchain-package-"
 
 
-def observe(log):
-    observed = {}
+def action_groups(graph):
+    """Read the exact package action inventory from the build's configured targets."""
+    prefix = "root//:" + PACKAGE_TARGET
+    names = sorted({label.split(" ", 1)[0].removeprefix(prefix)
+                    for label in graph if label.startswith(prefix)})
+    return {
+        "driver": (("hirsel-core-driver", "rustc", "rlib [pic]"),),
+        "packing": tuple((PACKAGE_TARGET + name, "toolchain_packages", name) for name in names),
+        "bundle": (("hirsel-toolchain", "toolchain_bundle", ""),),
+    }
+
+
+def observe(log, groups):
+    expected = {key: stem for stem, keys in groups.items() for key in keys}
+    observed = {stem: {} for stem in groups}
     for command in commands([log]):
-        stem = BUILD_PHASES.get((command["target"], command["category"], command["phase"]))
+        target = command["target"]
+        stem = expected.get((target, command["category"], command["phase"]))
         if stem is None:
             continue
-        if stem in observed and command["cached"]:
-            continue
-        if stem in observed:
+        records = observed[stem]
+        if target in records:
+            if command["cached"]:
+                continue
             # The log can carry an original cache receipt and a fresh execution.
             # Exact repeated action metadata is already deduplicated by commands().
-            wire.require(observed[stem]["cached"], f"ambiguous action for {stem}")
-        observed[stem] = command
+            wire.require(records[target]["cached"], f"ambiguous action for {target}")
+        records[target] = command
     return observed
 
 
-def classify(observed):
+def classify(observed, groups):
     """Partition expected build actions into measured, cached, failed, and absent sets."""
     executed, cached, failed, absent = [], [], [], []
-    for stem in sorted(BUILD_PHASES.values()):
-        command = observed.get(stem)
-        if command is None:
-            absent.append(stem)
-        elif command["failed"]:
+    for stem in sorted(groups):
+        records = observed[stem]
+        if any(command["failed"] for command in records.values()):
             failed.append(stem)
-        elif command["cached"]:
+        elif not records or len(records) != len(groups[stem]):
+            absent.append(stem)
+        elif all(command["cached"] for command in records.values()):
             cached.append(stem)
         else:
             executed.append(stem)
     return {"executed": executed, "cached": cached, "failed": failed, "absent": absent}
+
+
+def read(log):
+    groups = action_groups(json.loads(log.with_name("execution-platforms.json").read_bytes()))
+    observed = observe(log, groups)
+    return groups, observed, classify(observed, groups)

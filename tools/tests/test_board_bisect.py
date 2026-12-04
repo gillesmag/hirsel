@@ -135,13 +135,18 @@ class BoardBisectTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            # 1. All 3 actions are warm RE cache hits -> ok (not partial/failed), 6/6 samples emitted.
+            (root / "execution-platforms.json").write_text(json.dumps({
+                f"root//:toolchain-package-{name} (release#fixture)": "pool-fixture"
+                for name in ("runner", "store")
+            }))
+            driver = action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True)
+            bundle = action_event("hirsel-toolchain", "toolchain_bundle", "", cached=True)
+            runner = action_event("toolchain-package-runner", "toolchain_packages", "runner", cached=True)
+            store = action_event("toolchain-package-store", "toolchain_packages", "store", cached=True)
+
+            # A complete set of warm receipts emits all six rows.
             warm = root / "warm.jsonl"
-            warm.write_text("".join(json.dumps(item) + "\n" for item in (
-                action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True),
-                action_event("toolchain-packages", "toolchain_packages", "", cached=True),
-                action_event("hirsel-toolchain", "toolchain_bundle", "", cached=True),
-            )))
+            warm.write_text("".join(json.dumps(item) + "\n" for item in (driver, runner, store, bundle)))
             w_warm = StubWorker(root / "out-warm", warm)
             w_warm.out.mkdir()
             res_warm = build_diagnostics(w_warm)
@@ -149,13 +154,14 @@ class BoardBisectTest(unittest.TestCase):
                              ("ok", 6, 6, True))
             self.assertIn("satisfied from cache", res_warm.reason)
             self.assertEqual(len(w_warm.sent), 6)
+            values = {fields["row"]: fields["metrics"]["build_seconds"]["value"] for _, fields in w_warm.sent}
+            self.assertEqual((values["packing/execute"], values["packing/upload"]), (4, 1))
 
-            # 2. One action actually failed -> failed (not conflated with cache hits).
             red = root / "red.jsonl"
+            refused = action_event("toolchain-package-runner", "toolchain_packages", "runner",
+                                   cached=False, failed=True)
             red.write_text("".join(json.dumps(item) + "\n" for item in (
-                action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True),
-                action_event("toolchain-packages", "toolchain_packages", "", cached=False, failed=True),
-                action_event("hirsel-toolchain", "toolchain_bundle", "", cached=True),
+                driver, refused, store, bundle,
             )))
             w_red = StubWorker(root / "out-red", red)
             w_red.out.mkdir()
@@ -163,17 +169,15 @@ class BoardBisectTest(unittest.TestCase):
             self.assertEqual((res_red.outcome, res_red.checked, res_red.complete), ("failed", 4, False))
             self.assertIn("failed build actions: packing", res_red.reason)
 
-            # 3. One action absent -> partial naming the missing action.
             missing = root / "missing.jsonl"
-            missing.write_text("".join(json.dumps(item) + "\n" for item in (
-                action_event("hirsel-core-driver", "rustc", "rlib [pic]", cached=True),
-                action_event("toolchain-packages", "toolchain_packages", "", cached=False),
-            )))
-            w_miss = StubWorker(root / "out-miss", missing)
-            w_miss.out.mkdir()
-            res_miss = build_diagnostics(w_miss)
-            self.assertEqual((res_miss.outcome, res_miss.checked, res_miss.complete), ("partial", 4, False))
-            self.assertIn("missing build actions: bundle", res_miss.reason)
+            for label, events in (("bundle", (driver, runner, store)), ("packing", (driver, runner, bundle))):
+                with self.subTest(missing=label):
+                    missing.write_text("".join(json.dumps(item) + "\n" for item in events))
+                    w_miss = StubWorker(root / f"out-miss-{label}", missing)
+                    w_miss.out.mkdir()
+                    res_miss = build_diagnostics(w_miss)
+                    self.assertEqual((res_miss.outcome, res_miss.checked, res_miss.complete), ("partial", 4, False))
+                    self.assertIn(f"missing build actions: {label}", res_miss.reason)
 
 
 if __name__ == "__main__":

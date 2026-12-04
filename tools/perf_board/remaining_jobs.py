@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
+from math import fsum
 import os
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from perf_board import wire
-from perf_board.build_diagnostics import BUILD_PHASES, classify, observe
+from perf_board import build_diagnostics as diagnostics
 from perf_board.catalog import Catalog
 from perf_board.check_jobs import COMPILER, ROOT, SHIPPING_RUNTIME, Result, Unavailable, python, verdict
 from perf_board.store import Store
@@ -291,31 +292,31 @@ def density(w):
 def build_rows():
     metric = dict(unit="s", direction="cost", aggregation="single", integer=False, zero=True)
     return {f"{stem}/{phase}": row_recipe(f"toolchain/{stem}/{phase}", {"build_seconds": metric})
-            for stem in BUILD_PHASES.values() for phase in ("execute", "upload")}
+            for stem in diagnostics.BUILD_PHASES for phase in ("execute", "upload")}
 
 
 def build_diagnostics(w):
     log = Path(w.request["build_event_log"])
     rows = configuration(w)
     wire.require(rows == build_rows(), "build diagnostics catalog differs from the action inventory")
-    observed = observe(log)
-    status = classify(observed)
+    groups, observed, status = diagnostics.read(log)
     path = "build-actions.json"
-    (w.out / path).write_bytes(wire.canonical(observed))
+    (w.out / path).write_bytes(wire.canonical({"expected": groups, "observed": observed}))
     count = 0
     for stem in (*status["executed"], *status["cached"]):
-        command = observed[stem]
-        for phase, start, finish in (
-            ("execute", command["end"] - command["wall"], command["end"]),
-            ("upload", command["end"], command["end"] + command["upload"]),
-        ):
-            if command["cached"]:
-                started, measured = w.started, wire.now()
-            else:
+        records = observed[stem].values()
+        executed = [command for command in records if not command["cached"]]
+        for phase, duration in (("execute", "wall"), ("upload", "upload")):
+            if executed:
+                # The sum is action time. It can exceed elapsed time when members pack in parallel.
+                start = min(c["end"] - (c["wall"] if phase == "execute" else 0) for c in executed)
+                finish = max(c["end"] + (c["upload"] if phase == "upload" else 0) for c in executed)
                 started = datetime.fromtimestamp(start, timezone.utc).isoformat()
                 measured = datetime.fromtimestamp(finish, timezone.utc).isoformat()
+            else:
+                started, measured = w.started, wire.now()
             sample(w, rows, f"{stem}/{phase}", "hirsel",
-                   {"build_seconds": command["wall" if phase == "execute" else "upload"]}, path,
+                   {"build_seconds": fsum(command[duration] for command in records)}, path,
                    started=started, measured=measured)
             count += 1
     if status["failed"]:
