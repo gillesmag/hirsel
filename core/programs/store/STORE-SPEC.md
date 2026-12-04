@@ -187,6 +187,10 @@ pub type Error: shareable + cross =
     | Stream(StreamRefusal)        // a host stream configuration refusal (§12.11)
     | Latched(StreamLatch)         // the Place's host stream latched (§12.11.10)
     | UnsupportedDescribeVersion(u32, u32)
+    | PlanMismatch(Bytes)
+    | ValidationFailed(String)
+    | PitrWindowConflict
+    | UnsupportedArchiveBacking
     | NewStore(PlatformNumber)     // a catalog snapshot of another platform: FormatWord or DescribeLayout (store's, release's); §1.2 "The catalog snapshot"
 pub type PlatformNumber: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 pub type Limit: shareable + cross = Key | Value | Transaction | Name | Ids | Manifest | Triggers
@@ -255,9 +259,9 @@ pub fn former_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[
 pub fn seed_target[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
         take value: std.codec.Codec[V]) -> Result[Target[K, V], Error]
 pub fn owns[K, V](t: Target[K, V]) -> Owned
-pub fn seed_from[K, V, E: inert, A](mut d: Declare, name: String, source: Table[K, V], filled: List[Owned],
+pub fn seed_from[K, V, E: inert + send, A](mut d: Declare, name: String, source: Table[K, V], filled: List[Owned],
         reads: ReadList, env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]]) -> Result[(), Error]
-pub fn seed_from_former[K, V, E: inert, A](mut d: Declare, name: String, source: FormerTable[K, V],
+pub fn seed_from_former[K, V, E: inert + send, A](mut d: Declare, name: String, source: FormerTable[K, V],
         filled: List[Owned], reads: ReadList, env: E,
         fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]]) -> Result[(), Error]
 pub fn emit[K, V](mut out: Seed, t: Target[K, V], key: K, value: V) -> Result[(), Error]

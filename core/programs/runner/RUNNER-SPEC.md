@@ -1999,7 +1999,14 @@ pub type ReadAsk: send {
     to: Sender[ReadAnswer]
 }
 
-pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose | HoldFront(Sender[Bytes])
+pub type TailInput: send =
+    Ask(ReadAsk)
+    | AskWire(u32, Reads, Option[Freshness], Option[store.Position], u64, WirePort)
+    | AwaitVersion(u64, u64, WirePort)
+    | Observe
+    | TailClose
+    | HoldFront(Sender[Bytes])
+    | AdmitWire(Option[store.Position], u64, Sender[ReadAnswer])
 
 pub type ReaderError: send = Follow(store.Error) | Registered(RegisterError) | Publisher
 
