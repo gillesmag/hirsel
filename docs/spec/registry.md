@@ -544,6 +544,16 @@ The decoder checks [`host.registry.zstd_window_bytes`](../operator-settings.md#h
 The registry reserves space for [`host.registry.max_body`](../operator-settings.md#host-registry-max-body) and its incoming chunk before opening the listener.
 `host.registry.max_body` must stay below the request-body cap of any proxy in front of the registry, so the registry's typed refusal is what a client sees.
 Each of the [`host.registry.http_slots`](../operator-settings.md#host-registry-http-slots) readers must have space for a frame and its input chunk.
+A Registry writer may use `compiler.check_library_input` with an ordered manifest of
+authenticated roots and exact expanded lengths plus verified release history. The
+Compiler admits the manifest and reserves its queue charge before the stage producer
+can send. The Registry owns the immutable stage and its reservation. It expands one
+extent in bounded chunks and marks the extent complete after checking its exact end
+and root. The worker checks the same expanded bytes under the same confinement. The
+handoff requires every extent's exact end and producer completion followed by EOF.
+Refusal, cancellation, or the worker deadline closes the handoff so the compiler can
+return while the stage owner settles any outstanding read.
+
 The supervisor counts [`host.registry.check.history_bytes`](../operator-settings.md#host-registry-check-history-bytes) separately from package bytes. Worker confinement enforces [`host.registry.check.cpu_seconds`](../operator-settings.md#host-registry-check-cpu-seconds), [`host.registry.check.wall_ms`](../operator-settings.md#host-registry-check-wall-ms) and [`host.registry.check.memory_bytes`](../operator-settings.md#host-registry-check-memory-bytes). The supervisor bounds the result and diagnostic channels with [`host.registry.check.output_bytes`](../operator-settings.md#host-registry-check-output-bytes) and [`host.registry.check.diagnostics_bytes`](../operator-settings.md#host-registry-check-diagnostics-bytes).
 
 An operator can pass the registry configuration file to a designated compiler with `hirsel run --settings FILE`. Grant settings also accept scoped `--set` assignments. The registry reads `settings.hcfg` from its configuration directory and refuses an explicit compiler limit that differs from its grant. Omitted compiler limits inherit the designation. The writer and discovery service accept their registry settings as program arguments, for example `--set host.registry.upload.frame_bytes=1048576`. An assignment that repeats a field in the settings file refuses startup.

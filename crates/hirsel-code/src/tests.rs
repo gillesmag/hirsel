@@ -142,6 +142,22 @@ fn net_permits_connect_import_refuses_a_no_host_loader() {
     assert_eq!(loader.installed(), 0);
 }
 
+#[test]
+fn pure_loader_refuses_staged_compiler_socket_imports() {
+    let loader = Loader::new(config()).unwrap();
+    for symbol in [
+        "hirsel_core_compiler_library_pipe",
+        "hirsel_core_compiler_check_library_input",
+    ] {
+        let row = hirsel_mod::row(symbol).unwrap();
+        let mut candidate = image(1);
+        candidate.imports[0] = Import::Row(row);
+        assert!(
+            matches!(load(&loader, &candidate.encode()), Err(Refusal::Import(found)) if found == row)
+        );
+    }
+}
+
 /// Whether the law owner refuses the next image.
 static REFUSES_OWNER: AtomicBool = AtomicBool::new(false);
 

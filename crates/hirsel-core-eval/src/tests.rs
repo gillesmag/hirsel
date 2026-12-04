@@ -179,6 +179,40 @@ fn evaluator_identity_stable() {
     );
 }
 
+#[test]
+fn staged_compiler_socket_operations_refuse_in_the_evaluator() {
+    let source = r#"core v1
+sig g0 = (u64) -> (u64, u8, u32, u64)
+sig g1 = (u64, u64, ptr, ptr) -> (u64, u8, u32, u64)
+inst n0 = app@1/main/pair [] []
+inst n1 = app@1/main/check [] []
+fn f0 = n0 g0 {
+b0(v0: u64):
+ v1: u64, v2: u8, v3: u32, v4: u64 = call rt.compiler_library_pipe g0 (v0) fail b1
+ return v1,v2,v3,v4
+b1:
+ propagate
+}
+fn f1 = n1 g1 {
+b0(v0: u64,v1: u64,v2: ptr,v3: ptr):
+ v4: u64, v5: u8, v6: u32, v7: u64 = call rt.compiler_check_library_input g1 (v0,v1,v2,v3) fail b1
+ return v4,v5,v6,v7
+b1:
+ propagate
+}
+"#;
+    let module = load("staged compiler socket refusal", source);
+    wf::module(&module).unwrap();
+    assert_eq!(
+        eval::run(&module, FuncId(0), &[0], 4096).outcome,
+        eval::Outcome::Returned(vec![0, 8, 0, 0])
+    );
+    assert_eq!(
+        eval::run(&module, FuncId(1), &[0, 0, 0, 0], 4096).outcome,
+        eval::Outcome::Returned(vec![9, 0, 0, 0])
+    );
+}
+
 /// A host destination receives the returned bytes without admission. A loop
 /// with no instructions still spends its explicit allowance on terminators.
 #[test]

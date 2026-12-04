@@ -203,6 +203,9 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 pub(super) fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Result<(), String> {
     match inst {
         Inst::Call { call } => match body.calls[call.index()].callee {
