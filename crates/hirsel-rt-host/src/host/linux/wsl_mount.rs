@@ -6,8 +6,8 @@ use std::{
     },
 };
 
-/// Identifies a Windows-backed WSL mount by the open directory's mount ID.
-/// A directory on the distro's ext4 disk needs no procfs lookup.
+/// Identifies a Windows-backed WSL mount from an open directory descriptor.
+/// The ext4, XFS, and tmpfs filesystem magics need no procfs lookup.
 pub fn windows_backed(directory: BorrowedFd<'_>) -> io::Result<Option<&'static str>> {
     let fd = directory.as_raw_fd();
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
@@ -16,7 +16,10 @@ pub fn windows_backed(directory: BorrowedFd<'_>) -> io::Result<Option<&'static s
         return Err(io::Error::last_os_error());
     }
     // SAFETY: fstatfs succeeded.
-    if unsafe { stat.assume_init() }.f_type == libc::EXT4_SUPER_MAGIC {
+    if matches!(
+        unsafe { stat.assume_init() }.f_type,
+        libc::EXT4_SUPER_MAGIC | libc::XFS_SUPER_MAGIC | libc::TMPFS_MAGIC
+    ) {
         return Ok(None);
     }
 
