@@ -286,21 +286,37 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
     Some(true)
 }
 
-// Run `step` on a framed session's row. A step that answers Some(false) ends the
-// connection; None means the Place is gone.
-fn front_row_bytes(mut group: FrontGroup, session: u64, data: Bytes, out: Sender[FrontIn]) ->
-    bool waits {
+type FrontPieceSource = SharedPiece | RelayedPiece | LocalPiece
+
+// Return the next transport loan for a surviving row after it decodes this piece.
+fn front_row_bytes(mut group: FrontGroup, session: u64, data: Bytes, source: FrontPieceSource,
+    out: Sender[FrontIn]) -> bool waits {
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
     let mut row = box.unbox(take held)
     let id = row.connection
     let kept = front_row_decode(mut group, session, mut row, data, out)
+    let key = row.shared_key
+    let credit = if row.state != Live && row.told {
+        0u64
+    } else {
+        std.wsock.RECEIVE_LOAN_BYTES
+    }
     map.insert(mut group.rows, session, box.new(take row))
     match kept {
         None => false,
-        Some(true) => true,
         Some(false) => finish_front_client(mut group, id, out),
+        Some(true) => match source {
+            SharedPiece => {
+                if let Some(mut shared) = group.shared {
+                    let _ = std.net.shared_credit(mut shared, key, credit)
+                }
+                true
+            },
+            RelayedPiece => front_read_order(mut group, session, FrameCredit(credit), out),
+            LocalPiece => true,
+        },
     }
 }
 
@@ -387,21 +403,24 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
                 return false
             }
         }
-        let mut piece = replace(mut group.piece, list.new())
-        list.clear(mut piece)
+        list.clear(mut group.piece)
         let got = match group.shared {
-            Some(mut shared) => host.shared_take(mut shared, mut piece),
-            None => {
-                group.piece = take piece
-                return true
-            },
+            Some(mut shared) => host.shared_take(mut shared, mut group.piece),
+            None => return true,
         }
-        let healthy = match got {
-            Ok((key, n)) if h2_is_shared_key(key) => {
+        let Ok((key, n)) = got else {
+            if let Ok(_) = writable {
+                continue
+            }
+            return true
+        }
+        let piece = replace(mut group.piece, list.new())
+        let healthy = match key {
+            _ if h2_is_shared_key(key) => {
                 h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
                 true
             },
-            Ok((key, n)) if h1_is_shared_key(key) => {
+            _ if h1_is_shared_key(key) => {
                 let cid = h1_conn_id_from_key(key)
                 if map.contains(group.h1_readers, cid) {
                     h1_on_shared_piece(mut group, cid, piece, n == 0u64, out)
@@ -413,24 +432,17 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
                     match direct_session {
                         Some(s) => match out {
                             Some(place) if n == 0u64 => front_row_end(mut group, s, place),
-                            Some(place) => front_shared_row_piece(mut group, s, piece, place),
+                            Some(place) => front_row_bytes(mut group, s, piece, SharedPiece, place),
                             None => false,
                         },
                         None => true,
                     }
                 }
             },
-            Ok((session, n)) => match out {
+            session => match out {
                 Some(place) if n == 0u64 => front_row_end(mut group, session, place),
-                Some(place) => front_shared_row_piece(mut group, session, piece, place),
+                Some(place) => front_row_bytes(mut group, session, piece, SharedPiece, place),
                 None => false,
-            },
-            Error(_) => {
-                group.piece = take piece
-                if let Ok(_) = writable {
-                    continue
-                }
-                return true
             },
         }
         group.piece = take piece
@@ -465,7 +477,7 @@ fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
     }
     match take received {
         Ok(take part) => {
-            if !front_row_bytes(mut group, session, part, out) {
+            if !front_row_bytes(mut group, session, part, LocalPiece, out) {
                 return false
             }
         },
@@ -489,43 +501,6 @@ fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
         None => true,
     }
     armed || front_row_end(mut group, session, out)
-}
-
-fn front_shared_row_piece(mut group: FrontGroup, session: u64, piece: Bytes, out: Sender[
-    FrontIn]) -> bool waits {
-    if !front_row_bytes(mut group, session, piece, out) {
-        return false
-    }
-    let Some(row) = map.get(group.rows, session) else {
-        return true
-    }
-    let transport_credit = if row.state != Live && row.told {
-        0u64
-    } else {
-        std.wsock.RECEIVE_LOAN_BYTES
-    }
-    if let Some(mut shared) = group.shared {
-        let _ = std.net.shared_credit(mut shared, row.shared_key, transport_credit)
-    }
-    true
-}
-
-fn front_relayed_row_piece(mut group: FrontGroup, session: u64, piece: Bytes, out: Sender[
-    FrontIn]) -> bool waits {
-    if !front_row_bytes(mut group, session, piece, out) {
-        return false
-    }
-    let transport_credit = {
-        let Some(row) = map.get(group.rows, session) else {
-            return true
-        }
-        if row.state != Live && row.told {
-            0u64
-        } else {
-            std.wsock.RECEIVE_LOAN_BYTES
-        }
-    }
-    front_read_order(mut group, session, FrameCredit(transport_credit), out)
 }
 
 // Framed(session, frame maximum, close wait): the Place wrote the 101 and from
@@ -707,15 +682,20 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
 // answer the earliest deadline still standing.
 fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] waits {
     let now = host.mono_ns(group.clock)
+    let mut earliest = H1_NEVER_NS
     loop {
         let (at, session) = match deque.front(group.closing) {
             Some(entry) => (entry.0, entry.1),
             None => break,
         }
         if at > now && option.is_some(front_row_state(group, session)) {
+            earliest = at
             break
         }
         let _ = deque.pop_front(mut group.closing)
+        if deque.len(group.closing) == 0u64 {
+            group.closing = deque.new()
+        }
         if at <= now {
             if let Some(id) = front_connection_of(group, session) {
                 if let Some(take held) = map.remove(mut group.rows, session) {
@@ -731,9 +711,6 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             }
         }
     }
-    if deque.len(group.closing) == 0u64 {
-        group.closing = deque.new()
-    }
     loop {
         let (at, session, serial) = match deque.front(group.slow) {
             Some(entry) => (entry.0, entry.1, entry.2),
@@ -744,9 +721,13 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             None => false,
         }
         if at > now && current {
+            earliest = order.min(earliest, at)
             break
         }
         let _ = deque.pop_front(mut group.slow)
+        if deque.len(group.slow) == 0u64 {
+            group.slow = deque.new()
+        }
         if current {
             let Some(id) = front_connection_of(group, session) else {
                 continue
@@ -763,22 +744,18 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             }
         }
     }
-    if deque.len(group.slow) == 0u64 {
-        group.slow = deque.new()
+    if group.active_writers != 0u64 {
+        let Some(writer_due) = front_writer_deadlines(mut group, Some(channel.sender(out))) else {
+            return None
+        }
+        earliest = order.min(earliest, writer_due)
     }
-    let mut earliest = 18446744073709551615u64
-    if let Some(entry) = deque.front(group.closing) {
-        earliest = entry.0
+    if option.is_some(group.h2) {
+        earliest = order.min(earliest, h2_deadlines(mut group))
     }
-    if let Some(entry) = deque.front(group.slow) {
-        earliest = order.min(earliest, entry.0)
+    if map.len(group.h1_readers) != 0u64 {
+        earliest = order.min(earliest, h1_deadlines(mut group, Some(channel.sender(out))))
     }
-    let Some(writer_due) = front_writer_deadlines(mut group, Some(channel.sender(out))) else {
-        return None
-    }
-    earliest = order.min(earliest, writer_due)
-    earliest = order.min(earliest, h2_deadlines(mut group))
-    earliest = order.min(earliest, h1_deadlines(mut group, Some(channel.sender(out))))
     Some(earliest)
 }
 

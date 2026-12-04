@@ -685,7 +685,7 @@ fn h1_on_direct_frame(mut group: FrontGroup, id: u64, session: u64, out: Sender[
         row.shared = true
         row.shared_key = h1_shared_key(id)
     })
-    front_shared_row_piece(mut group, session, tail, out)
+    front_row_bytes(mut group, session, tail, SharedPiece, out)
 }
 
 fn h1_on_direct_reuse(mut group: FrontGroup, id: u64, session: u64, out: Sender[FrontIn]) ->
@@ -952,7 +952,7 @@ fn h1_on_shared_piece(mut group: FrontGroup, id: u64, piece: Bytes, is_eof: bool
             map.insert(mut group.h1_readers, id, take conn)
             match out {
                 Some(place) if is_eof => front_row_end(mut group, session, place),
-                Some(place) => front_shared_row_piece(mut group, session, piece, place),
+                Some(place) => front_row_bytes(mut group, session, piece, SharedPiece, place),
                 None => false,
             }
         },

@@ -1254,7 +1254,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 Some(channel.sender(out))),
             WriteLegReady(id, session, received, take to_opt) => front_write_leg_ready(mut group,
                 id, session, received, take to_opt, out),
-            RelayedRowPiece(s, take data) => front_relayed_row_piece(mut group, s, data, out),
+            RelayedRowPiece(s, take data) => front_row_bytes(mut group, s, data, RelayedPiece, out),
             RelayedRowEnd(s) => front_row_end(mut group, s, out),
             RefusalDone(position) => {
                 group.refusals[position].busy = false

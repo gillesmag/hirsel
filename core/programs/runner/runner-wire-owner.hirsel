@@ -205,7 +205,9 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
             }
         }
         wire_owner_post(mut row)
-        reader_named_pump(mut row)
+        if option.is_some(row.work.state.writes.reader_named) {
+            reader_named_pump(mut row)
+        }
         if row.transport.hooked && row.transport.closing && !row.transport.end_reported {
             let why: CloseCause = match row.turn.binding.auth_close {
                 Some(cause) => cause,
@@ -664,6 +666,9 @@ fn wire_post(mut work: WireWork, take me: WirePort) -> HeadPost {
 // A held batch is offered again after every event and no later than a millisecond on.
 fn wire_owner_post[C: send](mut st: WireRow[C]) {
     st.transport.post_retry = None
+    if list.len(st.work.state.requests.posts) == 0u64 {
+        return
+    }
     match wire_post(mut st.work, copy_port(st.turn.turn_route.to)) {
         PostTaken => {},
         PostHeld => {
@@ -1087,7 +1092,7 @@ fn wire_owner_allocate[C: send](mut st: WireRow[C], shared: WireShared[C],
 fn wire_owner_next[C: send](mut st: WireRow[C]) {
     st.transport.idle = false
     if option.is_none(st.turn.output.done) {
-        if wire_service_ready(st) && list.len(st.turn.deferred.deferred) != 0u64 {
+        if list.len(st.turn.deferred.deferred) != 0u64 && wire_service_ready(st) {
             let (take frame, at, take parts, take backing) = list.remove(
                 mut st.turn.deferred.deferred, 0u64)
             st.turn.output.done = Some(
