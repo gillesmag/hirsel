@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Measure an existing artifact or read original advisory receipts from disk."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shlex
+import stat
+import subprocess
+import sys
+
+from lib.atomic import atomic_write_bytes
+from perf_board import wire
+
+
+BYTES_SCHEMA = "hirsel.perf-artifact-bytes/1"
+RECEIPT_SCHEMA = "hirsel.perf-advisory-observation/1"
+MAX_PROBES = 8
+
+
+def artifact_bytes(artifact, expected):
+    wire.digest(expected, "artifact")
+    hash_value = hashlib.sha256()
+    size = 0
+    with artifact.open("rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("the artifact must be a regular file")
+        while block := stream.read(1024 * 1024):
+            hash_value.update(block)
+            size += len(block)
+    digest = hash_value.hexdigest()
+    wire.require(digest == expected, "artifact bytes differ from the selected input")
+    return wire.canonical({"schema": BYTES_SCHEMA, "artifact_sha256": digest, "bytes": size})
+
+
+def git(repository, *arguments):
+    return subprocess.check_output(["git", "-C", repository, *arguments], text=True).splitlines()
+
+
+def history(repository, base, head):
+    wire.digest(base, "base", (40,))
+    wire.digest(head, "head", (40,))
+    if base == head:
+        raise ValueError("comparison requires two first-parent revisions")
+    commits = git(repository, "rev-list", "--first-parent", "--reverse", f"{base}..{head}")
+    if not commits or git(repository, "rev-parse", f"{commits[0]}^") != [base]:
+        raise ValueError("base is not on the head's first-parent history")
+    return [base, *commits]
+
+
+class Receipts:
+    """Read immutable payloads and producer provenance from one staged namespace."""
+
+    def __init__(self, path, repository, row):
+        self.path = path
+        self.repository = repository
+        self.row = wire.identifier(row)
+
+    def get(self, commit):
+        try:
+            observation = wire.decode((self.path / "observations" / f"{commit}.json").read_bytes())
+        except FileNotFoundError:
+            return None
+        wire.object_fields(observation, {"schema", "row", "owner", "commit", "tree", "contract", "target",
+                                         "action", "output", "original"})
+        wire.require(observation["schema"] == RECEIPT_SCHEMA and observation["commit"] == commit
+                     and observation["row"] == self.row, "receipt belongs to a different selection")
+        wire.require(git(self.repository, "rev-parse", f"{commit}^{{tree}}") == [observation["tree"]],
+                     "receipt belongs to a different source tree")
+        wire.identifier(observation["owner"])
+        wire.text(observation["target"], "configured target")
+        wire.digest(observation["contract"], "comparison contract")
+        wire.digest(observation["action"], "action")
+        blob = wire.digest(observation["output"], "output")
+        try:
+            data = (self.path / "outputs" / blob).read_bytes()
+        except FileNotFoundError:
+            return None
+        wire.require(hashlib.sha256(data).hexdigest() == blob, "output digest differs from its receipt")
+        original = observation["original"]
+        wire.object_fields(original, {"action", "output", "execution_id", "worker", "finished_at", "platform"})
+        for key in ("execution_id", "worker"):
+            wire.text(original[key], key)
+        wire.utc(original["finished_at"])
+        wire.digest(original["platform"], "execution platform")
+        wire.require(original["action"] == observation["action"] and original["output"] == blob,
+                     "original execution does not bind this output")
+        payload = wire.decode(data)
+        wire.object_fields(payload, {"schema", "artifact_sha256", "bytes"})
+        wire.require(payload["schema"] == BYTES_SCHEMA and wire.canonical(payload) == data,
+                     "output is not a canonical artifact byte receipt")
+        wire.digest(payload["artifact_sha256"], "produced artifact")
+        return wire.count(payload["bytes"], "artifact bytes"), observation
+
+
+def compare(receipts, commits, budget, threshold):
+    values = {}
+    first, last = 0, len(commits) - 1
+    base = receipts.get(commits[first])
+    head = receipts.get(commits[last])
+    if base is None or head is None:
+        raise ValueError("original endpoint receipt or payload is unavailable")
+    contract = ("row", "owner", "contract", "target")
+
+    def record(index, observation):
+        if observation is None:
+            values[index] = None
+        elif (any(base[1][key] != observation[1][key] for key in contract)
+              or base[1]["original"]["platform"] != observation[1]["original"]["platform"]):
+            raise ValueError(f"{commits[index]} has an incompatible measurement contract or platform")
+        else:
+            values[index] = observation[0]
+
+    record(first, base)
+    record(last, head)
+    if head[0] - base[0] < threshold:
+        return base, head, [], []
+
+    def brackets():
+        known = sorted(index for index, value in values.items() if value is not None)
+        return [(left, right) for left, right in zip(known, known[1:])
+                if values[left] - base[0] < threshold <= values[right] - base[0]]
+
+    for _ in range(budget):
+        candidates = [(left, right) for left, right in brackets()
+                      if any(index not in values for index in range(left + 1, right))]
+        if not candidates:
+            break
+        left, right = max(candidates, key=lambda span: span[1] - span[0])
+        probe = min((i for i in range(left + 1, right) if i not in values),
+                    key=lambda i: abs(2 * i - left - right))
+        record(probe, receipts.get(commits[probe]))
+    return base, head, brackets(), [commits[i] for i, value in values.items() if value is None]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    artifact = sub.add_parser("artifact-bytes")
+    artifact.add_argument("artifact", type=Path)
+    artifact.add_argument("--sha256", required=True)
+    artifact.add_argument("--out", type=Path, required=True)
+    bisect = sub.add_parser("bisect")
+    bisect.add_argument("staged", type=Path)
+    bisect.add_argument("row")
+    bisect.add_argument("base")
+    bisect.add_argument("head")
+    bisect.add_argument("--repository", type=Path, default=Path.cwd())
+    bisect.add_argument("--threshold-bytes", type=int, required=True)
+    bisect.add_argument("--probes", type=int, default=MAX_PROBES, choices=range(MAX_PROBES + 1))
+    args = parser.parse_args()
+    if args.command == "artifact-bytes":
+        atomic_write_bytes(args.out, artifact_bytes(args.artifact, args.sha256))
+        return
+    if args.threshold_bytes <= 0:
+        parser.error("--threshold-bytes must be positive")
+    commits = history(args.repository, args.base, args.head)
+    receipts = Receipts(args.staged, args.repository, args.row)
+    base, head, brackets, missing = compare(receipts, commits, args.probes, args.threshold_bytes)
+    print(f"{receipts.row} · {base[1]['owner']} · {base[0]} B → {head[0]} B ({head[0] - base[0]:+} B)")
+    print(f"Base {args.base} · head {args.head} · threshold {args.threshold_bytes} B")
+    if len(brackets) == 1:
+        left, right = brackets[0]
+        kind = "Observed adjacent crossing" if right == left + 1 else "Unresolved first-parent range"
+        print(f"{kind} {commits[left]}..{commits[right]}")
+    elif brackets:
+        print(f"Observed {len(brackets)} crossing brackets. Earliest onset is unresolved.")
+    else:
+        print("Endpoint delta is below the advisory threshold.")
+    if missing:
+        print("Unavailable probes " + ", ".join(commit[:12] for commit in missing))
+    print("Original output digests " + base[1]["output"] + " " + head[1]["output"])
+    print("Reproduce " + shlex.join(sys.argv))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"perf-advisory: {error}", file=sys.stderr)
+        raise SystemExit(1)

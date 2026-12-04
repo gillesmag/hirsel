@@ -184,3 +184,24 @@ event ID, byte digest, and delivery identity for replay. The transaction that
 retires database rows also queues evidence removal. File removal rechecks for
 references after commit and handles regular files under the controller's
 evidence root. HTTPS evidence stays with its owner.
+
+## Advisory measurements
+
+The required compiler tests are `core-check-corpus` and `core-front-edit`.
+Run `check-cost.py` and `front-cost.py` outside qualification to acquire
+physical cost reports with release compiler inputs. A ceiling overage
+appears in `COST_REPORT.findings`. Keep the original executed report
+and its host and toolchain identity. The starter LLVM build records
+`STARTER_RSS_REPORT` with its 2 GiB limit and observed peak. Only a
+fresh release-profile execution gives a new physical sample.
+
+`tools/perf-advisory artifact-bytes` reads one already-materialized artifact
+and verifies the supplied SHA-256. Its canonical output can travel with the
+original producer envelope in a staged observation directory.
+`tools/perf-advisory bisect` reads `observations/<commit>.json` and
+`outputs/<output-sha256>` there. It verifies the first-parent selections,
+source trees, comparison contract, configured target, action and original
+output identities. The directory must come from the operator's qualified
+producer namespace. The tool reads staged data and does not request builds,
+launch Boat or write to a remote cache. A missing original or output leaves
+the range unresolved.
