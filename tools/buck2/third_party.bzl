@@ -67,7 +67,13 @@ def third_party_buildscript_run(name, package_name, **kwargs):
             "linux-x86_64": ["--sysroot=$(location root//tools/buck2/native-toolchain:dist-sysroot-amd64)"],
             "linux-arm64": ["--sysroot=$(location root//tools/buck2/native-toolchain:dist-sysroot-arm64)"],
         }
-        kwargs["cxx_flags"] = selects.apply(get_reindeer_platforms(), lambda platform: flags.get(platform, []))
+        # The iOS CC shim already supplies the versioned target and pinned sysroot.
+        # Keep cc-rs from asking Xcode for a second sysroot, and keep its C optimization and PIC flags.
+        ios = ["ios-arm64", "ios-sim-arm64"]
+        platforms = get_reindeer_platforms()
+        env = kwargs.pop("env", {})
+        kwargs["env"] = selects.apply(platforms, lambda platform: dict(env, CRATE_CC_NO_DEFAULTS = "1") if platform in ios else env)
+        kwargs["cxx_flags"] = selects.apply(platforms, lambda platform: ["-O3", "-fPIC"] if platform in ios else flags.get(platform, []))
     buildscript_run(name = name, package_name = package_name, **kwargs)
 
 def third_party_cxx_library(name, platform = {}, **kwargs):
