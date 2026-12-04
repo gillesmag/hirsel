@@ -470,7 +470,7 @@ def work_attempt(request, repository, work, deadline, receiver):
         # sources even if the installed controller and origin/main have diverged.
         checkout = work.parents[1] / "check-checkout"
         select_checkout(checkout, repository, request["sha"], deadline)
-        if request["suite"] == "launcher-cgroup":
+        if request["suite"] in ("launcher-cgroup", "counter-multicore-s0"):
             command([sys.executable, checkout / "tools/buck2/prepare.py"], deadline, cwd=checkout)
     status = run_logged(argv, work, deadline,
                         cwd=checkout, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})

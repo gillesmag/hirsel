@@ -171,6 +171,44 @@ class PerfScheduleLaw(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unsupported dispatch phase"):
                     work_attempt(request, None, None, None, None)
 
+    def test_multicore_prepares_the_pinned_checkout_before_the_worker(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_schedule_worker import work_attempt
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "state" / "dispatch" / "attempt"
+            work.mkdir(parents=True)
+            repository = root / "controller"
+            checkout = root / "state" / "check-checkout"
+            sha = "1" * 40
+            deadline = object()
+            request = {"pool": "controller", "phase": "measure", "suite": "counter-multicore-s0",
+                       "command": ["tools/perf-check-worker"], "reservation": {}, "sha": sha}
+            steps = []
+
+            def select(path, origin, revision, limit):
+                self.assertEqual((path, origin, revision, limit), (checkout, repository, sha, deadline))
+                steps.append("checkout")
+
+            def prepare(argv, limit, *, cwd):
+                self.assertEqual((argv, limit, cwd),
+                                 ([sys.executable, checkout / "tools/buck2/prepare.py"], deadline, checkout))
+                steps.append("prepare")
+
+            def run(argv, attempt, limit, *, cwd, env):
+                self.assertEqual((argv, attempt, limit, cwd),
+                                 (["tools/perf-check-worker", work / "request.json"], work, deadline, checkout))
+                self.assertEqual(json.loads(argv[-1].read_text())["sha"], sha)
+                steps.append("worker")
+                return 0
+
+            with (patch("perf_schedule_worker.select_checkout", side_effect=select),
+                  patch("perf_schedule_worker.command", side_effect=prepare),
+                  patch("perf_schedule_worker.run_logged", side_effect=run)):
+                outcome, _ = work_attempt(request, repository, work, deadline, [])
+            self.assertEqual((outcome, steps), ("ok", ["checkout", "prepare", "worker"]))
+
     def test_jobs_share_the_green_build_and_recover_independently(self):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import Job, Schedule
