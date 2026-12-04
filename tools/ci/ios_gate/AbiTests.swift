@@ -119,6 +119,9 @@ final class AbiTests: XCTestCase {
         // Each iteration takes the edge deterministically, so 1,000 sessions suffice where
         // an unforced race would need about 10^5 attempts.
         for iteration in 0..<1_000 {
+            // This Place has session hooks. Runner refills their admission bucket every
+            // 15.625 ms, so pace new dials before starting the wait law.
+            if iteration > 0 { Thread.sleep(forTimeInterval: 0.016) }
             let pipe = try dial(runtime)
             var empty = Data(count: 8)
             XCTAssertEqual(pipe.receive(&empty).0, HIRSEL_AGAIN)
