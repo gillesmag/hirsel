@@ -429,7 +429,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="core-deploy-e2e-golden-path",
                             script="tools/tests/deploy_e2e_golden_path.py", host=True,
-                            data=["tools/tests/fixtures/deploy-golden-path/hub/hirsel.hcfg",
+                            data=["tools/tests/deploy_e2e_golden_manifest.py",
+                                  "tools/tests/fixtures/deploy-golden-path/hub/hirsel.hcfg",
                                   "tools/tests/fixtures/deploy-golden-path/hub/main.hirsel",
                                   "tools/tests/fixtures/deploy-golden-path/hub-v2/hirsel.hcfg",
                                   "tools/tests/fixtures/deploy-golden-path/hub-v2/main.hirsel",

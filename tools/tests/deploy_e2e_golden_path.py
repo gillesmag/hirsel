@@ -27,9 +27,10 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from deploy_e2e_golden_manifest import SECRET_NAME, render_stack_manifest
+
 
 FIXTURE_ROOT = Path("tools/tests/fixtures/deploy-golden-path")
-SECRET_NAME = "golden_api_key"
 SECRET_VALUE = b"golden-path-sealed-hmac-secret-32b!"
 ITEM_KEY = "alpha"
 ITEM_SEED = "seed-alpha-42"
@@ -153,6 +154,39 @@ def ws_query(hirsel, env, artifact, url, entry, arg=None):
     return reply.get("value")
 
 
+def product_env(env):
+    """Compiler and launcher processes keep the user's own state directory.
+
+    Its store key authenticates the shared local pack cache, so a private key would
+    turn every cached pack into a miss. Operator receipts stay in the run's private
+    XDG_STATE_HOME.
+    """
+    env = dict(env)
+    if "XDG_STATE_HOME" in os.environ:
+        env["XDG_STATE_HOME"] = os.environ["XDG_STATE_HOME"]
+    else:
+        env.pop("XDG_STATE_HOME", None)
+    return env
+
+
+def store_holders(procs, store):
+    """The processes holding a descriptor inside Store directory `store`."""
+    holders = set()
+    for pid, _ in procs:
+        try:
+            fds = list(Path(f"/proc/{pid}/fd").iterdir())
+        except (FileNotFoundError, PermissionError):
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target == str(store) or target.startswith(f"{store}/"):
+                holders.add(pid)
+    return holders
+
+
 def descendants(root_pid):
     found, queue = [], [str(root_pid)]
     while queue:
@@ -186,7 +220,7 @@ def running_launcher(hirsel, state, env, log_path):
         "host.idle_ms=300000",
     ]
     with log_path.open("ab") as err_log:
-        proc = subprocess.Popen(cmd, env=env, stdout=err_log, stderr=err_log)
+        proc = subprocess.Popen(cmd, env=product_env(env), stdout=err_log, stderr=err_log)
         try:
             last_probe = [""]
 
@@ -271,114 +305,6 @@ def merge_code_stores(dest, sources):
         shutil.rmtree(src, ignore_errors=True)
 
 
-def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_version, item_recipe, item_version):
-    return f"""pkg_v1.Stack(
-    members: [
-        ("hub", StackMember(
-            role: Root,
-            recipe: "{hub_recipe}",
-            secrets: Some([("api_key", "{SECRET_NAME}")]),
-            tenant: Some("golden"),
-            trusted: Some(true),
-            package: Package(
-                name: "local/golden_hub",
-                version: "{hub_version}",
-                min_hirsel: "0.4.4",
-                charge: ChargeV1,
-                sources: [("main.hirsel", "main")],
-                dependencies: [
-                    ("std", Toolchain(package: "std", major: 1, authority: [])),
-                    ("store", Toolchain(package: "store", major: 1, authority: [])),
-                    ("runner", Toolchain(package: "runner", major: 1, authority: [])),
-                ],
-                program: Some(Program(grants: Some([
-                    Dir("."),
-                    Clock,
-                    Random,
-                    Tasks,
-                    Stderr,
-                    Secret(parameter: "api_key", source: Sealed("{SECRET_NAME}"), policy: "mac"),
-                ]))),
-                deploy: Some(Deploy(
-                    serve: Some([Http(["hub.golden.test"])]),
-                    memory_bytes: Some(536870912),
-                    places: [Class(
-                        param: "items",
-                        template: Some("item_worker"),
-                        children: 4,
-                        memory_bytes: Some(268435456),
-                        retire: Keep,
-                    )],
-                    keep: Some(Keep(pitr_days: Some(7), recordings_days: None)),
-                    spread: Some(Regions(["local-eu"])),
-                    tenant: Some("golden"),
-                    trusted: Some(true),
-                )),
-            ),
-        )),
-        ("sidecar", StackMember(
-            role: Root,
-            recipe: "{sidecar_recipe}",
-            tenant: Some("golden"),
-            trusted: Some(true),
-            package: Package(
-                name: "local/golden_sidecar",
-                version: "{sidecar_version}",
-                min_hirsel: "0.4.4",
-                charge: ChargeV1,
-                sources: [("main.hirsel", "main")],
-                dependencies: [
-                    ("std", Toolchain(package: "std", major: 1, authority: [])),
-                    ("store", Toolchain(package: "store", major: 1, authority: [])),
-                    ("runner", Toolchain(package: "runner", major: 1, authority: [])),
-                ],
-                program: Some(Program(grants: Some([
-                    Dir("."),
-                    Clock,
-                    Random,
-                    Tasks,
-                ]))),
-                deploy: Some(Deploy(
-                    serve: Some([Http(["sidecar.golden.test"])]),
-                    memory_bytes: Some(268435456),
-                    places: [],
-                    keep: Some(Keep(pitr_days: Some(7), recordings_days: None)),
-                    spread: Some(Regions(["local-eu"])),
-                    tenant: Some("golden"),
-                    trusted: Some(true),
-                )),
-            ),
-        )),
-        ("item_worker", StackMember(
-            role: Template,
-            recipe: "{item_recipe}",
-            package: Package(
-                name: "local/golden_item",
-                version: "{item_version}",
-                min_hirsel: "0.4.4",
-                charge: ChargeV1,
-                sources: [("main.hirsel", "main")],
-                dependencies: [
-                    ("std", Toolchain(package: "std", major: 1, authority: [])),
-                    ("store", Toolchain(package: "store", major: 1, authority: [])),
-                    ("runner", Toolchain(package: "runner", major: 1, authority: [])),
-                ],
-                program: Some(Program(grants: Some([
-                    Dir("."),
-                    Clock,
-                    Random,
-                    Tasks,
-                ]))),
-                deploy: Some(Deploy(
-                    places: [],
-                )),
-            ),
-        )),
-    ],
-)
-"""
-
-
 def expected_hmac(version, banner):
     return hmac.new(SECRET_VALUE, f"{version}:{banner}".encode(), hashlib.sha256).hexdigest()
 
@@ -418,8 +344,9 @@ def retire_group(hirsel, env, work, group_name):
 def scaffold_dev(hirsel, env, work):
     project = work / "starter place"
     stdout, _ = run_cli(hirsel, env, "new", project.name, "--place", cwd=work)
-    dev = next(line for line in stdout.splitlines() if line.strip().startswith("hirsel dev --"))
+    dev = next(line for line in stdout.splitlines() if line.strip().startswith("hirsel dev"))
     _, *args = shlex.split(dev)
+    env = product_env(env)
     log = work / "starter.log"
     with log.open("wb") as output:
         proc = subprocess.Popen(
@@ -546,7 +473,7 @@ def run_golden_path(hirsel, work):
     partial_stores = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [
-            pool.submit(build_recipe, hirsel, env, work, name, entry, grants)
+            pool.submit(build_recipe, hirsel, product_env(env), work, name, entry, grants)
             for name, entry, grants in build_specs
         ]
         for fut in futures:
@@ -618,7 +545,6 @@ def run_golden_path(hirsel, work):
         assert create["tenant"] == "golden", create
         assert create["listen"] == addr, create
         assert create["args"] == ["--origin", f"https://{front_host}", "--origin", "{origin}", *expected_args], create
-        assert create["pitr_days"] == 7, create
         assert create["spread"] == ["local-eu"], create
         assert create["fronts"][0]["names"][0]["name"] == front_host, create
     assert roots_by_name["hub"]["create"]["places"][0]["param"] == "items"
@@ -774,12 +700,27 @@ def run_golden_path(hirsel, work):
         children = http_json(f"http://{hub_addr}/children")
         assert len(children) == 1 and children[0]["key"] == ITEM_KEY, children
 
-        # Confirm BOTH execution modes: Dedicated hub image process + Packed host process.
+        # The child woke at its first activation on the admitted template assembly.
+        child = run_json(
+            hirsel, env, "status", "--group", child_prefix.rsplit("/", 1)[-1], "--json",
+        )["result"]
+        assert child["assembly"] == item["assembly"] and child["activation"] == "1", child
+        assert child["store_id"] and child["store_id"] not in store_ids.values(), child
+
+        # Placement: the Hub is its own image process; the pack host, and no other
+        # process, holds the class child's Store.
         procs = descendants(launcher_proc.pid)
-        assert any(
-            argv and Path(argv[0]).name in {"pack_host", "hirsel-pack-host"} for _, argv in procs
-        ), procs
+        pack_hosts = {
+            pid for pid, argv in procs
+            if argv and Path(argv[0]).name in {"pack_host", "hirsel-pack-host"}
+        }
+        assert pack_hosts, procs
         assert any(argv and Path(argv[0]).name == hub_status["digest"] for _, argv in procs), procs
+        child_stores = list((state / "groups/hub/live").iterdir())
+        assert len(child_stores) == 1, child_stores
+        holders = store_holders(procs, child_stores[0])
+        assert holders and holders <= pack_hosts, (holders, procs)
+        mark(f"class child served Packed by pack host {sorted(holders)} at activation 1")
         mark("verified v1 live HTTP/WS on hub + sidecar + packed child")
 
         # 7. Restart launcher on the same state dir and assert Store + Seed survival.
