@@ -1,7 +1,0 @@
-[Unit]
-Description=Reserved physical cores for Hirsel canary probes
-
-[Slice]
-AllowedCPUs=12-15
-MemoryMax=8G
-MemorySwapMax=0

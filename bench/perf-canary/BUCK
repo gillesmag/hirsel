@@ -1,5 +1,4 @@
 load(":board_kits.bzl", "perf_board_kits")
-load("//tools/buck2:defs.bzl", "INSTALLED_SH", "TAR_SH")
 load("//tools/buck2:exec_sizes.bzl", "SPECIAL_REQUESTS")
 load("//tools/buck2:platforms.bzl", "budget_constraint", "pool_budget_name")
 
@@ -21,28 +20,6 @@ http_archive(
     sub_targets = ["run.js"],
 )
 
-[
-    genrule(
-        name = suite + "-images",
-        srcs = {
-            "checkout": "//:fast-perf-canary-awfy-sources",
-            "prepare.py": "awfy_inputs.py",
-        } | {"fixture/" + path: ":{}-peer[{}]".format(suite, path) for path in fixture_files},
-        cmd = """
-            export HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
-            python3 "$SRCDIR/prepare.py" {} "$(location :native-tools)/hirsel" \
-                "$(location //:fast-perf-canary-native-sources)/runtime.a" \
-                "$(location toolchains//:clang)/bin/clang" "$SRCDIR/fixture" "$OUT"
-        """.format(suite),
-        out = suite,
-        remote = True,
-    )
-    for suite, fixture_files in [
-        ("awfy", ["rebench.conf", "benchmarks/JavaScript/json.js"]),
-        ("arena", ["run.js"]),
-    ]
-]
-
 WORK_SH = """
         set -eu
         work="$PWD/$OUT.work"
@@ -53,11 +30,9 @@ WORK_SH = """
 
 NATIVE_TOOLS_REQUEST = SPECIAL_REQUESTS["native_tools"]
 
-# Every perf build and canary prebuild waits on the product builds: they run
-# their parallel parts on the request's whole CPUs (action-sizes.json).
 genrule(
     name = "native-tools",
-    srcs = {"tools": "//:fast-perf-canary-native-sources"},
+    srcs = {"tools": "//:perf-native-sources"},
     cmd = WORK_SH + """
         export TMPDIR="$work"
         export HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=2G
@@ -71,132 +46,6 @@ genrule(
     """.format(NATIVE_TOOLS_REQUEST[0]),
     out = "native-tools",
     exec_compatible_with = [budget_constraint(pool_budget_name(*NATIVE_TOOLS_REQUEST))],
-    remote = True,
-)
-
-genrule(
-    name = "doc-image",
-    srcs = {
-        "bench/main.hirsel": "doc/main.hirsel",
-        "bench/hirsel.hcfg": "doc/hirsel.hcfg",
-        "bench/hirsel.lock": "doc/hirsel.lock",
-    },
-    cmd = WORK_SH + """
-        cp -RL "$SRCDIR/bench" "$work"
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
-        "$(location :native-tools)/hirsel" build "$work/bench" --release --frozen \
-            --grant Clock --grant Stdout --dir . --set build.root_limit=268435456 \
-            --store "$work/store-cache" -o "$OUT"
-    """,
-    out = "doc-bench",
-    remote = True,
-)
-
-genrule(
-    name = "omap-image",
-    srcs = {"checkout": "//:fast-perf-canary-omap-sources"},
-    cmd = WORK_SH + """
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
-        PYTHONPATH="$SRCDIR/checkout/core/tools" python3 -c '
-import os, sys
-from pathlib import Path
-from omap_bench import prepare_hirsel
-compiler, runtime, cc, work, output = map(lambda path: Path(path).resolve(), sys.argv[1:])
-binary = prepare_hirsel(compiler, runtime, work, "release", os.environ, cc=cc, grant=".", launcher=[])
-binary.rename(output)
-' "$(location :native-tools)/hirsel" \
-          "$(location //:fast-perf-canary-native-sources)/runtime.a" \
-          "$(location toolchains//:clang)/bin/hirsel-clang" "$work" "$OUT"
-    """,
-    out = "omap-bench",
-    remote = True,
-)
-
-PLACE_RECIPE_REQUEST = SPECIAL_REQUESTS["place_recipe"]
-
-# Preparation builds the fixture from std, Store and Runner.
-# Its data limit includes the four workers' private mappings and stacks.
-genrule(
-    name = "place-recipe",
-    srcs = {
-        "checkout": "//:fast-perf-canary-place-sources",
-        "toolchain": "//:fast-perf-canary-place-toolchain",
-    },
-    cmd = WORK_SH + """
-        base="$SRCDIR/toolchain/base.tar"
-        packages="$SRCDIR/toolchain/packages"
-        root="$work/toolchain"
-        """ + INSTALLED_SH + """
-        export HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
-        python3 "$SRCDIR/checkout/bench/place-density/run.py" --prepare \\
-            --hirsel "$root/hirsel" "$work/prepared"
-        """.format(PLACE_RECIPE_REQUEST[0]) + TAR_SH + """-I 'gzip -1 -n' -cf "$OUT" -C "$work/prepared" .
-    """,
-    out = "place-recipe.tar.gz",
-    exec_compatible_with = [budget_constraint(pool_budget_name(*PLACE_RECIPE_REQUEST))],
-    remote = True,
-)
-
-PACKED_SDK_REQUEST = SPECIAL_REQUESTS["packed_sdk"]
-RUNNER_INPUTS_REQUEST = SPECIAL_REQUESTS["runner_inputs"]
-
-genrule(
-    name = "packed-sdk",
-    srcs = {"checkout": "//:fast-perf-canary-sdk-sources"},
-    cmd = WORK_SH + """
-        export TMPDIR="$work"
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
-        python3 "$SRCDIR/checkout/core/tools/sdk_package.py" "$(location :native-tools)/hirsel" \
-            "$(location //:fast-perf-canary-pic-runtime)" "$(location //tools/buck2:sdk-node)" "$OUT" \
-            "$(location //tools/buck2:sdk-typescript)" "$(location //tools/buck2:sdk-node-types)" \
-            "$(location //tools/buck2:sdk-undici-types)"
-    """,
-    out = "packed-sdk",
-    exec_compatible_with = [budget_constraint(pool_budget_name(*PACKED_SDK_REQUEST))],
-    remote = True,
-)
-
-genrule(
-    name = "runner-inputs",
-    srcs = {"checkout": "//:fast-perf-canary-sdk-sources"},
-    cmd = WORK_SH + """
-        export TMPDIR="$work"
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
-        python3 "$SRCDIR/checkout/bench/store-transfer/producer.py" --prepare-canary \
-            --compiler "$(location :native-tools)/hirsel" \
-            --runtime "$(location //:fast-perf-canary-native-sources)/runtime.a" \
-            --cc "$(location toolchains//:clang)/bin/hirsel-clang" \
-            --node "$(location //tools/buck2:sdk-node)/bin/node" \
-            --typescript "$(location //tools/buck2:sdk-typescript)" \
-            --node-types "$(location //tools/buck2:sdk-node-types)" \
-            --undici-types "$(location //tools/buck2:sdk-undici-types)" --out "$OUT"
-    """,
-    out = "runner-inputs",
-    exec_compatible_with = [budget_constraint(pool_budget_name(*RUNNER_INPUTS_REQUEST))],
-    remote = True,
-)
-
-genrule(
-    name = "journal-image",
-    srcs = {
-        "checkout": "//:fast-perf-canary-sdk-sources",
-        "harness": "//:fast-perf-canary-store-harness",
-    },
-    cmd = WORK_SH + """
-        export TMPDIR="$work"
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
-        PYTHONPATH="$SRCDIR/harness/core/tools:$SRCDIR/checkout/core/tools" python3 -c '
-import os, sys
-from pathlib import Path
-from store_disk_bench import build_hirsel, disk_inputs
-compiler, runtime, cc, work, output = map(lambda path: Path(path).resolve(), sys.argv[1:])
-binary = build_hirsel(compiler, runtime, cc, work, disk_inputs(work), "release", ".", os.environ, launcher=())
-binary.rename(output)
-' "$(location :native-tools)/hirsel" \
-          "$(location //:fast-perf-canary-native-sources)/runtime.a" \
-          "$(location toolchains//:clang)/bin/hirsel-clang" "$work" "$OUT"
-    """,
-    out = "store-journal",
     remote = True,
 )
 
@@ -237,80 +86,15 @@ genrule(
     remote = True,
 )
 
-genrule(
-    name = "structures-image",
-    srcs = {"checkout": "//:fast-perf-canary-structures-sources"},
-    cmd = WORK_SH + """
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
-        PYTHONPATH="$SRCDIR/checkout/bench/structures" python3 -c '
-import sys
-from pathlib import Path
-from structures_bench import build_hirsel
-compiler, runtime, cc, work, output = map(lambda path: Path(path).resolve(), sys.argv[1:])
-build_hirsel(compiler, runtime, cc, work, output)
-' "$(location :native-tools)/hirsel" \
-          "$(location //:fast-perf-canary-native-sources)/runtime.a" \
-          "$(location toolchains//:clang)/bin/hirsel-clang" "$work" "$OUT"
-    """,
-    out = "structures-bench",
-    remote = True,
-)
-
-BUNDLE_SOURCES = {
-        "arena": ":arena-images",
-        "awfy": ":awfy-images",
-        "clang": "toolchains//:clang",
-        "dev-tools": "//:fast-perf-canary-dev-tools",
-        "doc-bench": ":doc-image",
-        "native-tools": ":native-tools",
-        "node": "//tools/buck2:sdk-node[bin/node]",
-        "omap-bench": ":omap-image",
-        "packed-sdk": ":packed-sdk",
-        "place-recipe.tar.gz": ":place-recipe",
-        "place-toolchain": "//:hirsel-toolchain",
-        "probes.py": "probes.py",
-        "rows.json": "rows.json",
-        "runner-inputs": ":runner-inputs",
-        "store-journal": ":journal-image",
-        "structures-bench": ":structures-image",
-        "vector-bench": ":vector-image",
-        "wait-rss.so": ":wait-rss",
-}
-
 filegroup(
-    name = "inputs",
+    name = "inputs-dev",
     copy = False,
-    srcs = BUNDLE_SOURCES,
-    visibility = ["//:"],
+    srcs = {
+        "dev-tools": "//:perf-dev-tools",
+        "native-tools": ":native-tools",
+        "wait-rss.so": ":wait-rss",
+    },
 )
-
-[
-    filegroup(
-        name = "inputs-" + group,
-        copy = False,
-        srcs = {path: BUNDLE_SOURCES[path] for path in paths + ["rows.json", "probes.py"]},
-        visibility = ["//:"],
-    )
-    for group, paths in [
-        ("awfy", ["awfy"]),
-        ("langarena-runtime", ["arena"]),
-        ("langarena-cold", ["arena", "native-tools", "clang"]),
-        ("langarena-edit", ["arena", "native-tools", "clang"]),
-        ("dev", ["dev-tools", "native-tools", "wait-rss.so"]),
-        ("store-insert", ["store-journal"]),
-        ("store-scan-delete", ["store-journal"]),
-        ("r4", ["store-journal"]),
-        ("r5", ["store-journal"]),
-        ("doc", ["doc-bench"]),
-        ("omap", ["omap-bench"]),
-        ("sdk", ["packed-sdk", "node"]),
-        ("runner", ["runner-inputs", "node"]),
-        ("place-density", ["place-recipe.tar.gz", "place-toolchain"]),
-        ("place-churn", ["place-recipe.tar.gz", "place-toolchain"]),
-        ("structures", ["structures-bench"]),
-        ("vector", ["vector-bench"]),
-    ]
-]
 
 export_file(name = "rows.json", mode = "reference", visibility = ["root//:perf-board-kit-sources"])
 

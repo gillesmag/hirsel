@@ -4,12 +4,9 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
-import sys
 from types import SimpleNamespace
 
 from perf_board.catalog import Catalog
-from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
-from perf_canary_feed import catalog as canary_catalog, specs
 from perf_schedule import BOAT_LAW_POOL, CANONICAL_TARGETS, PROFILE, kiln_route
 
 
@@ -19,71 +16,9 @@ LAW_SHARD_SECONDS = 120
 LAW_PIN_SECONDS = 600
 LANGUAGE_SOURCE = ("bench/awfy", "bench/perf-canary", "bench/structures",
                    "core/core", "core/std", "core/programs", "core/tools", "core/langarena",
-                   "crates/hirsel-sdk/client", "tools/capped", "tools/lib", "tools/loopback_peer.py", "tools/perf_canary_feed.py",
-                   "tools/perf_canary_runner.py",
-                   "tools/perf_canary_state.py", "tools/perf_core_lease.py", "tools/perf_producer.py", "tools/perf_board",
+                   "crates/hirsel-sdk/client", "tools/capped", "tools/lib", "tools/loopback_peer.py",
+                   "tools/perf_core_lease.py", "tools/perf_producer.py", "tools/perf_board",
                    "tools/perf_sr.py", "tools/toolchain-dist")
-WEEK = 7 * 86400
-
-
-def language_plan(settings):
-    sys.path.insert(0, str(ROOT / "bench/awfy"))
-    from perf_suites import shard_rows
-
-    suites = {"compile": ("registry",)}
-    for suite, shards in suites.items():
-        owner = "compiler" if suite == "compile" else "verification"
-        for shard in shards:
-            placement = "registry"
-            name = f"compile-{shard}" if suite == "compile" else suite
-            target = f"//bench/perf-canary:board-{name}"
-            interval, offset, seconds, freshness = PROFILE[suite]
-            source = LANGUAGE_SOURCE
-            if suite == "frames":
-                source += ("core/vendor", "crates/hirsel-client/src")
-            yield suite, shard, owner, shard_rows(suite, shard), {
-                **settings["placements"][placement], "targets": (*CANONICAL_TARGETS, target),
-                "interval": interval, "offset": offset, "seconds": seconds, "freshness": freshness,
-                "command": ["python3", "source/bench/awfy/perf_suites.py", "measure"],
-                "kit": [{"tree": source, "destination": "source"},
-                        {"target": target, "destination": "prepared"}],
-            }
-
-
-def sr_plan(settings):
-    sys.path.insert(0, str(ROOT / "core/tools"))
-    from perf_board.sr_catalog import checkbox_rows, metal_rows, s4_rows, store_contract
-    from perf_sr import PROFILES
-
-    pins = settings["sr"]["pins"]
-    source = (*LANGUAGE_SOURCE, "tools/perf-sr", "tools/perf_schedule.py", "bench/store-transfer")
-    layouts = [
-        ("store", "r1", "r1", "store-r1", "memory", tuple(f"store/r1/{p}" for p in PROFILES)),
-    ]
-    for suite, shard, profile, placement, storage, rows in layouts:
-        policies = ({name: store_contract(name, pins={}) for name in rows} if suite == "store"
-                    else checkbox_rows(pins["checkbox"]))
-        interval, offset, seconds, freshness = PROFILE[profile]
-        route = settings["placements"][placement]
-        options = {"contracts": {name: policy["contract"] for name, policy in policies.items()}}
-        if storage:
-            options["store_storage"] = settings["sr"]["storage"][storage]
-        name = "checkbox" if suite == "checkbox" else "store-memory" if storage == "memory" else "store-journal"
-        target = f"//bench/perf-canary:board-{name}"
-        options.update(sr_kit=target, sr_rows=rows, sr_storage=storage)
-        job = dict(route, interval=interval, offset=offset, seconds=seconds, freshness=freshness,
-                   targets=(*CANONICAL_TARGETS, target), command=["source/tools/perf-sr"],
-                   kit=[{"tree": source, "destination": "source"},
-                        {"target": target, "destination": "prepared"}], arguments=options)
-        yield suite, shard, policies, job
-
-    for suite, rows in (("metal", metal_rows(settings["sr"]["metal_cells"], pins["metal"])),
-                        ("s4", s4_rows(pins["s4"]))):
-        interval, offset, seconds, freshness = PROFILE[suite]
-        route = settings["placements"][suite]
-        job = dict(route, interval=interval, offset=offset, seconds=seconds, freshness=freshness,
-                   command=["external"], arguments={"external": True})
-        yield suite, "main", rows, job
 
 
 def _law_batches(entries, capacity):
@@ -122,10 +57,6 @@ def check_plan(settings, manifest):
             yield suite, "nightly", spec["owner"], spec["shards"]["nightly"], None
             continue
         meta = jobs[suite]
-        if suite in WEEKLY_SUITES:
-            for shard, policy in spec["shards"].items():
-                yield suite, shard, spec["owner"], policy, None
-            continue
         placement = meta["placement"]
         configured = settings["checks"].get(suite, {})
         route = dict(settings["placements"][configured.get("placement", placement)])
@@ -169,41 +100,13 @@ def check_plan(settings, manifest):
             yield suite, shard, spec["owner"], policy, job
 
 
-def weekly_job(settings, suite):
-    from perf_board.check_jobs import JOBS
-    from perf_schedule import Job
-
-    if suite not in WEEKLY_REPLAY:
-        raise ValueError(f"{suite} has no manual or release replay")
-    spec = JOBS[suite]
-    placement = settings["checks"].get(suite, {}).get("placement", spec.placement)
-    route = settings["placements"][placement]
-    if route.get("resource", route["host"]) != "controller" or route.get("reservation"):
-        raise ValueError(f"{suite} requires the controller timing shield and fixed CPU topology")
-    return Job(suite, "main", **route, interval=WEEK, offset=0, seconds=spec.seconds, targets=spec.targets,
-               owner="verification", command=["tools/perf-check-worker"], arguments={"peers": settings["peers"]})
-
-
 def compose(settings):
     hosts = settings["hosts"]
     manifest = json.loads(subprocess.check_output([ROOT / "tools/perf-check-worker", "--manifest"]))
     suites, jobs = {}, []
 
-    def book(suite, shard, owner, rows, job):
-        if job.get("resource", job["host"]) in ("boat", BOAT_LAW_POOL):
-            raise ValueError("the board dispatches only nightly Laws to Boat")
-        suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = {
-            "kind": "perf", "rows": rows, "hosts": [job["host"]]}
-        jobs.append(dict(job, suite=suite, shard=shard, owner=owner))
-
-    for suite, shard, owner, rows, job in language_plan(settings):
-        book(suite, shard, owner, rows, job)
-    for suite, shard, rows, job in sr_plan(settings):
-        book(suite, shard, "store-runner", rows, job)
     for suite, shard, owner, policy, job in check_plan(settings, manifest):
-        if suite in WEEKLY_REPLAY:
-            host = weekly_job(settings, suite).host
-        elif job:
+        if job:
             host = job["host"]
         else:
             placement = "receipt-owner" if suite == "vopr" else "controller"
@@ -211,9 +114,5 @@ def compose(settings):
         suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = dict(policy, hosts=[host])
         if job:
             jobs.append(dict(job, suite=suite, shard=shard, owner=owner))
-    suites["canary"] = {"owner": "canary", "shards": {"main": {
-        "kind": "perf", "rows": canary_catalog(specs()),
-        "hosts": [settings["placements"]["canary"]["host"]],
-    }}}
     return Catalog({"hosts": hosts, "suites": suites,
                     "evidence_prefixes": settings.get("evidence_prefixes", [])}), jobs

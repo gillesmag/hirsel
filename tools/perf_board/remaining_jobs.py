@@ -1,4 +1,4 @@
-"""Nightly counters, weekly diagnostics, and matched first-parent bisects."""
+"""Correctness-adjacent producers and historical comparison helpers."""
 
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -8,20 +8,15 @@ from math import fsum
 import os
 from pathlib import Path
 import re
-import shutil
 from statistics import median
-import subprocess
 import sys
-from types import SimpleNamespace
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from perf_board import wire
 from perf_board import build_diagnostics as diagnostics
-from perf_board.catalog import Catalog
-from perf_board.check_jobs import COMPILER, ROOT, SHIPPING_RUNTIME, Result, Unavailable, python, verdict
-from perf_board.store import Store
+from perf_board.check_jobs import ROOT, Result, Unavailable, python, verdict
 
 sys.path.insert(0, str(ROOT / "bench/awfy"))
 sys.path.insert(0, str(ROOT))
@@ -29,26 +24,11 @@ import board_counters as counters
 import build
 import receipt
 from perf_compile import load
-from perf_language import PINS
 import weekly_jobs
 
 place_density = load("place_density", ROOT / "bench/place-density/run.py")
 
-GOALS = {
-    "counter-rtp": "RTP",
-    "counter-srtp": "SRTP",
-    "counter-turn": "TURN",
-    "counter-multicore-s0": "Multicore S0",
-    "counter-place-churn": counters.CHURN,
-}
-MINIMUM_RUNS = 3
-WEEKLY_STAGES = {
-    "weekly-objstore": ("objstore",),
-    "weekly-http": ("http",),
-    "weekly-game": ("game",),
-    "weekly-units": ("fair", "units"),
-    "weekly-paired-aa": ("aa-first", "aa-second", "aa-compare"),
-}
+GOALS = {"counter-place-churn": counters.CHURN}
 COUNTER_UNITS = {
     counters.ALLOCATIONS: "allocations/packet", counters.INSTRUCTIONS: "instructions/packet",
     "instructions": "instructions:u", "seconds": "s", **dict.fromkeys(counters.RESOURCES, "count"),
@@ -96,70 +76,6 @@ def density_rows():
                            integer=False, zero=(metric == "idle_instructions_per_second"))
               for metric, (_, unit) in place.METRICS.items()}
     return {key(place.ROW): row_recipe(place.ROW, fields)}
-
-
-def weekly_rows(job):
-    """Use the same inventories and repeats as the manual harnesses."""
-    fields = {"seconds": "s", "kernel_seconds": "s", "instructions": "instructions:u",
-              "max_rss_kib": "KiB", "ns_per_byte": "ns/B", "cycles_per_byte": "cycles/B",
-              "knee_rps": "requests/s", "work_per_s": "work/s", "speedup_vs_w1": "ratio",
-              "offer_turns_per_s": "turns/s", "goodput_turns_per_s": "turns/s",
-              "cpu_us_per_turn": "us/turn"}
-    rows = {}
-
-    def add(label, field, engine, rounds=1, aggregation="single"):
-        unit = fields.get(field, "%" if field.endswith("_pct") else "ns")
-        rate = field in ("knee_rps", "work_per_s", "speedup_vs_w1", "offer_turns_per_s", "goodput_turns_per_s")
-        spec = dict(unit=unit, direction="rate" if rate else "cost", aggregation=aggregation,
-                    integer=False, zero=field.endswith("_pct"))
-        identifier = key(f"{label}/{field}")
-        wire.require(identifier not in rows, f"duplicate weekly row {identifier}")
-        rows[identifier] = row_recipe(f"{label}/{field}", {"value": spec}, engine=engine, rounds=rounds)
-
-    if job == "weekly-objstore":
-        objstore = load("perf_objstore", ROOT / "bench/objstore/run.py")
-        args = SimpleNamespace(mode=None, hirsel=True)
-        for mode in objstore.transfer_modes(args):
-            for method in ("put", "get"):
-                for field in ("ns_per_byte", "cycles_per_byte"):
-                    add(f"Objstore/{mode}/{method}", field, "hirsel" if mode in objstore.LANG else "rust",
-                        60, "median")
-    elif job == "weekly-http":
-        sys.path.insert(0, str(ROOT / "bench/http"))
-        from services import ROUTES, SERVERS
-
-        for server in SERVERS:
-            for route in ROUTES:
-                for field in ("knee_rps", "p99_ns_at_50pct", "p99_ns_at_90pct"):
-                    # At-load percentiles use ns. The suffix names the offered knee fraction.
-                    if field.startswith("p99"):
-                        fields[field] = "ns"
-                    add(f"HTTP/{server}/{route}", field, server)
-    elif job == "weekly-game":
-        for case in weekly_jobs.GAME_ROWS:
-            for language in counters.multicore.applicable(case, False):
-                for width in range(1, 17):
-                    metrics = ("seconds", "instructions", "max_rss_kib")
-                    if case == "mandelbrot":
-                        metrics += ("kernel_seconds",)
-                    for field in metrics:
-                        add(f"Game/{case}/{language}/w{width}", field, language.lower(), 3, "median")
-    elif job == "weekly-units":
-        from comparison_units import ARMS, QUANTILES, expected, rejected_row
-
-        for cell in expected(weekly=True):
-            row = rejected_row(cell, "no measurement")
-            metrics = tuple(row["metrics"]) + (tuple(QUANTILES) if cell[0] == "A1" else ())
-            for arm in ARMS:
-                for field in metrics:
-                    add(f"{row['goal']}/{row['row']}/{arm}", field, arm,
-                        1 if cell[0] == "A1" else 3, "median")
-    else:
-        for stage in ("aa-first", "aa-second"):
-            for row in weekly_jobs.AA_ROWS:
-                for event in ("instructions", "cycles"):
-                    add(f"A/A/{stage}/{row}", f"{event}_spread_pct", "hirsel", 7, "spread")
-    return rows
 
 
 def configuration(w):
@@ -240,19 +156,7 @@ def run_counter(w):
     collector = CounterSink(w, rows)
     goal = GOALS[w.job]
     env = w.env | build.capped_env(w.out, "2G", str(counters.JOBS)) | {"LC_ALL": "C"}
-    if goal in ("RTP", "SRTP", "TURN"):
-        env["HIRSEL_PERF_ARTIFACTS"] = w.prepared_outputs()
-    out = w.out / "counter"
-    if goal == "RTP":
-        counters.rtp_row(collector, out, env)
-    elif goal in ("SRTP", "TURN"):
-        options = ("--mode", "both") if goal == "SRTP" else ("--counters-only",)
-        counters.media_rows(collector, out, env, goal, *options)
-    elif goal == "Multicore S0":
-        artifacts = {"compiler": w.artifact(COMPILER), "runtime": shipping_runtime(w)}
-        counters.multicore_rows(collector, out, env, artifacts)
-    else:
-        counters.churn_row(collector, out, env, w.toolchain().parent)
+    counters.churn_row(collector, w.out / "counter", env, w.toolchain().parent)
     return collector.result()
 
 
@@ -325,151 +229,6 @@ def build_diagnostics(w):
         return Result("ok", count, len(rows),
                       f"satisfied from cache: {', '.join(status['cached'])}", complete=True)
     return Result("ok", count, len(rows), complete=True)
-
-
-def shipping_runtime(w):
-    return w.artifact(SHIPPING_RUNTIME) / "x86_64-unknown-linux-gnu/libhirsel_core_rt.a"
-
-
-def pinned_runtime(w, path):
-    command = python("core/tools/measurement_artifacts.py", "--compiler", w.artifact(COMPILER), "--runtime",
-                     shipping_runtime(w), "--compiler-profile", "release")
-    with path.open("wb") as output:
-        subprocess.run(command, cwd=ROOT, env=w.env, check=True, stdout=output)
-
-
-WEEKLY_HARNESSES = {
-    "weekly-objstore": ("bench/objstore/run.py", "bench/objstore/Cargo.lock"),
-    "weekly-http": ("bench/http/run.py", "bench/http/services.py", "bench/http/build.py",
-                    "bench/http/go/load/main.go"),
-    "weekly-game": ("bench/multicore/run.py", "bench/multicore/build.py"),
-    "weekly-units": ("bench/units/fair.py", "bench/units/contract.py", "bench/awfy/comparison_units.py"),
-    "weekly-paired-aa": ("bench/awfy/receipt.py", "bench/awfy/receipt_identity.py"),
-}
-
-
-def weekly_pins(job, sha, go):
-    inputs = {name: build.sha256(ROOT / name) for name in WEEKLY_HARNESSES[job]}
-    pins = {"hirsel": sha, "harness": sha256(wire.canonical(inputs)).hexdigest()}
-    if job in ("weekly-http", "weekly-game"):
-        pins["go"] = build.sha256(go)
-    if job == "weekly-game":
-        pins.update(game=weekly_jobs.GAME_REV, goose=PINS["goose"])
-    if job == "weekly-paired-aa":
-        pins["awfy"] = PINS["awfy"]
-    return pins
-
-
-def weekly(w):
-    try:
-        cutoff = weekly_jobs.cutoff(datetime.now(timezone.utc))
-    except ValueError as error:
-        return Result("deferred", reason=str(error))
-    if "weekly_cutoff" in w.request:
-        cutoff = min(cutoff, datetime.fromisoformat(w.request["weekly_cutoff"]))
-        if cutoff <= datetime.now(timezone.utc):
-            return Result("timed-out", reason="booked weekly window expired before measurement")
-        w.request["host"] = weekly_jobs.host_identity(w.ticket["host_class"], w.job)
-    scratch = w.scratch("weekly-scratch")
-    scratch.mkdir()
-    try:
-        return weekly_stages(w, cutoff, scratch)
-    finally:
-        shutil.rmtree(scratch)
-
-
-def weekly_stages(w, cutoff, scratch):
-    stages = WEEKLY_STAGES[w.job]
-    peers = Path(w.request["peers"])
-    go = Path(w.request.get("go", peers / f"{weekly_jobs.GO_VERSION}/bin/go"))
-    if "game" in stages or "http" in stages:
-        if not go.is_file():
-            raise Unavailable(f"weekly {weekly_jobs.GO_VERSION} is unavailable")
-        version = subprocess.check_output([go, "version"], text=True).split()
-        wire.require(version[2:] == [weekly_jobs.GO_VERSION, "linux/amd64"], "wrong weekly Go version")
-    run = weekly_jobs.WeeklyRun(w.out / "weekly", peers, go, w.env, scratch)
-    if "http_replay" in w.request:
-        path = run.out / "http-replay.json"
-        path.write_bytes(wire.canonical(weekly_jobs.http_replay(w.request["http_replay"])))
-        run.scripts["http"] += ["--replay", path]
-    steps = {}
-    if w.job in ("weekly-objstore", "weekly-http", "weekly-units"):
-        run.env["HIRSEL_PERF_ARTIFACTS"] = w.prepared_outputs()
-    if "game" in stages or "aa-first" in stages:
-        pinned_runtime(w, run.out / "toolchain.json")
-    prep = {"objstore": run.objstore, "aa-first": run.aa, "game": run.game}
-    for name in stages:
-        seconds = int((cutoff - datetime.now(timezone.utc)).total_seconds())
-        if seconds < 1:
-            return Result("timed-out", reason="weekly window ended")
-        if name == "units":
-            from comparison_units import import_rows
-
-            rows = import_rows(run.out / "fair/fair.json", w.ticket["commit"], weekly=True)
-            (run.out / "comparison").mkdir()
-            (run.out / "comparison/comparison.json").write_bytes(wire.canonical({"rows": rows}))
-            steps[name] = 0
-        else:
-            log = f"{run.out.relative_to(w.out)}/{name}"
-            if name in prep:
-                with (w.out / f"{log}.log").open("a") as output:
-                    prep[name](output)
-                seconds = int((cutoff - datetime.now(timezone.utc)).total_seconds())
-                if seconds < 1:
-                    return Result("timed-out", reason="weekly window ended during preparation")
-            steps[name] = w.command(
-                run.scripts[name], name=log, timeout=seconds, affinity=None,
-                env=run.env | {"HIRSEL_BOARD_HOLD_LOG": "" if name == "fair" else str(run.out / f"{name}.holds")})
-        status = steps.get(name, 124)
-        if status:
-            return verdict(status)
-    values = weekly_jobs.metrics(run.out, steps)
-    if "objstore" in stages:
-        seen = defaultdict(set)
-        for raw in weekly_jobs.json_lines(run.out / "objstore/time.jsonl"):
-            point = (raw["mode"], raw["method"])
-            wire.require(raw["run"] not in seen[point] and raw["requests"] == 8 and raw["event"] == "cycles",
-                         f"invalid ObjStore repeat for {point}")
-            seen[point].add(raw["run"])
-        for mode, method in seen:
-            if seen[mode, method] != set(range(60)):
-                for metric in ("ns_per_byte", "cycles_per_byte"):
-                    values.pop(f"Objstore/{mode}/{method}/{metric}", None)
-    if "game" in stages:
-        repeated = defaultdict(set)
-        for raw in receipt.read(run.out / "game/samples.json"):
-            point = raw["case"], raw["language"], raw["width"]
-            if raw["status"] == "ok" and raw["instruction_active_percent"] == 100:
-                wire.require(raw["repeat"] not in repeated[point], f"duplicate game repeat for {point}")
-                repeated[point].add(raw["repeat"])
-        for label in list(values):
-            _, case, language, width, _metric = label.split("/")
-            if repeated[case, language, int(width[1:])] != {1, 2, 3}:
-                del values[label]
-    rows = configuration(w)
-    wire.require(rows == weekly_rows(w.job), "weekly catalog differs from its harness inventory")
-    by_id = {key(label): value for label, value in values.items()}
-    wire.require(len(by_id) == len(values) and not (by_id.keys() - rows.keys()),
-                 "weekly harness emitted undeclared metric IDs")
-    path = f"{run.out.relative_to(w.out)}/metrics.json"
-    (w.out / path).write_bytes(wire.canonical(values))
-    pins = weekly_pins(w.job, w.ticket["commit"], go)
-    offered = {}
-    if "http" in stages:
-        tails = weekly_jobs.http_replay(receipt.read(run.out / "http/knees.json"))
-        for pair, row in tails.items():
-            for level, trial in row["tails"].items():
-                offered[key(f"HTTP/{pair}/p99_ns_at_{level}pct")] = sha256(wire.canonical(trial)).hexdigest()
-    for name, recipe in rows.items():
-        if name in by_id:
-            engine, = recipe["engines"]
-            row_pins = pins | {"offered": offered[name]} if name in offered else pins
-            # Weekly keys represent per-mode and per-engine observations, not an inferred peer pair.
-            sample(w, rows, name, engine, {"value": by_id[name]}, path, pins=row_pins)
-    if by_id.keys() != rows.keys():
-        missing = sorted(rows.keys() - by_id.keys())
-        return Result("partial", len(by_id), len(rows), f"unqualified weekly rows: {', '.join(missing)}")
-    return Result("ok", len(by_id), len(rows), complete=True)
 
 
 def weekly_change(values):
@@ -556,75 +315,15 @@ def build_changes(db, attempt_id):
     return changes
 
 
-def diagnostic_changes(store, suite, attempt, out):
-    if suite in WEEKLY_STAGES:
-        analyze = weekly_changes
-    elif suite == "build-diagnostics":
-        analyze = build_changes
-    else:
-        return
+def diagnostic_changes(store, attempt, out):
     with store.snapshot() as db:
-        changes = analyze(db, attempt)
+        changes = build_changes(db, attempt)
     if changes:
         out.mkdir(parents=True, exist_ok=True)
         (out / "changes.json").write_bytes(wire.canonical(changes))
 
 
-def aa_observations(db, sha, expected):
-    rows = db.execute("""SELECT a.suite, s.row, s.contract, s.cohort, s.attempt_id,
-             event.raw, observation.metric, observation.value
-        FROM observation JOIN sample s USING (attempt_id, row, engine)
-        JOIN event ON event.event_id=s.event_id JOIN attempt a USING (attempt_id)
-        WHERE a.commit_sha=? AND a.fenced_at IS NULL AND s.status='ok' AND s.engine='hirsel'
-        ORDER BY s.measured_at DESC, s.attempt_id, observation.metric""", (sha,))
-    grouped = defaultdict(dict)
-    for row in rows:
-        if (row["suite"], row["row"]) not in expected:
-            continue
-        event = wire.decode(row["raw"])
-        identity = wire.canonical({"host": event["host"], "pins": event["pins"]})
-        key = row["suite"], row["row"], row["contract"], identity
-        acquisitions = grouped[key]
-        entry = acquisitions.setdefault(row["cohort"], (row["attempt_id"], {}))
-        if entry[0] == row["attempt_id"]:
-            entry[1][row["metric"]] = wire.decode(row["value"].encode())
-    return grouped
-
-
-def aa_floors(w):
-    catalog = Catalog.load(Path(w.request["state"]) / "catalog.json")
-    expected = {(job, row)
-                for job, suite in catalog.suites.items()
-                for shard in suite["shards"].values() for row in shard.get("rows", {})
-                if job in GOALS or row.startswith(("compile/registry/", "store/"))}
-    wire.require(bool(expected), "A/A needs the counter and Store catalog")
-    with Store(w.request["state"]).snapshot() as db:
-        groups = aa_observations(db, w.ticket["commit"], expected)
-    floors = {}
-    for (job, row_id, contract, identity), acquisitions in groups.items():
-        if len(acquisitions) < MINIMUM_RUNS:
-            continue
-        chosen = list(acquisitions.values())[:MINIMUM_RUNS]
-        metrics = set.intersection(*(set(values) for _, values in chosen))
-        spreads = {}
-        for metric in sorted(metrics):
-            values = [values[metric] for _, values in chosen]
-            low, high = min(values), max(values)
-            spreads[metric] = 0.0 if high == low else (100 * (high - low) / low if low else None)
-        floors.setdefault(f"{job}/{row_id}", {"contract": contract, "identity": wire.decode(identity),
-                                               "attempts": [attempt for attempt, _ in chosen],
-                                               "spread_percent": spreads})
-    (w.out / "floors.json").write_bytes(wire.canonical(floors))
-    if len(floors) != len(expected):
-        return Result("partial", len(floors), len(expected),
-                      "fewer than three comparable acquisitions for some rows")
-    return Result("ok", len(floors), len(expected), complete=True)
-
-
 def run_remaining(w):
     if w.job in GOALS:
         return run_counter(w)
-    if w.job in WEEKLY_STAGES:
-        return weekly(w)
-    return {"place-density": density, "counter-aa": aa_floors,
-            "build-diagnostics": build_diagnostics}[w.job](w)
+    return {"place-density": density, "build-diagnostics": build_diagnostics}[w.job](w)

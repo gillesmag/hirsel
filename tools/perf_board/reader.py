@@ -3,7 +3,7 @@
 from collections import Counter
 import json
 
-from perf_board import freshness, wire
+from perf_board import wire
 from perf_board.catalog import Catalog
 
 
@@ -129,10 +129,6 @@ def snapshot(db, catalog, terminal, *, catalogs=None):
         SELECT a.*,i.rule FROM alert a JOIN incident i ON i.id=a.incident_id
         WHERE a.transition='opened' AND i.closed_at IS NULL ORDER BY a.id""")]
     booked = {(row["suite"], row["shard"], row["host_class"]): row for row in db.execute("SELECT * FROM board_scope")}
-    freshness_rows = {
-        row["series"]: {"initial_due": row["initial_due"], "state": row["state"]}
-        for row in db.execute("SELECT series,initial_due,state FROM freshness")
-    }
     catalogs = {} if catalogs is None else catalogs
     if catalog is not None:
         catalogs.setdefault(catalog.revision, catalog)
@@ -169,7 +165,6 @@ def snapshot(db, catalog, terminal, *, catalogs=None):
         rows = {}
         if active_catalog is not None:
             policy = active_catalog.shard(suite, shard)
-            head = dict(suite=suite, shard=shard, host_class=host, epoch=epoch)
             for row, recipe in policy["rows"].items():
                 if host not in recipe.get("hosts", policy["hosts"]):
                     continue
@@ -178,12 +173,9 @@ def snapshot(db, catalog, terminal, *, catalogs=None):
                     arm = current.get((row, engine))
                     states = {}
                     for metric in recipe["metrics"]:
-                        key = freshness.series(head, row, engine, metric, recipe["contract"])
-                        age = freshness_rows.get(key)
                         states[metric] = dict(
                             current=arm if arm and metric in arm["sample"]["metrics"] else None,
-                            last_eligible=previous_metric.get((row, engine, metric)),
-                            freshness=dict(age) if age else None)
+                            last_eligible=previous_metric.get((row, engine, metric)))
                     arms[engine] = dict(current=arm, last_eligible=previous.get((row, engine)), metrics=states)
                 rows[row] = {"policy": recipe, "arms": arms}
         scopes.append(dict(suite=suite, shard=shard, host_class=host, epoch=epoch,

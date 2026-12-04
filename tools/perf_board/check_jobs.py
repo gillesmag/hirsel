@@ -23,14 +23,12 @@ TOOLCHAIN = "//:hirsel-toolchain"
 COMPILER = "//:hirsel-cli-bin-hirsel"
 RUNTIME = "//:core-driver-runtime-pic"
 SHIPPING_RUNTIME = "//:hirsel-core-rt-archives"
-ALLOCATION_RUNTIME = "//:hirsel-core-rt-allocation-count-archives"
 SCRIPTED = "//:core-scripted-runtime-pic"
 EVALUATOR = "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"
 CRASH = "//:core-store-crash-provider[shared]"
 DECODERS = tuple(f"//:{name}-decoder-fuzz" for name in
                  ("hirsel-core-net", "hirsel-data", "hirsel-mod", "hirsel-pkg"))
 CPUS = "8-11"
-NETWORK_TARGETS = (COMPILER, RUNTIME, SHIPPING_RUNTIME, ALLOCATION_RUNTIME)
 
 
 @dataclass(frozen=True)
@@ -39,10 +37,6 @@ class Job:
     targets: tuple = ()
     placement: str = "controller"
     cadence: str = "nightly"
-
-
-WEEKLY_REPLAY = ("weekly-http", "weekly-units")
-WEEKLY_SUITES = (*WEEKLY_REPLAY, "weekly-objstore", "weekly-game", "weekly-paired-aa")
 
 
 JOBS = {
@@ -66,19 +60,9 @@ JOBS = {
     "n1-browser-room": Job(3600, (TOOLCHAIN,)),
     "sanitizers-miri": Job(7200),
     "decoder-discovery": Job(3600, (COMPILER, RUNTIME, *DECODERS)),
-    "counter-rtp": Job(900, NETWORK_TARGETS),
-    "counter-srtp": Job(900, NETWORK_TARGETS),
-    "counter-turn": Job(900, NETWORK_TARGETS),
-    "counter-multicore-s0": Job(3600, (COMPILER, SHIPPING_RUNTIME)),
     "counter-place-churn": Job(1800, (TOOLCHAIN,)),
     "place-density": Job(3600, (TOOLCHAIN,)),
     "build-diagnostics": Job(600, cadence="on shared build"),
-    "weekly-objstore": Job(17100, (COMPILER, SHIPPING_RUNTIME, ALLOCATION_RUNTIME), cadence="manual"),
-    "weekly-http": Job(17100, (COMPILER, RUNTIME), cadence="manual"),
-    "weekly-game": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
-    "weekly-units": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
-    "weekly-paired-aa": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
-    "counter-aa": Job(17100, cadence="Sun 12:00 UTC (opt-in)"),
 }
 
 
@@ -590,7 +574,7 @@ def law_queue():
 
 
 def manifest():
-    from perf_board.remaining_jobs import GOALS, WEEKLY_STAGES, build_rows, counter_rows, density_rows, weekly_rows
+    from perf_board.remaining_jobs import GOALS, build_rows, counter_rows, density_rows
 
     laws = law_queue()
     import law_board
@@ -605,8 +589,6 @@ def manifest():
     for name, spec in JOBS.items():
         if name in GOALS:
             rows = counter_rows(name)
-        elif name in WEEKLY_STAGES:
-            rows = weekly_rows(name)
         elif name == "place-density":
             rows = density_rows()
         elif name == "build-diagnostics":
@@ -665,7 +647,7 @@ def main():
         operation = CHECKS[w.job]
         check = True
     else:
-        from perf_board.remaining_jobs import GOALS, WEEKLY_STAGES, run_remaining
+        from perf_board.remaining_jobs import GOALS, run_remaining
         operation = run_remaining
-        check = w.job not in {*GOALS, *WEEKLY_STAGES, "place-density", "build-diagnostics"}
+        check = w.job not in {*GOALS, "place-density", "build-diagnostics"}
     return w.run(operation, check=check)

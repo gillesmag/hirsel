@@ -13,7 +13,7 @@ import tempfile
 from uuid import UUID, uuid4, uuid5
 
 from perf_board.catalog import Catalog
-from perf_board import freshness, projection, reader, retention, wire
+from perf_board import projection, reader, retention, wire
 from perf_board.wire import require
 
 try:
@@ -100,7 +100,6 @@ class Store:
             db.executescript(SCHEMA)
             db.executescript(projection.SCHEMA)
             db.executescript(reader.SCHEMA)
-            db.executescript(freshness.SCHEMA)
             db.executescript(retention.SCHEMA)
 
     @contextmanager
@@ -135,7 +134,7 @@ class Store:
         projection.bump(db)
 
     def publication_pending(self, destination):
-        """True when committed state or alerts have not yet been rendered to destination."""
+        """True when committed state has not yet been rendered to destination."""
         if not Path(destination).is_file():
             return True
         with self.snapshot() as db:
@@ -143,9 +142,7 @@ class Store:
             rendered = db.execute("SELECT acknowledged_generation FROM page_render WHERE id=1").fetchone()[0]
             if generation > rendered:
                 return True
-            latest_alert = db.execute("SELECT COALESCE(MAX(id), 0) FROM alert").fetchone()[0]
-            acknowledged = db.execute("SELECT acknowledged_through FROM alert_export WHERE id=1").fetchone()[0]
-            return latest_alert > acknowledged
+            return False
 
     def acknowledge_page(self, generation):
         """Acknowledge a page generation after its file has been replaced."""
@@ -157,12 +154,6 @@ class Store:
             db.execute("INSERT OR IGNORE INTO page_publication VALUES (?, ?)", (generation, published))
             db.execute("UPDATE page_render SET acknowledged_generation=MAX(acknowledged_generation,?) WHERE id=1",
                        (generation,))
-
-    def evaluate_freshness(self, catalog, policies, *, now=None):
-        """Evaluate freshness using per-scope deadlines and positive age limits in seconds."""
-        now = wire.utc(now) if now is not None else self._now()
-        with self._write() as db:
-            freshness.evaluate(db, self.board_snapshot(catalog, db=db), policies, now)
 
     def prune(self, *, rows_days=30, evidence_days=7, evidence_root=None, now=None):
         """Retire old rows, then reclaim their unreferenced controller evidence."""

@@ -1,9 +1,0 @@
-[Unit]
-Description=Check pending Hirsel fast performance canary work
-
-[Service]
-Type=oneshot
-WorkingDirectory=%h/.local/share/hirsel-perf-canary
-ExecStart=%h/.local/share/hirsel-perf-canary/fast-perf-canary pending
-TimeoutStartSec=8s
-Environment=PYTHONDONTWRITEBYTECODE=1

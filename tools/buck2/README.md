@@ -619,7 +619,7 @@ default there: a refresh replaces every compile row, so no stale size or
 sibling profile's size stands in for a measurement. Missing or ambiguous
 matches stay visible. Retries of one operation are one join candidate; their
 largest PSS peak includes killed attempts. Special classes the window did not
-measure (the hand-sized perf canary rows, on-demand native observations) are
+measure (standalone performance kits, on-demand native observations) are
 kept.
 Decode retained event logs with event_logs.commands and copy existing worker
 logs and scheduler traces; do not launch a workspace build to collect data.
@@ -639,8 +639,8 @@ sizes precheck, Clippy, native observation and the compiler-run product actions
 from their own measured peaks, per worker category. The compiler-run actions
 use their reserved CPU count as `HIRSEL_JOBS`. The generator updates their
 memory requests and keeps their calibrated CPU counts.
-The perf canary's `native_tools`, `board_<kit>`, `packed_sdk` and
-`runner_inputs` rows, and the `mixed_place_starter` and `mixed_place_exe`
+The performance kits use `native_tools` and `board_<kit>`. The
+`mixed_place_starter` and `mixed_place_exe`
 genrules (both backends), are sized by hand from scheduler traces of their own
 runs (wall, cores, peak) with the same memory rule; the generator keeps them.
 `board_peer_build`, `apple_metadata_check` and `ios_gate_inputs` have no
@@ -649,7 +649,7 @@ the release driver's 4.8 GiB, four CPUs and 4 GiB, one CPU and 4 GiB).
 A genrule's worker category does not name it, so these cannot be sized per
 category. `native_tools` takes four CPUs: at one it
 spends 420-890 s, at four about 200-280 s, and it is on the critical path of
-every perf build and canary prebuild. A board kit run under tools/capped is
+standalone performance kit builds. A board kit run under tools/capped is
 not measurable this way: its new session hides the build from the sampler, so
 those kits fall back to `board_peer_build`.
 No `BUCK` or `.bzl` file or generator names a `pool_<cpu>_<kb>` budget: sync.py

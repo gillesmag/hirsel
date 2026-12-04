@@ -518,7 +518,7 @@ class PerfProducerLaw(unittest.TestCase):
             host = {"class": "fixture", "id": "vm", "cpu_model": "EPYC fixture", "core_kind": "virtual",
                     "kernel": "fixture", "cpus": {"measure": [2]}, "environment": "c" * 64}
             assignments = {suite: {"owner": "fixture", "shards": {"main": ["fixture"]}}
-                           for suite in ("awfy", "langarena", "structures", "compile", "canary")}
+                           for suite in ("awfy", "langarena", "structures", "compile")}
             catalog_path = root / "catalog.json"
             catalog_path.write_text(json.dumps(registration({"fixture": {}}, assignments)))
             catalog = Catalog.load(catalog_path)

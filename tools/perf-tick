@@ -6,13 +6,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import time
 
 from perf_board.deployment import compose
-from perf_board.catalog import Catalog
-from perf_board.live import canary_pending, publish_live, vopr_receipts
+from perf_board.live import publish_live, vopr_receipts
 from perf_board.store import Store
-from perf_canary_state import write_json
+from lib.atomic import atomic_write_json as write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,23 +26,19 @@ def main():
     args = parser.parse_args()
     state = args.state.resolve()
     briefs = args.briefs.resolve()
-    now = int(time.time())
     if args.configure:
         settings = json.loads(args.configure.read_text())
         catalog, jobs = compose(settings)
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for name in ("vopr", "fast-perf-canary"):
-            link = state / name
-            destination = briefs / name
-            if not link.is_symlink() and not link.exists():
-                link.symlink_to(destination, target_is_directory=True)
-            if link.resolve() != destination.resolve():
-                raise ValueError(f"{link} points outside its evidence directory")
+        link = state / "vopr"
+        destination = briefs / "vopr"
+        if not link.is_symlink() and not link.exists():
+            link.symlink_to(destination, target_is_directory=True)
+        if link.resolve() != destination.resolve():
+            raise ValueError(f"{link} points outside its evidence directory")
         write_json(state / "catalog.json", catalog.document)
         write_json(state / "registrations.json", jobs)
-        publication = state / "publication.json"
-        activated_at = json.loads(publication.read_text())["activated_at"] if publication.exists() else now
-        write_json(publication, {"page": str(briefs / "CURRENT-BOARD.md"), "activated_at": activated_at})
+        write_json(state / "publication.json", {"page": str(briefs / "PERF.md")})
         return
     store = Store(state)
     receipts = briefs / "vopr/nightly/receipts.ndjson"
@@ -53,16 +47,9 @@ def main():
     if not args.status_only:
         result = subprocess.run([ROOT / "tools/perf-schedule", "--root", state, "--catalog",
                                  state / "catalog.json", "tick", "--registrations", state / "registrations.json"])
-        if result.returncode:
-            publish_live(state, now)
-            raise SystemExit(result.returncode)
-        publication = json.loads((state / "publication.json").read_text())
-        try:
-            canary_pending(store, Catalog.load(state / "catalog.json"), ROOT, briefs, publication["activated_at"])
-        finally:
-            publish_live(state, now)
-    else:
-        publish_live(state, now)
+        publish_live(state)
+        raise SystemExit(result.returncode)
+    publish_live(state)
 
 
 if __name__ == "__main__":

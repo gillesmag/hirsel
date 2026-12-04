@@ -98,7 +98,7 @@ catalog row. Each row gives its policy and arms keyed by engine. An arm has
 `comparisons`. A comparison names its `verdict`, frozen `anchor` value and
 attempt, `advances_anchor`, and `trend` and `trend_count`. Positive trend is
 worse regardless of metric direction. Use `arm.metrics[metric]` for the current
-and last-eligible records for that metric and its `freshness` state. A metric
+and last-eligible records for that metric. A metric
 omitted by an arm has a null current record and can retain its previous value.
 Match peers using the sample's attempt, cohort, full host, contract and metric.
 
@@ -109,13 +109,6 @@ durably exporting that prefix. The renderer owns the file replacement and
 delivery deduplication by ID. Call `Store.acknowledge_page(generation)` after
 the atomic page replacement. The snapshot's `rendered_generation` tracks the
 last acknowledged generation. An older acknowledgment leaves newer work pending.
-
-`Store.evaluate_freshness(catalog, policies, *, now=None)` takes a policy per
-`(suite, shard, host_class)`, with `initial_due` (an absolute RFC 3339 UTC
-deadline for the first scheduled measurement) and `stale_after` (positive
-seconds). The first supplied deadline for a metric and contract in each epoch
-persists across ticks. Freshness uses the measurement timestamp and changes
-the page generation in the same transaction as any alert transition.
 
 Mark a timeout with `Store.fence(attempt_id, reason, disposition="timed-out")`.
 Terminal lookup includes `missing_delivery` and `missing_arms`. A fenced or
@@ -160,20 +153,9 @@ its seed and receipt ledgers.
 `tools/perf-check-vopr --state STATE --evidence-prefix PREFIX RECEIPTS`
 imports full-scope receipts with exact executed seed counts.
 
-Weekly suites require an explicit request. With Verification's controller
-deployment and a booked Saturday 22:00 to Sunday 02:45 UTC window, use
-`tools/perf-schedule --root STATE --catalog STATE/catalog.json weekly-manual weekly-http SHA --deployment DEPLOYMENT`
-or `weekly-release weekly-http TAG --deployment DEPLOYMENT --http-replay REFERENCE/knees.json`
-with the same global options. Use `weekly-units` in either mode to run the
-fixed 3,000 turns/s A1 cell and the existing regime matrix. An HTTP manual run
-can also take `--http-replay`. Each replay measures the candidate knee and
-tests tail latency at the reference's exact offered rates and durations.
-The resulting tail rows compare only when those offers match. A release
-request resolves an existing tag and queues measurement of its source.
-
-A/A floors need three distinct acquisitions at the same SHA under
-one row contract, host and pin set. The floor job reads those observations
-from the v2 store.
+The controller publishes `PERF.md` from the active correctness catalog and the
+latest nightly receipt. Historical comparisons and alerts remain readable in
+the store.
 
 ### Law timing evidence
 

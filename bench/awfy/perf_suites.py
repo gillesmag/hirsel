@@ -15,7 +15,6 @@ from bench_cpus import sibling_cpus
 import build
 from perf_compile import catalog as compile_catalog, compile_suite, prepare_fixture, cargo, cargo_scope, run
 from perf_dev import catalog as dev_catalog, dev_suite
-from perf_frames import frame_rows, frame_suite
 from perf_language import (
     PINS, catalog as language_catalog, evidence, arena_startup_fixture,
     record_runtime_suite, runtime_suite, size_suite, startup_suite, structures, structures_suite,
@@ -27,14 +26,11 @@ import receipt
 
 ROOT = build.ROOT
 PEERS = {"awfy": ("awfy", "resid", "goose"), "langarena": ("langarena", "goose"),
-         "structures": (), "compile": ("langarena",), "frames": ()}
+         "structures": (), "compile": ("langarena",)}
 
 
 def catalog():
-    from perf_canary_feed import catalog as canary_catalog, specs
-
-    return language_catalog() | {"compile": compile_catalog() | dev_catalog() | sdk_catalog(),
-                                 "canary": canary_catalog(specs()), "frames": frame_rows()}
+    return language_catalog() | {"compile": compile_catalog() | dev_catalog() | sdk_catalog()}
 
 
 COMPILE_SHARDS = {"main": 1, "registry": 4}
@@ -158,13 +154,6 @@ def prepare(args):
         structures.prepare(kit / "structures", args.artifacts)
         track.update({f"structures/{name}": build.sha256(kit / "structures" / name)
                       for name in structures.ARMS.values()})
-    elif args.suite == "frames":
-        for name, source in (("toolchain", args.toolchain), ("rust-toolchain", args.rust_toolchain),
-                             ("peer-tools", args.peer_tools)):
-            destination = kit / name
-            shutil.copytree(source, destination)
-            track.update({str(path.relative_to(kit)): build.sha256(path)
-                          for path in destination.rglob("*") if path.is_file()})
     elif registry:
         if args.toolchain is None:
             raise ValueError("Compile registry needs the shared shipping toolchain")
@@ -294,8 +283,6 @@ def acquire(args, producer, cpu, locked, dispatched):
             producer.failed.append(f"LangArena startup: {error}")
     elif suite == "structures":
         structures_suite(producer, kit / "structures", raw, provenance, cpu, args.perf)
-    elif suite == "frames":
-        return frame_suite(producer, raw, kit, locked, ROOT)
     else:
         shard = producer.ticket["shard"]
         if len(os.sched_getaffinity(0)) != compile_width(shard):

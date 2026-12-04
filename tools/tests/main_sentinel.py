@@ -35,7 +35,6 @@ class Cycle(unittest.TestCase):
         'root//:hirsel-core-driver-example-fixture': 'rust_binary',
         'root//tools/toolchain-dist/link-probe:probe': 'rust_binary',
         'root//:hirsel-core-driver-unittest-shard-1': '_rust_test',
-        'root//bench/perf-canary:board-awfy': 'genrule',
         'root//third-party:fixture': 'rust_library',
     }
     TARGETS = {
@@ -74,7 +73,7 @@ class Cycle(unittest.TestCase):
         shutil.copyfile(ROOT / 'tools/buck2/event_logs.py', self.author / 'tools/buck2/event_logs.py')
         shutil.copyfile(ROOT / 'tools/buck2/test_qualification.py', self.author / 'tools/buck2/test_qualification.py')
         self.base = self.commit('base', notes='base')
-        for name in ('checkout', 'aggregate-checkout', 'canary-checkout', 'fleet-handoff-checkout', 'tests-checkout'):
+        for name in ('checkout', 'aggregate-checkout', 'fleet-handoff-checkout', 'tests-checkout'):
             self.git('worktree', 'add', '-q', '--detach', self.share / name, self.base)
             self.fake_buck(self.share / name)
         self.jobs = []
@@ -203,7 +202,7 @@ class Cycle(unittest.TestCase):
             head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
             with Path({str(self.builds)!r}).open('a') as log:
                 log.write(json.dumps([Path.cwd().name, head, targets]) + '\\n')
-            for target, marker in {[(entry.TARGET, 'broken-toolchain'), (entry.CANARY, 'broken-canary'),
+            for target, marker in {[(entry.TARGET, 'broken-toolchain'),
                                     ('//:hirsel-toolchain-dist', 'broken-dist')]!r}:
                 if target not in targets or not Path(marker).exists():
                     continue
@@ -299,19 +298,19 @@ class Cycle(unittest.TestCase):
 
     def test_workers_publish_their_sample_while_newer_heads_keep_getting_primary_verdicts(self):
         self.tick()
-        head = self.commit('break canary', **{'broken-canary': ''})
+        head = self.commit('break distribution', **{'broken-dist': ''})
         self.tick()
         newer = self.commit('advance main', notes='latest')
         state = self.tick()
         self.assertEqual((state['sha'], state['state'], state['last_green_sha']), (newer, 'green', newer))
         self.assertEqual([sha for _, sha, _ in self.calls()], [self.base, head, newer])
 
-        self.finish('canary', self.base)
-        state = self.finish('canary', head)
-        self.assertEqual((state['sha'], state['state'], state['canary_green_sha'], state['canary_red_sha']),
+        self.finish('aggregate', self.base)
+        state = self.finish('aggregate', head)
+        self.assertEqual((state['sha'], state['state'], state['aggregate_green_sha'], state['aggregate_red_sha']),
                          (newer, 'green', self.base, head))
-        self.assertEqual(self.calls()[-1], ['canary-checkout', head, [entry.CANARY]])
-        self.assertEqual([(alert['kind'], alert['sha']) for alert in self.alerts()], [('canary-red', head)])
+        self.assertEqual(self.calls()[-1][:2], ['aggregate-checkout', head])
+        self.assertEqual([(alert['kind'], alert['sha']) for alert in self.alerts()], [('aggregate-red', head)])
 
     def test_pool_failures_are_unknown_and_do_not_emit_compile_alerts(self):
         self.tick()
@@ -319,7 +318,6 @@ class Cycle(unittest.TestCase):
         state = self.tick()
         self.assertEqual((state['sha'], state['state'], state['last_green_sha']), (head, 'unknown', self.base))
         self.assertIn('Remote Execution Error', state['errors'])
-        self.assertNotIn(('canary', head), self.jobs)
         state = self.finish('aggregate', head)
         self.assertIsNone(state['aggregate_red_sha'])
         self.assertEqual(self.alerts(), [])
@@ -472,9 +470,6 @@ class Cycle(unittest.TestCase):
             'aggregate_errors': [],
             'aggregate_green_sha': self.base,
             'aggregate_red_sha': None,
-            'canary_errors': [],
-            'canary_green_sha': self.base,
-            'canary_red_sha': None,
             'checked_at': '2026-12-02T20:00:00Z',
             'errors': [],
             'last_green_sha': self.base,
@@ -485,7 +480,7 @@ class Cycle(unittest.TestCase):
         self.tick()
         state = self.finish('tests', self.base)
         self.assertEqual(state['state'], 'green')
-        for key in ('sha', 'last_green_sha', 'aggregate_green_sha', 'canary_green_sha'):
+        for key in ('sha', 'last_green_sha', 'aggregate_green_sha'):
             self.assertEqual(state[key], self.base)
         self.assertEqual(state['full_test_next_shard'], 2)
 

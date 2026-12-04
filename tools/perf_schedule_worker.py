@@ -15,13 +15,12 @@ import tarfile
 import time
 
 from perf_board_transport import EVENTS, submit
-from perf_canary_runner import CommandError, Deadline, Refused, command, submit_inputs
-from perf_canary_state import write_json
+from lib.atomic import atomic_write_json as write_json
+from perf_build import Deadline, Refused, command, submit_inputs
 from perf_schedule import BOAT_LAW_POOL, BOAT_TRANSFER_SECONDS, kiln_route
 
 TOOLS = Path(__file__).resolve().parent
 RETURN_GRACE = 60
-BUCK_STOP_GRACE = 15
 MEASURE_OUTCOMES = {0: "ok", 65: "failed-oracle", 66: "regression", 69: "unavailable",
                     75: "deferred-capacity", 124: "timeout", 137: "timeout"}
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
@@ -67,60 +66,52 @@ def clean_build(checkout, deadline):
 
 def build(request, repository, work, deadline):
     checkout = Path(request["checkout"])
-    canary = request["phase"] == "canary-prebuild"
     buck = checkout / ".buck2/bin/buck2"
-    if not canary and buck.exists() and (checkout / "buck-out").exists():
+    if buck.exists() and (checkout / "buck-out").exists():
         # A killed worker can leave outputs before its final cleanup.
         clean_build(checkout, deadline)
     select_checkout(checkout, repository, request["sha"], deadline)
     receipt = {"checkout": str(checkout), "sha": request["sha"]}
     try:
-        execution = submit_inputs(checkout, work, deadline, request["targets"], materialize=not canary,
-                                  platform=request["platform"], fast_class=canary, keep_going=True,
-                                  fetch_registry=False)
+        execution = submit_inputs(checkout, work, deadline, request["targets"], platform=request["platform"])
         outputs = execution.pop("outputs")
         receipt["execution"] = execution
         complete = {}
-        if canary:
-            if execution["returncode"] == 0:
-                complete = {label: {"remote": True, "execution": execution, "checkout": str(checkout)}
-                            for label in request["targets"]}
-        else:
-            started = time.monotonic()
-            base = checkout / "buck-out"
-            snapshot = work / "artifacts"
-            for label in request["targets"]:
-                output = outputs.get(f"root{label}") if label.startswith("//") else outputs.get(label)
-                if output:
-                    path = checkout / output
-                    if not path.absolute().is_relative_to(base):
-                        raise ValueError(f"build output is outside the checkout's Buck outputs: {path}")
-                    pinned = snapshot_output(path, checkout, snapshot, deadline)
-                    complete[label] = {"path": str(pinned), "sha256": artifact_digest(pinned),
-                                       "checkout": str(checkout), "source": str(path)}
-            compiler = complete.get("//:hirsel-cli-bin-hirsel")
-            runtime = complete.get("//:hirsel-core-rt-archives")
-            if compiler:
-                compiler["build_event_log"] = execution["event_log"]
-            if compiler and runtime:
-                platform = "x86_64-unknown-linux-gnu"
-                checks = command([sys.executable, checkout / "core/tools/measurement_artifacts.py",
-                                  "--compiler", compiler["source"], "--compiler-profile", "release",
-                                  "--runtime", Path(runtime["source"]) / platform / "libhirsel_core_rt.a"],
-                                 deadline, cwd=checkout)
-                receipt["shipping"] = json.loads(checks.stdout)
-                for kind, asset in (("compiler", compiler), ("runtime", runtime)):
-                    pinned = snapshot_output(Path(receipt["shipping"][kind]), checkout, snapshot, deadline)
-                    receipt["shipping"][kind] = str(pinned)
-                    asset["shipping"] = {"path": str(pinned),
-                                         "sha256": receipt["shipping"][f"{kind}_archive_sha256"
-                                                                        if kind == "runtime" else "compiler_sha256"]}
-                compiler["provenance"] = receipt["shipping"]
-            if any(Path(asset["path"]).is_file() and os.access(asset["path"], os.X_OK) for asset in complete.values()):
-                llvm = checkout / "tools/buck2/toolchains/llvm-files"
-                for directory in ("engine", "lib"):
-                    snapshot_output(llvm / directory, checkout, snapshot, deadline)
-            receipt["identity_s"] = time.monotonic() - started
+        started = time.monotonic()
+        base = checkout / "buck-out"
+        snapshot = work / "artifacts"
+        for label in request["targets"]:
+            output = outputs.get(f"root{label}") if label.startswith("//") else outputs.get(label)
+            if output:
+                path = checkout / output
+                if not path.absolute().is_relative_to(base):
+                    raise ValueError(f"build output is outside the checkout's Buck outputs: {path}")
+                pinned = snapshot_output(path, checkout, snapshot, deadline)
+                complete[label] = {"path": str(pinned), "sha256": artifact_digest(pinned),
+                                   "checkout": str(checkout), "source": str(path)}
+        compiler = complete.get("//:hirsel-cli-bin-hirsel")
+        runtime = complete.get("//:hirsel-core-rt-archives")
+        if compiler:
+            compiler["build_event_log"] = execution["event_log"]
+        if compiler and runtime:
+            platform = "x86_64-unknown-linux-gnu"
+            checks = command([sys.executable, checkout / "core/tools/measurement_artifacts.py",
+                              "--compiler", compiler["source"], "--compiler-profile", "release",
+                              "--runtime", Path(runtime["source"]) / platform / "libhirsel_core_rt.a"],
+                             deadline, cwd=checkout)
+            receipt["shipping"] = json.loads(checks.stdout)
+            for kind, asset in (("compiler", compiler), ("runtime", runtime)):
+                pinned = snapshot_output(Path(receipt["shipping"][kind]), checkout, snapshot, deadline)
+                receipt["shipping"][kind] = str(pinned)
+                asset["shipping"] = {"path": str(pinned),
+                                     "sha256": receipt["shipping"][f"{kind}_archive_sha256"
+                                                                    if kind == "runtime" else "compiler_sha256"]}
+            compiler["provenance"] = receipt["shipping"]
+        if any(Path(asset["path"]).is_file() and os.access(asset["path"], os.X_OK) for asset in complete.values()):
+            llvm = checkout / "tools/buck2/toolchains/llvm-files"
+            for directory in ("engine", "lib"):
+                snapshot_output(llvm / directory, checkout, snapshot, deadline)
+        receipt["identity_s"] = time.monotonic() - started
         receipt["artifacts"] = complete
         if execution["returncode"]:
             receipt["reason"] = execution["failure"]
@@ -133,11 +124,7 @@ def build(request, repository, work, deadline):
         return ("build-error" if error.status == "unbuildable" else "infrastructure"), receipt
     finally:
         if buck.exists():
-            if canary:
-                command([buck, "kill"], Deadline(time.monotonic, time.monotonic() + BUCK_STOP_GRACE),
-                        cwd=checkout, check=False)
-            else:
-                clean_build(checkout, Deadline(time.monotonic, time.monotonic() + RETURN_GRACE))
+            clean_build(checkout, Deadline(time.monotonic, time.monotonic() + RETURN_GRACE))
 
 
 def run_logged(argv, work, deadline, *, cwd=None, env=None, stdin=subprocess.DEVNULL):
@@ -420,7 +407,7 @@ def measure_kiln(request, repository, work, deadline, receiver):
 
 def work_attempt(request, repository, work, deadline, receiver):
     phase = request["phase"]
-    if phase in ("build", "prepare", "canary-prebuild"):
+    if phase in ("build", "prepare"):
         return build(request, repository, work, deadline)
     if phase != "measure":
         raise ValueError(f"unsupported dispatch phase: {phase}")
@@ -458,7 +445,7 @@ def work_attempt(request, repository, work, deadline, receiver):
         # sources even if the installed controller and origin/main have diverged.
         checkout = work.parents[1] / "check-checkout"
         select_checkout(checkout, repository, request["sha"], deadline)
-        if request["suite"] in ("launcher-cgroup", "counter-multicore-s0"):
+        if request["suite"] == "launcher-cgroup":
             command([sys.executable, checkout / "tools/buck2/prepare.py"], deadline, cwd=checkout)
     status = run_logged(argv, work, deadline,
                         cwd=checkout, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})

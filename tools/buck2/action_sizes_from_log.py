@@ -235,7 +235,7 @@ def main():
                            for (p, t, phase), n in sorted(missing.items())]
     # Compile rows come from this window alone: a target it did not see takes
     # the unmeasured default. Special rows the window did not measure (the
-    # hand-sized perf canary kits, on-demand native observation) are kept, as
+    # standalone performance kits, on-demand native observation) are kept, as
     # are calibrated CPU counts for special rows whose memory is measured.
     previous = json.loads(args.output.read_text()).get('special_requests', {}) if args.output.exists() else {}
     result['special_requests'] = previous | special_requests(args.pss, args.usage, args.since, args.until, previous)

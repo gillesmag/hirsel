@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise scheduling, restart, freshness and publication against a temporary store."""
+"""Exercise scheduling, restart and publication against a temporary store."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -12,8 +12,6 @@ import unittest
 from unittest.mock import patch
 import runpy
 
-from board_freshness_fixture import assert_page_publication, assert_canary_qualification
-
 TOOLS = Path(__file__).resolve().parents[1]
 
 
@@ -23,7 +21,7 @@ class PerfScheduleLaw(unittest.TestCase):
         import shutil
         import time
         from perf_board.deployment import LANGUAGE_SOURCE
-        from perf_canary_runner import Deadline
+        from perf_build import Deadline
         from perf_schedule_worker import LAW_SOURCE, SDK_CLIENT_TREES, prepare_kit
 
         if git := os.environ.get("HIRSEL_PERF_TEST_GIT"):
@@ -99,7 +97,7 @@ class PerfScheduleLaw(unittest.TestCase):
             controller = runtime["Controller"](schedule, root, receiver, clock=lambda: 3601)
             with schedule.transaction():
                 schedule.enqueue("laws", "current", "controller", "measure", "boat", sha, 0, 3600, {})
-            controller.tick(None, None, jobs[-1:], {sha: 0}, canary=False)
+            controller.tick(None, jobs[-1:], {sha: 0})
             active, = schedule.active()
             self.assertEqual((active["suite"], active["shard"], active["started"]), ("laws", "current", 3601))
             retired = list(schedule.db.execute("""
@@ -140,7 +138,7 @@ class PerfScheduleLaw(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unsupported dispatch phase"):
                     work_attempt(request, None, None, None, None)
 
-    def test_multicore_prepares_the_pinned_checkout_before_the_worker(self):
+    def test_launcher_prepares_the_pinned_checkout_before_the_worker(self):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule_worker import work_attempt
 
@@ -152,7 +150,7 @@ class PerfScheduleLaw(unittest.TestCase):
             checkout = root / "state" / "check-checkout"
             sha = "1" * 40
             deadline = object()
-            request = {"pool": "controller", "phase": "measure", "suite": "counter-multicore-s0",
+            request = {"pool": "controller", "phase": "measure", "suite": "launcher-cgroup",
                        "command": ["tools/perf-check-worker"], "reservation": {}, "sha": sha}
             steps = []
 
@@ -253,7 +251,7 @@ class PerfScheduleLaw(unittest.TestCase):
         sys.path.insert(0, str(TOOLS))
         import shutil
         import time
-        from perf_canary_runner import Deadline, command
+        from perf_build import Deadline, command
         from perf_schedule_worker import build
 
         with tempfile.TemporaryDirectory() as directory:
@@ -337,20 +335,20 @@ class PerfScheduleLaw(unittest.TestCase):
             controller = runtime["Controller"](schedule, root, receiver, clock=lambda: now)
 
             now += 1
-            controller.tick(sha, None, jobs, {sha: 0}, canary=False)
+            controller.tick(sha, jobs, {sha: 0})
             first, = schedule.active()
             first_work = root / "dispatch" / first["id"]
             self.assertEqual(Path(json.loads((first_work / "request.json").read_text())["artifacts"][target]["path"]),
                              executable)
             (first_work / "result.json").write_text(json.dumps({"outcome": "failed-oracle", "ended": now, "detail": {}}))
             now += 1
-            controller.tick(sha, None, jobs, {sha: 0}, canary=False)
+            controller.tick(sha, jobs, {sha: 0})
             second, = schedule.active()
             self.assertEqual(second["suite"], "second")
             self.assertEqual(executable.read_text(), "shared build output")
 
             now = second["deadline"]
-            controller.tick(sha, None, jobs, {sha: 0}, canary=False)
+            controller.tick(sha, jobs, {sha: 0})
             self.assertEqual(receiver.terminal(second["id"])["state"], "fenced")
             self.assertEqual(schedule.active(), [])
             self.assertFalse(snapshot.exists(), "the last consumer expired but its snapshot stayed on disk")
@@ -524,71 +522,29 @@ class PerfScheduleLaw(unittest.TestCase):
 
 
 class PerfBoardPageTest(unittest.TestCase):
-    def test_delayed_publication_ages_samples_and_exports_each_transition_once(self):
-        assert_page_publication(self)
-
-    def test_canary_waits_for_three_acquisitions_and_keeps_qualified_values(self):
-        assert_canary_qualification(self)
-
-    def test_fallback_rows_never_enter_the_boat_baseline(self):
-        """Zen 5 and an i9 P-core count different instructions for one binary. A fallback row
-        that became the Boat series' baseline, or was judged against it, would report a
-        regression nobody wrote; an idle fallback class is not a stale board either."""
+    def test_nightly_health_records_an_explicit_denominator(self):
         sys.path.insert(0, str(TOOLS))
-        from perf_board.page import Timing
         from perf_board.render import publish
-        from perf_board_fixture import Feed, INSTRUCTIONS, suite
+        from perf_board_fixture import Feed
 
-        row = {"contract": "1" * 64, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
-               "metrics": {"instructions": dict(INSTRUCTIONS, gate={"percent": 2})}}
-        booked = suite({"mandelbrot": row})
-        booked["shards"]["main"]["hosts"] = ["boat-zen5", "i9-p-core"]
-        commits = [letter * 40 for letter in "abcd"]
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            feed = Feed(base / "state", {"awfy": booked})
-            timing = {
-                ("awfy", "main", "boat-zen5"): Timing.for_cadence(
-                    "hourly", initial_due="2026-11-30T08:00:00Z", next_due="2026-11-30T11:00:00Z"),
-                ("awfy", "main", "i9-p-core"): Timing.for_cadence(
-                    "hourly", initial_due="2026-11-30T08:00:00Z", standby=True),
-            }
-
-            def measure(generation, host, value):
-                feed.now = f"2026-11-30T09:0{generation}:00Z"
-                ticket = feed.ticket("awfy", commits[generation - 1], generation, commits[:generation - 1], host=host)
-                sample = feed.sample(ticket, "mandelbrot", "hirsel", feed.now, instructions=value)
-                feed.finish(ticket, [sample])
-                return ticket["attempt_id"]
-
-            def page():
-                publish(feed.store, feed.catalog, base / "board.md", timing=timing, evidence_root=base / "evidence")
-                return (base / "board.md").read_text()
-
-            feed.now = "2026-11-30T08:30:00Z"
-            page()
-            alerts = [json.loads(line) for line in (feed.store.base / "alerts/2026-11-30.jsonl").read_text().splitlines()]
-            self.assertEqual([alert["details"]["host_class"] for alert in alerts], ["boat-zen5"])
-
-            first = measure(1, "boat-zen5", 500)
-            measure(2, "i9-p-core", 900)
-            later = measure(3, "boat-zen5", 505)
-            again = measure(4, "i9-p-core", 905)
-            with feed.store.snapshot() as db:
-                baselines = dict(db.execute("""SELECT attempt_id, baseline_attempt_id FROM comparison
-                    WHERE row='mandelbrot' AND metric='instructions' AND baseline_attempt_id IS NOT NULL"""))
-                verdicts = {verdict for verdict, in db.execute("SELECT verdict FROM comparison")}
-            self.assertEqual(baselines[later], first)
-            self.assertNotIn(baselines[again], (first, later))
-            self.assertNotIn("regression", verdicts)
-
-            shown = page()
-            self.assertIn("1/1 fresh · boat-zen5 · next due 2026-11-30 11:00:00Z", shown)
-            self.assertIn("1/1 fresh · i9-p-core · fallback", [line.rstrip() for line in shown.splitlines()])
-            labelled = {line.split(" | ")[2]: line.split(" | ")[-1]
-                        for line in shown.splitlines() if line.startswith("| awfy / mandelbrot |")}
-            self.assertEqual({value.split("]")[0]: label.split("<br>")[0] for value, label in labelled.items()},
-                             {"[505": "boat-zen5", "[905": "i9-p-core"})
+            feed = Feed(base / "state", {"laws": {"owner": "verification", "shards": {
+                "nightly": {"kind": "check", "hosts": ["controller"], "subjects": ["law"]},
+            }}})
+            path = base / "PERF.md"
+            publish(feed.store, feed.catalog, path)
+            self.assertIn("0 rows admitted", path.read_text())
+            stage = feed.store.base / "nightly"
+            stage.mkdir()
+            (stage / "latest.json").write_text(json.dumps({
+                "head": "a" * 40, "outcome": "complete", "measured": 11,
+                "admitted": 12, "admitted_week_ago": 13,
+            }))
+            publish(feed.store, feed.catalog, path)
+            self.assertIn("11/12 admitted rows measured · admitted a week ago 13", path.read_text())
+            self.assertEqual(path.read_text().count("Correctness ·"), 1)
+            self.assertEqual(path.read_text().count("Nightly ·"), 1)
 
     def test_submit_publishes_only_dirty_updates_and_never_blocks_on_renderer_lock(self):
         """12-01 Boat relay timeouts (#1593/#1594): perf-board submit ran a 10 s publish_live
@@ -613,11 +569,11 @@ class PerfBoardPageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             state = base / "state"
-            page = base / "CURRENT-BOARD.md"
+            page = base / "PERF.md"
             feed = Feed(state, {"awfy": booked, "langarena": booked})
             (state / "catalog.json").write_bytes(feed.catalog.raw)
             (state / "registrations.json").write_text("[]\n")
-            (state / "publication.json").write_text(json.dumps({"page": str(page), "activated_at": 1_796_000_000}))
+            (state / "publication.json").write_text(json.dumps({"page": str(page)}))
 
             for name in ("awfy", "langarena"):
                 for host in ("boat", "kiln"):
@@ -668,7 +624,7 @@ class PerfBoardPageTest(unittest.TestCase):
             # 1. Dirty submit with lock free publishes immediately.
             subprocess.run(cli + ["submit"], input=wire, check=True, stdout=subprocess.DEVNULL, timeout=10)
             self.assertTrue(page.is_file())
-            self.assertIn("[510]", page.read_text())
+            self.assertIn("Nightly · 0 rows admitted", page.read_text())
             self.assertFalse(store.publication_pending(page))
             first_mtime = page.stat().st_mtime_ns
 
@@ -696,7 +652,6 @@ class PerfBoardPageTest(unittest.TestCase):
     def test_laws_show_the_newest_active_failure_and_retire_deleted_subjects(self):
         sys.path.insert(0, str(TOOLS))
         from perf_board.catalog import Catalog
-        from perf_board.page import Timing
         from perf_board.render import publish
         from perf_board_fixture import Feed, INSTRUCTIONS, suite
 
@@ -714,8 +669,6 @@ class PerfBoardPageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             feed = Feed(base / "state", {"awfy": suite({"mandelbrot": row}), "laws": laws_with_doc})
-            timing = {("awfy", "main", "boat"): Timing.for_cadence(
-                "hourly", initial_due="2026-11-30T08:00:00Z", next_due="2026-11-30T11:00:00Z")}
             tickets = {shard: feed.ticket("laws", "a" * 40, 1, shard=shard) for shard in shards}
             for shard, subject, second, checked, error in (
                 ("package/store", "package/store", "00", 20, "store law failed"),
@@ -731,7 +684,7 @@ class PerfBoardPageTest(unittest.TestCase):
                     first_error=error, evidence=f"laws/{subject}/run.log",
                 ))
             page = base / "board.md"
-            publish(feed.store, feed.catalog, page, timing=timing, evidence_root=base / "evidence")
+            publish(feed.store, feed.catalog, page)
             self.assertIn("package/doc", page.read_text())
 
             laws_without_doc = laws_with_doc | {"shards": {
@@ -740,10 +693,11 @@ class PerfBoardPageTest(unittest.TestCase):
             updated = Catalog({"hosts": {"boat": {}}, "suites": {
                 "awfy": suite({"mandelbrot": row}), "laws": laws_without_doc,
             }})
-            publish(feed.store, updated, page, timing=timing, evidence_root=base / "evidence")
+            publish(feed.store, updated, page)
             rendered = page.read_text()
             self.assertNotIn("package/doc", rendered)
-            self.assertIn("Laws · failed · 25/26 checked · [pins/realtime/dtls · dtls law failed]", rendered)
+            self.assertIn("Laws failed, 25/26 checked", rendered)
+            self.assertIn("pins/realtime/dtls at aaaaaaaa · dtls law failed", rendered)
             self.assertNotIn("store law failed", rendered)
 
 

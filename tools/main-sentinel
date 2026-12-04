@@ -8,8 +8,7 @@
 
 The primary result describes //:hirsel-toolchain. The aggregate checks first-party
 Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
-The perf canary checks its release inputs on toolchain-green heads. The Fleet
-handoff worker runs one fixed Cranelift seed on the sampled head. The tests worker
+The Fleet handoff worker runs one fixed Cranelift seed on the sampled head. The tests worker
 rotates through 8 deterministic shards of tools/toolchain-dist/full-tests, recording
 per-target verdicts and first_red_sha in state.json without blocking last_green_sha.
 All workers use separate checkouts and update their own fields in state.json when they
@@ -37,10 +36,8 @@ REPOSITORY = HERE.parent
 NAMES = ("hirsel-main-sentinel.service", "hirsel-main-sentinel.timer")
 MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
-CANARY = "//:fast-perf-canary-inputs"
 FLEET_HANDOFF = "//:core-fleet-handoff-seed-9272"
-RELEASE = "//tools/buck2:release"
-CHECK_WORKERS = ("aggregate", "canary", "fleet-handoff")
+CHECK_WORKERS = ("aggregate", "fleet-handoff")
 WORKERS = (*CHECK_WORKERS, "tests")
 FULL_TEST_SHARDS = 8
 TEST_SHARD_JOBS = 2
@@ -211,8 +208,6 @@ class Checkout:
                 targets = self.census()
                 state, errors, failed = (self.buck(targets) if targets else
                                          ("unknown", ["buck2 uquery returned no aggregate targets"], []))
-            elif track == "canary":
-                state, errors, failed = self.buck([CANARY], RELEASE)
             else:
                 state, errors, failed = self.buck([TARGET])
             if state != "unknown" or fresh:
@@ -516,8 +511,6 @@ def tick(_args):
         sha = checkout.fetch_main()
         state = judge(checkout, SHARE, "toolchain", sha)
         for track in CHECK_WORKERS:
-            if track == "canary" and state["state"] != "green":
-                continue
             if sha not in (state[f"{track}_green_sha"], state[f"{track}_red_sha"]):
                 start_worker(track, sha)
         if should_run_tests(state, sha):

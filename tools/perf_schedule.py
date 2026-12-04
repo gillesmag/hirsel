@@ -8,19 +8,7 @@ import re
 import sqlite3
 import uuid
 
-PROFILE = {
-    "awfy": (3600, 0, 35 * 60, 21600),
-    "langarena": (3600, 10 * 60, 45 * 60, 21600),
-    "frames": (21600, 40 * 60, 10 * 60, 0),
-    "structures": (21600, 20 * 60, 30 * 60, 0),
-    "compile": (21600, 30 * 60, 40 * 60, 0),
-    "r1": (21600, 0, 20 * 60, 0),
-    "checkbox": (21600, 0, 30 * 60, 0),
-    "store": (86400, 0, 90 * 60, 0),
-    "metal": (86400, 0, 30 * 60, 0),
-    "s4": (86400, 0, 270 * 60, 0),
-    "laws": (86400, 3 * 3600 + 15 * 60, 30 * 60, 0),
-}
+PROFILE = {"laws": (86400, 3 * 3600 + 15 * 60, 30 * 60, 0)}
 
 CANONICAL_TARGETS = ("//:hirsel-cli-bin-hirsel", "//:hirsel-core-rt-archives", "//:hirsel-toolchain")
 RELEASE_PLATFORM = "//tools/buck2:release"
@@ -171,13 +159,11 @@ class Schedule:
             WHERE s.sha = ? AND s.host = ? AND s.phase IN ('build', 'prepare')
         """, (sha, RELEASE_PLATFORM))}
 
-    def select(self, green, jobs, now, distance, *, canonical=CANONICAL_TARGETS, canary_target=None, canary_sha=None):
+    def select(self, green, jobs, now, distance, *, canonical=CANONICAL_TARGETS):
         """Snap each due release selection to the one build SHA of this tick.
 
         `green` is the newest main head the sentinel built green and `distance` maps main's
-        first-parent SHAs to their distance from the tip. A red or unchecked head is never built.
-        The canary prebuild builds `canary_sha`, the newest head the sentinel judged green on its
-        canary inputs too, and nothing without one."""
+        first-parent SHAs to their distance from the tip. A red or unchecked head is never built."""
         with self.transaction():
             sha = self.build_sha(green, distance, canonical)
             if sha is None:
@@ -224,7 +210,7 @@ class Schedule:
                             previous["state"] != "terminal" or now - freshness_from < job.freshness)):
                         continue
                 self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, slot, now, asdict(job))
-            self.plan_builds(sha, now, canonical, canary_target, canary_sha)
+            self.plan_builds(sha, now, canonical)
 
     def artifacts(self, address):
         ready = {}
@@ -271,6 +257,10 @@ class Schedule:
     def supersede_removed(self, suites):
         """Retire queued measurements whose suite or shard has left the catalog."""
         with self.transaction():
+            self.db.execute("""
+                UPDATE dispatch_selection SET state='terminal', outcome='superseded'
+                WHERE state='queued' AND phase='canary-prebuild'
+            """)
             removed = []
             for row in self.db.execute("""
                 SELECT number, suite, shard, host, pool FROM dispatch_selection
@@ -286,7 +276,7 @@ class Schedule:
                 WHERE number = ?
             """, removed)
 
-    def plan_builds(self, head, now, canonical, canary_target, canary_sha):
+    def plan_builds(self, head, now, canonical):
         observed = self.db.execute("SELECT observed FROM dispatch_tip WHERE sha = ?", (head,)).fetchone()[0]
         wanted = {}
         wanted_scopes = {}
@@ -297,13 +287,11 @@ class Schedule:
                 key = (sha, platform, configuration, phase)
                 wanted.setdefault(key, set()).update(targets)
                 latest_consumer[key] = max(selected, latest_consumer.get(key, 0))
-                scope = (build_address(*key[:3]), "canary" if phase == "canary-prebuild" else "materialized")
+                scope = build_address(*key[:3])
                 wanted_scopes.setdefault(scope, set()).update(targets)
 
         if set(canonical) - self.built_targets(head):
             require(head, RELEASE_PLATFORM, "release", "build", canonical, observed)
-        if canary_target and canary_sha:
-            require(canary_sha, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
         for row in self.db.execute("""
             SELECT sha, selected, payload FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'
         """):
@@ -316,12 +304,12 @@ class Schedule:
         queued = {}
         broken = {}
         for row in list(self.db.execute("""
-            SELECT * FROM dispatch_selection WHERE phase IN ('build', 'prepare', 'canary-prebuild')
+            SELECT * FROM dispatch_selection WHERE phase IN ('build', 'prepare')
             ORDER BY number DESC
         """)):
             payload = json.loads(row["payload"])
             address = build_address(row["sha"], row["host"], payload["configuration"])
-            scope = (address, "canary" if row["phase"] == "canary-prebuild" else "materialized")
+            scope = address
             targets = set(payload["targets"])
             if row["state"] == "queued" and not targets & wanted_scopes.get(scope, set()):
                 self.db.execute("""
@@ -340,10 +328,10 @@ class Schedule:
 
         for (sha, platform, configuration, phase), targets in wanted.items():
             address = build_address(sha, platform, configuration)
-            scope = (address, "canary" if phase == "canary-prebuild" else "materialized")
+            scope = address
             key = (sha, platform, configuration, phase)
             selected = latest_consumer[key]
-            missing = targets - self.artifacts(scope_address(*scope)).keys() - pending.get(scope, set())
+            missing = targets - self.artifacts(scope).keys() - pending.get(scope, set())
             missing -= {target for target, failure in broken.get(scope, {}).items()
                         if failure and (failure[0] == "build-error" or failure[1] >= selected)}
             # Additional targets requested after a canonical build use preparation slots.
@@ -366,11 +354,11 @@ class Schedule:
                     UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded' WHERE number = ?
                 """, (row["number"],))
             payload = {"targets": sorted(missing), "seconds": BUILD_SECONDS, "platform": platform,
-                       "configuration": configuration, "address": scope_address(*scope)}
+                       "configuration": configuration, "address": scope}
             digest = hashlib.sha256(json.dumps(payload["targets"]).encode()).hexdigest()
             # Materialized artifacts share the same checkout path. Buck invocations
             # there must serialize until compiler source paths are checkout-independent.
-            pool = "canary-prebuild" if lane == "canary-prebuild" else "build"
+            pool = "build"
             # A later consumer can need the same targets after the earlier snapshot retired.
             self.enqueue("kiln", digest, platform, lane, pool, sha, now, now, payload, selected=place)
             queued[(scope, lane)] = [self.db.execute("""
@@ -383,8 +371,8 @@ class Schedule:
             job = json.loads(row["payload"])
             address = build_address(row["sha"], job["platform"], job["configuration"])
             ready = self.artifacts(address)
-            for target in set(job["targets"] + job["prepare"]) - ready.keys() - pending.get((address, "materialized"), set()):
-                failure = broken.get((address, "materialized"), {}).get(target)
+            for target in set(job["targets"] + job["prepare"]) - ready.keys() - pending.get(address, set()):
+                failure = broken.get(address, {}).get(target)
                 if failure is None:
                     continue
                 outcome, _, evidence = failure
@@ -505,7 +493,3 @@ class Schedule:
                     UPDATE dispatch_selection SET state = 'queued', due = ?, retries = retries + ? WHERE number = ?
                 """, (now + BACKOFF_SECONDS, int(outcome == "infrastructure"), selection))
             return True
-
-
-def scope_address(address, kind):
-    return f"{address}/canary" if kind == "canary" else address

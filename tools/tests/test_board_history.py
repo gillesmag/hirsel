@@ -518,41 +518,6 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
                 self.assertEqual(fixture.result("plain/r1", b), (150, "regression", first["attempt_id"]))
                 self.assertEqual(fixture.alerts(), [("plain/r1", "opened")])
 
-    def test_perf_freshness_uses_the_booked_due_window_and_measurement_time(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = PerfFixture(temporary, {"plain/r1": perf_row("1")})
-            scope = ("store", "r1", "boat")
-            fixture.now = "2026-11-30T08:00:00Z"
-            policies = {scope: {"initial_due": "2026-11-30T08:10:00Z", "stale_after": 600}}
-            fixture.store.evaluate_freshness(fixture.catalog, policies)
-            board = fixture.store.board_snapshot(fixture.catalog)
-            self.assertEqual(board["alerts"], [])
-            policies[scope]["initial_due"] = "2026-11-30T08:20:00Z"
-            fixture.now = "2026-11-30T08:11:00Z"
-            fixture.store.evaluate_freshness(fixture.catalog, policies)
-            due = fixture.store.board_snapshot(fixture.catalog)
-            self.assertEqual([(alert["rule"], alert["transition"]) for alert in due["alerts"]],
-                             [("missing-initial", "opened")])
-            fixture.store.acknowledge_page(board["generation"])
-            self.assertGreater(due["generation"], fixture.store.board_snapshot()["rendered_generation"])
-
-            attempt = fixture.claim("a" * 40)
-            sample = fixture.document(attempt, "plain/r1", 100)
-            sample["started_at"] = sample["measured_at"] = "2026-11-30T08:00:00Z"
-            fixture.store.submit("store", json.dumps(sample).encode())
-            with fixture.store.snapshot() as db:
-                older = fixture.store.board_snapshot(fixture.catalog, db=db)
-                fixture.store.evaluate_freshness(fixture.catalog, policies)
-                self.assertEqual(fixture.store.board_snapshot(fixture.catalog, db=db), older)
-            after = fixture.store.board_snapshot(fixture.catalog)
-            self.assertEqual([(alert["rule"], alert["transition"]) for alert in after["alerts"]],
-                             [("missing-initial", "opened"), ("missing-initial", "recovered"), ("stale", "opened")])
-            fixture.store.acknowledge_page(after["generation"])
-            fixture.store.evaluate_freshness(fixture.catalog, policies)
-            rendered = fixture.store.board_snapshot(fixture.catalog)
-            self.assertEqual((rendered["generation"], rendered["rendered_generation"]),
-                             (after["generation"], after["generation"]))
-
     def test_perf_and_check_shards_refuse_each_others_events(self):
         from perf_board.catalog import Catalog
 
@@ -571,10 +536,6 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
             fixture.catalog = Catalog(document)
             read = fixture.store.board_snapshot(fixture.catalog)
             self.assertEqual([(scope["suite"], scope["shard"]) for scope in read["scopes"]], [("store", "r1")])
-            fixture.store.evaluate_freshness(fixture.catalog, {
-                ("laws", "nightly", "boat"): {"initial_due": "2026-11-30T08:00:00Z", "stale_after": 600},
-            })
-            self.assertEqual(fixture.store.board_snapshot(fixture.catalog)["generation"], read["generation"])
             perf = fixture.claim("a" * 40)
             booking = fixture.store.register_ticket(fixture.catalog, str(uuid4()), "laws", "nightly",
                                                     "a" * 40, "boat", 1, "night")
@@ -813,73 +774,8 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
 
 
 class PerfBoardRankingTest(unittest.TestCase):
-    def test_rank_only_fresh_same_acquisition_arms(self):
-        from dataclasses import replace
-        from perf_board.page import Measurement, Row, Timing, markdown
-
-        after = "2026-11-30T08:00:00Z"
-        hirsel = Measurement(100, "a" * 40, after, "run", "cohort", "vm-a", "1" * 64, "run/h.json", {})
-        rust = replace(hirsel, evidence="run/r.json")
-        row = Row("suite", "row", "cost", "boat", "cost", "cost", ("hirsel", "rust"),
-                  ("hirsel", "rust"), {}, Timing(7200, after))
-        cases = [
-            ("zero-rate", "rate", 0, rust, None),
-            ("below", "cost", 124_999, replace(rust, value=100_000), None),
-            ("tied-rate", "rate", 80, rust, None),
-            ("two", "cost", 200, rust, None),
-            ("tied-cost", "cost", 125, rust, None),
-            ("lead", "cost", 80, rust, None),
-            ("zero-cost", "cost", 125, replace(rust, value=0), None),
-            ("zero-numerator", "cost", 0, rust, None),
-            ("other-cohort", "cost", 500, replace(rust, cohort="other"), None),
-            ("other-contract", "cost", 500, replace(rust, contract="2" * 64), None),
-            ("other-host", "cost", 500, replace(rust, host_id="vm-b"), None),
-            ("other-attempt", "cost", 500, replace(rust, attempt_id="other"), None),
-            ("old-peer", "cost", 500, replace(rust, measured_at="2026-11-30T06:59:59Z"), None),
-            ("other-engine", "cost", 300, replace(rust, value=200), replace(rust, value=100)),
-        ]
-        rows = []
-        for name, direction, value, peer, other in cases:
-            arms = {"hirsel": replace(hirsel, value=value), "rust": peer}
-            if other is not None:
-                arms["extra"] = other
-            rows.append(replace(row, name=name, direction=direction, arms=arms, engines=tuple(arms)))
-        arms = {"hirsel": replace(hirsel, value=80), "rust": rust,
-                "goose": replace(rust, value=120), "spacetimedb": replace(rust, value=160)}
-        rows.append(replace(row, name="named-peers", direction="rate", arms=arms, engines=tuple(arms)))
-        page = markdown(rows, {}, [], "2026-11-30T09:00:00Z", directory=".", evidence_root="evidence")
-        rows = [line.split(" | ") for line in page.splitlines() if line.startswith("| suite / ")]
-        self.assertEqual([(line[0][len("| suite / "):], line[7]) for line in rows], [
-            ("other-engine", "3.000× extra"),
-            ("named-peers", "2.000× SpacetimeDB"),
-            ("two", "2.000× Rust"),
-            ("tied-cost", "1.250× Rust"),
-            ("tied-rate", "1.250× Rust"),
-            ("below", "&lt;1.250× Rust"),
-            ("lead", "0.800× Rust"),
-            ("zero-numerator", "0.000× Rust"),
-            ("old-peer", "—"),
-            ("other-attempt", "—"),
-            ("other-cohort", "—"),
-            ("other-contract", "—"),
-            ("other-host", "—"),
-            ("zero-cost", "—"),
-            ("zero-rate", "—"),
-        ])
-        self.assertEqual([line[8].split("<br>")[1] if "<br>" in line[8] else "" for line in rows], [
-            "**≥2×**", "**≥2×**", "**≥2×**", "**≥1.25×**", "**≥1.25×**", "", "", "", "stale peer",
-            "unmatched peer", "unmatched peer", "unmatched peer", "unmatched peer",
-            "zero denominator", "zero denominator",
-        ])
-        self.assertTrue(rows[-2][3].startswith("[0](evidence/run/r.json "))
-        self.assertTrue(rows[-1][2].startswith("[0](evidence/run/h.json "))
-
-
-
-    def test_frozen_delta_and_signed_trend_survive_render_and_rebaseline(self):
+    def test_frozen_delta_and_signed_trend_survive_rebaseline(self):
         from perf_board.catalog import Catalog
-        from perf_board.page import Timing
-        from perf_board.render import publish
         from perf_board_fixture import Feed, INSTRUCTIONS, suite
 
         row = {
@@ -892,12 +788,9 @@ class PerfBoardRankingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             feed = Feed(base / "state", {"s4": suite({"ack": row})})
-            path = base / "board.md"
-            timings = {("s4", "main", "boat"): Timing.for_cadence("nightly", initial_due=feed.now)}
-
-            def publish_page():
-                publish(feed.store, feed.catalog, path, timing=timings, evidence_root=base / "evidence")
-                return path.read_text()
+            def arms():
+                scope, = feed.store.board_snapshot(feed.catalog)["scopes"]
+                return scope["rows"]["ack"]["arms"]["hirsel"]["metrics"]
 
             commits = []
             for index in range(7):
@@ -910,20 +803,21 @@ class PerfBoardRankingTest(unittest.TestCase):
                 feed.submit(sample)
                 commits.append(commit)
                 if index == 5:
-                    self.assertIn("trend 6/7", publish_page())
+                    tps = arms()["tps"]["last_eligible"]["comparisons"]["tps"]
+                    self.assertEqual(tps["trend_count"], 6)
 
-            shown = publish_page()
-            self.assertIn("+3.00%<br>Previous [100]", shown)
-            self.assertIn("trend 7/7 (worse)", shown)
+            counts = arms()["instructions"]["last_eligible"]["comparisons"]["instructions"]
+            self.assertEqual((counts["verdict"], counts["anchor"]["value"]), ("regression", 100))
+            tps = arms()["tps"]["last_eligible"]["comparisons"]["tps"]
+            self.assertEqual(tps["trend_count"], 7)
+            self.assertGreater(tps["trend"], 0)
 
             feed.now = "2026-11-30T08:07:00Z"
             ticket = feed.ticket("s4", "8" * 40, 8, commits)
             sample = feed.sample(ticket, "ack", "hirsel", feed.now, instructions=101)
             feed.finish(ticket, [sample])
-            partial = [line for line in publish_page().splitlines() if line.startswith("| s4 / ack |")]
-            self.assertIn("88888888 · vm-a · 2026-11-30 08:07:00Z", partial[0])
-            self.assertIn("77777777 · vm-a · 2026-11-30 08:06:00Z", partial[1])
-            self.assertIn("trend 7/7 (worse)", partial[1])
+            self.assertEqual(arms()["instructions"]["last_eligible"]["sample"]["commit"], "8" * 40)
+            self.assertEqual(arms()["tps"]["last_eligible"]["sample"]["commit"], "7" * 40)
 
             rebaselined = dict(row, contract="2" * 64)
             feed.catalog = Catalog({"hosts": {"boat": {}}, "suites": {"s4": suite({"ack": rebaselined})}})
@@ -932,20 +826,9 @@ class PerfBoardRankingTest(unittest.TestCase):
             ticket = feed.ticket("s4", "9" * 40, 9)
             sample = feed.sample(ticket, "ack", "hirsel", feed.now, instructions=150, tps=110)
             feed.finish(ticket, [sample])
-            reset = publish_page()
-            self.assertIn("trend 1/7", reset)
-
-            # Rebooking the shard on a renamed host class retires the old class's scope; the page
-            # follows the installed catalog instead of failing on the retired class's timing.
-            moved = suite({"ack": rebaselined})
-            moved["shards"]["main"]["hosts"] = ["boat-b"]
-            feed.catalog = Catalog({"hosts": {"boat-b": {}}, "suites": {"s4": moved}})
-            timings.clear()
-            timings[("s4", "main", "boat-b")] = Timing.for_cadence("nightly", initial_due=feed.now)
-            self.assertNotIn("99999999", publish_page())
-            self.assertNotIn("Previous [100]", reset)
-            self.assertIn("epoch 1", reset)
-            self.assertIn("99999999 · vm-a · 2026-11-30 08:10:00Z", reset)
+            reset = arms()["tps"]["last_eligible"]
+            self.assertEqual(reset["sample"]["commit"], "9" * 40)
+            self.assertEqual(reset["comparisons"]["tps"]["trend_count"], 1)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,6 @@ from pathlib import Path
 import pwd
 import sqlite3
 import sys
-import time
 
 from perf_board.catalog import Catalog
 from perf_board.store import Store
@@ -45,7 +44,7 @@ def main():
             from perf_board.live import publish_live
 
             try:
-                publish_live(state, int(time.time()), wait=False, only_if_dirty=True)
+                publish_live(state, wait=False, only_if_dirty=True)
             except BlockingIOError:
                 pass
             except (ValueError, OSError, sqlite3.Error) as error:

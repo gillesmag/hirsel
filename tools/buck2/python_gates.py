@@ -9,7 +9,7 @@ from starlark_emit import Raw, call, starlark
 def python_gates(out, reads, root):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     perf_feed = ["tools/perf-board", "tools/perf_board/catalog.py", "tools/perf_board/store.py", "tools/perf_board/wire.py",
-                 "tools/perf_board/projection.py", "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
+                 "tools/perf_board/projection.py", "tools/perf_board/reader.py",
                  "tools/perf_board/retention.py", "bench/awfy/receipt_identity.py"]
     inventory = "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg"
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", inventory]
@@ -40,8 +40,7 @@ def python_gates(out, reads, root):
         "node-types.tgz": "//tools/buck2:sdk-node-types",
         "undici-types.tgz": "//tools/buck2:sdk-undici-types",
     }))
-    out.append("\n" + call("alias", name="fast-perf-canary-inputs", actual="//bench/perf-canary:inputs"))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-native-sources", copy=False,
+    out.append("\n" + call("filegroup", name="perf-native-sources", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
         "hirsel": "//:hirsel-cli-bin-hirsel",
         "runtime.a": "//:hirsel-core-rt-archives-host[x86_64]",
@@ -99,7 +98,6 @@ def python_gates(out, reads, root):
                                 excludes=["crates/hirsel-sdk/client/node_modules/**"],
                                 extras=[
                                     "tools/capped", "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_sr.py",
-                                    "tools/perf_canary_feed.py", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
                                     "tools/perf_core_lease.py", "tools/tests/library_root.py", "tools/tests/wire_process.py",
                                 ],
                                 mappings={
@@ -110,77 +108,10 @@ def python_gates(out, reads, root):
                                 },
                                 include_std_inputs=False,
                             )))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-omap-sources", copy=False,
-                            visibility=["//bench/perf-canary:"],
-                            srcs=bench_sources(
-                                extras=["bench/programs/omap/main.hirsel", "core/tools/omap_bench.py",
-                                        "core/tools/store_tests.py"],
-                                mappings={"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py", **std_inventory_tools},
-                            )))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-structures-sources", copy=False,
-                            visibility=["//bench/perf-canary:"],
-                            srcs=bench_sources(
-                                globs=["bench/structures/hirsel/*.hirsel"],
-                                extras=["bench/structures/structures_bench.py"],
-                                mappings=std_inventory_tools,
-                            )))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-awfy-sources", copy=False,
-                            visibility=["//bench/perf-canary:"],
-                            srcs=bench_sources(
-                                globs=["bench/awfy/hirsel/*.hirsel", "core/langarena/**/*.hirsel"],
-                                extras=["bench/awfy/arena.py", "bench/awfy/build.py", "core/tools/langarena.py",
-                                        "core/tools/scratch_xdg.py"],
-                                mappings=std_inventory_tools,
-                            )))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-place-sources", copy=False,
-                            visibility=["//bench/perf-canary:"], srcs={
-        path: path for path in (
-            "bench/place-density/run.py", "bench/place-density/wake_phases.py",
-            "bench/place-density/hirsel.hcfg", "bench/place-density/main.hirsel",
-            "core/tools/bench_cpus.py", "core/tools/operator_fixture.py", "core/tools/scratch_xdg.py",
-            "core/tools/timing_shield.py",
-        )
-    }))
-    out.append("\n" + call("hirsel_toolchain_packages", name="fast-perf-canary-place-packages",
-                            packages=[":toolchain-package-store", ":toolchain-package-runner"]))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-place-toolchain", copy=False,
-                            visibility=["//bench/perf-canary:"], srcs={
-        "base.tar": ":hirsel-toolchain-base",
-        "packages": ":fast-perf-canary-place-packages",
-    }))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-sdk-sources", copy=False,
-                            visibility=["//bench/perf-canary:"],
-                            srcs=bench_sources(
-                                globs=[
-                                    "crates/hirsel-sdk/client/**", "bench/store-transfer/*.hirsel",
-                                    "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel",
-                                    "core/vendor/**",
-                                ],
-                                excludes=["crates/hirsel-sdk/client/node_modules/**"],
-                                extras=[
-                                    "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg",
-                                    "bench/store-transfer/producer.py", "bench/store-transfer/symbols.py",
-                                    "bench/store-transfer/transfer-client.ts", "core/tools/sdk_package.py",
-                                    "core/tools/store_tests.py", "core/tools/omap_bench.py",
-                                ],
-                                mappings={
-                                    "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
-                                    **std_inventory_tools,
-                                },
-                            )))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-dev-tools", copy=False,
+    out.append("\n" + call("filegroup", name="perf-dev-tools", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
         "edit-latency": "//:edit-latency",
         "runtime.a": "//:core-driver-runtime-pic",
-    }))
-    out.append("\n" + call("alias", name="fast-perf-canary-pic-runtime", actual="//:core-driver-runtime-pic",
-                            visibility=["//bench/perf-canary:"]))
-    out.append("\n" + call("filegroup", name="fast-perf-canary-store-harness", copy=False,
-                            visibility=["//bench/perf-canary:"], srcs={
-        path: path for path in (
-            "core/tools/store_disk_bench.py", "core/tools/store_r6.py",
-            "core/tools/measurement_artifacts.py", "core/tools/timing_shield.py", "core/tools/bench_cpus.py",
-        )
     }))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
@@ -203,26 +134,25 @@ def python_gates(out, reads, root):
                            data=["tools/external-dx/drill.sh", "tools/external-dx/drill.py",
                                  "tools/external-dx/fixtures/install.sh", "tools/external-dx/fixtures/curl",
                                  "tools/external-dx/fixtures/hirsel"]))
-    freshness_fixture = "tools/tests/board_freshness_fixture.py"
     check_jobs = ["tools/perf_board/check_jobs.py", "core/tools/pinned_workspace.py",
                   "//tools/toolchain-dist:hcfg.py"]
     perf_page = perf_feed + [
-        freshness_fixture, "tools/tests/perf_board_fixture.py", "tools/perf_board/page.py",
+        "tools/tests/perf_board_fixture.py",
         "tools/perf_board/output.py", "tools/perf_board/render.py",
         "tools/perf_board/live.py", "tools/perf_board/vopr_status.py",
-        "tools/perf_schedule.py", "tools/perf_canary_state.py",
+        "tools/perf_schedule.py", "tools/perf_build.py",
     ] + check_jobs
     perf_scheduler = [
         "tools/perf-schedule", "tools/perf_schedule.py", "tools/perf_schedule_worker.py",
-        "tools/perf_board/deployment.py", "tools/perf_canary_feed.py", "tools/perf_producer.py",
-        "tools/boat-dispatch", "tools/perf_board_transport.py", "tools/perf_canary_runner.py",
-        "tools/perf_canary_state.py", "tools/perf_core_lease.py", "tools/perf_board_guest.py",
+        "tools/perf_board/deployment.py", "tools/perf_producer.py",
+        "tools/boat-dispatch", "tools/perf_board_transport.py", "tools/perf_build.py",
+        "tools/perf_core_lease.py", "tools/perf_board_guest.py",
         "core/tools/bench_cpus.py",
     ]
     perf_test_git = {"HIRSEL_PERF_TEST_GIT": "//tools/buck2/native-toolchain:git"}
     freshness_script = "tools/tests/test_board_freshness.py"
     freshness_owners = {
-        "PerfScheduleLaw": ("test-perf-schedule", perf_scheduler + perf_feed + check_jobs + [freshness_fixture], perf_test_git),
+        "PerfScheduleLaw": ("test-perf-schedule", perf_scheduler + perf_feed + check_jobs, perf_test_git),
         "PerfBoardPageTest": ("test-perf-board-page", perf_page, {}),
     }
     classes = {node.name for node in ast.parse(reads.text(root / freshness_script)).body
@@ -234,16 +164,6 @@ def python_gates(out, reads, root):
                                data=data, needs_llvm=False, files_env=files_env or None))
     out.append("\n" + call("suite", name="test-board-freshness",
                            tests=[":" + name for name, _, _ in freshness_owners.values()]))
-    canary = {"script": "tools/tests/test_fast_perf_canary.py", "needs_llvm": False,
-              "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
-                       "tools/perf_canary_feed.py", "tools/perf_producer.py",
-                       "tools/perf_schedule.py", "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
-                       "tools/perf_core_lease.py", "tools/boat-dispatch", "tools/perf_board_guest.py",
-                       "core/tools/bench_cpus.py"] + perf_page}
-    canary["data"] = list(dict.fromkeys(canary["data"]))
-    out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary", args=["CanaryLaw"], **canary))
-    out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary-host", host=True,
-                           args=["CanaryHostLaw"], **canary))
     out.append("\n" + call("hirsel_script_test", name="test-fmt", script="tools/tests/fmt.py", host=True,
                            data=["//tools/buck2:fmt.py"],
                            files_env={"HIRSEL_TEST_CASE_FORMATTER": "//:hirsel-core-syntax-bin-hirsel-core-syntax"}))
@@ -394,7 +314,7 @@ def python_gates(out, reads, root):
     awfy_fixtures = Raw('glob(["bench/**/*.py", "bench/**/*.json", "bench/**/*.toml", "bench/**/*.hirsel", '
                         '"bench/**/*.hcfg", "bench/**/*.goose", "bench/**/*.rs", "core/tools/*.py", '
                         '"core/tools/*.json", "core/core/**", "core/std/**", "core/programs/**/*.hcfg", '
-                        '"tools/perf_board/*.py", "tools/perf_schedule*.py", "tools/perf_canary*.py"])'
+                        '"tools/perf_board/*.py", "tools/perf_schedule*.py"])'
                         ' + ["tools/perf-schedule", "tools/capped", "tools/boat-dispatch", '
                         '"tools/perf_core_lease.py", "tools/perf_board_transport.py", "tools/perf_board_guest.py", '
                         '"tools/perf_producer.py", "tools/perf-board", "//tools/toolchain-dist:hcfg.py", "core/std/hirsel.hcfg"]')
