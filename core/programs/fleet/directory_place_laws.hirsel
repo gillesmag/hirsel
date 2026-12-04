@@ -1,5 +1,6 @@
-fn directory_test_caller(_grant: (), supplied: Bytes) -> Result[runner.BindAnswer[
+fn directory_test_caller(_grant: (), credential: Bytes) -> Result[runner.BindAnswer[
     runner.BoundCaller], runner.BindRefusal] {
+    let supplied = runner.fixture.presented(credential)
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
     }
