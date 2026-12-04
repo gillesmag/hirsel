@@ -100,8 +100,8 @@ fn new_world(workers: u64, per_worker: u64, dispatchers: u64, standby: bool, tak
         let cfg = compute.desk.Config(session: 1, workers: workers, slots_per_worker: per_worker,
             classes: 1, connections: dispatchers, pending_per_connection: 1,
             pending_per_principal: 1024, grants_per_connection: workers * per_worker,
-            grants_per_principal: workers * per_worker, shares: one(compute.desk.Share(
-            principal: PRINCIPAL, weight: 1)))
+            grants_per_principal: workers * per_worker,
+            shares: one(compute.desk.Share(principal: PRINCIPAL, weight: 1)))
         map.insert(mut world.desks, desk, compute.desk.init(take cfg))
         for conn in 1u64 .. dispatchers + 1 {
             let _ = desk_event(mut world, desk, Connect(conn))
@@ -120,12 +120,13 @@ fn new_world(workers: u64, per_worker: u64, dispatchers: u64, standby: bool, tak
     for host in 0u64 .. workers {
         let mut slot_classes: List[u64] = list.new()
         list.fill(mut slot_classes, per_worker, 0)
-        let worker = compute.worker.init(compute.worker.Config(host: host, pool: all_resources(
-            per_worker), classes: one(compute.worker.Class(shard: 0, cost: all_resources(1),
-            warm_cost: compute.resources.zero(), window: per_worker)),
-            slot_classes: take slot_classes, owners: one(compute.worker.DeskOwner(member: PRIMARY,
-            session: 1)), escrows: one(compute.worker.Escrow(principal: PRINCIPAL, rights: rights,
-            epoch: 0, installed_transfer: None)), max_sessions: 1, max_attempts: attempts), RUN)
+        let worker = compute.worker.init(compute.worker.Config(host: host,
+            pool: all_resources(per_worker), classes: one(compute.worker.Class(shard: 0,
+            cost: all_resources(1), warm_cost: compute.resources.zero(), window: per_worker)),
+            slot_classes: take slot_classes,
+            owners: one(compute.worker.DeskOwner(member: PRIMARY, session: 1)), escrows: one(
+            compute.worker.Escrow(principal: PRINCIPAL, rights: rights, epoch: 0,
+            installed_transfer: None)), max_sessions: 1, max_attempts: attempts), RUN)
         map.insert(mut world.workers, host, take worker)
         open_worker(mut world, host, RUN)
         for slot in 0u64 .. per_worker {
@@ -227,8 +228,8 @@ pub fn check_transport_backpressure() {
 fn check_refused_exchanges(credit: compute.protocol.Credit[u64, u64], ambiguous: bool) {
     let policy = compute.dispatcher.ReleasePolicy(no_grants: false, deterministic: false,
         tolerates_duplicates: false, sinks_deduplicate: false, single_handle: true, has_net: false)
-    let initial: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0, attempt(
-        1), policy, false)
+    let initial: compute.dispatcher.State[u64, u64, u64] = compute.dispatcher.init(1u64, 0,
+        attempt(1), policy, false)
     let (take locating, _) = compute.dispatcher.step(take initial, Begin)
     let mut state = take locating
     let mut req = credit
@@ -341,8 +342,8 @@ fn saturate_sender(mut arrivals: List[ControlArrival], sender: u64, bypass_egres
             }
             egress_end = order.max(egress_end, control) + 120 * CONTROL_WIRE_NS
             host_links.compute_charge_uplink(mut uplink, control, 120)
-            list.push(mut arrivals, ControlArrival(at: egress_end + CONTROL_PATH_NS, count: 120,
-                sent: Some(control)))
+            list.push(mut arrivals,
+                ControlArrival(at: egress_end + CONTROL_PATH_NS, count: 120, sent: Some(control)))
         } else {
             let burst = if step % 2 == 0 {
                 CONTROL_BURST_BYTES
@@ -404,8 +405,8 @@ pub fn check_control_liveness(bypass_egress: bool) -> Result[(), ControlFault] {
 
 fn redeem(mut world: World, credit: compute.protocol.Credit[u64, u64],
     req: compute.protocol.Attempt) -> compute.protocol.Consumption[u64, u64] {
-    let actions = worker_event(mut world, credit.host, Redeem(credit, req, Pure, Authenticated(
-        true)))
+    let actions = worker_event(mut world, credit.host,
+        Redeem(credit, req, Pure, Authenticated(true)))
     deliver(mut world, actions)
     for action in actions {
         match action {
@@ -579,8 +580,8 @@ fn trial(cfg: Config, seed: u64) -> Trial {
         // Fable's bound under the explicit service envelope here. W = f_i
         // and the deadline covers one complete service round, with no retires.
         let cycles = burst_deadline(cfg) / (cfg.desk_rtt + WORKER_RTT)
-        r.burst_bound = order.min(cfg.samples, cfg.workers * order.min(cfg.per_worker,
-            cfg.per_worker * cycles))
+        r.burst_bound = order.min(cfg.samples,
+            cfg.workers * order.min(cfg.per_worker, cfg.per_worker * cycles))
     }
     while arrived < total || heap.len(q.times) > 0 {
         if arrived < total {
@@ -630,16 +631,16 @@ fn trial(cfg: Config, seed: u64) -> Trial {
                 let (dispatch, _) = compute.dispatcher.step(take created, Begin)
                 let conn = (req.seq - 1) % cfg.dispatchers + 1
                 if let Some(credit) = pop(mut world, PRIMARY, conn, 0, req.seq) {
-                    let (waiting, actions) = compute.dispatcher.step(take dispatch, Placed(1,
-                        credit))
+                    let (waiting, actions) = compute.dispatcher.step(take dispatch,
+                        Placed(1, credit))
                     let Send(exchange, target, _, _) = actions[0] else {
                         fail("dispatcher did not send its granted create")
                     }
-                    enqueue(mut q, now + cfg.desk_rtt - cfg.desk_rtt / 2 + WORKER_RTT, Redeem(req,
-                        box.new(take waiting), target, exchange))
+                    enqueue(mut q, now + cfg.desk_rtt - cfg.desk_rtt / 2 + WORKER_RTT,
+                        Redeem(req, box.new(take waiting), target, exchange))
                 } else {
-                    let (_, actions) = compute.dispatcher.step(take dispatch, PlacementMiss(1,
-                        NoCredit, None))
+                    let (_, actions) = compute.dispatcher.step(take dispatch,
+                        PlacementMiss(1, NoCredit, None))
                     let Finish(RefusedCapacity) = actions[0] else {
                         fail("ungranted request did not resolve as capacity")
                     }
@@ -648,13 +649,13 @@ fn trial(cfg: Config, seed: u64) -> Trial {
             },
             Redeem(req, take dispatch, grant, exchange) => {
                 let result = redeem(mut world, grant, attempt(req.seq))
-                let (_, actions) = compute.dispatcher.step(box.unbox(take dispatch), WorkerReply(
-                    exchange, Answer(take result)))
+                let (_, actions) = compute.dispatcher.step(box.unbox(take dispatch),
+                    WorkerReply(exchange, Answer(take result)))
                 let Finish(Created(checkout)) = actions[0] else {
                     fail("a normally delivered exclusive grant did not redeem")
                 }
-                let _ = worker_event(mut world, grant.host, RetireAttempts(grant.run, SESSION,
-                    req.seq + 1))
+                let _ = worker_event(mut world, grant.host,
+                    RetireAttempts(grant.run, SESSION, req.seq + 1))
                 started(mut q, mut r, mut latency, cfg, req, now, checkout)
             },
             Retire(checkout) => {
@@ -732,8 +733,8 @@ fn recovery_failure(audit: RecoveryAudit, take reason: String, take input: Recov
 }
 
 pub fn recovery_diagnostic(failure: RecoveryFailure) -> String {
-    let mut capture: Option[std.sim.trace.Tape[RecoveryFailure, (), ()]] = Some(result.unwrap(
-        std.sim.trace.start(failure.seed)))
+    let mut capture: Option[std.sim.trace.Tape[RecoveryFailure, Never, ()]] = Some(
+        result.unwrap(std.sim.trace.start(failure.seed)))
     result.unwrap(std.sim.trace.record(mut capture, failure, list.new(), ()))
     let tape = option.unwrap(take capture)
     let mut text = string.new()
@@ -954,9 +955,9 @@ fn recover_desk(seed: u64, prefix: FaultPrefix, suppress_reoffer: bool) -> Resul
             },
             DemandAtWorker => enqueue(mut queue, now + HOLD_US, Rotate),
             Rotate => {
-                let actions = worker_event(mut world, 0, Handoff(RUN, 0, compute.worker.DeskOwner(
-                    member: PRIMARY, session: 1), 1, compute.worker.DeskOwner(member: STANDBY,
-                    session: 1)))
+                let actions = worker_event(mut world, 0, Handoff(RUN, 0,
+                    compute.worker.DeskOwner(member: PRIMARY, session: 1), 1,
+                    compute.worker.DeskOwner(member: STANDBY, session: 1)))
                 enqueue(mut queue, now + LINK_US, OfferAtDesk(take actions))
                 // The old dispatcher retries its lost create after rotation.
                 replay(mut world, a_grant, 1, mut r)
@@ -1040,8 +1041,9 @@ pub fn check_post_heal(seed: u64, suppress_reoffer: bool) -> Result[Recovery, Re
     } else {
         DeliveredCreate(held_replays)
     }
-    recover_desk(seed, FaultPrefix(duplicate_offers: duplicate_offers,
-        original_create: original_create), suppress_reoffer)
+    recover_desk(seed,
+        FaultPrefix(duplicate_offers: duplicate_offers, original_create: original_create),
+        suppress_reoffer)
 }
 
 pub fn require_reoffer(take outcome: Result[Recovery, RecoveryFailure]) -> Recovery {
@@ -1055,8 +1057,8 @@ fn mixed_classes() -> Trial {
     let mut world = World(workers: map.new(), desks: map.new(), occupied: 0, audit: None)
     let desk_cfg = compute.desk.Config(session: 1, workers: 3, slots_per_worker: 3, classes: 2,
         connections: 1, pending_per_connection: 1, pending_per_principal: 1024,
-        grants_per_connection: 6, grants_per_principal: 6, shares: one(compute.desk.Share(
-        principal: PRINCIPAL, weight: 1)))
+        grants_per_connection: 6, grants_per_principal: 6,
+        shares: one(compute.desk.Share(principal: PRINCIPAL, weight: 1)))
     map.insert(mut world.desks, PRIMARY, compute.desk.init(take desk_cfg))
     let _ = desk_event(mut world, PRIMARY, Connect(1))
     let a = compute.resources.Vector(memory_bytes: 3, address_space: 1, warm_stock: 2, mappings: 1,
@@ -1066,17 +1068,18 @@ fn mixed_classes() -> Trial {
     let mut pool = all_resources(4)
     pool.starts = 3
     for host in 0u64 .. 3 {
-        let mut classes = one(compute.worker.Class(shard: 0, cost: a,
-            warm_cost: compute.resources.zero(), window: 3))
-        list.push(mut classes, compute.worker.Class(shard: 0, cost: b,
-            warm_cost: compute.resources.zero(), window: 3))
+        let mut classes = one(
+            compute.worker.Class(shard: 0, cost: a, warm_cost: compute.resources.zero(), window: 3))
+        list.push(mut classes,
+            compute.worker.Class(shard: 0, cost: b, warm_cost: compute.resources.zero(), window: 3))
         let mut slot_classes = one(0u64)
         list.push(mut slot_classes, 1)
         list.push(mut slot_classes, 0)
         let cfg = compute.worker.Config(host: host, pool: pool, classes: take classes,
-            slot_classes: take slot_classes, owners: one(compute.worker.DeskOwner(member: PRIMARY,
-            session: 1)), escrows: one(compute.worker.Escrow(principal: PRINCIPAL, rights: 3,
-            epoch: 0, installed_transfer: None)), max_sessions: 1, max_attempts: 2)
+            slot_classes: take slot_classes,
+            owners: one(compute.worker.DeskOwner(member: PRIMARY, session: 1)), escrows: one(
+            compute.worker.Escrow(principal: PRINCIPAL, rights: 3, epoch: 0,
+            installed_transfer: None)), max_sessions: 1, max_attempts: 2)
         map.insert(mut world.workers, host, compute.worker.init(take cfg, RUN))
         open_worker(mut world, host, RUN)
         for slot in 0u64 .. 2 {
@@ -1084,8 +1087,8 @@ fn mixed_classes() -> Trial {
             deliver(mut world, actions)
         }
         let extra = worker_event(mut world, host, Mint(RUN, 2))
-        if list.len(extra) != 0 || compute.worker.available(option.unwrap(map.get(world.workers,
-            host))) != all_resources(0) {
+        if list.len(extra) != 0 || compute.worker.available(
+            option.unwrap(map.get(world.workers, host))) != all_resources(0) {
             fail("mixed classes did not reserve each shared resource exactly once")
         }
     }
@@ -1155,6 +1158,6 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
     list.push(mut cases, scenario("sparse_250us", Config(workers: hosts, per_worker: 4, load: 0,
         samples: 33, desk_rtt: 250, dispatchers: 1, workload: Sparse), seed))
     list.push(mut cases, Scenario(name: "mixed_classes_3_hosts", desk: mixed_classes()))
-    Gate(hosts: hosts, seed: seed, cases: take cases, desk_recovery: require_reoffer(recover_desk(
-        seed, FaultPrefix(duplicate_offers: 0, original_create: LostCreate), false)))
+    Gate(hosts: hosts, seed: seed, cases: take cases, desk_recovery: require_reoffer(
+        recover_desk(seed, FaultPrefix(duplicate_offers: 0, original_create: LostCreate), false)))
 }
