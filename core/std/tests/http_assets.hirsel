@@ -225,7 +225,7 @@ fn http_assets_spa_fallback_and_status(d: Dir) -> bool waits {
     let spa_dir = result.unwrap(host.open_dir(d, "spa_only"))
     let spa_only = result.unwrap(assets.from_dir(spa_dir, list.new()))
     let s_root = dir_asset_mount(spa_only, b"/", b"")
-    let s_sub = dir_asset_mount(spa_only, b"/workspace/42", b"")
+    let s_sub = dir_asset_mount(spa_only, b"/projects/42", b"")
     if response_status(s_root) != 200 || response_bytes(s_root) != Some(b"shell") ||
         response_status(s_sub) != 200 || response_bytes(s_sub) != Some(b"shell") {
         return false

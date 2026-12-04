@@ -859,7 +859,7 @@ fn f{entry} = n{instance} g{g} {{
         } else if fixed_map {
             let mut addresses = String::new();
             let mut build = String::new();
-            // The grouped index in docs/internal/map-index.md. Capacity 3 has
+            // The grouped index in docs/implementation/map-index.md. Capacity 3 has
             // three 24-byte entries, a 32-byte header and one 80-byte group.
             // The zero run key gives fast tags 0x73 for 7 and 0x28 for 13.
             for (i, (offset, bits)) in [

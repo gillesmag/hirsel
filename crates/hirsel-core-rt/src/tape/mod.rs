@@ -631,8 +631,7 @@ unsafe fn socket_args(request: &Request) -> Args {
     }
 }
 
-/// The canonical argument bytes of an operation (REPLAY-SPEC 4.1; the
-/// per-operation choice is recorded in followups.md for section 5.4).
+/// Clock operations use the canonical argument representation in REPLAY-SPEC §4.1.
 fn clock(op: u8) -> bool {
     matches!(op, WALL_MS | MONO_NS | BOOT_NS)
 }

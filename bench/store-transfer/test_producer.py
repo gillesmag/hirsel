@@ -227,7 +227,7 @@ class LawBoardEnvironmentTest(unittest.TestCase):
     def test_default_compiler_store_matches_hirsel_env_precedence(self):
         self.assertEqual(
             law_board.default_compiler_store({
-                "HOME": "/home/tester",
+                "HOME": "/home/alice",
                 "XDG_CACHE_HOME": "/var/cache/xdg",
                 "HIRSEL_CACHE_DIR": "/opt/hirsel/store",
             }),
@@ -235,7 +235,7 @@ class LawBoardEnvironmentTest(unittest.TestCase):
         )
         self.assertEqual(
             law_board.default_compiler_store({
-                "HOME": "/home/tester",
+                "HOME": "/home/alice",
                 "XDG_CACHE_HOME": "/var/cache/xdg",
                 "HIRSEL_CACHE_DIR": "relative/ignored",
             }),
@@ -243,10 +243,10 @@ class LawBoardEnvironmentTest(unittest.TestCase):
         )
         self.assertEqual(
             law_board.default_compiler_store({
-                "HOME": "/home/tester",
+                "HOME": "/home/alice",
                 "XDG_CACHE_HOME": "relative/ignored",
             }),
-            Path("/home/tester/.cache/hirsel/store"),
+            Path("/home/alice/.cache/hirsel/store"),
         )
 
 

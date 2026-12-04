@@ -35,9 +35,9 @@ shared_library libLLVM-23.so
 targets X86 AArch64
 release_tag toolchain-llvm-23.1.5
 release_commit a738f2737189bcc1de75c25e8cd1d4b466c9526e
-source_url https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz
+source_url https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz
 source_sha256 51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5
-asset_pool https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5
+asset_pool https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5
 bootstrap_llvm 54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4 41391580 llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz
 bootstrap_llvm_aarch64 5f8619381bb7bb462c533cb80b6efdbc5c9a0245a1dbd7970a86e63d39f71ce5 38138256 llvm-23.1.5-bootstrap-manylinux_2_28-aarch64.tar.xz
 bolt_tools b108a9575324c8989c9ba5ca85796feeb8f26b59c08ac4b7f4f04a3817ab8311 12513160 llvm-bolt-23.1.5-manylinux_2_28-x86_64.tar.xz

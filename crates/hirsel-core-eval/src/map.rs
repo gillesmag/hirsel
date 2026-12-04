@@ -64,7 +64,7 @@ pub fn run_map_observed(
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// The map hashing and placement operations (`docs/internal/map-index.md`).
+    /// The map hashing and placement operations (`docs/implementation/map-index.md`).
     pub(super) fn map_op(&mut self, op: RtOp, a: &[u64]) -> Vec<u64> {
         match op {
             RtOp::MapHashBytes => {

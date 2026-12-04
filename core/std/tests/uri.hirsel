@@ -31,8 +31,8 @@ fn shifted(u: uri.Uri, by: u64) -> uri.Uri {
         None => None
     }
     uri.Uri(scheme: shift_optional(u.scheme, by), userinfo: shift_optional(u.userinfo, by), host,
-        port: shift_optional(u.port, by), path: shift(u.path, by), query: shift_optional(u.query,
-        by), fragment: shift_optional(u.fragment, by))
+        port: shift_optional(u.port, by), path: shift(u.path, by),
+        query: shift_optional(u.query, by), fragment: shift_optional(u.fragment, by))
 }
 
 fn resolved(base_text: String, reference: String, expected: String, prefix: String) -> bool {
@@ -52,7 +52,7 @@ fn rfc_row(reference: String, expected: String, prefix: String) -> bool {
 
 // RFC Editor, rfc3986.txt (January 2005), RFC text, §5.4.1.
 fn rfc_normal_rows(prefix: String) -> bool {
-    for (reference, expected) in[
+    for (reference, expected) in [
         // Absolute references, path replacement, and new authority.
         ("g:h", "g:h"),
         ("g", "http://a/b/c/g"),
@@ -90,7 +90,7 @@ fn rfc_normal_rows(prefix: String) -> bool {
 
 // RFC Editor, rfc3986.txt (January 2005), RFC text, §5.4.2 (strict http:g result).
 fn rfc_abnormal_rows(prefix: String) -> bool {
-    for (reference, expected) in[
+    for (reference, expected) in [
         // Parents above the root.
         ("../../../g", "http://a/g"),
         ("../../../../g", "http://a/g"),
@@ -171,12 +171,12 @@ fn presence() -> bool {
         "http://h:") && recomposes("http:") && recomposes("//h")
 }
 
-// Go src/net/url/url_test.go, 46b62495e1bf4d56e0313320772ae588d9119aed.
+// Adapted from Go src/net/url/url_test.go at 46b62495e1bf4d56e0313320772ae588d9119aed.
 // Copyright 2009 The Go Authors. BSD-3-Clause, see vectors/go-LICENSE.
-// These RFC 3986 inputs retain their original bytes through parse and push.
+// Parsing and recomposing each RFC 3986 input preserves its bytes.
 // expect: run go_round_trips() = true
 fn go_round_trips() -> bool {
-    for input in[
+    for input in [
         // Ordinary paths, escaped components, and user information.
         "http://www.google.com",
         "http://www.google.com/",
@@ -205,7 +205,7 @@ fn go_round_trips() -> bool {
         "http://www.google.com/?q=go+language#foo&bar",
         "http://www.google.com/?q=go+language#foo%26bar",
         // Empty hosts, raw scheme spelling, and IPv4 reg-names.
-        "file:///home/adg/rabbits",
+        "file:///home/alice/rabbits",
         "file:///C:/FooBar/Baz.txt",
         "MaIlTo:webmaster@golang.org",
         "a/b/c",
@@ -243,7 +243,7 @@ fn go_round_trips() -> bool {
 // TestInvalidParse, excluding the bare colon already covered by rejects_strictly.
 // expect: run go_rejects_invalid_references() = true
 fn go_rejects_invalid_references() -> bool {
-    for input in[
+    for input in [
         "http://example.com/\0",
         "http://example.com/\t",
         "http://example.com/%zz",
@@ -262,7 +262,7 @@ fn go_rejects_invalid_references() -> bool {
 // resolveReferenceTests rows for escaped slashes and consecutive separators.
 // expect: run go_resolves_escaped_paths() = true
 fn go_resolves_escaped_paths() -> bool {
-    for (base, reference, expected) in[
+    for (base, reference, expected) in [
         // Preserve repeated raw slashes in an absolute reference.
         ("http://foo.com/bar", "http://foo.com///baz/quux", "http://foo.com///baz/quux"),
         // Split directory components only at literal slashes.
@@ -302,10 +302,10 @@ fn zig_components() -> bool {
     string.push_repeat(mut long_host, "Z", 256)
     let mut long_uri = string.from("http://")
     string.push(mut long_uri, long_host)
-    u.scheme == Some(span(0, 3)) && u.host == Some(Name(span(6, 17))) && u.port == Some(span(18,
-        22)) && uri.port_number(text, u) == Some(8042u16) && u.path == span(22, 33) && u.query ==
-        Some(span(34, 45)) && u.fragment == Some(span(46, 50)) && user.userinfo == Some(span(9,
-        19)) && host_is("scheme://username::@a", "a") &&
+    u.scheme == Some(span(0, 3)) && u.host == Some(Name(span(6, 17))) && u.port == Some(
+        span(18, 22)) && uri.port_number(text, u) == Some(8042u16) && u.path == span(22, 33) &&
+        u.query == Some(span(34, 45)) && u.fragment == Some(span(46, 50)) && user.userinfo == Some(
+        span(9, 19)) && host_is("scheme://username::@a", "a") &&
     // Userinfo stays one component and a present empty host retains its span.
     host_is("scheme://userinfo@", "") && host_is("foobar://", "") && host_is("file:///", "") &&
         host_is("file:///an/absolute/path/to/something", "") && host_is(

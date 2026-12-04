@@ -16,7 +16,7 @@ docs/FIRST-DAY.md commands
 docs/COOKBOOK.md fences-std
 docs/examples.md fences
 docs/coverage.md fences
-docs/internal/containment-generator.md fences
+docs/implementation/containment-generator.md fences
 core/std/API.md fences-std
 core/programs/runner/RUNNER-SPEC.md fences
 core/programs/store/MODULES.md fences

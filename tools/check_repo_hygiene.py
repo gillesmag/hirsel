@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fast tracked-file hygiene gates: byte-size cap, hostname/URL leak guard, notice-sources paths."""
+"""Fast tracked-file hygiene gates: byte-size cap, private reference guard, notice-sources paths."""
 
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -46,36 +47,27 @@ LARGE_FILE_ALLOWLIST = {
     'tools/toolchain-dist/licenses/arm-gnu-14.3.rel1/license.txt',  # Upstream Arm GNU license text.
 }
 
-# Concatenated so this module does not itself match the forbidden substrings.
-FORBIDDEN_PATTERNS = (
-    'bazelbox' + '-',
-    'turbo2' + '-',
-    'SamGalanakis/' + 'hirsel-lang',
-)
+# Assemble the literals so the checker does not match itself.
+HOME_PATH = '/' + 'home/'
+WORKSPACE_PATH = '/' + 'workspace/'
+PRIVATE_BRIEFS = 'hirsel' + '-briefs'
+LEGACY_REPO = 'SamGalanakis/' + 'hirsel'
+TAILNET_SUFFIX = '.ts' + '.net'
+INTERNAL_HOSTS = ('bazelbox' + '-', 'turbo2' + '-', 'personal' + '-netcup')
 
-# Existing tracked files carrying legacy hostnames or repo URLs awaiting cleanup in other lanes.
-FORBIDDEN_ALLOWLIST = {
-    'NOTICES-aarch64.md',  # Regenerated when native toolchain lock URLs move off legacy repo (C6).
-    'NOTICES.md',  # Regenerated when native toolchain lock URLs move off legacy repo (C6).
-    'bench/awfy/fixtures/fair/fair.json',  # Legacy recorded benchmark environment fixture.
-    'bench/awfy/perf_suites.py',  # Existing perf-board host class mapping.
-    'bench/awfy/sr_perf_fixture.py',  # Existing perf-board test fixture host label.
-    'bench/awfy/test_measure.py',  # Existing perf-board measurement unit test host label.
-    'bench/perf-sr.md',  # Existing S&R perf runner documentation.
-    'core/M1-NATIVE-ENVIRONMENT.json',  # Recorded M1 native baseline environment metadata.
-    'core/std/tests/vectors/zstd/generate.py',  # Existing zstd vector generator header comment.
-    'core/std/tests/zstd.hirsel',  # Existing zstd vector source provenance comment.
-    'core/tools/timing_shield.py',  # Existing timing-shield host profile comment.
-    'core/twins/M1-MATCHED-ENVIRONMENT.json',  # Recorded M1 matched twin environment metadata.
-    'crates/hirsel-core-rt/measure-wake.py',  # Existing wake benchmark runner host default.
-    'tools/native-toolchain/README.md',  # Existing native toolchain README awaiting C6 URL move.
-    'tools/native-toolchain/llvm-23.lock',  # Pinned LLVM lock URL awaiting C6 release move.
-    'tools/perf_canary_runner.py',  # Existing perf canary host identifier.
-    'tools/perf_schedule.py',  # Existing perf schedule host class configuration.
-    'tools/perf_sr.py',  # Existing S&R perf runner host class configuration.
-    'tools/tests/test_board_freshness.py',  # Existing board freshness test fixture host label.
-    'tools/tests/test_fast_perf_canary.py',  # Existing fast perf canary test fixture host label.
-}
+# Match absolute paths and file URIs at token boundaries. Slashes inside
+# relative paths, JSON pointers and shell variable expansions continue a token.
+PATH_START = r"(?<![\w./$~+-])(?:file:(?://[^/\s\"'`<>]*)?)?"
+FORBIDDEN_PATTERNS = (
+    ('private home path', PATH_START + HOME_PATH + r'(?!alice(?:[^\w.-]|$))[\w.-]+'),
+    ('private workspace path', PATH_START + WORKSPACE_PATH),
+    ('private briefs reference', re.escape(PRIVATE_BRIEFS)),
+    ('legacy repository URL', re.escape(LEGACY_REPO) + r'(?:-lang|(?![\w-]))'),
+    ('internal hostname', '|'.join(map(re.escape, INTERNAL_HOSTS))),
+    ('private tailnet domain', re.escape(TAILNET_SUFFIX) + r'(?![\w-])'),
+)
+FORBIDDEN_RULES = tuple((label, re.compile(pattern, re.IGNORECASE)) for label, pattern in FORBIDDEN_PATTERNS)
+FORBIDDEN_LITERALS = (HOME_PATH, WORKSPACE_PATH, PRIVATE_BRIEFS, LEGACY_REPO, TAILNET_SUFFIX, *INTERNAL_HOSTS)
 
 NOTICE_SOURCES = 'tools/toolchain-dist/notice-sources.json'
 
@@ -113,22 +105,23 @@ def check_file_sizes(root, tracked=None):
 
 
 def check_forbidden_strings(root):
-    """Fail on leaked internal hostnames or legacy repo URLs in unlisted tracked files."""
-    cmd = ['git', 'grep', '-l', '-I', '-F']
-    for pattern in FORBIDDEN_PATTERNS:
-        cmd.extend(('-e', pattern))
-    result = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    """Report the first private reference in each matching tracked text file."""
+    cmd = ['git', 'grep', '-l', '-z', '-I', '-i', '-F']
+    for literal in FORBIDDEN_LITERALS:
+        cmd.extend(('-e', literal))
+    result = subprocess.run(cmd, cwd=root, capture_output=True)
     if result.returncode == 1:
         return []
     if result.returncode != 0:
-        raise RuntimeError(f'git grep failed ({result.returncode}): {result.stderr.strip()}')
+        raise RuntimeError(f'git grep failed ({result.returncode}): {os.fsdecode(result.stderr).strip()}')
     errors = []
-    for rel in sorted(line for line in result.stdout.splitlines() if line):
-        if rel not in FORBIDDEN_ALLOWLIST:
-            errors.append(
-                f'{rel}: contains forbidden internal hostname or legacy repo URL '
-                f'({", ".join(FORBIDDEN_PATTERNS)}).'
-            )
+    for rel in sorted(filter(None, os.fsdecode(result.stdout).split('\0'))):
+        with (root / rel).open(encoding='utf-8', errors='replace') as source:
+            for number, line in enumerate(source, 1):
+                reason = next((label for label, pattern in FORBIDDEN_RULES if pattern.search(line)), None)
+                if reason:
+                    errors.append(f'{rel}:{number}: contains a forbidden {reason}.')
+                    break
     return errors
 
 

@@ -380,7 +380,7 @@ fn gate_reads_rows(db: Db, b: Branch, rows: Table[u64, Bytes], row_total: u64, g
     Ok(())
 }
 
-// L87 (d), merge across a fork (§13.7 "Ownership", astra 2207 medium).
+// L87 (d), merge across a fork (§13.7 "Ownership").
 // Main's Cold table has leaves L (4 rows) and R (5 rows) of 300-byte values
 // under root T, all in pack P. Main deletes L's first row, so L falls under
 // a quarter page and AP3 merges L and R; a live-head FORK `beta` follows,
@@ -544,8 +544,7 @@ fn gate_crash_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, 
     gate_crash_reopen(d, c, r, tasks, options, take carried, sealed, first_output, crash)
 }
 
-// L87 (c), queue rows as roots (§13.6 "Queue rows are their own roots",
-// astra 2207 #3). A Cold Tiered Log of 1,100-byte entries keeps its values
+// L87 (c), queue rows as roots (§13.6 "Queue rows are their own roots"). A Cold Tiered Log of 1,100-byte entries keeps its values
 // as BLOBs in class-4 packs and its leaves and root in class-3 packs. A
 // served trim one entry into the second leaf queues the first leaf (a Page
 // row) and the second leaf's first BLOB (a Blob row), and the cut rewrites

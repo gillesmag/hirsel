@@ -789,7 +789,7 @@ A change to the normal form or group encoding takes a new version and domain.
 
 A Map's physical layout, its index, its placement and its private builtins are an agreement
 between the compiler and the engines under one normal-form version (PROG-10), kept in the
-implementation document [Map index](../internal/map-index.md). They are not part of the
+implementation document [Map index](../implementation/map-index.md). They are not part of the
 language. What a program sees of a Map is [SEM-5](semantics.md#sem-5-maps) and
 [SEM-6](semantics.md#sem-6-iteration) only: iteration in insertion order, the charges of
 [MEM-24](budgets.md#mem-24-logical-charges), and no hash word. The Map hash key is engine

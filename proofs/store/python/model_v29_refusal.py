@@ -1,6 +1,6 @@
 """STORE-SPEC v2.9 refusal model: a checkpoint cut refused with Capacity part way, then retried.
 
-store-build-1010's S2 task-capacity gap (followups.md, "S2 task-capacity gap").
+Store history v2.9 describes the refused-cut case.
 
 What is modelled.
   The on-disk node graph: nodes with ids, sizes and children, built by path-copy commits.

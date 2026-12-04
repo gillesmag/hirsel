@@ -69,7 +69,9 @@ The performance controller uses the Structures producer in
 `bench/awfy/perf_suites.py` to acquire the expected workloads and publish each
 qualified result.
 
-```
-/workspace/code/hirsel-briefs/tools/boat-dispatch --ttl 3600 structures <dir> \
+Set `HIRSEL_BRIEFS` to the operations checkout to dispatch a remote run.
+
+```sh
+"$HIRSEL_BRIEFS/tools/boat-dispatch" --ttl 3600 structures <dir> \
   "python3 structures_bench.py measure --out . --perf 'sudo -n perf' --cpu 1" --fetch structures.json:<local>
 ```

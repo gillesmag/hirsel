@@ -372,7 +372,7 @@ impl StagedBuild {
 }
 
 /// An LLVM test launch (development or release) staged before the checked
-/// product is dropped (`docs/internal/release-memory.md`, slice 3).
+/// product is dropped (`docs/implementation/release-memory.md`, slice 3).
 struct StagedLaunch {
     test: DefPath,
     build: StagedBuild,

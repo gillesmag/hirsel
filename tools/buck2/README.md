@@ -102,8 +102,9 @@ parser via `editors/tree-sitter-hirsel/check-local`.
 
 Build the affected targets, run their focused tests, and run
 `python3 tools/buck2/fmt.py --check` before committing. From the clean
-worktree, run `bash /workspace/code/hirsel-briefs/tools/land-main.sh`.
-The helper serializes fetch, clean rebase, and push. The 30-minute main
+worktree, set `HIRSEL_BRIEFS` to the operations checkout and run
+`bash "$HIRSEL_BRIEFS/tools/land-main.sh"`. The helper serializes fetch, clean
+rebase, and push. The 30-minute main
 sentinel checks the current HEAD for cross-package regressions and alerts
 owners to fix them forward.
 

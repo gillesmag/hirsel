@@ -157,7 +157,7 @@ TEST_DATA = {
         "crates/hirsel-config-schema/schemas/**", "crates/hirsel-config-schema/fixtures/**",
         "docs/gated-documents.txt", "skills/hirsel/SKILL.md", "crates/hirsel-cli/src/scaffold/AGENTS.md", "docs/building.md",
         "README.md", "docs/COOKBOOK.md", "docs/FIRST-DAY.md", "docs/PRIMER.md", "docs/spec/**", "docs/examples.md",
-        "docs/coverage.md", "docs/internal/containment-generator.md",
+        "docs/coverage.md", "docs/implementation/containment-generator.md",
         "crates/hirsel-cli/src/package_add/VERIFICATION.md",
         "core/programs/runner/RUNNER-SPEC.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",

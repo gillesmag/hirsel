@@ -165,7 +165,7 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
 // and after the next message the publisher takes, Released or not, that session's
 // subscriptions, Joiner (its ledger and mark) and waiting replies are gone; a live session is
 // unchanged by every sweep. The oracle is the state itself, in place of §8's retained-bytes
-// figure (followups.md, 2026-11-17): a closed event channel for the publisher's Joiner, the
+// figure: a closed event channel for the publisher's Joiner, the
 // Board's subs and the waiting list for the sweep, and the Drained messages on PubIn for the
 // session's end.
 pub fn law_retired_without_waiting(c: Clock, r: Random, tasks: Tasks) -> bool waits {

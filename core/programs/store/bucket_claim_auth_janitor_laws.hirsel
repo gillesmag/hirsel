@@ -1,4 +1,4 @@
-// STORE-SPEC §12.11.6 A4 janitor binding (astra 3126 amendment 2). An ask
+// STORE-SPEC §12.11.6 A4 janitor binding. An ask
 // names its Store and the pair its poll observed; the janitor acts only while
 // the ask's cause holds and only on that Store. A changed owner (`Superseded`),
 // a completed cleanup (`JanitorCleaned`) and a foreign Store (`Foreign`) are

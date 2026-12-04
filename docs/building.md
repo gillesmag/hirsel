@@ -420,5 +420,5 @@ When a program exceeds an implementation ceiling — parser or resolver nesting 
 default) — `hirsel check` and `hirsel build` report a resource refusal ([program limits](spec/programs.md))
 and exit **2** (rule refusals exit **1**). In `--json` mode these appear under the
 document's `result.resources` array as `{primary, message}`. See
-[internal compiler limits](internal/compiler-limits.md) for parser guard and stack-budget
+[internal compiler limits](implementation/compiler-limits.md) for parser guard and stack-budget
 details.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate well-typed Hirsel packages whose contained scopes the containment oracles judge.
 
-Design: docs/internal/containment-generator.md. A program is addressed by
+Design: docs/implementation/containment-generator.md. A program is addressed by
 (VERSION, seed); its package is the whole repro. Every choice comes from a SplitMix64
 choice stream that can replay an explicit draw list, so a shrinker can edit the draws and
 every candidate is still a generator output.

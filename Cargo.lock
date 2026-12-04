@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "hirsel-check-tests"
-version = "0.2.0-pre"
+version = "0.1.0"
 dependencies = [
  "gimli",
  "hirsel-compiler-id",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "hirsel-cli"
-version = "0.2.0-pre"
+version = "0.1.0"
 dependencies = [
  "base64",
  "bytes",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "hirsel-cli-bin"
-version = "0.2.0-pre"
+version = "0.1.0"
 dependencies = [
  "hirsel-cli",
  "hirsel-compiler-id",

@@ -772,7 +772,7 @@ fn again(take c: Cell[u64]) -> u64 {
 [OWN-6](ownership.md#own-6-let-take-and-copy) defines moves.
 [OWN-26](ownership.md#own-26-the-transition-table) and
 [FAIL-9](failure.md#fail-9-pending-results) define admission, custody and cleanup.
-See the [implementation map](../internal/map-index.md) for native placement.
+See the [implementation map](../implementation/map-index.md) for native placement.
 
 ### MEM-32: Engine obligations
 

@@ -1,4 +1,4 @@
-"""Minimise one containment red (docs/internal/containment-generator.md, "Minimising").
+"""Minimise one containment red (docs/implementation/containment-generator.md, "Minimising").
 
 The predicate: the red's key appears again for the red's entry, alone in its package, on the
 cheapest build that reproduces it (Cranelift dev before the LLVM builds). Three stages:

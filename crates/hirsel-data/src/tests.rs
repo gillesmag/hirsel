@@ -483,12 +483,14 @@ fn human_readable_hcfg_errors_render_location_line_suggestion_and_legal_fields()
     let old = "user_v1.Config(contexts: [], routes: [])\n";
     let old_report = decode(old.as_bytes(), &[&user_schema], Limits::default()).unwrap_err();
     let old_rendered = old_report.render(
-        Some(std::path::Path::new("/home/sam/.config/hirsel/config.hcfg")),
+        Some(std::path::Path::new(
+            "/home/alice/.config/hirsel/config.hcfg",
+        )),
         old.as_bytes(),
     );
     assert!(
         old_rendered
-            .contains("/home/sam/.config/hirsel/config.hcfg:1:16: unknown field `contexts`"),
+            .contains("/home/alice/.config/hirsel/config.hcfg:1:16: unknown field `contexts`"),
         "{old_rendered}"
     );
     assert!(

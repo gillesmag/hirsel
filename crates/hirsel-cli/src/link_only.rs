@@ -52,7 +52,7 @@ pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
 
 /// Build each selected test. Release tests publish their recipes first; the
 /// checked product is then dropped, so no assembly overlaps the checking
-/// state (docs/internal/release-memory.md, slice 1).
+/// state (docs/implementation/release-memory.md, slice 1).
 pub(crate) fn link_only(
     product: Arc<CheckProduct>,
     options: &NativeOptions,

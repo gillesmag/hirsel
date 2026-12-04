@@ -1,8 +1,11 @@
 [package]
 name = "hirsel-check-tests"
-version = "0.2.0-pre"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+description.workspace = true
+homepage.workspace = true
+readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false

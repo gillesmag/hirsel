@@ -1,6 +1,6 @@
 """STORE-SPEC v2.5 pack model: pack naming, unnamed-pack cleanup and the one-NODE oversized pack.
 
-store-build-1010's two S2 gaps (followups.md, "S2 gap 1" and "S2 gap 2").
+The oversized-node and unnamed-pack cases are described in Store history v2.5.
 
 File system. Directory operations (create, rename, remove) are pending until `sync_dir`. A crash keeps
 ANY SUBSET of the pending directory operations, applied in their order; an operation whose source is

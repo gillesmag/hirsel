@@ -346,7 +346,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 
 ### `bin/ld.lld`
 
-llvm-23.lock `static_lld`: `ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x86_64`, 80753904 bytes, SHA-256 `b4b18b795ed21524950815860c7351ebbaf0ce4fd0ef4599d75b25ccc96904df`. Built from https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: glibc, gcc. A static PIE built in manylinux_2_28. It includes AlmaLinux's static glibc and GCC Toolset 14 libstdc++, libgcc and libgcc_eh.
+llvm-23.lock `static_lld`: `ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x86_64`, 80753904 bytes, SHA-256 `b4b18b795ed21524950815860c7351ebbaf0ce4fd0ef4599d75b25ccc96904df`. Built from https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: glibc, gcc. A static PIE built in manylinux_2_28. It includes AlmaLinux's static glibc and GCC Toolset 14 libstdc++, libgcc and libgcc_eh.
 
 | Source file | SHA-256 |
 |---|---|
@@ -380,7 +380,7 @@ llvm-23.lock `static_lld`: `ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x8
 
 ### `bin/llvm-ar`
 
-llvm-23.lock `bootstrap_llvm`: `llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz`, 41391580 bytes, SHA-256 `54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4`. Built from https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: . The archive tools load the shipped LLVM library and the system C and C++ libraries.
+llvm-23.lock `bootstrap_llvm`: `llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz`, 41391580 bytes, SHA-256 `54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4`. Built from https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: . The archive tools load the shipped LLVM library and the system C and C++ libraries.
 
 | Source file | SHA-256 |
 |---|---|
@@ -388,7 +388,7 @@ llvm-23.lock `bootstrap_llvm`: `llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.
 
 ### `bin/llvm-objcopy`
 
-llvm-23.lock `bootstrap_llvm`: `llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz`, 41391580 bytes, SHA-256 `54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4`. Built from https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: . The archive tools load the shipped LLVM library and the system C and C++ libraries.
+llvm-23.lock `bootstrap_llvm`: `llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz`, 41391580 bytes, SHA-256 `54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4`. Built from https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: . The archive tools load the shipped LLVM library and the system C and C++ libraries.
 
 | Source file | SHA-256 |
 |---|---|
@@ -396,7 +396,7 @@ llvm-23.lock `bootstrap_llvm`: `llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.
 
 ### `lib/libLLVM.so.23.1`
 
-llvm-23.lock `engine_llvm`: `libLLVM-23.1.5-engine-bolt-manylinux_2_28-x86_64.so`, 137286992 bytes, SHA-256 `79f22f6dfa99adb6681e5850356e64d48f7f7d5c8e4a1f7c0d73ba7d3db87ad5`. Built from https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: glibc, gcc. Linked by clang and lld in manylinux_2_28 against AlmaLinux's glibc and GCC Toolset 14. These notices cover the startup objects and the libgcc, libstdc++ and libc_nonshared parts linked into the library.
+llvm-23.lock `engine_llvm`: `libLLVM-23.1.5-engine-bolt-manylinux_2_28-x86_64.so`, 137286992 bytes, SHA-256 `79f22f6dfa99adb6681e5850356e64d48f7f7d5c8e4a1f7c0d73ba7d3db87ad5`. Built from https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: glibc, gcc. Linked by clang and lld in manylinux_2_28 against AlmaLinux's glibc and GCC Toolset 14. These notices cover the startup objects and the libgcc, libstdc++ and libc_nonshared parts linked into the library.
 
 | Source file | SHA-256 |
 |---|---|
@@ -3123,7 +3123,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "size": 80753904,
    "source": {
     "sha256": "51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5",
-    "url": "https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
+    "url": "https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
    },
    "static": [
     "glibc",
@@ -3249,7 +3249,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "size": 41391580,
    "source": {
     "sha256": "51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5",
-    "url": "https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
+    "url": "https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
    },
    "static": [],
    "texts": [
@@ -3268,7 +3268,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "size": 41391580,
    "source": {
     "sha256": "51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5",
-    "url": "https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
+    "url": "https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
    },
    "static": [],
    "texts": [
@@ -3287,7 +3287,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "size": 137286992,
    "source": {
     "sha256": "51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5",
-    "url": "https://github.com/SamGalanakis/hirsel-lang/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
+    "url": "https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
    },
    "static": [
     "glibc",

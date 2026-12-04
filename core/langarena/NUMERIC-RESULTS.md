@@ -117,7 +117,7 @@ Whole-suite all 50 compiler comparisons use the release compiler on8416d12b, wit
 | cranelift / build-reuse | 285282513 | 4295129320 | 0.066420 | 46080 | 284916 | release/39fc8735c829; shipping-release-fat-lto/fc1c2affb172 |
 | cranelift / build-edit | 436046805 | 4297980920 | 0.101454 | 79616 | 285364 | release/39fc8735c829; shipping-release-fat-lto/fc1c2affb172 |
 
-The whole-suite LLVM fresh/edit ratios rose from2.7961/2.6349 to2.9263/2.8238. Dev fresh/edit fell from0.5548/0.1306 to0.4532/0.1015. Exact command arrays and absolute counters sent905 in followups.md for BUILD-COST.md. Shared host page caches are warmed, never flushed; one sample supplies no wall-time confidence interval.
+The whole-suite LLVM fresh/edit ratios rose from2.7961/2.6349 to2.9263/2.8238. Dev fresh/edit fell from0.5548/0.1306 to0.4532/0.1015. Shared host page caches are warmed, never flushed; one sample supplies no wall-time confidence interval.
 
 Changed loop counts and paired disassembly are in KERNELS.md and current-kernel-counts.json. Current H/R loop counts are Matmul12/13, Spectral34/15 and transpose42/17.5, Nbody68/40, Mandel26/22, Neural incoming18/16, Ray first all-miss pixel141/96, Self accepted partition candidate35/13, post-fill Sieve mark5/6 (formerly8/6), SHA14.5/15 per byte. Sieve fill is now memset instead of 17 instructions/byte; LLVM matched 2.254 baseline,2.082 immediately before fill, 0.816 after it. These are representative instruction paths, not population PMU averages.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run generated containment programs on the evaluator and native builds and judge them.
 
-Design: docs/internal/containment-generator.md. Oracles: O1 (no run stop inside a contained
+Design: docs/implementation/containment-generator.md. Oracles: O1 (no run stop inside a contained
 scope), O2 (outcomes agree across engines, up to the spec's tolerances) and O3a (the
 predicted step floor forces OutOfTime), O3b and O3c on the evaluator's work tally, with the gap
 controls (containment_gaps.py), O4a (a predicted byte fit admits no capacity), and with

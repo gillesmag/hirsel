@@ -360,7 +360,7 @@ fn map_hash_uses_the_siphash_13_vectors() {
     }
 }
 
-/// Independent vectors for docs/internal/map-index.md cover both sides of an 8-byte tail
+/// Independent vectors for docs/implementation/map-index.md cover both sides of an 8-byte tail
 /// and a 16-byte chunk, the signed-word width and all four derivation labels.
 #[test]
 fn map_placement_matches_fixed_key_vectors() {

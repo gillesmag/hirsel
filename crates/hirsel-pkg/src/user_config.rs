@@ -74,11 +74,13 @@ mod tests {
 "#;
         let err = decode_with_path(
             &legacy[..],
-            Some(std::path::Path::new("/home/sam/.config/hirsel/config.hcfg")),
+            Some(std::path::Path::new(
+                "/home/alice/.config/hirsel/config.hcfg",
+            )),
         )
         .unwrap_err();
         assert!(
-            err.contains("/home/sam/.config/hirsel/config.hcfg:2:5: unknown field `contexts`"),
+            err.contains("/home/alice/.config/hirsel/config.hcfg:2:5: unknown field `contexts`"),
             "{err}"
         );
         assert!(

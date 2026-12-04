@@ -10,7 +10,7 @@ import tempfile
 CORPUS = Path(__file__).with_name("reference.json")
 CORPUS_DIR = Path(__file__).with_name("corpus")
 CORPUS_FILES = ("api.json", "prose.txt", "source.txt")
-# Reference-decoded frames produced by std.zstd.encode and verified with zstd 1.5.7 -d on bazelbox-03.
+# Reference-decoded frames produced by std.zstd.encode and verified with zstd 1.5.7 -d.
 ENCODED_FIXTURES = (
     (0, 1, "fixture-l1.zst"),
     (1, 3, "fixture-l3.zst"),
@@ -25,7 +25,7 @@ GOLDEN_COMPRESSION = (
     "large-literal-and-match-lengths",
     "PR-3517-block-splitter-corruption-test",
 )
-# Decoded byte lengths and SHA-256 hashes measured with zstd 1.5.7 -d on bazelbox-03.
+# Decoded byte lengths and SHA-256 hashes measured with zstd 1.5.7 -d.
 GOLDEN_DECOMPRESSION = (
     ("block-128k.zst", 131068, "672003418993584239ec5c79232de911699178ad820cd3ca9779abbfe7f7ba7d"),
     ("empty-block.zst", 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),

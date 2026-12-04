@@ -345,7 +345,7 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
 }
 
 // Reads one sealed tail in history order (§12.11.9): discovers its epoch from
-// X's unique row in `st.cutoff` (Fable §3 guarantees it exists), then applies
+// X's unique row in `st.cutoff`, then applies
 // X's slices in `[st.tail.from_seq, st.cutoff]` at that epoch. Returns `false`
 // if a 404 resolved to a moved head (restart attempt).
 fn stream_apply_sealed_tail(domain: core.Cell[u64], mut client: s3.Client,
@@ -801,7 +801,7 @@ fn stream_claim_final_head[T](mut client: s3.Client, deadline: u64, head: histor
 }
 
 // Step 6's candidate: `old.sealed` copied with the incumbent's tail appended
-// only when non-empty (Fable §3), the claimed head with its ORIGIN, and H's
+// only when non-empty (§12.11.5), the claimed head with its ORIGIN, and H's
 // bytes in `workspace.body`. Writes nothing.
 fn stream_claim_candidate(head: history.HistoryHead, attach: format.Attach, tail: format.StreamRef,
     cursor: host_stream.TailScan, next_slot: format.StreamRef, holder: StoreId, auth: ClaimAuth,

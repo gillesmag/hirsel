@@ -3,7 +3,7 @@
 The pinned LLVM for native code is the 23.1.5 release-branch snapshot at
 `a738f2737189bcc1de75c25e8cd1d4b466c9526e`, packaged on 2026-10-28.
 The matching source archive and manylinux_2_28 builds are retained at
-https://github.com/SamGalanakis/hirsel-lang/releases/tag/toolchain-llvm-23.1.5.
+https://github.com/hirsel-lang/hirsel/releases/tag/toolchain-llvm-23.1.5.
 
 - `llvm-23.lock`: the source archive and compiled assets, with SHA-256 and size
   checks, plus the llvm-sys 231.0.1 version and checksum.

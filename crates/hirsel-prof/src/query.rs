@@ -742,20 +742,20 @@ mod tests {
         db.execute_batch(
             "INSERT INTO function VALUES (1,'app/math/f','f','f','hirsel');
              INSERT INTO line_cpu_summary VALUES
-                 ('/workspace/core/matmul.hirsel',95,1,'cycles',17,1),
-                 ('/workspace/core/othermatmul.hirsel',95,1,'cycles',23,1);",
+                 ('/project/core/matmul.hirsel',95,1,'cycles',17,1),
+                 ('/project/core/othermatmul.hirsel',95,1,'cycles',23,1);",
         )
         .unwrap();
         for target in ["matmul.hirsel:95", "core/matmul.hirsel:95"] {
             let report = annotate(&db, target, 10).unwrap();
             assert_eq!(report["returned_rows"], 1);
-            assert_eq!(report["rows"][0]["file"], "/workspace/core/matmul.hirsel");
+            assert_eq!(report["rows"][0]["file"], "/project/core/matmul.hirsel");
             assert_eq!(report["rows"][0]["line"], 95);
             assert_eq!(report["rows"][0]["cpu"][0]["self_total"], 17);
         }
         db.execute(
             "INSERT INTO codegen_remark VALUES
-                 (1,'/workspace/tests/matmul.hirsel',3,1,'step_sync','emitted','source_remark',1,'{}')",
+                 (1,'/project/tests/matmul.hirsel',3,1,'step_sync','emitted','source_remark',1,'{}')",
             [],
         )
         .unwrap();
@@ -763,7 +763,7 @@ mod tests {
             annotate(&db, "matmul.hirsel:95", 10)
                 .unwrap_err()
                 .to_string(),
-            "ambiguous source path \"matmul.hirsel\": /workspace/core/matmul.hirsel, /workspace/tests/matmul.hirsel"
+            "ambiguous source path \"matmul.hirsel\": /project/core/matmul.hirsel, /project/tests/matmul.hirsel"
         );
         db.execute(
             "INSERT INTO line_cpu_summary VALUES ('matmul.hirsel',95,1,'cycles',8,1)",

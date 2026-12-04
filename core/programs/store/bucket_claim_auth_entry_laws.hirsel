@@ -1,7 +1,7 @@
-// STORE-SPEC §12.3 ClaimAuth at its production entry points (astra 3126
-// amendment 7): the physical opener's own holder choice under two deliveries
-// of one Permit, and a deposed standalone opener against an attached
-// successor. Oracles are the request log and the refusal's named pair.
+// STORE-SPEC §12.3 ClaimAuth at its production entry points. The law checks the
+// holder chosen by the physical opener under two deliveries of one Permit,
+// and a deposed standalone opener against an attached successor. The request
+// log and the refusal's named pair determine the result.
 // One delivery of a Permit: a physical open of `pA/` through the production
 // opener, which draws its own holder. True when the open claimed the head.
 type PermitDelivery: send {

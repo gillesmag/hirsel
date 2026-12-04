@@ -1,6 +1,6 @@
 """O3b and O3c for the containment generator: the evaluator's work tally, judged per bound.
 
-Design: docs/internal/containment-generator.md, "O3: work ≤ K·steps". The evaluator writes the
+Design: docs/implementation/containment-generator.md, "O3: work ≤ K·steps". The evaluator writes the
 raw counts (crates/hirsel-core-eval/src/work_tally.rs); the rule lives here:
 
 - O3b: a bound's bulk bytes (Copy, Move and compare_bytes, both operands of a comparison) at

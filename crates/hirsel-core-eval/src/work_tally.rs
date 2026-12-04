@@ -1,5 +1,5 @@
 //! The containment generator's independent work instruments, O3b and O3c
-//! (`docs/internal/containment-generator.md`, "O3: work ≤ K·steps"). They are
+//! (`docs/implementation/containment-generator.md`, "O3: work ≤ K·steps"). They are
 //! on only when `HIRSEL_TEST_WORK_TALLY` names a file, and append JSON lines to it.
 //!
 //! - O3b: per step bound, when it closes, the steps it debited (its children's

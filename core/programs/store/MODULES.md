@@ -1,13 +1,10 @@
 # Hirsel Store Module Architecture (`store@1`, v3.2)
 
-**Status:** L1–L14 implemented. This is the normative cutover brief for `core/programs/store/`. v3.1 amends v3 (`2343476b`, `436a21b5`, with 3103's edits in `0585666d`) against astra's 3115 review; the disposition of its 11 findings, the placement scripts and the live-bug triage are in `hirsel-briefs/store-modules-amend-v31-3121/`. v3 revised v2 (`7d0cb44f`) against the 3107 review (REJECT). The store sources are unchanged since `ebcc4887`, and v3.1's facts are rechecked at `origin/main` `1e926f57` (line citations are at that commit); the §3.5 placement was recomputed at `3f6679cc`, which adds 11 private helpers. The `ebcc4887` tip includes the landed 3079 (`2d9e5e50`), 3082 (`f601b90a`) and 3080 (`979875cf`) lanes, the slot frame-limit change `1b1fc30f`, and the stream-quota change `10d42c7e`.
-**Supersedes:** v3 (`store-modules-design-v3-3108`), v2 (`7d0cb44f`, `store-modules-design-v2-3097`) and v1 (`1f71060f`).
-**Wholehog principle:** Each cutover lane lands its final module seam and owned state in one pass. The module graph stays acyclic at every landing. Every public declaration keeps its definition identity for the whole cutover. There are no compatibility aliases and no dual APIs.
-
-The disposition table for every 3107 finding and lane row is in `hirsel-briefs/store-modules-design-v3-3108/DESIGN-v3.md`. That directory also holds the inventory scripts behind §3.4 and §7:
-- `inventory.py <repo>` lists every declaration;
-- `inventory_table.py` assigns every file and fails on an unowned file;
-- `store_split.py` assigns every private `store.hirsel` declaration and fails on a gap or a duplicate.
+The module split is complete. This document records the declaration placement,
+state ownership and dependency order used for that split. The
+[Store spec](STORE-SPEC.md) defines the Store contract. During the split each
+change kept the module graph acyclic and preserved existing public definition
+identities.
 
 ---
 
@@ -23,14 +20,14 @@ Together they hold 3,020 top-level declarations. 573 of these are public: 570 in
 The v3 end state:
 
 - **Public identity is untouched (§2).** Every public declaration in `"store"` and `"status"` stays declared in its module with its current header for the whole cutover. This covers types, functions and constants. Lower modules hold internal representations and never name a root type. Root public functions become adapters over those representations. No aliases are added. v2's Tier C aliases are deleted from the plan.
-- **19 modules, 14 layers, acyclic at declaration level at every landing (§3).** v3's per-file owners were acyclic only by layer name: a body-level scan finds 441 upward or same-layer references, 110 references to root-held privates and 47 to root public functions in the code v3 moved (L1 alone: 100 upward references from 51 declarations). v3.1 replaces them with a computed placement (§3.5). In it, every moved declaration references only its own module, lower layers, `status`, public types (R2) and A-split bodies, and lands no earlier than everything it references. 3103's write-path owners are fixed inputs to that placement. The rules are:
+- **19 modules, 14 layers, acyclic at declaration level at every landing (§3).** v3's per-file owners were acyclic only by layer name: a body-level scan finds 441 upward or same-layer references, 110 references to root-held privates and 47 to root public functions in the code v3 moved (L1 alone: 100 upward references from 51 declarations). v3.1 replaces them with a computed placement (§3.5). In it, every moved declaration references only its own module, lower layers, `status`, public types (R2) and A-split bodies, and lands no earlier than everything it references. The write-path owners are fixed inputs to that placement. The rules are:
   - public compound results stay at the root;
   - functions that need a live `Db` stay at the root (rule R3);
   - lower modules receive neutral inputs.
 - **`Db`** drops to 13 fields and **`DiskState`** to 8 (§4). `ObjectWriterState` keeps all 22 of its existing fields, including `cache` (§4.5).
 - **Recovery and capture keep their real branches (§5.3).** Live capture keeps three fence outcomes. Offline backup keeps the `LOCK` it acquired, moved into `PreparedCapture`. Writer recovery keeps its incomplete-segment case.
 - **Claimant (§6).** A `HoldGuard` resource, admitted with its cleanup storage before the Hold PUT, owns the prospective token until the H request is irrevocably handed to the object lane or the hold is abandoned. On cancellation its finalizer issues the Abandon at the stream root. Only a strictly higher register incarnation releases a token without Abandon and enters the no-hold scan. Settle reports are bound to the store id and validated before any change; a negative report never unholds. A settle record is retired whenever its directive can no longer arrive (replacement, closed send, slot reap or reuse), so a later register GET can reissue it.
-- **Lane 0 is folded into 3048 (§8).** 3048 is a hard predecessor of L1. 3075 lands before L1.
+- **Claim authorization and empty commits (§8).** Both changes preceded the module split.
 
 ---
 
@@ -44,7 +41,7 @@ Under `PROG-9` (`docs/spec/programs.md:252-299`), `code.identity(code.describe(f
 
 - **R1 — Root keeps every public declaration.**
   - Every `pub` declaration of module `"store"` stays declared in `"store"` for the whole cutover, with its current header. That is 570 declarations: 212 nominal types, 2 aliases, 344 functions and 12 constants.
-  - This includes the 33 pinned types listed in 3107. It also includes `StreamId`, `StreamKey`, `ExportStamp`, `KeyedPolicy`, `KeyedCallRecord`, `ScrubRound`, `ScrubHistory`, `IndexState`, `IndexDrift`, `IndexReport`, `Attention`, `RowSchemas`, `PreparedTarget`, `CallRecord`, `DeclaredCollection`, `Binding`, `Generation`, `Image`, `Pass`, `Merge`, `Projection`, `Retain`, `Reclaim*`, `StoreLimits`, `StoreId`, `Caller`, `HostStreamId`, `StreamRefusal`, `TieredRefusal`, `EndpointRefusal`, `Position`, `Options` and every other public type.
+  - This includes `StreamId`, `StreamKey`, `ExportStamp`, `KeyedPolicy`, `KeyedCallRecord`, `ScrubRound`, `ScrubHistory`, `IndexState`, `IndexDrift`, `IndexReport`, `Attention`, `RowSchemas`, `PreparedTarget`, `CallRecord`, `DeclaredCollection`, `Binding`, `Generation`, `Image`, `Pass`, `Merge`, `Projection`, `Retain`, `Reclaim*`, `StoreLimits`, `StoreId`, `Caller`, `HostStreamId`, `StreamRefusal`, `TieredRefusal`, `EndpointRefusal`, `Position`, `Options` and every other public type.
   - `Health` and `StreamLatch` stay in `"status"`. Their existing root aliases stay as they are.
   - The full per-file list is §3.4, and `store.hirsel`'s list is §7.1.
   - A file that holds public declarations is split **by declaration**. The public declarations move to a root file named `store-api-<stem>.hirsel` in `"store"`. The private declarations keep the original file name, and the file is reassigned to the owning module. A definition's identity is its module path and name, not its file, so this move changes no identity.
@@ -58,7 +55,7 @@ Under `PROG-9` (`docs/spec/programs.md:252-299`), `code.identity(code.describe(f
   - The public `Error` keeps its exact variants and its root payload types (`Fault`, `StoreCapacity`, `Limit`, `Position`, `EndpointRefusal`, `HostStreamId`, `StreamRefusal`, `TieredRefusal`, `StreamLatch`, `StoreLimits`). v2's claim that `Error` may carry `types.*` payloads is withdrawn. Clients match on those payloads and pass them back to root operations.
   - Public compound results (`Outcome`, `Done`, `Undone`, `Page`, `Resume`, `ServeError`, `Served`, `Pending`, `Parked`, `Exported`, `Recorded` and the rest) stay at the root. They are built there from internal outcomes.
 - **R3 — Live-`Db` orchestration stays at the root.**
-  - A private function whose header takes `Db`, `DiskState` or `Preparation` stays in `"store"` at its file's landing. The exception is a function that its lane row (§10) rewrites over named neutral inputs.
+  - A private function whose header takes `Db`, `DiskState` or `Preparation` stays in `"store"` at its file's landing. The exception is a function that its step row (§10) rewrites over named neutral inputs.
   - The signature scan behind this rule is the "Root-held" column of §3.4.
   - A function whose header takes `Tx`, `Declare` or another root handle moves down only after it is rewritten over that handle's internal state (`txn.TxState`, `catalog.DeclareState` and so on). It stays at the root if it invokes a root-typed callback.
 - **R4 — Public contracts, not only names, are preserved.**
@@ -79,7 +76,7 @@ pub type Served = Committed(Receipt) | Kept(Receipt) | Failed(Pending, Stop) | N
 
 ### 2.3 `code.revision` is separate
 
-`code.revision(s)` hashes the checked IR reached from `s` (`docs/spec/programs.md:304-325`, `store-declare.hirsel:336`). When a root public function becomes an adapter, its body changes. So does the revision of any versioned extractor or `StaticFn` that calls it, which means `Migrate` rebuilds that index and `Open` reports `Changed`. Pure extractors that call no `store.*` function keep both identity and revision. Each lane that turns a function reachable from an index extractor into an adapter records the revision change in its ticket. Identity must not change at all.
+`code.revision(s)` hashes the checked IR reached from `s` (`docs/spec/programs.md:304-325`, `store-declare.hirsel:336`). When a root public function becomes an adapter, its body changes. So does the revision of any versioned extractor or `StaticFn` that calls it, which means `Migrate` rebuilds that index and `Open` reports `Changed`. Pure extractors that call no `store.*` function keep both identity and revision. Each step that turns a function reachable from an index extractor into an adapter records the revision change in its ticket. Identity must not change at all.
 
 ### 2.4 Identity oracle (O1)
 
@@ -90,7 +87,7 @@ Pre-split keys are frozen as literal bytes from the pre-L1 tip, registered in th
 3. **New — caller-aware query with a nested nominal argument:** registered with `runner.query_as`, whose callback type is `fn(store.Tx, H, Caller, take A)` (`runner-query.hirsel:142`): `stamps_q(store@1/store/Tx,wire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]`. Runner takes the identity of that exact descriptor (`runner-query.hirsel:154-158`); v3's header without `Caller` named a function nothing registers.
 4. **New — schema and selector descriptor bytes:** `schema` and the slot selector are not Hello entries. `schema` is passed to `launch_server`/`place_head` (`admission.hirsel:196,237`) and the selector is `query_table(H) -> Table[u64,u32]`, bound through `runner.table_slot("data", code.describe(query_table))` (`:57-63`). O1 freezes their full descriptor bytes, `schema(mut store@1/store/Declare)->core@1/core/Result[wire@1/admission/H,store@1/store/Error]` and `query_table(wire@1/admission/H)->store@1/store/Table[u64,u32]`, and compares them at the launch and slot-binding fixtures, not through Hello placement.
 
-The fingerprints in items 2 and 3 are computed from the codecs at the pre-L1 tip and pasted as literals, the way `ENTRIES` holds them today. They are the oracle; a later lane may not regenerate them.
+The fingerprints in items 2 and 3 are computed from the codecs at the pre-L1 tip and pasted as literals, the way `ENTRIES` holds them today. They are the oracle; a later step may not regenerate them.
 
 ---
 
@@ -150,10 +147,10 @@ Layer 13:  main
 Rules for reading the table:
 - **Private declarations go to** names the module that receives the file's private declarations, except those listed in the last two columns. A file in `"store"` keeps everything.
 - **Public declarations kept in `"store"`** move to `store-api-<stem>.hirsel` when the file is reassigned (R1).
-- **Root-held** lists private functions whose headers take `Db`, `DiskState` or `Preparation`. They stay at the root under R3 unless the lane row names their neutral inputs.
+- **Root-held** lists private functions whose headers take `Db`, `DiskState` or `Preparation`. They stay at the root under R3 unless the step row names their neutral inputs.
 - The `store.hirsel` row is expanded in §7.
 - **v3.1:** this table and §7.2 give each file's default owner. §3.5 overrides them declaration by declaration; where they disagree, §3.5 wins.
-- The "Root-held" column is a header-signature scan (`inventory_table.py`: single-line `fn` headers naming `Db`, `DiskState` or `Preparation`; no store header wraps). A body-level use of a root type in a moved function is handled by the R2 rewrite its lane performs, not by this column.
+- The "Root-held" column is a header-signature scan (`inventory_table.py`: single-line `fn` headers naming `Db`, `DiskState` or `Preparation`; no store header wraps). A body-level use of a root type in a moved function is handled by the R2 rewrite performed when it moved, not by this column.
 
 | # | File | Decls (pub/priv) | Private declarations go to | Public declarations kept in `"store"` (root adapters) | Root-held Db-bound privates (R3) | Other private exceptions |
 |---|---|---|---|---|---|---|
@@ -285,7 +282,7 @@ Rules for reading the table:
 | 126 | `store-edge.hirsel` | 7/1 | `txn` (L12) | `Edge`, `declare_edge`, `edge_put`, `edge_delete`, `edge_out`, `edge_out_prefix`, `edge_in` | — | — |
 | 127 | `main.hirsel` | 1/0 | `main` (unchanged) | `main` | — | — |
 
-### 3.5 Declaration-level placement (v3.1, Findings 5–7 of 3115)
+### 3.5 Declaration-level placement (v3.1)
 
 Format 15 places the structural COMMIT op decoder in `format`. Both `manifest` receipt retention and `capture` consume its offset-based traversal. The five declarations and their owners are recorded in `tools/placement.tsv`.
 
@@ -299,24 +296,27 @@ Format 15 places the structural COMMIT op decoder in `format`. Both `manifest` r
 
 The root keeps callback dispatch (`CallDraft`, `DraftedCall`, `DraftRefusal`, `look_attempt`, `Rerun`, `ServeReply`, `stage_reply`), public error and completion conversion (`stopped_pending`, `stop_kind`, `serve_before`, `serve_after`, `save_reply`, `KeyedRun`), and the publication records `AdmittedDraft` and `Publication`. Schema-plan edits (`stage_value_collection`, `remove_declared_index`, `stage_create_table`, `stage_table`, `stage_drop_table_key`, `add_chunk_totals`) and `ValueCollection` name root types. `edge_target` keeps the identity named by `code.describe` in the persisted edge index. `journal_collection_empty` replaced the old `journal_collection_bulk` under `journal`.
 
-v3 assigned owners by file and checked acyclicity by layer name. A body-level scan of the code v3 moves (`edge_scan.py` in `hirsel-briefs/store-modules-amend-v31-3121/`) finds 441 upward or same-layer references, 110 references to root-held privates and 47 to root public functions; 3115's eight rows are a sample of these. v3.1 replaces hand-listed exceptions with a computed placement, `place.py` in the same directory. It starts from v3's owners and a short list of fixed owners, then reaches a fixpoint:
+Version 3 assigned owners by file. A scan of declaration bodies found 441 upward
+or same-layer references, 110 references to private declarations at the root and
+47 references to public functions at the root. Version 3.1 computes placement
+from those file owners and the fixed owners below until no owner changes:
 
-- **Fixed owners.** 3103's write-path cells (`DataRows`, `push_data_row`, `op_slot`, `apply_collection_batch` in `pages`) and the page tree with the plain data it names (`PageTree`, `PageRoots`, `Roots`, the tiered read inventory and replay-branch types, `Pin`, `PinOwner`, `Head`, `Tip`, `State`), which `pages.HolderTable` holds. `data_order` reads `DataRows` and is fixed beside it in `pages`. Nothing else is fixed.
+- **Fixed owners.** The write-path cells (`DataRows`, `push_data_row`, `op_slot`, `apply_collection_batch` in `pages`) and the page tree with the plain data it names (`PageTree`, `PageRoots`, `Roots`, the tiered read inventory and replay-branch types, `Pin`, `PinOwner`, `Head`, `Tip`, `State`), which `pages.HolderTable` holds. `data_order` reads `DataRows` and is fixed beside it in `pages`. Nothing else is fixed.
 - **P1 pull-down.** A private helper that is referenced from a lower module moves down to the lowest using module, if its own references allow it. This includes a root-held helper that names no root handle and is not R3-bound.
 - **P2 push-up.** A declaration that still references a higher layer moves to the module of that reference. It moves to the root instead when it references the root, a root handle, or a root public function that cannot be split. Root handles are `Db`, `DiskState`, `Preparation` and `Migration`, plus `Tx`, `Declare`, `StagedMigration`, `Reader` and `ReadOnly` outside their owning module.
 - **A-split.** A root public function or constant named from a lower module keeps its public declaration at the root (R1), as an adapter over an internal body in the lowest using module, if that body's references allow it.
-- **Landing.** Each declaration lands at the latest of its module's lane and the landings of everything it references.
+- **Landing.** Each declaration lands at the latest of its module's step and the landings of everything it references.
 - **Check.** No moved declaration references a higher layer or a different module of its own layer, and none lands before something it references. Public types named below are R2 rewrites and are not edges. A function name used as a value (a callback, a `?=>` handler or a spawned task) counts as a reference.
 
-Result at `3f6679cc`: 0 violations. 395 private declarations change owner, 265 to another module and 130 to the root, and 15 public declarations are A-split. No declaration lands later than its module's lane, so no temporary root adapter is needed, and the owner below is each declaration's **final** owner. Every lane is therefore landable alone, in order. In particular, L1 (`types`, `format`) references only `status`, `types`, `format`, `core` and `std`.
+Result at `3f6679cc`: 0 violations. 395 private declarations change owner, 265 to another module and 130 to the root, and 15 public declarations are A-split. No declaration lands later than its module's step, so no temporary root adapter is needed, and the owner below is each declaration's **final** owner. Every step is therefore landable alone, in order. In particular, L1 (`types`, `format`) references only `status`, `types`, `format`, `core` and `std`.
 
 L1 makes `TxIndexTiered` opaque so its `pins` field can use `format.TieredFrame`. Its root type name and scoped kind stay public.
 
-The scan is token-based and conservative. A lane may move a declaration lower than this table only after it rewrites the body over neutral inputs, as its §10 row proposes (for example `fill_cut_manifest` over `manifest.CutInput`), the placement gate (§9.2) still passes, and the lane records the move in its ticket. A lane may never move a declaration higher, or to a later landing, without amending this section.
+The scan is token-based and conservative. Moving a declaration lower requires rewriting the body over neutral inputs and passing the placement gate (§9.2). For example, `fill_cut_manifest` takes `manifest.CutInput`. Update this section when changing an owner or the dependency order.
 
 Owner changes from §3.4/§7.2 (every other private declaration keeps its §3.4/§7.2 owner; `placement.tsv` lists every declaration with its owner and landing; the public types `Health` and `StreamLatch`, named in both `status` and the root, share one row each):
 
-| Module (lane) | v3.1 decls | Moved in (from its v3 owner) |
+| Module (step) | v3.1 decls | Moved in (from its v3 owner) |
 |---|---|---|
 | `types` (L1) | 24 | from manifest: `META_LIMIT` |
 | `format` (L1) | 136 | from history: `history_append_header`, `history_number`, `history_seal`; from host_stream: `ROLE_XINDEX`, `StreamPin`; from journal: `JournalInput`, `journal_decode_fork`; from manifest: `CLAIM_BYTES`, `PACK_INDEX_LIMIT`, `disk_fault`, `page_edge_order`; from pager: `TieredDataDelta`; from pages: `DataOp`, `StagedValue`, `staged_bytes`; from store: `round8`; from txn: `CLAIMS`, `DataOrder`, `stored_prior`, `word_be` |
@@ -340,11 +340,11 @@ Owner changes from §3.4/§7.2 (every other private declaration keeps its §3.4/
 
 **L14 maintenance boundary.** Public `IndexWalk` keeps its root identity and owns an opaque `maintenance.IndexWalk`. The root opens live rows and point readers and performs drift demotion commits. Maintenance selects the index, owns walk progress and aggregate sums, and compares entries. The index builder and demotion prepare edits over `catalog.SchemaPlan` with transfer step rows supplied by the root. Expiry discovery receives roots, bindings, time and limits. The typed expiry extractor keeps its root `Table` and `Readers` and delegates entry encoding. Maintenance walks projector generations using scalar row counts and bounds. Root projector state and merge publication keep public `Projection`, `Fold`, `Snapshot` and their related types. `stage_index_build`, `migrate_build` and `stage_migrate` keep their `Table` signatures. The root keeps `follower_floor`, which drives the live follower, and `version` with `Snapshot`. The existing lower owners supply Tiered table lookup, extractor binding and paused Bucket checkpoint validation. The test teardown opt-out is a field on `Db`. O4 exercises the maintenance walk constructor refusal.
 
-**L13 transfer boundary (3307).** Directory and Object opens initialize opaque `transfer.TransferState`. The root coordinates holds, cuts and publication. `TransferState` owns the lease, steps, kept import, reservation and target limits. STEPS, ROUND and PREPARED use transfer records with the same positional frame fields. EXPORT keeps the codec of the public `ExportStamp`. The root keeps `export_bytes` and `read_export_stamp` for that codec, and `stage_system_table` and `stage_system_put` with nominal `Table`. The pure catch-up and install work uses `catalog.SchemaPlan` and the bound index extractors. The root keeps the migration preview, prepared `Db`, deferred conversion and publication coordinators, and the Tiered adapters that take nominal `Snapshot`.
+**L13 transfer boundary.** Directory and Object opens initialize opaque `transfer.TransferState`. The root coordinates holds, cuts and publication. `TransferState` owns the lease, steps, kept import, reservation and target limits. STEPS, ROUND and PREPARED use transfer records with the same positional frame fields. EXPORT keeps the codec of the public `ExportStamp`. The root keeps `export_bytes` and `read_export_stamp` for that codec, and `stage_system_table` and `stage_system_put` with nominal `Table`. The pure catch-up and install work uses `catalog.SchemaPlan` and the bound index extractors. The root keeps the migration preview, prepared `Db`, deferred conversion and publication coordinators, and the Tiered adapters that take nominal `Snapshot`.
 
-**L11 read boundary (3288).** `Reader` owns `read.ReaderState`, including the grant. `ReadOnly` owns `read.ReadOnlyState`, built from the checked journal replay. The root supplies the store key, open number and pin request to `read` and builds public rows, pages and snapshot handles from its results. `read` owns the neutral point and scan retry, the byte cursors, and the Tiered staging and stepping shared by the Tx cursor and the D7-S5 tail. Page diffs use the root's change and trim constructors when appending rows, so the public result can take the lists directly. The root also keeps `resume_here`, `table_decoder`, `open_scan`, `scan_raw`, `next_tx_page` and `note_tx_row` with their public types. `RowView`, `Visit` and `SharedCapture` are still specified only. O4 exercises the existing `I8Code` lending boundary.
+**L11 read boundary.** `Reader` owns `read.ReaderState`, including the grant. `ReadOnly` owns `read.ReadOnlyState`, built from the checked journal replay. The root supplies the store key, open number and pin request to `read` and builds public rows, pages and snapshot handles from its results. `read` owns the neutral point and scan retry, the byte cursors, and the Tiered staging and stepping shared by the Tx cursor and the D7-S5 tail. Page diffs use the root's change and trim constructors when appending rows, so the public result can take the lists directly. The root also keeps `resume_here`, `table_decoder`, `open_scan`, `scan_raw`, `next_tx_page` and `note_tx_row` with their public types. `RowView`, `Visit` and `SharedCapture` are still specified only. O4 exercises the existing `I8Code` lending boundary.
 
-**L9 object writer boundary (3276).** The lead's placement ruling keeps `history_check_open` and its claim authorization at the root. `host_stream` keeps `stream_follow_make_capture` and the operations on its opaque `SettleView`. The Directory worker stays in `journal`. `object_writer` keeps its worker, queue, relay, paused session and published-cut result together. The root retains the follower service operations that use public handles and reply types, reclaim preview and purge with public plan types, the sim level world with public holds and events, and Tiered read adapters with root callbacks and snapshots. Directory checkpoint reconstruction stays with the root's Cold walk. `placement.tsv` names the declarations kept by these boundaries.
+**L9 object writer boundary.** The public-type rule keeps `history_check_open` and its claim authorization at the root. `host_stream` keeps `stream_follow_make_capture` and the operations on its opaque `SettleView`. The Directory worker stays in `journal`. `object_writer` keeps its worker, queue, relay, paused session and published-cut result together. The root retains the follower service operations that use public handles and reply types, reclaim preview and purge with public plan types, the sim level world with public holds and events, and Tiered read adapters with root callbacks and snapshots. Directory checkpoint reconstruction stays with the root's Cold walk. `placement.tsv` names the declarations kept by these boundaries.
 
 **L8 host stream boundary.** The root retains `ObjectAuthorityConfig`, `wrap_object_authority`, `stream_authority_parts`, `stream_rewrap` and `stream_claim_final_head` under the public-type ruling. The public service and slot handles wrap opaque host stream state. The settle entry points in `host_stream` operate on `SettleView`. Their root callers retain the worker and relay channels. The follower builds its root capture from `StreamFollowMaterial`.
 
@@ -371,7 +371,7 @@ A-split public functions and constants (the public declaration stays at the root
 - `stream_record_matches` → `format` (L1)
 - `READER_PIN_MIN` → `pager` (L5)
 
-Single owners for the declarations whose v3 rows disagreed (3115 #7):
+Single owners for the declarations whose v3 rows assigned two owners:
 - `raise_materialized_pin`, `fill_cut_manifest` and `cut_participants` stay at the root.
 - From `store-object-open.hirsel`:
   - `HistoryOpenBase` goes to `history` (L7);
@@ -426,7 +426,7 @@ type DiskState {
 - **Memory** (`disk == None`): no journal or backend. Tickets use `accounting.changes`. `CallStreamState` and `PagerState` copy their policy fields from `Options`, so a memory open needs no `DiskState`.
 - **Directory** → `DirBackend(journal.DirJournalState)`:
   - owns `lock: HostFile`, `d: Dir`, `creation`, `file_seq`/`file_end`, `poison`, the Directory worker, the `DirJournalMsg` queue and `QueueAccounting`;
-  - timer and coalescing state are not part of this cutover. 3103 (STORE-SPEC v2.150) adds no timer task, channel or queue slot. Its gather and END deadlines are locals of the worker loop, waiting in `channel.receive_until`, and `DirJournalMsg` gains a payload-less `Flush`.
+  - timer and coalescing state are not part of this cutover. The write-path design (STORE-SPEC v2.150) adds no timer task, channel or queue slot. Its gather and END deadlines are locals of the worker loop, waiting in `channel.receive_until`, and `DirJournalMsg` gains a payload-less `Flush`.
 - **Object / Sim** → `ObjectBackend(object_writer.ObjectWriterState)`:
   - the 22 existing fields (§4.5) plus the moved per-backend `DiskState` fields (§4.4);
   - stream modes: standalone, attached with a live stream, and attached with `stream == None`.
@@ -444,7 +444,7 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 | 3 | `limits` | `StoreLimits` | **`store` (stays on `Db`)** | Initialized from `named_limits(o.limits)` on memory open (`store.hirsel:609`) and overwritten with the selected MANIFEST's recorded limits on durable open (`store.hirsel:3919`, `store-object-writer.hirsel:218`). Immutable after open finishes. |
 | 4 | `disk` | `Option[DiskState]` | **`store` (stays on `Db`)** | `None` iff `memory@1`; `Some` iff `log@1`/`objects@1`/`sim@1`. |
 | 5 | `attention_seq` | `u64` | **`store` (stays on `Db`)** | Monotonic sequence bumped via `bump_attention(mut db)` on any operator-visible signal change across `indexes` (`count_drift`), `object_writer` (reclaim), or `transfer` (activation). |
-| 6 | `frame_seq` | `u64` | **`store` (stays on `Db`)** | Minted on durable commit/fork installation BEFORE `handoff` (`store-commit.hirsel:228`); `0` on `memory@1` (memory tickets use `AccountingState.changes`, `store-commit.hirsel:254`). Once 3075 lands (before L1), its empty-commit skip does not increment it. `backend.journaled <= frame_seq`. |
+| 6 | `frame_seq` | `u64` | **`store` (stays on `Db`)** | Minted on durable commit/fork installation BEFORE `handoff` (`store-commit.hirsel:228`); `0` on `memory@1` (memory tickets use `AccountingState.changes`, `store-commit.hirsel:254`). The empty-commit skip does not increment it. `backend.journaled <= frame_seq`. |
 | 7 | `pager` | `Option[Sender[TieredPagerMessage]]` | `pager.PagerState` | `Some` iff Tiered pager is active; paired with `pager_writer` and `park_notices`. |
 | 8 | `pager_writer` | `Option[Sender[TieredPagerMessage]]` | `pager.PagerState` | One-slot writer demand channel into the same pager worker. |
 | 9 | `park_notices` | `Option[Receiver[()]]` | `pager.PagerState` | Coalescing wake receiver handed out at most once via `park_notices(mut db)`; taking it leaves `None` while the pager (and `pager`/`pager_writer`) stays live. |
@@ -509,7 +509,7 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 | 27 | `written_send` | `Sender[WriteNotice]` | Owned per backend (`DirJournalState` & `ObjectWriterState`) | Cloned sender for worker `Barrier` replies. |
 | 28 | `synced` | `Option[Receiver[()]]` | Owned per backend (`DirJournalState` & `ObjectWriterState`) | Coalesced group-sync notification handle sent **after** `Journaled`/`ObjectJournaled` ack (and on terminal failure). |
 | 29 | `poison` | `Option[IoError]` | Owned per backend: `DirJournalState.poison` & `ObjectWriterState.poison` | Sticky first I/O failure (`Closed` on dead outbound queue or worker channel EOF, or Directory I/O error). On `ObjectBackend`, coexists with `ObjectWriterState.failed: Option[Error]` for typed non-I/O failures (`Fenced`, `Latched`, `Remote`, `Undecided`), preserving covered-ticket-before-error! |
-| 30 | `journal` | `Sender[JournalMsg]` | Split: `DirJournalState` (`Sender[DirJournalMsg]`) & `ObjectWriterState` (`Sender[ObjectJournalMsg]`) | Bounded outbound queue at its current depth on both backends; any depth change belongs to 3103, not this cutover. |
+| 30 | `journal` | `Sender[JournalMsg]` | Split: `DirJournalState` (`Sender[DirJournalMsg]`) & `ObjectWriterState` (`Sender[ObjectJournalMsg]`) | Bounded outbound queue at its current depth on both backends; the write-path design accounts for any depth change separately. |
 | 31 | `pending` | `Option[Bytes]` | Owned per backend (`QueueAccounting`) | At most one staged commit/fork frame awaiting immediate `handoff` after commit install. |
 | 32 | `journal_task` | `Task[Result[(), Error]]` | Split: `DirJournalState` & `ObjectWriterState` | Owned background journal worker task; joined on `close` before `LOCK` release (Directory). |
 | 33 | `journal_idle_task` | `Option[Task[()]]` | `object_writer.ObjectWriterState` *(never on `DirBackend`)* | Idle head-poll timer (standalone `objects@1`) or `slot_relay` task (attached host-stream Place); cancelled and joined on `close`. |
@@ -551,10 +551,10 @@ Fields moved from `DiskState`/`Db` into the object arm are additions, not part o
 The root is the only foreground coordinator.
 
 1. **Draft:** `txn` stages the transaction and returns its outcome and a `txn.CutDecision`. On drift, the root records it in `indexes.IndexOwner` (as an internal `DriftRep`), bumps `attention_seq` and returns `Failed(Drift)`.
-2. **3075 empty-commit skip (once 3075 lands, before L1):**
+2. **Empty-commit skip:**
    - On Directory, there is zero I/O and no increment.
    - On Bucket or host-stream, the root runs a fresh head check even when the ticket is covered. A changed head or a lost claim returns `Fenced`.
-   - Neither path cuts. This uses 3075's proven check as landed (§8).
+   - Neither path cuts. This uses the v2.147 empty-commit check (§8).
 3. **Admission and optional pre-commit cut:** check `uncovered + len(frame) <= available_journal(limits, state)`. `txn` receives that bound as an argument. On `PreCut` or `Reseal`, the root runs `cut_install(NoHolderChange)`. `Reseal` then binds the frame to the post-cut `(file_seq, file_end)`.
 4. **Headroom:** `wait_for_frame_room` waits while `inflight > db.limits.frame - size` (`store.hirsel:1385-1394`). `db.limits.frame` is the open's recorded frame limit, and a store may record a limit smaller than `FRAME_LIMIT`. Using `FRAME_LIMIT` would let more bytes into flight than the open's budget allows.
 5. **Install:**
@@ -569,7 +569,7 @@ The root is the only foreground coordinator.
 
    Memory opens never touch `frame_seq`. Their tickets use `changes`.
 6. **Handoff:** take `pending` and send it. Charge `inflight`, `uncovered` and `since_cut` only after the send succeeds (`store.hirsel:1142-1148`). A closed channel poisons the writer (Directory) or records the failure (Object).
-7. **Post-handoff:** `maybe_checkpoint` runs (it is skipped on `Refused(Journal)` and on the 3075 skip). It may run a second `cut_install`, and it swallows `Full(_)`.
+7. **Post-handoff:** `maybe_checkpoint` runs (it is skipped on `Refused(Journal)` and on the empty-commit skip). It may run a second `cut_install`, and it swallows `Full(_)`.
 
 **Directory cut order:**
 1. Check health.
@@ -635,15 +635,15 @@ On `SlotFenced`, a covered prefix is acknowledged before `Fenced`, and a missing
 
 ## 6. Claimant and Service (Findings 2 and 8)
 
-### 6.1 Lane 0 is folded into 3048
+### 6.1 Claim candidate construction
 
-The candidate-build gap at `store-stream-claim.hirsel:585-606` is fixed inside 3048, which is running and rewrites the same builder:
+The claim builder constructs a candidate as specified in STORE-SPEC §12.3 and §12.11.5:
 - catch a construction failure while the hold is still owned;
 - keep the H write outside that handler;
 - keep the failure bounded so cleanup can still issue its request;
 - report "abandon attempted and failed" apart from "row gone".
 
-3048 is a hard predecessor of L1. L8 builds on the builder 3048 lands.
+The claim builder preceded the module split. The `host_stream` split keeps this construction order.
 
 ### 6.2 `HoldGuard`: one owner for the prospective token (v3.1)
 
@@ -705,7 +705,7 @@ fn hold_conflict_abandon(mut d: Disarmed, deadline: u64) -> AbandonResult waits
 
 The implementation reserves two format-wide byte buffers, a reusable decoded row list of `(REG_LIMIT - REG_FIXED_BYTES) / REG_ROW_BYTES` actual `RegRow` items, and the encoded register path before issuing Hold. The explicit cleanup and the finalizer each keep their own buffer and address. Cancellation of an explicit cleanup can leave its request in the lane, so the finalizer uses the other buffer and address. Both paths use request-owned replies and one cleanup deadline for queue admission and reply collection. The literal finalizer grant is **19,392 B**: two channels per register attempt times eight attempts times `64 + bytes[LaneEvent]` (1,209 B), plus 40 B to verify a frame binding and 8 B for a register fault key. The caller keeps the original `max_rows` limit for Hold writes.
 
-**Prerequisite lane (`hirsel.ai/s3`, before L8).** Split `store_if_retry` at its first `submit` (`client.hirsel` of `hirsel.ai/s3`) into `store_if_issue(mut Client, key, pre, take body, deadline) -> Result[PendingStore, (Bytes, Error)] waits`, which returns once the lane has accepted the request, and `store_if_finish(mut Client, take PendingStore) -> (Result[Conditional, Error], Bytes) waits`, which receives the reply and runs the existing retry rules. `store_if_retry` becomes issue then finish. `store_if_issue` must build the request before its `channel.send` and do nothing that waits after it. The lane writes that property as a law over the split. `history_write_head` (`store-register.hirsel:14-16`) gains the same split. This lane changes no wire behaviour.
+**Object client prerequisite.** Split `store_if_retry` at its first `submit` (`client.hirsel` of `hirsel.ai/s3`) into `store_if_issue(mut Client, key, pre, take body, deadline) -> Result[PendingStore, (Bytes, Error)] waits`, which returns once the lane has accepted the request, and `store_if_finish(mut Client, take PendingStore) -> (Result[Conditional, Error], Bytes) waits`, which receives the reply and runs the existing retry rules. `store_if_retry` becomes issue then finish. `store_if_issue` must build the request before its `channel.send` and do nothing that waits after it. A law checks that property across issue and finish. `history_write_head` (`store-register.hirsel:14-16`) gains the same split. The split preserves wire behavior.
 
 `ClaimMachine[T]` keeps v2's per-phase payloads and its four post-H outcomes (§6.3). It is a `resource` type because the `Acquiring`, `Held` and `ReadyToBuild` phases own a `HoldGuard`. Phases after `HIssued` own no armed guard. The only post-issue Abandon is `hold_conflict_abandon` on a resolved Mismatch (rule e).
 
@@ -728,10 +728,10 @@ pub type ClaimPhase[T] =
 pub type ClaimStep[T] = Continue | ConflictRestart | ConflictLost(history.HistoryPair) | AmbiguousH(types.Failure) | ClaimPublishFailed(types.Failure) | Done(ClaimedPlace[T])
 ```
 
-`ReadyToBuild` holds `Armed`: `Guarded` on the hold path and `Unguarded` on the no-hold path (entered only from `Superseded`), so both paths reach the same handoff and neither needs a separately constructed commit value. Candidate construction (including 3048 `ORIGIN`) runs in `ReadyToBuild` while the guard is armed; a failure there abandons. `FailedPreH` carries `None` when the guard was released by `Refused` and so needed no Abandon.
+`ReadyToBuild` holds `Armed`: `Guarded` on the hold path and `Unguarded` on the no-hold path (entered only from `Superseded`), so both paths reach the same handoff and neither needs a separately constructed commit value. Candidate construction (including `ORIGIN`) runs in `ReadyToBuild` while the guard is armed; a failure there abandons. `FailedPreH` carries `None` when the guard was released by `Refused` and so needed no Abandon.
 
 These guarantees are kept from v2:
-- the 3048 `ClaimAuth` check runs before `TERM`, Hold or H;
+- the `ClaimAuth` check runs before `TERM`, Hold or H;
 - a fresh physical holder is used per open;
 - `granted` is retained across retries within one open's retry loop (it starts empty for each open, `store-stream-claim.hirsel:296-308,534-539`);
 - `head_tag` comes from the step-5 final head GET.
@@ -746,7 +746,7 @@ The four H outcomes:
 
 `RegisterLane` (with `pending` and `stalled`), `HoldTracker` (`observed_rows`, `tickets`, `active_settles`, `stall_polls`, `next_settle_id`, `last_reg_ns`) and `StreamService` keep v2's field lists. `SlotPlace` keeps `{store, epoch, fenced, settled_from, answers}` (`store-stream-task.hirsel:30-42`). The slot attach also passes the recovered frame limits (`1b1fc30f`), and L8 carries that through. Four behaviour changes:
 
-1. **Completion reports are bound to the place.** `ReportSettled`, `ReportFenced` and `ReportDetached` carry the place's `store` id as well as slot and epoch (`store-stream-slot.hirsel:42`). Their senders (`store-object-journal.hirsel:377-389,426-435`, `store-object-writer.hirsel:576-578`, `store-object-export.hirsel:83,89`, `object-writer-settle.hirsel`) pass the store id of the attachment they settle. A report changes nothing unless `slot < len(slots)` and `slots[slot].place == Some(p)` with `p.store` and `p.epoch` equal to the report's. A late report for store A cannot fence or clear store B at the same numbered epoch. The L8 lane edits these senders in place; the files themselves move in L9 and L13 as §3.5 places them.
+1. **Completion reports are bound to the place.** `ReportSettled`, `ReportFenced` and `ReportDetached` carry the place's `store` id as well as slot and epoch (`store-stream-slot.hirsel:42`). Their senders (`store-object-journal.hirsel:377-389,426-435`, `store-object-writer.hirsel:576-578`, `store-object-export.hirsel:83,89`, `object-writer-settle.hirsel`) pass the store id of the attachment they settle. A report changes nothing unless `slot < len(slots)` and `slots[slot].place == Some(p)` with `p.store` and `p.epoch` equal to the report's. A late report for store A cannot fence or clear store B at the same numbered epoch. The host stream split edits these senders in place; the files themselves move in L9 and L13 as §3.5 places them.
 2. **`ReportSettled` is validated, then takes one of two branches.** Validation needs, besides check 1: an `ActiveSettle` with `id == settle_id`, `active.slot == slot`, `active.store == p.store`, `active.epoch == p.epoch` and `!p.fenced`. A report that fails validation is stale and changes nothing: not the cursor, the record or any hold.
    - **Negative** (`!was_applied`): remove the `ActiveSettle` only. No token is unheld, because the claimant's H may still win.
    - **Applied:** remove the `ActiveSettle`, set `settled_from = max(settled_from, new_from_seq)`, and, if the register lane is live, `Unhold` exactly `active.tokens`: the fixed token set taken from the pre-settle register GET that issued this settle (`STORE-SPEC.md:4434-4435,4443`).
@@ -789,7 +789,7 @@ Within `"store"` they may be distributed across `store.hirsel`, `store-api-types
 | tests (store_law_schema.hirsel, [tests.sources] "store") | 4 | `bucket`, `OldAccount`, `NewAccount`, `upgrade` |
 
 Notes:
-- A private declaration that names a root type is rewritten in its lane over the internal representation (R2) before it moves. For example, `JournalCommit` carries a `format.CallRecordRep` and the root keeps public `CallRecord`.
+- A private declaration that names a root type is rewritten over the internal representation (R2) before it moves. For example, `JournalCommit` carries a `format.CallRecordRep` and the root keeps public `CallRecord`.
 - `call_info` builds the public `CallInfo`, so it stays at the root.
 - `ProposedMain` carries `HistoryActivation`, so it stays at the root and `pages` gets resolved roots.
 - Only the four test-only helpers move to `store_law_schema.hirsel` (`[tests.sources]`, module `"store"`). Public `law_call_reserve` (called by `runner-call-outcomes.hirsel:614`) is production code, so the helpers it reaches stay in production at the root; the `tools/check_boundaries.py` allow-list entry stays.
@@ -797,20 +797,20 @@ Notes:
 
 ---
 
-## 8. Concurrent Lanes
+## 8. Dependencies of the module split
 
-| Lane | State at `ebcc4887` | Coordination |
+| Change | Behavior | Placement |
 |---|---|---|
-| **3048** (running) | ClaimAuth, 49-byte `ORIGIN`, Format 11, `retirement_root` removal; **Lane 0 folded in** | **Hard predecessor of L1.** L1, L4, L7, L8 and L9 rebase onto the tags and layout 3048 lands. Keep authorization before TERM or Hold, and a fresh physical holder per open. L8 builds the `HoldGuard` around 3048's candidate builder. |
-| **3075** (not landed) | v2.147 empty-commit skip | **Lands before L1** and before the L6, L8, L9 and L12 ticket and probe paths. Keep the no-mutation predicate, the prior ticket, the no-cut rule and the fresh head fence with a covered ticket. Use its landed head check. `Done.info` follows its landed type. |
-| **3079** (landed `2d9e5e50`) | offline backup, check before stamp, writer fallback, listed-pack restore, damaged-backup laws | Placed as landed (§3.3, §5.3). Backup internals go to `capture` at L7; the public backup API stays at the root; `restore` stays public at the root with the listed-pack logic in `transfer` at L13. `store_backup_laws.hirsel:346,480` stay in `"store"`. |
-| **3080** (landed `979875cf`) | Bucket request counters in `hirsel.ai/s3` | No store move touches the counters. Keep the `bucket_request_counts` fixture exact when tests move. No lane adds a local capture-counter display. |
-| **3082** (landed `f601b90a`) | NVMe pack cache | The `ObjectsCache` type goes to `pager` at L5, cache I/O to `history` at L7, and writer state (`cache`), trim and the pager worker loop to `object_writer` at L9 (§3.5, §4.5). Public `objects_cache` stays at the root. The cache stays disposable. |
-| **3103** (design, STORE-SPEC v2.150) | write-path v2 | Coarse owners only: options and bytes in L1 (as root `Options` plus a `types` rep), page application in L2, Directory scheduling and acks in L6, transaction input in L12, and sizing at the root. The details are in 3103's DESIGN-v2.1.md §9 (amended by 3124, STORE-SPEC v2.153): the `ascending` flag as bit 63 of `DataRows.count` behind one accessor, kept by `push_data_row`, and prior-carrying `page_layout.*_source` edits in L2; `DirJournalMsg.Flush` with the `2g` queue unchanged, and worker-loop deadlines in L6; `put_ordered` in `txn` (DESIGN-v2.2.md §7, STORE-SPEC v2.159: an opt-in checked batch, three validating passes with a private overlay then `put_impl` per row; not built after the L95 ship gate failed in v2.162; every page source entry builds `apply_sorted_batch`'s layout, and replay rejects a bad prior before any copy); no sizing change (0 B). The runtime's `channel.receive_until` is a prerequisite lane. This cutover adds none. |
-| **3062 / 3076** (spec text) | v2.148 read path, v2.149 write path | Public `SharedCapture`, `RowView` and `Visit` are declared at the root. The L95 ship gate failed for `put_ordered` and `Error.OutOfOrder` (v2.162). Internals: shared backing in `capture` (L7), follower material in `object_writer` (L9), reader and visitors in `read` (L11), Tx range in `txn` (L12), and `DataRows.ascending` in `pages` (L2; it was `sorted` in v2.149). |
-| **3081** | platform seams | `platform.local` is an external consumer of L8/L9. Keep its standalone and streamed cases. |
-| `1b1fc30f`, `10d42c7e` (landed) | slot frame limits; recorded stream quotas | L8 carries the slot frame-limit pass-through. `check_stream_quota` (`store-streams.hirsel:19`) moves with `txn` (L12). Its callers `disk_start` (`store.hirsel:3631`) and `prepare_object_writer` (`store-object-writer.hirsel:210-212`) stay at the root (§3.5), so the check still runs before writer admission and no earlier lane calls into `txn`. |
-| **`hirsel.ai/s3` issue/finish** (new, v3.1) | prerequisite of L8 | Splits `store_if_retry` and `history_write_head` at the lane handoff (§6.2). No wire change. |
+| **ClaimAuth and ORIGIN** | ClaimAuth, 49-byte `ORIGIN`, Format 11, `retirement_root` removal | Keep authorization before TERM or Hold, and a fresh physical holder per open. L8 builds the `HoldGuard` around the claim candidate builder. |
+| **Empty-commit skip** | v2.147 empty-commit skip | **Lands before L1** and before the L6, L8, L9 and L12 ticket and probe paths. Keep the no-mutation predicate, the prior ticket, the no-cut rule and the fresh head fence with a covered ticket. Use its landed head check. `Done.info` follows its landed type. |
+| **Offline backup** (`2d9e5e50`) | offline backup, check before stamp, writer fallback, listed-pack restore, damaged-backup laws | Placed as landed (§3.3, §5.3). Backup internals go to `capture` at L7; the public backup API stays at the root; `restore` stays public at the root with the listed-pack logic in `transfer` at L13. `store_backup_laws.hirsel:346,480` stay in `"store"`. |
+| **Bucket request counters** (`979875cf`) | Bucket request counters in `hirsel.ai/s3` | No store move touches the counters. Keep the `bucket_request_counts` fixture exact when tests move. No step adds a local capture-counter display. |
+| **NVMe pack cache** (`f601b90a`) | NVMe pack cache | The `ObjectsCache` type goes to `pager` at L5, cache I/O to `history` at L7, and writer state (`cache`), trim and the pager worker loop to `object_writer` at L9 (§3.5, §4.5). Public `objects_cache` stays at the root. The cache stays disposable. |
+| **Write-path design** (STORE-SPEC v2.150) | write-path v2 | Coarse owners only: options and bytes in L1 (as root `Options` plus a `types` rep), page application in L2, Directory scheduling and acks in L6, transaction input in L12, and sizing at the root. STORE-SPEC v2.153 records the design details: the `ascending` flag as bit 63 of `DataRows.count` behind one accessor, kept by `push_data_row`, and prior-carrying `page_layout.*_source` edits in L2; `DirJournalMsg.Flush` with the `2g` queue unchanged, and worker-loop deadlines in L6; `put_ordered` in `txn` (STORE-SPEC v2.159: an opt-in checked batch, three validating passes with a private overlay then `put_impl` per row; not built after the L95 ship gate failed in v2.162; every page source entry builds `apply_sorted_batch`'s layout, and replay rejects a bad prior before any copy); no sizing change (0 B). The runtime's `channel.receive_until` is a prerequisite. This cutover adds none. |
+| **Read- and write-path changes** | v2.148 read path, v2.149 write path | Public `SharedCapture`, `RowView` and `Visit` are declared at the root. The L95 ship gate failed for `put_ordered` and `Error.OutOfOrder` (v2.162). Internals: shared backing in `capture` (L7), follower material in `object_writer` (L9), reader and visitors in `read` (L11), Tx range in `txn` (L12), and `DataRows.ascending` in `pages` (L2; it was `sorted` in v2.149). |
+| **Platform tests** | platform seams | `platform.local` is an external consumer of L8/L9. Keep its standalone and streamed cases. |
+| `1b1fc30f`, `10d42c7e` (landed) | slot frame limits; recorded stream quotas | L8 carries the slot frame-limit pass-through. `check_stream_quota` (`store-streams.hirsel:19`) moves with `txn` (L12). Its callers `disk_start` (`store.hirsel:3631`) and `prepare_object_writer` (`store-object-writer.hirsel:210-212`) stay at the root (§3.5), so the check still runs before writer admission and no earlier step calls into `txn`. |
+| **`hirsel.ai/s3` issue/finish** (new, v3.1) | prerequisite of L8 | Splits `store_if_retry` and `history_write_head` at the submission boundary (§6.2). No wire change. |
 
 ---
 
@@ -826,31 +826,31 @@ Notes:
 
 ### 9.2 Obligations
 
-| Obligation | Existing fixture extended | Bug caught (red outcome) | Lanes |
+| Obligation | Existing fixture extended | Bug caught (red outcome) | Steps |
 |---|---|---|---|
-| **O1 — identity** | `tools/tests/wire_admission.py` `ENTRIES` (`:55-62`) and its `:181-187` placement check; the launch and slot-binding fixtures; dev client (`:526-537`); `core/programs/runner/steps_laws.hirsel:441-460` | Before L1, on the unchanged tree, the wire fixture registers `stream_q` with `runner.query` and `stamps_q` with `runner.query_as` (§2.4 items 2–3), and `ENTRIES` gains both literal keys with their real argument and result fingerprints. Hello sends them and asserts `('placed', 0, slot)`. The literal `schema` and `query_table` descriptor bytes (item 4) are compared where `launch_server`/`place_head` and `table_slot` consume them. **Red:** any of them answers `('placed', 2)` or its descriptor bytes differ. v2's L1 (moving `StreamId` to `format`) is red on `stream_q` while the Tx/Caller entries stay green. The steps law keeps replaying its old identity. | Every lane L1–L14 |
+| **O1 — identity** | `tools/tests/wire_admission.py` `ENTRIES` (`:55-62`) and its `:181-187` placement check; the launch and slot-binding fixtures; dev client (`:526-537`); `core/programs/runner/steps_laws.hirsel:441-460` | Before L1, on the unchanged tree, the wire fixture registers `stream_q` with `runner.query` and `stamps_q` with `runner.query_as` (§2.4 items 2–3), and `ENTRIES` gains both literal keys with their real argument and result fingerprints. Hello sends them and asserts `('placed', 0, slot)`. The literal `schema` and `query_table` descriptor bytes (item 4) are compared where `launch_server`/`place_head` and `table_slot` consume them. **Red:** any of them answers `('placed', 2)` or its descriptor bytes differ. v2's L1 (moving `StreamId` to `format`) is red on `stream_q` while the Tx/Caller entries stay green. The steps law keeps replaying its old identity. | Each step L1–L14 |
 | **O2 — claimant** | `bucket_stream_claim_laws.hirsel:52-85,106-135` (Q4 and the L90 histories); `bucket_stream_unhold_laws.hirsel:412-422,531-563` (L90-X deaths) | Each case follows the original token at the real register key, with the claim client on a nonempty Place prefix. **(a) [3048]** Candidate-build failure after the final head check; count **all attempted** head PUTs. **Red:** an attempted H PUT, or no Abandon for the token. **(b) [L8]** Explicit pre-H abort through the guard. **Red:** no Abandon. **(c) [L8]** Ambiguous Hold that did install: the sim installs the row (the fixture's register read shows the token) and answers uncertainly; reconciliation then fails until the claim deadline. **Red:** the token is never abandoned and the row survives until rule (a). **(d) [L8]** Same-incarnation absence (3115 #1): the sim answers the Hold uncertainly, the reconcile GET shows the same incarnation without the token, then the delayed Hold lands. A second variant answers the Hold with a full register. **Red:** any TERM or H PUT attempted by this claimant. **(e) [L8]** Conflict restart within one open: H answers `Conflict`, the claim restarts. **Red:** no Abandon for the first token, or the restart does not reuse `granted`. **(f) [L8]** Cancellation before the handoff: the claim task is cancelled during a Place-head read (and, separately, while the H send waits on a full lane). **Red:** no finalizer Abandon for the token, an Abandon at any key other than the stream-root register key, an H PUT, or the token still present after cleanup. **(g) [L8]** Cancellation after the lane accepted H (the sim holds the accepted PUT). **Red:** any Abandon for that token. **(h) [L8]** `hold_begin` refused by a limit that cannot hold the cleanup scratch. **Red:** a Hold PUT is attempted. The existing L90-X histories gain only these assertions. | 3048 (a), L8 (a–h) |
 | **O3 — paused worker** | `object_journal_laws.hirsel:107-130`; `bucket_stream_exit_laws.hirsel:108-124` | Drive a real settle on the handed-over session, three outcomes: **(i) resumed** (applied or not applied): the session is handed back and a later commit is acknowledged; **(ii) fenced**: the losing ticket gets `Fenced`, the earlier covered ticket keeps its ack, and the cutoff/fence verdict is as §5.2 specifies (no later ack is required); **(iii) cancelled**: the waiting task is cancelled, the worker returns its session and exits on the closed `resuming` channel (`store-object-writer.hirsel:419-433`, `store-object-journal.hirsel:498-508`), and joining the worker task returns. **Red:** no later ack in (i), a wrong verdict or a lost covered ack in (ii), a join that never returns in (iii). Termination is shown by the join, not by a health signal, which the worker emits only on `Error`. Prefix and uncovered-ticket assertions stay with their current owners (`bucket_stream_unhold_laws.hirsel:125-127`, `bucket_stream_janitor_laws.hirsel:386`). | L8, L9 |
 | **O5 — settle validity** | `bucket_stream_service_laws`; white-box cases in a `host_stream` test file for forged reports | **(a)** Full answers channel: the journal worker is busy, the relay blocks, a rule-(a) `SlotSettle` stays unsent and a later poll overwrites it. **Red:** no fresh settle with a new id after the next register GET, so the dead claimant's row is never settled. **(b)** The late report for the overwritten id arrives. **Red:** any change to the cursor or holds. **(c)** The slot is reaped, and separately reallocated, while its settle is unsent. **Red:** the `(store, epoch)` never gets another settle. **(d)** A negative `ReportSettled`. **Red:** any token unheld. **(e)** A `ReportFenced` or `ReportDetached` for store A at epoch `e` delivered to a slot now holding store B at epoch `e`. **Red:** B fenced or cleared. | L8 |
-| **O4 — boundary** | `core/tools/store_tests.py:113-140` refusal controls (`look_put_refused`, `look_info_refused`, `index_rows_escape_refused`, `index_rows_write_refused`, `completion_unreachable`, `view_tx_write_refused`); the literal format corpus | Keep every existing control with its diagnostic (`PROG-2` "`store@1/store/Completion` is private or opaque", `LANG-13` "scoped[view] fn results with anchors are reserved", `OWN-10` "`tx` is viewed", `OWN-5` "`tx` is not writable", `PROG-2` "`Tx` is opaque outside its module"). Each lane that introduces an internal state adds one control that constructs that state from a dependent package (e.g. `store.txn.TxState(..)` at L12, `store.read.ReaderState(..)` at L11, `store.capture.SharedState(..)` at L7). **Red:** the control compiles, or the diagnostic is not `PROG-2` "… is private or opaque". L11 also adds a `RowView` escape control (`LANG-13`). | L1–L14 at each new state type |
+| **O4 — boundary** | `core/tools/store_tests.py:113-140` refusal controls (`look_put_refused`, `look_info_refused`, `index_rows_escape_refused`, `index_rows_write_refused`, `completion_unreachable`, `view_tx_write_refused`); the literal format corpus | Keep every existing control with its diagnostic (`PROG-2` "`store@1/store/Completion` is private or opaque", `LANG-13` "scoped[view] fn results with anchors are reserved", `OWN-10` "`tx` is viewed", `OWN-5` "`tx` is not writable", `PROG-2` "`Tx` is opaque outside its module"). Each step that introduces an internal state adds one control that constructs that state from a dependent package (e.g. `store.txn.TxState(..)` at L12, `store.read.ReaderState(..)` at L11, `store.capture.SharedState(..)` at L7). **Red:** the control compiles, or the diagnostic is not `PROG-2` "… is private or opaque". L11 also adds a `RowView` escape control (`LANG-13`). | L1–L14 at each new state type |
 
-**Root surface gate (lane step, not a law):** L1's first commit adds `tools/store_public_contract.py`, which prints the full public contract of every `pub` declaration of modules `"store"` and `"status"`, sorted by name: kind and capability bounds, generic parameters and bounds, every parameter with its mode and type, the result with its anchors, `waits`, the finalizer and its grant, and the fields and variants of every non-opaque public type. Opaque types contribute their kind, bounds and finalizer only; their private backing is ignored, and so are file and line. Each lane runs it before and after; the outputs must be byte-identical. v3's `inventory.py` comparison printed only file, module, kind, visibility, name and line, so a changed parameter or public field passed it.
+**Root surface gate.** L1's first commit adds `tools/store_public_contract.py`, which prints the full public contract of every `pub` declaration of modules `"store"` and `"status"`, sorted by name: kind and capability bounds, generic parameters and bounds, every parameter with its mode and type, the result with its anchors, `waits`, the finalizer and its grant, and the fields and variants of every non-opaque public type. Opaque types contribute their kind, bounds and finalizer only; their private backing is ignored, and so are file and line. Each step runs it before and after; the outputs must be byte-identical. v3's `inventory.py` comparison printed only file, module, kind, visibility, name and line, so a changed parameter or public field passed it.
 
-**Placement gate (lane step, not a law):** L1's first commit also adds `tools/store_placement.py`. It reads each declaration's module from the tree's real `hirsel.hcfg` file assignments (the module column of `inventory.py`). It then compares that module with `placement.tsv`, committed beside it, for every declaration whose landing is at or before the current lane. It fails on any mismatch, unless the declaration is listed in the lane's recorded lower-owner moves (§3.5). The build's own module-dependency check remains the acyclicity oracle; this gate keeps lanes from drifting from §3.5 on the way.
+**Placement gate.** L1's first commit also adds `tools/store_placement.py`. It reads each declaration's module from the tree's real `hirsel.hcfg` file assignments (the module column of `inventory.py`). It then compares that module with `placement.tsv`, committed beside it, for every declaration whose landing is at or before the current step. It fails on any mismatch, unless the declaration is listed in the step's recorded lower-owner moves (§3.5). The build's own module-dependency check remains the acyclicity oracle; this gate checks declaration placement against §3.5 on the way.
 
 ---
 
 ## 10. Cutover Sequence
 
-Lanes land in order on top of each other. Each lane:
+Each step of the split:
 - updates `hirsel.hcfg`;
 - runs its laws, O1 and its O4 control;
 - runs the placement gate and the root surface gate (§9.2);
 - passes `python3 tools/buck2/fmt.py --check`.
 
-**v3.1 placement.** Each lane's "Move" and "Stays" lists below are the file-level summary. The declaration-level owners are §3.5's, and where they differ §3.5 wins. Every lane is landable alone in order: no landing references a declaration that a later lane moves, and the computed placement needs no temporary root adapter. The lane rows name the §3.5 changes that resolve 3115's concrete edges.
+**v3.1 placement.** Each step's "Move" and "Stays" lists below are the file-level summary. The declaration-level owners are §3.5's, and where they differ §3.5 wins. Every step is landable alone in order: no landing references a declaration that a later step moves, and the computed placement needs no temporary root adapter. The steps name the declarations whose placement resolves the dependencies in §3.5.
 
-**Predecessors:** 3048 (with Lane 0) and 3075 land before L1. The `hirsel.ai/s3` issue/finish lane (§6.2) lands before L8.
+**Predecessors.** Claim authorization and the empty-commit skip preceded L1. The `hirsel.ai/s3` issue/finish step (§6.2) lands before L8.
 
 **Reds that may ride along:** none in O1, O4 or the corpus. Ordinary law reds follow the landing policy. Durability laws block.
 
@@ -863,13 +863,13 @@ Lanes land in order on top of each other. Each lane:
 - **Stays.** `StreamId`, `StreamKey`, `keyed_time`, `caller_key`, `stream_key_bytes`, `stream_record_matches`, `ServeError`, `Served`, `Page`, `Resume`, `Done`, `Options` and every other public declaration stay. `store-stream-types.hirsel` stays whole at the root. No status move.
 - **New internal reps.** `types.Failure`, `types.FaultRep`, `types.CapacityRep`, `types.LimitsRep`, `types.StoreKey`, `format.CallRecordRep`. The root conversion functions are total `take` moves.
 - **v3.1.** L1 depends only on `status`, `types`, `format`, `core` and `std`. `stored_prior`, `DataOrder`, `DataOp`, `StagedValue`, `staged_bytes`, `word_be`, `CLAIMS`, `round8` and the other §3.5 "into `format`" declarations come down with it. `DataRows`, `data_row` and `data_order` stay with `pages` (L2). The frame writers that need ordering or page rows (`encode_frame`, `encode_staged`, `encode_data_ops`, `ordered_row`) land with `pager` at L5. `decode_keyed_edits`, which calls the L12 claim parser, stays at the root. `holders_tiered` and `tiered_collections` (over `Roots`) land with `pages`. `stream_record_matches`, `SUBJECT_MAX`, `CLAIM_DONE_MAX`, `FRAME_LIMIT`, `VALUE_LIMIT` and `default_limits` stay public at the root as adapters over bodies in `format`/`types` (A-split).
-- **Laws.** `store_format14_laws` and the corpus, `store_size_laws`, `store_journal_laws`, `bucket_stream_laws`; O1 (adds the §2.4 keys as the lane's first commit, on the unchanged tree); O4.
+- **Laws.** `store_format14_laws` and the corpus, `store_size_laws`, `store_journal_laws`, `bucket_stream_laws`; O1 (adds the §2.4 keys as the initial identity fixture); O4.
 
 ### L2 — `pages`
 - **Move.** `store-pages.hirsel`, `store-layout.hirsel` (except public `fixture_broken_handoff`), `store-tail.hirsel` (privates only; `read_tail`, `key_codec` and `Tail` stay at the root), and the §7.2 `pages` row. `Pin` stays where §3.4 puts it, with `store-projector` privates.
 - **Data passed down.** Resolved roots only. `ProposedMain` stays at the root.
-- **State.** `holders: pages.HolderTable` (8 fields, refreshed atomically). The `DataRows.ascending` hook exists for 3103.
-- **v3.1.** `PageTree` names the tiered read inventory and the replay branch (`store-pages.hirsel:1-8`). Their closures are plain data (`TieredReadInventory`, `TieredPagerPack`, `PagePack`, `HistoryRef`; `ReplayBranch`, `ReplayOverlay`, `ReplayRow`, `ReplayValue`, `ReplayTrimEvidence`), so they come down into `pages` with the page tree. The plain holder pin (`Pin`, `PinOwner`), `Head`, `Tip` and `State` are in `pages` too, so `pages.HolderTable` names nothing above Layer 2. `HolderDelta`, whose `ReplaceMain` takes root `ProposedMain`, stays at the root. 3103's cells (the `DataRows` ascending flag, `push_data_row`, `op_slot`, `apply_collection_batch`) are fixed in `pages`. `data_order` reads `DataRows`, so it sits here beside it. 3103's DESIGN-v2.1 §9 named `format` for it, which would be an upward edge, and the predicate is unchanged.
+- **State.** `holders: pages.HolderTable` (8 fields, refreshed atomically). The `DataRows.ascending` hook supports the write path.
+- **v3.1.** `PageTree` names the tiered read inventory and the replay branch (`store-pages.hirsel:1-8`). Their closures are plain data (`TieredReadInventory`, `TieredPagerPack`, `PagePack`, `HistoryRef`; `ReplayBranch`, `ReplayOverlay`, `ReplayRow`, `ReplayValue`, `ReplayTrimEvidence`), so they come down into `pages` with the page tree. The plain holder pin (`Pin`, `PinOwner`), `Head`, `Tip` and `State` are in `pages` too, so `pages.HolderTable` names nothing above Layer 2. `HolderDelta`, whose `ReplaceMain` takes root `ProposedMain`, stays at the root. the write-path cells (the `DataRows` ascending flag, `push_data_row`, `op_slot`, `apply_collection_batch`) are fixed in `pages`. `data_order` reads `DataRows`, so it sits here beside it. STORE-SPEC v2.153 named `format` for it, which would be an upward edge, and the predicate is unchanged.
 - **Laws.** `store_pages_paged_laws`, `store_layout_laws`, `store_prior_laws`, `store_fork_laws`; O1; O4 (`HolderTable` control).
 
 ### L3 — `catalog`
@@ -882,7 +882,7 @@ Lanes land in order on top of each other. Each lane:
 - **Data passed down.** `fill_cut_manifest`, `cut_participants`, `visit_cut_*`, `cut_manifest_size` and the lineage functions take a root-built `manifest.CutInput` (heads, pins, lease spans, limits).
 - **Stays.** `disk_cut_state` and `begin_scrub` (public) stay at the root, and so does `raise_materialized_pin`. The pure `fill_cut_manifest` and `cut_participants` bodies use the root-built `manifest.CutInput`. `cut_retirement` (which builds `DiskRemovals`) lands with `journal` at L6. `ExportLease` and `pack_leased` come down into `manifest` here (§3.5). Page recovery returns neutral `LoadedPackInventory` over `PackObjectRef`.
 - **State.** `packs: manifest.PackDiskState`.
-- **Rebase** on 3048's Format 11.
+- **Rebase** on the Format 11 layout.
 - **Laws.** `store_manifest_page_laws`(`_2`), `store_locations_disk_laws`, `store_packs_disk_laws`, `store_scrub_laws`, `tiered_lineage_laws`; O1; O4.
 
 ### L5 — `pager`
@@ -893,7 +893,7 @@ Lanes land in order on top of each other. Each lane:
   - `pager: pager.PagerState` (`pager`, `pager_writer`, `park_notices`, `parked`, `writer_pin_bytes`);
   - `tiered: pager.DiskPagerState` holds the pager task, dirty rows and compaction state. The root installs the compaction candidate after publication succeeds.
   - Taking `park_notices` clears the receiver while the pager stays live (§4.3 row 9).
-- **v3.1.** The `ObjectsCache` type comes down into `pager`; the pager worker loop (`start_tiered_pager`, `run_tiered_pager`), which calls the cache's directory and trim operations, lands with `object_writer` at L9 beside `pack_cache_trim` (§3.5), so L5 never reaches L7. 3082's hash-verify and refetch move unchanged. `JournalReplay` and `journal_replay` also land here.
+- **v3.1.** The `ObjectsCache` type comes down into `pager`; the pager worker loop (`start_tiered_pager`, `run_tiered_pager`), which calls the cache's directory and trim operations, lands with `object_writer` at L9 beside `pack_cache_trim` (§3.5), so L5 never reaches L7. the cache's hash verification and refetch move unchanged. `JournalReplay` and `journal_replay` also land here.
 - **Laws.** The tiered laws listed in v2; O1; O4 with `PagerState` and `DiskPagerState` refusal controls.
 
 ### L6 — `journal`
@@ -903,11 +903,11 @@ Lanes land in order on top of each other. Each lane:
   - `retention: journal.RecordRetention`;
   - `journal.DirJournalState` (lock, dir, creation, offsets, `DirJournalMsg` queue, `DirAck`, `QueueAccounting`, written, synced, poison, pending, task).
 - **Interim Object path.** The root's explicit `JournalSender = Dir(..) | Object(Sender[JournalMsg])` (§3.3) chooses the sender for each backend. The common `JournalMsg` carrying session, export and slot payloads stays at the root until L9.
-- **Preserve.** The writer recovery rules of §5.3.1, including the incomplete-segment case and `LOCK` held through join. Timers and coalescing are left to 3103.
+- **Preserve.** The writer recovery rules of §5.3.1, including the incomplete-segment case and `LOCK` held through join. Timers and coalescing are part of the write-path design (§8).
 - **Laws.** `store_journal_laws`…`_7`, `store_disk_laws`(`_2`), `store_crash_laws`, `store_ace_crash_laws`, `store_replay_laws`, `store_sim_disk_laws`; O1; O4.
 
 ### L7 — `history` (7a), `capture` (7b)
-- **7a.** History, register, authority and object-cut privates, plus the `store-object-cache.hirsel` privates §3.5 assigns to `history` (`OBJECTS_CACHE_DIR`, `pack_cache_directory`, `pack_cache_read`, `pack_cache_open` and the other cache I/O; `ObjectsCache` itself is in `pager` from L5). `objects_cache` stays public at the root. `EndpointRefusal` and `endpoint_refusal_text` stay at the root. From `store-object-open.hirsel`, only `HistoryOpenBase` moves here; `history_open_with`, `history_load_admitted`, `history_open_existing`, `history_rebase_suffix` and `history_open_register` stay at the root, because open dispatch reaches L8's `stream_open_attached`, which also stays at the root (§3.5). History consumes `pager.JournalReplay` (it lands with `pager`, whose replay code builds it; §3.5) and neutral pack inventory, including the cache and its caller (`store-history-packs.hirsel:104-122`). Keep 3082's hash-verify and refetch behaviour.
+- **7a.** History, register, authority and object-cut privates, plus the `store-object-cache.hirsel` privates §3.5 assigns to `history` (`OBJECTS_CACHE_DIR`, `pack_cache_directory`, `pack_cache_read`, `pack_cache_open` and the other cache I/O; `ObjectsCache` itself is in `pager` from L5). `objects_cache` stays public at the root. `EndpointRefusal` and `endpoint_refusal_text` stay at the root. From `store-object-open.hirsel`, only `HistoryOpenBase` moves here; `history_open_with`, `history_load_admitted`, `history_open_existing`, `history_rebase_suffix` and `history_open_register` stay at the root, because open dispatch reaches L8's `stream_open_attached`, which also stays at the root (§3.5). History consumes `pager.JournalReplay` (it lands with `pager`, whose replay code builds it; §3.5) and neutral pack inventory, including the cache and its caller (`store-history-packs.hirsel:104-122`). Keep the cache's hash verification and refetch behaviour.
 - **7b.** Capture privates, `store-inspect.hirsel` private constants to `maintenance` (L14), and `store-backup-offline.hirsel` privates (`backup_lock`, `copy_backup_journal`). Public `PreparedCapture`, `prepare`, `capture_need`, `BackupError`, `PreparedBackup`, `prepare_backup`, `backup_offline`, `backup_with_writer`, `catalog_entries`, `CheckTotals` and `check_capture` stay at the root. Keep the three live-capture branches (§5.3.2) and the `LOCK` transfer into `PreparedCapture` (§5.3.3). The 3062 implementation will add the shared backing as `capture.SharedState`.
 - **Laws.** `authority_laws`, `bucket_laws`, `bucket_head_vector_laws`, `bucket_order_laws`, `bucket_q5_laws`, `object_cut_laws`, `location_laws`, `store_capture_laws`, `store_backup_laws` (3079, unchanged oracles), `store_crash_laws`; O1; O4 (the prepared capture, lock and held-pack state constructor controls).
 
@@ -915,7 +915,7 @@ Lanes land in order on top of each other. Each lane:
 - **Move.** Privates of the ten stream files. `slot_relay` and `SlotRelayInput` move to the root beside the current worker (they own `Sender[JournalMsg]` and build `StreamAnswer`). The public `JournalSlot`, `JournalService`, `StreamPlan` and the rest stay at the root.
 - **Implement:**
   - `HoldGuard` and the token ownership rules (§6.2);
-  - `ClaimMachine[T]` as a resource with the phases of §6.3, around 3048's builder;
+  - `ClaimMachine[T]` as a resource with the phases of §6.3, around the claim candidate builder;
   - report binding to the store id at every sender, the two `ReportSettled` branches, and settle retirement on replacement, closed send, reap and reuse (§6.4);
   - `SettleView` with `(sid, inc)` and the batch cursor, with reports delivered outside the view (§5.2);
   - plain `StreamFollowMaterial`;
@@ -925,9 +925,9 @@ Lanes land in order on top of each other. Each lane:
 
 ### L9 — `object_writer` and `Backend`
 - **Move.** Object open, journal, writer, reclaim, sim-levels, levels, health, followers, follower-service and object-follower privates. The slot relay moves from the root into `object_writer` with the object queue.
-- **Boundary ruling (3276).** `history_check_open` and `prepare_object_writer` stay at the root with claim authorization and `check_stream_quota`, respectively. `host_stream` keeps the operations that construct `StreamFollowMaterial` or access `SettleView`. The Object worker and its Object-session wrappers move to `object_writer`. The Directory worker stays in `journal`.
+- **Boundary ruling.** `history_check_open` and `prepare_object_writer` stay at the root with claim authorization and `check_stream_quota`, respectively. `host_stream` keeps the operations that construct `StreamFollowMaterial` or access `SettleView`. The Object worker and its Object-session wrappers move to `object_writer`. The Directory worker stays in `journal`.
 - **Stays.** `open_object_writer`, `reclaim_preview` and every other writer function that takes `Db` (`object_writer_open`, `object_cut_state`, `object_cut_work`, `take_object_journal*` and so on) stay at the root. Public `Level`, `Position`, `durable_at`, `Refusal`, `open_authority`, `fresh_snapshot`, `claim_of` and `Follower` stay at the root.
-- **State.** Switch `DiskState` to `Backend` in one landing. Carry the fields of `ObjectWriterState` (§4.5), including `cache` across construction and cut. Keep the shared `Tasks` on `DiskState` and the writer’s authority kind on its live register. Preserve 3081's platform cases and 3075's attached fresh probe.
+- **State.** Switch `DiskState` to `Backend` in one landing. Carry the fields of `ObjectWriterState` (§4.5), including `cache` across construction and cut. Keep the shared `Tasks` on `DiskState` and the writer’s authority kind on its live register. Preserve the platform cases and the empty-commit skip's fresh probe for attached stores.
 - **Laws.** `object_journal_laws`, `store_reclaim_laws`, `follower_laws`, `follower_crash_laws`, `replication_laws`, `assembly_laws`; O3; O1; O4.
 
 ### L10 — `indexes`

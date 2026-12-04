@@ -1,14 +1,8 @@
-//! The ledger law, as a differential against the charge model
-//! (`hirsel-briefs/mc-conn/model`, Set B): every scenario the model ran —
-//! its own witnesses, the attack files' cross-unit witnesses, and its
-//! exhaustive and seeded random schedules — is replayed here against the
-//! runtime. The result of every call and the balance of every live record
-//! after every call must equal the model's. The order in which arrivals
-//! from different sources reach each unit is the model's (`reach` lines),
-//! through the runtime's test hook; takes, intake and forwarding are the
-//! runtime's own.
-//!
-//! The trace is regenerated with `export.py` in the model directory.
+//! The ledger law replays the charge model's witness, exhaustive and seeded
+//! random schedules against the runtime. Each call must return the model's
+//! result and leave the same balance in every live record. The test hook
+//! injects the trace's cross-source arrival order (`reach` lines). The runtime
+//! handles intake, forwarding and takes.
 use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
 use hirsel_rt_kernel::unit::ledger::model::BoardCore;
 use hirsel_rt_kernel::unit::ledger::{Fin, LedgerTake, Shared, TakeInfo, Took, UnitCtx, Value};
