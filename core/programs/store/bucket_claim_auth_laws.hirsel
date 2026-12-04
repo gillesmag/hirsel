@@ -674,7 +674,7 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     failure_result_from_rep(history.history_encode_head(mut raw, good_cont, payload))?
     let _ = failure_result_from_rep(history.history_decode_head(raw))?
     // 7. The same head under the pre-ORIGIN format word 10, its HEADER
-    // resealed so only the format differs, is refused Unsupported(10).
+    // resealed so only the format differs, requires a new Store.
     let mut old: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     list.append(mut old, list.slice(raw, 0, 72))
     list.set_word_le(mut old, 24, 10u32)
@@ -683,8 +683,8 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
         0, 0x0001)))?
     list.append(mut old, list.slice(raw, 72, list.len(raw)))
     match failure_result_from_rep(history.history_decode_head(old)) {
-        Error(Unsupported(10)) => (),
-        _ => fail("old-format head was not refused Unsupported(10)"),
+        Error(NewStore(FormatWord(10, 21))) => (),
+        _ => fail("old-format head did not require a new Store for format 21"),
     }
     Ok(())
 }
