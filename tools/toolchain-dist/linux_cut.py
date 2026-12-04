@@ -1,4 +1,5 @@
 """Build and smoke the Linux distributions from the release host."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import os
@@ -20,7 +21,7 @@ HELPERS = {
 SMOKE_IMAGE = 'ubuntu:24.04'
 
 
-def build_host(checkout, target, tag, work, release, *, invoke):
+def build_host(checkout, target, tag, work, release, *, invoke, rolling=False):
     arch = target.split('-')[0]
     environment = dict(os.environ, RELEASE_TAG=tag)
     work.mkdir(parents=True)
@@ -54,16 +55,14 @@ def build_host(checkout, target, tag, work, release, *, invoke):
             shutil.copyfile(helper, tool)
             tool.chmod(0o755)
     subprocess.run([TOOLS / 'pack-release', '--linux-target', target, '--prefix', prefix,
-                    '--release', tag, '--output', release], cwd=checkout, env=environment, check=True)
+                    '--release', tag, '--output', release, *(['--without-fixtures'] if rolling else [])],
+                   cwd=checkout, env=environment, check=True)
     shutil.rmtree(prefix)
 
 
 def qualify(checkout, targets, tag, commit, work, release, *, rolling):
     """Qualify the same sealed inventory for every host in its candidate record."""
-    if rolling:
-        for path in release.glob('hirsel-fixtures-*'):
-            path.unlink()
-    else:
+    if not rolling:
         workers = {target: load()['hosts'][target] for target in targets}
         (release / 'install.sh').write_text(installer(workers, tag, release))
     names = sorted(path.name for path in release.iterdir())
@@ -75,8 +74,11 @@ def qualify(checkout, targets, tag, commit, work, release, *, rolling):
                    cwd=checkout, check=True)
     sealed = (candidate / 'candidate.json').read_bytes()
     archives = {entry['host']: entry['sha256'] for entry in json.loads(sealed)['hosts']}
-    for target in targets:
-        qualify_host(checkout, target, tag, work, release, candidate, archives[target])
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        smokes = [pool.submit(qualify_host, checkout, target, tag, work, release, candidate, archives[target])
+                  for target in targets]
+        for smoke in smokes:
+            smoke.result()
     if rolling:
         (work / 'qualified.json').write_bytes(sealed)
     return candidate

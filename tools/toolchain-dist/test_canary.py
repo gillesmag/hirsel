@@ -6,8 +6,11 @@ import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import patch
+
+import linux_cut
 
 HERE = Path(__file__).resolve().parent
 
@@ -214,6 +217,35 @@ class CanaryTest(unittest.TestCase):
         checkout = self.main.__globals__["CHECKOUT"]
         self.assertEqual(subprocess.check_output(
             ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), current)
+
+
+class LinuxQualificationTest(unittest.TestCase):
+    def test_both_exact_smokes_start_before_evidence_and_one_red_blocks_it(self):
+        with TemporaryDirectory() as raw:
+            work = Path(raw)
+            release = work / "release"
+            release.mkdir()
+            archives = dict(zip(linux_cut.TARGETS, ["a" * 64, "b" * 64]))
+            barrier = Barrier(2, timeout=5)
+
+            def seal(command, **kwargs):
+                candidate = work / "candidate"
+                candidate.mkdir()
+                (candidate / "candidate.json").write_text(json.dumps({
+                    "hosts": [{"host": host, "sha256": digest} for host, digest in archives.items()]
+                }))
+
+            def smoke(checkout, target, tag, scratch, assets, candidate, digest):
+                self.assertEqual(digest, archives[target])
+                self.assertFalse((work / "qualified.json").exists())
+                barrier.wait()
+                if target == linux_cut.TARGETS[1]:
+                    raise subprocess.CalledProcessError(1, ["arm64-smoke"])
+
+            with patch.object(linux_cut.subprocess, "run", seal), patch.object(linux_cut, "qualify_host", smoke):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    linux_cut.qualify(work, linux_cut.TARGETS, "tag", "commit", work, release, rolling=True)
+            self.assertFalse((work / "qualified.json").exists())
 
 
 if __name__ == "__main__":

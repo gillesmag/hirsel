@@ -19,6 +19,7 @@ def main():
     parser.add_argument('--linux-target', help='Linux archive host triple, when packaging a cross-built prefix')
     parser.add_argument('--release', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--without-fixtures', action='store_true', help='omit the rolling fixture companion')
     args = parser.parse_args()
     prefix = args.prefix.resolve()
     output = args.output.resolve()
@@ -30,11 +31,6 @@ def main():
             target in product['hosts'] and product['hosts'][target]['platform'].startswith('Linux-')):
         parser.error('--linux-target must name one of the published Linux hosts')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    changed = subprocess.check_output(
-        ['git', 'status', '--porcelain', '--untracked-files=all', '--',
-         'tools/decoder-fuzz', 'core/tests/decoder-corpus', 'LICENSE'], cwd=ROOT)
-    if changed:
-        parser.error('fixture inputs must match the compiler commit')
     build = json.loads((prefix / 'hirsel-build.json').read_bytes())
     if (build['commit'] != revision or build['patch_sha256'] != hashlib.sha256(b'').hexdigest()
             or build['hirsel_sha256'] != sha256(prefix / 'hirsel')):
@@ -48,9 +44,16 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='hirsel-release-', dir=output) as work:
         work = Path(work)
-        companion = work / 'fixtures'
-        stage(prefix, companion, args.release, target, revision)
-        assets = [(prefix, ASSET), (companion, FIXTURE_ASSET)]
+        assets = [(prefix, ASSET)]
+        if not args.without_fixtures:
+            changed = subprocess.check_output(
+                ['git', 'status', '--porcelain', '--untracked-files=all', '--',
+                 'tools/decoder-fuzz', 'core/tests/decoder-corpus', 'LICENSE'], cwd=ROOT)
+            if changed:
+                parser.error('fixture inputs must match the compiler commit')
+            companion = work / 'fixtures'
+            stage(prefix, companion, args.release, target, revision)
+            assets.append((companion, FIXTURE_ASSET))
         for directory, pattern in assets:
             path = work / pattern.format(tag=args.release, target=target)
             subprocess.run(['tar', '-czf', path, '-C', directory, '.'], check=True)

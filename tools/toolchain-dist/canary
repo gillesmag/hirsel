@@ -254,7 +254,7 @@ def build(tag, commit, work, timings):
     release.mkdir()
     for target in TARGETS:
         with buck_phase(f"build {target}", timings, work / target / "bundle-buck.json"):
-            build_host(CHECKOUT, target, tag, work / target, release, invoke=in_checkout)
+            build_host(CHECKOUT, target, tag, work / target, release, invoke=in_checkout, rolling=True)
     with phase("installer smoke", timings):
         qualify(CHECKOUT, TARGETS, tag, commit, work, release, rolling=True)
     return work / HOST
