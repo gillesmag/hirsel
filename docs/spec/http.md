@@ -383,7 +383,8 @@ HTTP-15 accounts for blocks that survive promotion.
 **Relaying a response.** The handler uses `std.http_client` to dial, send and read the
 upstream head under the earlier of its own and the handler deadline. It owns the connection
 and chooses the downstream status and fields. Before an upstream head, `gateway_status` maps
-`Deadline` to 504 and other errors to 502. To deliver a 504 the upstream deadline must leave
+`Deadline` to 504, `TargetTooLarge` to 414, `FieldsTooLarge` to 431 and other errors to 502.
+`preflight` encodes the exact upstream head, generated fields included, before any dial. To deliver a 504 the upstream deadline must leave
 room before the handler's 503 deadline.
 
 `spec_relay(req, status, room, fields, upstream, idle_ms)` requires a fresh response head,
@@ -629,7 +630,8 @@ chunk with no nonempty plain contribution gives `InvalidRequest` before sending:
 may encode to zero bytes, which would end the body.
 
 The head and the plain parts of a protected request or chunk must fit the client secret
-encoding buffer (`TooLarge` before output). Protected bytes do not count against its
+encoding buffer before output: an overlong request line gives `TargetTooLarge`, overlong
+fields give `FieldsTooLarge`, and overlong plain body parts give `TooLarge`. Protected bytes do not count against its
 capacity. Neither a secret's length nor the computed length reaches the program, a render or
 an error. Request and error renders show method, target and fields, substitute `[secret]`
 for each protected value and omit the body.

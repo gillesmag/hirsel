@@ -23,7 +23,7 @@ fn dir_asset(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> Respon
     result.unwrap(router.add(mut builder, "GET", "/{path...}", router.raw(unused_asset_handler)))
     let routes = result.unwrap(router.build(take builder))
     let entry = option.unwrap(router.select(routes, b"GET", names))
-    let req = Request(input: view input, head: view h, meta, segments: take names,
+    let req = Request(input: view input, head: view h, meta, frame: Empty, segments: take names,
         route: view entry.pattern, route_tag: 0, peer: net.UNSPECIFIED_V4, inline_body: None,
         deadline: 0, stop: None, state_max: 0, out_cap: 512)
     result.unwrap(assets.respond(req, files))
@@ -175,7 +175,7 @@ fn dir_asset_mount(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> 
     result.unwrap(router.add(mut builder, "GET", "/{path...}", router.raw(unused_asset_handler)))
     let routes = result.unwrap(router.build(take builder))
     let entry = option.unwrap(router.select(routes, b"GET", names))
-    let req = Request(input: view input, head: view h, meta, segments: take names,
+    let req = Request(input: view input, head: view h, meta, frame: Empty, segments: take names,
         route: view entry.pattern, route_tag: 0, peer: net.UNSPECIFIED_V4, inline_body: None,
         deadline: 0, stop: None, state_max: 0, out_cap: 512)
     result.unwrap(assets.respond(req, files))

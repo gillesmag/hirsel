@@ -261,6 +261,7 @@ pub opaque scoped type Request {
     input: View[Bytes],
     head: View[http1.Head],
     meta: http_connection_fields.RequestHead,
+    frame: Framing,
     segments: List[String],
     route: View[router.Pattern],
     route_tag: u64,
@@ -319,6 +320,39 @@ pub fn target(r: Request) -> View[Bytes] in r noalloc {
 
 pub fn path(r: Request) -> View[Bytes] in r noalloc {
     part(r.input, r.meta.path)
+}
+
+/// The body framing the connection validated for this request before dispatch:
+/// `Empty`, `ContentLength(n)` or `Chunked`. A relay frames its upstream body from this.
+pub fn request_framing(r: Request) -> Framing noalloc {
+    r.frame
+}
+
+/// The target in origin form, as routing read it. An absolute-form target loses its
+/// scheme and authority and an empty path becomes `/`. A query follows its `?`. `*`
+/// stays `*`. A CONNECT request has no origin form and gives None.
+pub fn origin_target(r: Request) -> Option[String] {
+    if r.meta.connect {
+        return None
+    }
+    if target(r) == b"*" {
+        return Some(string.from("*"))
+    }
+    let mut out = string.from("/")
+    for i in 0u64 .. list.len(r.segments) {
+        if i != 0 {
+            let _ = string.push(mut out, "/")
+        }
+        uri.encode(mut out, string.as_bytes(r.segments[i]), Segment)
+    }
+    if r.meta.path.end < r.head.target.end {
+        let Some(raw_query) = string.view_utf8(query(r)) else {
+            return None
+        }
+        let _ = string.push(mut out, "?")
+        let _ = string.push(mut out, raw_query)
+    }
+    Some(take out)
 }
 
 pub fn segments(r: Request) -> View[List[String]] in r noalloc {

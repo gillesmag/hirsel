@@ -141,6 +141,9 @@ to a world channel already funded by the application. The estimate includes
 new session-factory allocations separately under `state_max`.
 
 `method`, `target`, `path`, `query` and `field` borrow request bytes.
+`request_framing` is the body framing the connection validated before dispatch.
+`origin_target` copies the target in origin form, path and query as routing read them;
+an absolute-form target loses its scheme and authority, and CONNECT gives `None`.
 `segments` borrows the decoded path segments. `capture` borrows a named
 single segment. `capture_tail` borrows a named final capture as a slice of
 decoded segments. `copy_bytes` makes an owned

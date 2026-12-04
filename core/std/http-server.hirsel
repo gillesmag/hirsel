@@ -373,7 +373,7 @@ fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, Han
             head.end => Some(list.slice(input, head.end, head.end + n)),
         _ => None,
     }
-    let req = Request(input: view input, head: view head, meta, segments: take normalized,
+    let req = Request(input: view input, head: view head, meta, frame, segments: take normalized,
         route: view entry.pattern, route_tag: entry.tag, peer, inline_body: inline, deadline,
         stop: share_signal(stop), state_max: cfg.state_max, out_cap: cfg.out_cap)
     let mut responder = Body(requests: take requests, replies: take replies, clock,

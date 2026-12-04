@@ -7,7 +7,7 @@ fn response_split(wire: Bytes, split: u64, head_only: bool, expected_status: u16
     let mut piece: Bytes = list.with_capacity(2)
     let mut have_head = false
     let mut ended = false
-    for (start, stop) in[(0u64, split), (split, list.len(wire))] {
+    for (start, stop) in [(0u64, split), (split, list.len(wire))] {
         if http_client.feed(mut r, list.slice(wire, start, stop)) != stop - start {
             return false
         }
@@ -80,7 +80,7 @@ fn invalid_response(wire: Bytes, over_head: bool) -> bool {
 // interim and final heads, must preserve the decoded bytes and the next head.
 // expect: run http_client_response_fragments() = true
 fn http_client_response_fragments() -> bool {
-    let rows: Inline[(String, u16, String, bool, bool), 7] =[
+    let rows: Inline[(String, u16, String, bool, bool), 7] = [
         ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nTransfer-Encoding: chunked\r\n\r\n2;tag=\"a;b\"\r\nhi\r\n3\r\nbye\r\n0\r\nX-Trailer: end\r\n\r\n",
             200, "hibye", false, true),
         ("HTTP/1.1 200 OK\r\nX-Test: yes\r\nContent-Length: 5\r\n\r\nhello", 200, "hello", false,
@@ -97,8 +97,8 @@ fn http_client_response_fragments() -> bool {
         let mut wire: Bytes = list.with_capacity(512)
         list.append(mut wire, string.as_bytes(response))
         if next {
-            list.append(mut wire, string.as_bytes(
-                "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n"))
+            list.append(mut wire,
+                string.as_bytes("HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n"))
         }
         for i in 0u64 .. list.len(wire) + 1 {
             if !response_split(wire, i, head_only, status, body, next) {
@@ -160,7 +160,7 @@ fn response_example() -> Bytes {
 fn response_reader_envelope() -> bool {
     let wire = response_example()
     let room = 2 * option.unwrap(charge.seq(bytes[u8], http1.HEAD_MAX))
-    for width in[1u64, 13u64, list.len(wire)] {
+    for width in [1u64, 13u64, list.len(wire)] {
         let fragments = (list.len(wire) + width - 1) / width
         let steps = 64 + 8 * list.len(wire) + 24 * fragments
         let trial = bound bytes room {
@@ -248,8 +248,8 @@ fn serve_scripted_net(take job: ScriptedNetJob) -> List[RecvStats] waits {
                 cur_seg = 0
                 cur_at = 0
                 list.push(mut stats, RecvStats(recvs: 0, one_byte_recvs: 0))
-                let _ = provide.reply(mut served, take c, provide.net_reply(Socket(id, Addr(
-                    ip: net.LOCALHOST_V4, port: 80))))
+                let _ = provide.reply(mut served, take c,
+                    provide.net_reply(Socket(id, Addr(ip: net.LOCALHOST_V4, port: 80))))
             },
             Send(prefix: p, tail: t, ..) => {
                 let _ = provide.reply(mut served, take c, provide.net_reply(Count(p + t)))
@@ -293,8 +293,8 @@ fn serve_scripted_net(take job: ScriptedNetJob) -> List[RecvStats] waits {
 fn run_buffered_chunked_client(n: Net, c: Clock) -> bool waits {
     let req = http_client.Request(method: "GET", target: "/", headers: list.new(), body: Fixed(0))
     let end = clock.deadline_after_ms(host.mono_ns(c), 1000)
-    let mut client = result.unwrap(http_client.dial(n, net.localhost(80), "example.test", c, req,
-        end))
+    let mut client = result.unwrap(
+        http_client.dial(n, net.localhost(80), "example.test", c, req, end))
     result.unwrap(http_client.finish_request(mut client, 65536))
     let mut out1: Bytes = list.with_capacity(64)
     while result.unwrap(http_client.read(mut client, mut out1)) != 0 {}
@@ -317,8 +317,8 @@ fn run_buffered_chunked_client(n: Net, c: Clock) -> bool waits {
     let resp3_ok = out3 == expected3 && http_client.drained(client)
     http_client.close(take client)
     // Close-delimited overflow probe keeps 1-byte recv at body_max.
-    let mut eof_client = result.unwrap(http_client.dial(n, net.localhost(80), "example.test", c,
-        req, end))
+    let mut eof_client = result.unwrap(
+        http_client.dial(n, net.localhost(80), "example.test", c, req, end))
     result.unwrap(http_client.finish_request(mut eof_client, 4))
     let mut out4: Bytes = list.with_capacity(8)
     let first4 = result.unwrap(http_client.read(mut eof_client, mut out4))
@@ -363,12 +363,38 @@ fn http_client_chunked_buffered_framing_recvs(tasks: Tasks) -> bool waits {
     let (take world, c) = sim.world.new(1, 0, 0)
     let (n, take port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_scripted_clock)
-    let provider = task.spawn(tasks, bytes 262144, ScriptedNetJob(port: take port,
-        segments: take all_segs), serve_scripted_net)
+    let provider = task.spawn(tasks, bytes 262144,
+        ScriptedNetJob(port: take port, segments: take all_segs), serve_scripted_net)
     let client_ok = run_buffered_chunked_client(n, c)
     let stats = result.unwrap(task.join(take provider))
     result.unwrap(task.join(take driver))
     // Conn 0: head1 (1) + body1+pipelined2 (1) + head3 (1) + body3 framing+direct+trailer (<=4) <= 7.
     // Before fix, body1+body3 framing/trailers issued >230 one-byte recvs.
     client_ok && stats[0].one_byte_recvs == 0 && stats[0].recvs <= 7 && stats[1].one_byte_recvs == 1
+}
+
+// Compare the rewritten head budget with a literal wire head. The last byte of
+// the generated terminator must fit even when the supplied field fills the buffer.
+// expect: run http_client_rewritten_head_budget() = true
+fn http_client_rewritten_head_budget() -> bool {
+    let literal =
+        b"POST /sink HTTP/1.1\r\nHost: local\r\nX: \r\nExpect: 100-continue\r\nContent-Length: 17\r\n\r\n"
+    let fill = 8192u64 - list.len(literal)
+    for extra in 0u64 .. 2 {
+        let mut value: Bytes = list.with_capacity(fill + extra)
+        list.fill(mut value, fill + extra, b'x')
+        let mut headers: List[http_client.Header] = list.new()
+        list.push(mut headers, http_client.Header(name: "X", value: Public(take value)))
+        let req = http_client.Request(method: "POST", target: "/sink", headers: take headers,
+            body: Fixed(17))
+        let actual = http_client.preflight("local", req, true)
+        match (extra, actual) {
+            (0, Ok(8192)) | (1, Error(FieldsTooLarge)) => {},
+            _ => return false,
+        }
+    }
+    let req = http_client.Request(method: "POST", target: "/sink", headers: list.new(),
+        body: Chunked)
+    result.unwrap(http_client.preflight("local", req, false)) == list.len(
+        b"POST /sink HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n")
 }

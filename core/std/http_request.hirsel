@@ -5,8 +5,8 @@
 pub type Upload: key = Remaining(u64) | Chunks | Whole
 
 pub fn append(mut out: Bytes, data: Bytes) -> Result[(), http_client.Error] noalloc {
-    if list.len(out) > 8192 || list.len(data) > 8192 - list.len(out) || !bytebuf.append_within(
-        mut out, data) {
+    if list.len(out) > http_client.HEAD_BYTES || list.len(data) > http_client.HEAD_BYTES - list.len(
+        out) || !bytebuf.append_within(mut out, data) {
         return Error(TooLarge)
     }
     Ok(())
@@ -17,25 +17,46 @@ pub fn text(mut out: Bytes, data: String) -> Result[(), http_client.Error] noall
 }
 
 pub fn reserved(name: Bytes) -> bool noalloc {
-    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name, string.as_bytes(
-        "content-length")) || http1.equal_ascii(name, string.as_bytes("transfer-encoding")) ||
-        http1.equal_ascii(name, string.as_bytes("trailer")) || http1.equal_ascii(name,
-        string.as_bytes("expect")) || http1.equal_ascii(name, string.as_bytes("upgrade"))
+    http1.equal_ascii(name, string.as_bytes("host")) || http1.equal_ascii(name,
+        string.as_bytes("content-length")) || http1.equal_ascii(name,
+        string.as_bytes("transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
+        "trailer")) || http1.equal_ascii(name, string.as_bytes("expect")) || http1.equal_ascii(name,
+        string.as_bytes("upgrade"))
 }
 
 pub fn field_prefix(mut out: Bytes, name: Bytes, value: Bytes) -> Result[(), http_client.Error] {
     if !http1.valid_field(name, value) {
         return Error(InvalidRequest)
     }
-    append(mut out, name)?
-    text(mut out, ": ")?
-    append(mut out, value)
+    fields_fit(append(mut out, name))?
+    fields_fit(text(mut out, ": "))?
+    fields_fit(append(mut out, value))
+}
+
+// A head that outgrows its storage in its field section, generated fields included.
+fn fields_fit(written: Result[(), http_client.Error]) -> Result[(), http_client.Error] noalloc {
+    if let Error(TooLarge) = written {
+        return Error(FieldsTooLarge)
+    }
+    written
+}
+
+fn field_text(mut out: Bytes, data: String) -> Result[(), http_client.Error] noalloc {
+    fields_fit(text(mut out, data))
+}
+
+fn request_line(mut out: Bytes, method: String, target: String) -> Result[(),
+    http_client.Error] noalloc {
+    text(mut out, method)?
+    text(mut out, " ")?
+    text(mut out, target)?
+    text(mut out, " HTTP/1.1\r\n")
 }
 
 pub fn number(mut out: Bytes, n: u64, radix: u32) -> Result[(), http_client.Error] noalloc {
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let digits_at = int.radix_digits(n, radix, mut digits)
-    if 64 - digits_at > order.min(8192, list.capacity(out)) - list.len(out) {
+    if 64 - digits_at > order.min(http_client.HEAD_BYTES, list.capacity(out)) - list.len(out) {
         return Error(TooLarge)
     }
     let _ = bytebuf.append_inline(mut out, digits, digits_at, 64)
@@ -131,14 +152,20 @@ pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, meth
     if !http.valid_authority(string.as_bytes(authority)) {
         return Error(InvalidRequest)
     }
-    text(mut out, method)?
-    text(mut out, " ")?
-    text(mut out, target)?
-    text(mut out, " HTTP/1.1\r\nHost: ")?
-    text(mut out, authority)?
-    text(mut out, "\r\n")?
-    if list.len(headers) > 62 {
-        return Error(TooLarge)
+    if let Error(_) = request_line(mut out, method, target) {
+        list.clear(mut out)
+        return Error(TargetTooLarge)
+    }
+    field_text(mut out, "Host: ")?
+    field_text(mut out, authority)?
+    field_text(mut out, "\r\n")?
+    // Reserve a slot for Host, framing, and, when requested, Expect.
+    if list.len(headers) > (if expect {
+        61u64
+    } else {
+        62u64
+    }) {
+        return Error(FieldsTooLarge)
     }
     let mut encoded = EncodedHead(close: false, secrets: 0, plain_body: false)
     for f in headers {
@@ -161,36 +188,36 @@ pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, meth
                 encoded.secrets += 1
             },
         }
-        text(mut out, "\r\n")?
+        field_text(mut out, "\r\n")?
     }
     if expect {
         // RFC 9110 §10.1.1: only a request with content to hold back may carry it.
         if upload == Whole || upload == Remaining(0) {
             return Error(InvalidRequest)
         }
-        text(mut out, "Expect: 100-continue\r\n")?
+        field_text(mut out, "Expect: 100-continue\r\n")?
     }
     match upload {
         Remaining(n) => {
-            text(mut out, "Content-Length: ")?
-            number(mut out, n, 10)?
-            text(mut out, "\r\n")?
+            field_text(mut out, "Content-Length: ")?
+            fields_fit(number(mut out, n, 10))?
+            field_text(mut out, "\r\n")?
         },
-        Chunks => text(mut out, "Transfer-Encoding: chunked\r\n")?,
+        Chunks => field_text(mut out, "Transfer-Encoding: chunked\r\n")?,
         Whole => {
             if unframed {
-                text(mut out, "\r\n")?
+                field_text(mut out, "\r\n")?
                 return Ok(encoded)
             }
             let Some(segments) = body else {
                 return Error(State)
             }
-            text(mut out, "Content-Length: ")?
+            field_text(mut out, "Content-Length: ")?
             if sealed(segments) {
                 // The runtime writes the length of the whole body (TLS-5 kind 2).
                 let group = list.len(marks)
                 mark(mut marks, list.len(out), 2, 0, 0)
-                text(mut out, "\r\n\r\n")?
+                field_text(mut out, "\r\n\r\n")?
                 let body_at = list.len(out)
                 encoded.secrets = body_segments(mut out, mut marks, segments, encoded.secrets)?
                 let _ = list.set(mut marks, group + 2, body_at)
@@ -203,11 +230,11 @@ pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, meth
                     n += list.len(data)
                 }
             }
-            number(mut out, n, 10)?
-            text(mut out, "\r\n")?
+            fields_fit(number(mut out, n, 10))?
+            field_text(mut out, "\r\n")?
             encoded.plain_body = true
         },
     }
-    text(mut out, "\r\n")?
+    field_text(mut out, "\r\n")?
     Ok(encoded)
 }

@@ -30,6 +30,8 @@ pub type Error: shareable + cross =
     | UnsupportedSwitch
     | BodyFraming
     | TooLarge
+    | TargetTooLarge
+    | FieldsTooLarge
     | Deadline
     | Cancelled
 
@@ -67,6 +69,46 @@ pub fn encode_request(mut out: Bytes, authority: String, req: Request) -> Result
         return Error(Write(Denied))
     }
     Ok(encoded.close)
+}
+
+/// The public bytes a connection's request head may hold.
+pub const HEAD_BYTES: u64 = 8192
+
+/// The exact length of the head that `start`, or `start_continue` when `expect`, would
+/// write for `req` with Host `authority`, generated fields included, or the refusal it
+/// would give. No connection is needed. A request line that does not fit is
+/// `TargetTooLarge`; fields that do not fit, or more than 62 (61 with `Expect`), are `FieldsTooLarge`.
+/// A protected field or segment gives `Write(Denied)`, as `encode_request` does.
+pub fn preflight(authority: String, req: Request, expect: bool) -> Result[u64, Error] {
+    let mut out: Bytes = list.with_capacity(HEAD_BYTES)
+    let mut marks: List[u64] = list.new()
+    let encoded = http_request.encode_head(mut out, mut marks, authority, req.method, req.target,
+        req.headers, request_upload(req), request_segments(req), false, expect)?
+    if encoded.secrets != 0 {
+        return Error(Write(Denied))
+    }
+    Ok(list.len(out))
+}
+
+/// The upstream request for a server request: its method, its origin-form target and
+/// its validated framing, with the caller's `headers`. CONNECT has no origin form and
+/// is `InvalidRequest`.
+pub fn relay_request(req: http.Request, take headers: List[Header]) -> Result[Request, Error] {
+    let Some(take target) = http.origin_target(req) else {
+        return Error(InvalidRequest)
+    }
+    // The head parser admits only token bytes in a method.
+    let Some(method) = string.view_utf8(http.method(req)) else {
+        return Error(InvalidRequest)
+    }
+    let body: RequestBody = match http.request_framing(req) {
+        ContentLength(n) => Fixed(n),
+        Chunked => Chunked,
+        Empty => Fixed(0),
+        CloseDelimited => return Error(InvalidRequest),
+    }
+    Ok(Request(method: string.from(method), target: take target, headers: take headers,
+        body: take body))
 }
 
 fn render_request_into(mut out: Bytes, req: Request) -> Result[(), Error] {
@@ -109,6 +151,8 @@ pub fn render_error(mut out: Bytes, error: Error, req: Request) -> Result[(), Er
         UnsupportedSwitch => "UnsupportedSwitch",
         BodyFraming => "BodyFraming",
         TooLarge => "TooLarge",
+        TargetTooLarge => "TargetTooLarge",
+        FieldsTooLarge => "FieldsTooLarge",
         Deadline => "Deadline",
         Cancelled => "Cancelled",
     }
@@ -541,12 +585,12 @@ pub fn attach(take socket: Socket, authority: String, clock: Clock, req: Request
 
 fn idle_connection(take input: ReadHalf, take output: WriteHalf, authority: String, clock: Clock,
     deadline_ns: u64) -> Result[Connection, Error] {
-    if string.byte_len(authority) > 8192 {
-        return Error(TooLarge)
+    if string.byte_len(authority) > HEAD_BYTES {
+        return Error(FieldsTooLarge)
     }
     let stored = string.from(authority)
     let wire = reader_with_input(8192)
-    let encoding: Bytes = list.with_capacity(8192)
+    let encoding: Bytes = list.with_capacity(HEAD_BYTES)
     Ok(Connection(input: take input, output: take output, wire: take wire, encoding: take encoding,
         authority: take stored, clock, deadline: deadline_ns, phase: Idle, head_committed: false,
         response_committed: false, response_fresh: false, upload: Remaining(0), head_request: false,
@@ -964,10 +1008,14 @@ pub fn fresh_response(c: Connection) -> bool noalloc {
 }
 
 /// The status a gateway answers when upstream fails before its head (HTTP-10):
-/// 504 for the deadline, otherwise 502 (RFC 9110 §15.6.3, §15.6.5).
+/// 504 for the deadline, otherwise 502 (RFC 9110 §15.6.3, §15.6.5). A head the
+/// upstream hop cannot carry is the client's: 414 for its request line and 431 for
+/// its fields (RFC 9110 §15.5.15, RFC 6585 §5).
 pub fn gateway_status(e: Error) -> u16 noalloc {
     match e {
         Deadline => 504,
+        TargetTooLarge => 414,
+        FieldsTooLarge => 431,
         _ => 502,
     }
 }

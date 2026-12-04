@@ -127,7 +127,18 @@ is true while the head has been read and no body byte has.
 dropping RFC 9110 §7.6.1's hop-by-hop fields, every field `Connection` names,
 `Content-Length`, `Date`, and any field the server writer would refuse.
 `gateway_status(error)` is the status a gateway answers for an upstream
-failure before its head: 504 for `Deadline`, otherwise 502.
+failure before its head: 504 for `Deadline`, 414 for `TargetTooLarge`, 431 for
+`FieldsTooLarge`, otherwise 502.
+
+To relay a server request, `relay_request(request, headers)` builds the upstream
+`Request` from the target in origin form (`http.origin_target`) and the body framing the
+connection validated (`http.request_framing`). `preflight(authority,
+request, expect)` encodes the exact head the client would send, generated `Host`,
+`Expect`, `Content-Length` and `Transfer-Encoding` fields included, and returns its byte
+length. A request line longer than the 8192-byte head buffer gives `TargetTooLarge`; a
+head whose fields do not fit, or more than 62 supplied fields (61 with `Expect`), gives `FieldsTooLarge`.
+Both come before any dial, so a gateway refuses an unrepresentable head with no upstream
+exchange.
 `relay_body` is the producer `spec_relay` runs.
 
 ## Fetch

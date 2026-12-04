@@ -333,7 +333,9 @@ fn explicit_head(req: http.Request, scratch: Region, mut out: http.Responder, st
 fn tail_reply(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
     Result[http.Outcome, http.HandlerError] {
     if let Some(tail) = http.capture_tail(req, "rest") {
-        if list.len(tail) == 2 && tail[0] == "a/b" && tail[1] == "end" {
+        let outbound = result.unwrap(http_client.relay_request(req, list.new()))
+        if list.len(tail) == 2 && tail[0] == "a/b" && tail[1] == "end" && outbound.target ==
+            "/files/a%2Fb/end?x=%26" && http.request_framing(req) == Empty {
             return http.empty_reply(204, false)
         }
     }
@@ -388,27 +390,24 @@ fn http_router_dispatch(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.out_cap = 256
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
         result.unwrap(router.build(take routes)), 262144, None)
-    route_wire(n, c, addr,
-        string.as_bytes("GET /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 201,
-        "5", "", string.as_bytes("fixed")) && route_wire(n, c, addr,
-        string.as_bytes("GET /item/a%2Fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 200,
-        "3", "", string.as_bytes("a/b")) && route_wire(n, c, addr,
-        string.as_bytes("HEAD /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 201,
-        "5", "", string.as_bytes("")) && route_wire(n, c, addr,
-        string.as_bytes("HEAD /item/head HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 202,
-        "4", "", string.as_bytes("")) && route_wire(n, c, addr,
-        string.as_bytes("GET /other/a%2fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 201,
-        "5", "", string.as_bytes("fixed")) && route_wire(n, c, addr,
-        string.as_bytes("GET /files/a%2Fb/end HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
-        204, "", "", string.as_bytes("")) && route_wire(n, c, addr, string.as_bytes(
-        "POST /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\nab"),
-        413, "0", "", string.as_bytes("")) && route_wire(n, c, addr,
-        string.as_bytes("GET /missing HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 404, "0",
-        "", string.as_bytes("")) && route_wire(n, c, addr,
-        string.as_bytes("PUT /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 405,
-        "0", "GET, HEAD, POST", string.as_bytes("")) && route_wire(n, c, addr,
-        string.as_bytes("OPTIONS * HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 204, "",
-        "GET, HEAD, POST", string.as_bytes(""))
+    route_wire(n, c, addr, b"GET /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        201, "5", "", b"fixed") && route_wire(n, c, addr,
+        b"GET /item/a%2Fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 200, "3", "",
+        b"a/b") && route_wire(n, c, addr,
+        b"HEAD /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 201, "5", "", b"") &&
+        route_wire(n, c, addr, b"HEAD /item/head HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        202, "4", "", b"") && route_wire(n, c, addr,
+        b"GET /other/a%2fb HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 201, "5", "",
+        b"fixed") && route_wire(n, c, addr,
+        b"GET http://a/files/a%2fb/%65nd?x=%26 HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        204, "", "", b"") && route_wire(n, c, addr,
+        b"POST /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\nab",
+        413, "0", "", b"") && route_wire(n, c, addr,
+        b"GET /missing HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 404, "0", "", b"") &&
+        route_wire(n, c, addr, b"PUT /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        405, "0", "GET, HEAD, POST", b"") && route_wire(n, c, addr,
+        b"OPTIONS * HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", 204, "", "GET, HEAD, POST",
+        b"")
 }
 
 // HTTP-11. Both routes match /a/b and each accepts paths the other rejects.

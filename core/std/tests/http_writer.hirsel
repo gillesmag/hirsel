@@ -32,7 +32,7 @@ fn http_response_wire_head() -> bool {
         "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:00 GMT\r\n\r\n"
     let next =
         "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:01 GMT\r\n\r\n"
-    let walls =[951782400000u64, 951782400999u64, 951782401000u64, 951782400000u64]
+    let walls = [951782400000u64, 951782400999u64, 951782401000u64, 951782400000u64]
     for i in 0u64 .. 4u64 {
         result.unwrap(response_head(mut out, r, 0, false, walls[i], mut cache))
         let matches = if i == 2 {
@@ -209,7 +209,7 @@ fn query_lookup(raw_target: Bytes, key: String) -> (Result[bool, QueryError], St
     result.unwrap(router.add(mut configured, "GET", "/", router.raw(query_noop)))
     let routing = result.unwrap(router.build(take configured))
     let entry = option.unwrap(router.select(routing, b"GET", list.new()))
-    let req = Request(input: view input, head: view h, meta, segments: list.new(),
+    let req = Request(input: view input, head: view h, meta, frame: Empty, segments: list.new(),
         route: view entry.pattern, route_tag: 0, peer: net.LOCALHOST_V4, inline_body: None,
         deadline: 0, stop: None, state_max: 0, out_cap: 0)
     let mut out = string.from("pre")
@@ -278,8 +278,9 @@ fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: 
     let mut chunk: Bytes = list.with_capacity(8)
     match typed.body {
         JsonBody(binary, plan, root, offset, length) => {
-            let written = result.unwrap(json.write_wire(plan, root, list.slice(binary, offset,
-                list.len(binary)), mut chunk, scoped fn(data: Bytes) -> bool {
+            let written = result.unwrap(json.write_wire(plan, root,
+                list.slice(binary, offset, list.len(binary)), mut chunk, scoped fn(data: Bytes) ->
+                bool {
                 list.append(mut body, data)
                 true
             }))
