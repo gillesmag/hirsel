@@ -519,12 +519,8 @@ impl NameIndex {
         let p = &self.packages[package.0 as usize];
         self.child(p.root, name)
             .or_else(|| {
-                p.dependencies
-                    .slice(&self.dependencies)
-                    .iter()
-                    .find_map(|&(alias, d)| {
-                        (alias == name).then_some(self.packages[d.0 as usize].root)
-                    })
+                self.dependency_package(package, name)
+                    .map(|dependency| self.packages[dependency.0 as usize].root)
             })
             .or_else(|| self.core_module(name))
     }

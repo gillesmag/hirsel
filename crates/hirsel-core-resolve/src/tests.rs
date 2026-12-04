@@ -1,7 +1,7 @@
 use super::*;
 use hirsel_core_syntax::{ParseMode, Symbols, parse};
-
 mod fixtures;
+mod qualified_shadowing;
 use fixtures::*;
 
 #[test]

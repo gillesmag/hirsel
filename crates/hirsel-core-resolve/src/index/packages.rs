@@ -19,13 +19,30 @@ impl NameIndex {
     /// Whether `name` resolves as a dependency alias in `from`'s package
     /// rather than a module of `from`'s own package.
     pub fn is_dependency_alias(&self, from: ModuleId, name: Symbol) -> bool {
-        let p = &self.packages[self.module_package(from).0 as usize];
-        self.child(p.root, name).is_none()
-            && p.dependencies
-                .slice(&self.dependencies)
-                .iter()
-                .any(|&(alias, _)| alias == name)
+        let package = self.module_package(from);
+        self.child(self.packages[package.0 as usize].root, name)
+            .is_none()
+            && self.dependency_package(package, name).is_some()
     }
+
+    pub(crate) fn dependency_alias_is_shadowed(&self, package: PackageKey, name: Symbol) -> bool {
+        self.child(self.packages[package.0 as usize].root, name)
+            .is_some()
+            && self.dependency_package(package, name).is_some()
+    }
+
+    pub(crate) fn dependency_package(
+        &self,
+        package: PackageKey,
+        name: Symbol,
+    ) -> Option<PackageKey> {
+        self.packages[package.0 as usize]
+            .dependencies
+            .slice(&self.dependencies)
+            .iter()
+            .find_map(|&(alias, dependency)| (alias == name).then_some(dependency))
+    }
+
     pub fn add_package(
         &mut self,
         name: Symbol,

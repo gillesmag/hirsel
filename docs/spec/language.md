@@ -56,7 +56,10 @@ current module, and nothing else. If `a` is a local or a constant, `.b` selects 
 its value; if a module or package, `.b` selects a member, so another module's constant is
 read as `m.ORIGIN.x`. A module wins over a constant of its name. A function is never the
 head of a path: a head that names only a function, or nothing, is refused here, at the
-head, and is never rebound.
+head, and is never rebound. If a local module shadows a dependency alias and the qualified
+lookup fails, the diagnostic marks the path head and names the shadowing. Choose another
+dependency alias to refer to that package. Lookups that find a member of the local module
+continue to use it.
 
 A package's **root module** is its module whose path is the last component of the
 package's name: module `store` of package `store`, module `json` of package `b.test/json`,

@@ -204,6 +204,20 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
             format!("name `{path}` was not found"),
         );
         if let Some((token, scope)) = lookup {
+            if matches!(
+                scope,
+                NameScope::ModuleMember { .. } | NameScope::ModulePrefix { .. }
+            ) && let Some(head) = path_tokens(self.item, n).next()
+                && self
+                    .index
+                    .dependency_alias_is_shadowed(self.package, self.name(head))
+            {
+                let name = self.index.symbols.text(self.name(head));
+                refusal.primary.span = self.item.token_span(head);
+                refusal.message.push_str(&format!(
+                    ". Local module `{name}` shadows the dependency alias of the same name. Use a different alias to reach the dependency."
+                ));
+            }
             refusal = refusal.with_unresolved(
                 self.index.symbols.text(self.name(token)),
                 self.item.token_span(token),
