@@ -186,7 +186,6 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let RestorePresent(branch_point) = plan_backup_restore(exported, branch_target)? else {
         fail("missing fork in stamped backup")
     }
-    restore_law_crash_points(exported, c, r, tasks, opts, branch_point)?
     let separate = disk_test_directory(d)
     let nonce = exit_attempt(31)
     let second_job = begin_backup(mut db, separate, clone(nonce))?
@@ -258,7 +257,10 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     }
     let _ = take replica
     deploy_result(close_follower_service(take service))?
-    deploy_result(close(take db))
+    deploy_result(close(take db))?
+    // The simulated filesystem returns its crash image at run quiescence.
+    // Close the live Directory journal before joining that server.
+    restore_law_crash_points(exported, c, r, tasks, opts, branch_point)
 }
 
 // Drive the writer with a backward clock, then adopt a fork at its last
