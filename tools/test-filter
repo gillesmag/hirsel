@@ -185,8 +185,8 @@ def run_gate(label, config, args):
     if status:
         return status
     records = event_logs.test_results(log, all_results=True)
-    execution = verified_passes(records, [label], args.fresh)
-    print(f'test-filter: {label} passed ({execution[0]})', flush=True)
+    verify_passes(records, [label])
+    print(f'test-filter: {label} passed (fresh)', flush=True)
     return 0
 
 
@@ -194,18 +194,14 @@ def fresh_options(args):
     return ['--no-remote-cache'] if args.fresh else []
 
 
-def verified_passes(records, labels, fresh):
+def verify_passes(records, labels):
     expected = sorted(label.removeprefix('root//:') for label in labels)
     observed = sorted(name for name, _ in records)
     if observed != expected:
         raise ValueError(f'expected one verdict per target {expected}, got {observed}')
-    sources = []
     for name, result in records:
-        source = event_logs.passing_execution(result, fresh=fresh)
-        if source is None:
-            raise ValueError(f'missing verified {"fresh " if fresh else ""}pass for {name}')
-        sources.append(source)
-    return sources
+        if not event_logs.passing_execution(result, fresh=True):
+            raise ValueError(f'missing verified pass for {name}')
 
 
 def scenario_marker(details, case):
@@ -250,7 +246,7 @@ def run_scenario(label, case, features, config, args):
         records = []
     result = records[0][1] if len(records) == 1 and records[0][0] == target.removeprefix('//:') else {}
     provenance = result.get('provenance', {})
-    execution = event_logs.passing_execution(result, fresh=args.fresh)
+    execution = event_logs.passing_execution(result, fresh=True)
     marker = None
     try:
         if execution:
@@ -321,7 +317,7 @@ def main(argv=None):
     if args.list:
         print(json.dumps(dict(targets=list(targets), cases=inventories), default=sorted))
         return 0
-    executions, code = [], 0
+    code = 0
     labels = list(targets)
     for offset in range(0, len(labels), 2):
         chunk = labels[offset:offset + 2]
@@ -336,10 +332,9 @@ def main(argv=None):
         print(f'test-filter: event log {log}', flush=True)
         if status:
             continue
-        executions.extend(verified_passes(event_logs.test_results(log, all_results=True), chunk, args.fresh))
+        verify_passes(event_logs.test_results(log, all_results=True), chunk)
     if code == 0:
-        print(f'test-filter: verified exactly {count} selected bodies '
-              f'({executions.count("fresh")} fresh targets, {executions.count("cached")} cached targets)', flush=True)
+        print(f'test-filter: executed exactly {count} selected bodies', flush=True)
 
     return code
 

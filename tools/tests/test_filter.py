@@ -161,8 +161,8 @@ class FilterOwners(unittest.TestCase):
             yield self.root / 'events.pb.zst'
 
         for result_case, execution, status, fresh, code in (
-            (case, 'fresh', events.PASS, False, 0), (case, 'cached', events.PASS, False, 0),
-            (case, 'cached', events.PASS, True, 2), ('other_case', 'cached', events.PASS, False, 2),
+            (case, 'fresh', events.PASS, False, 0), (case, 'cached', events.PASS, False, 2),
+            (case, 'cached', events.PASS, True, 2), ('other_case', 'fresh', events.PASS, False, 2),
             (case, 'fresh', events.SKIP, False, 2), (None, 'fresh', events.PASS, False, 2),
         ):
             marker = dict(case=result_case, verdict='pass', checkpoint='assertions complete', seed=41)
