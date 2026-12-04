@@ -811,7 +811,15 @@ fn work(
         display,
         hub_roots: hub.as_ref().map(|hub| hub.roots.clone()),
     });
-    go.recv().ok()?;
+    match go.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(()) if Instant::now() < deadline => {}
+        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        _ => {
+            return fail(Failure::Invalid(
+                "the admission deadline passed while awaiting Assemble".into(),
+            ));
+        }
+    }
     let build = Instant::now();
     if let Some(verified) = recovered {
         let _guard = ad.publish.lock().unwrap();

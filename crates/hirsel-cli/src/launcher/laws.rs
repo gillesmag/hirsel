@@ -684,6 +684,7 @@ include!("../host/linux/cgroup_law.rs");
 #[test]
 fn session_admission() {
     use hirsel_core_driver::code_admission::ObjectKind;
+    use hirsel_core_driver::code_store::CodeStore;
     use hirsel_core_driver::test_fixtures::admission::{Fixture, limits};
     use std::sync::Arc;
     let mut rig = rig(&[SLEEP]);
@@ -820,12 +821,6 @@ fn session_admission() {
     }
     // Verification completed within budget, but the host did not authorize assembly
     // before the original Admit deadline.
-    std::thread::sleep(
-        expires
-            .duration_since(std::time::SystemTime::now())
-            .unwrap_or_default(),
-    );
-    rig.launcher.handle(Request::Assemble(attempt(2)));
     let finished =
         |event: &Event| matches!(event, Event::Assembled(..) | Event::AdmissionFailed(..));
     let late = rig.until(|events| events.iter().any(finished));
@@ -833,10 +828,44 @@ fn session_admission() {
         matches!(
             late.iter().find(|event| finished(event)),
             Some(Event::AdmissionFailed(a, super::session::Failure::Invalid(why)))
-                if *a == attempt(2) && why.contains("admission deadline passed")
+                if *a == attempt(2) && why.contains("awaiting Assemble")
         ),
-        "late Assemble escaped the original Admit deadline: {late:?}"
+        "the worker must report expiry without a host decision: {late:?}"
     );
+    assert!(matches!(
+        rig.ask(Request::Assemble(attempt(2))).as_slice(),
+        [Event::AdmissionFailed(a, Failure::Invalid(why))]
+            if *a == attempt(2) && why == "the attempt is not admitted"
+    ));
+
+    let staging = state.join("code/staging");
+    let staged = || fs::read_dir(&staging).unwrap().next().is_some();
+    assert!(!staged(), "expiry must discard staged objects");
+    let recipe_path = CodeStore::new(state.join("code")).path(ObjectKind::Recipe, root);
+    for (n, decision) in [
+        (5, Request::Release(attempt(5))),
+        (6, Request::Assemble(attempt(6))),
+    ] {
+        rig.ask(admit(n, &root.0, normal_deadline));
+        rig.until(|events| events.iter().any(|e| matches!(e, Event::Need(_, _, true))));
+        rig.ask(Request::AdmitData(attempt(n), objects.clone()));
+        rig.ask(Request::AdmitEnd(attempt(n)));
+        let seen = rig.until(|events| !events.is_empty());
+        assert!(matches!(seen.as_slice(), [Event::Admitted(a, ..)] if *a == attempt(n)));
+        assert!(staged());
+        assert!(!recipe_path.exists());
+        rig.launcher.handle(decision);
+        if n == 5 {
+            assert!(rig.until(|_| !staged()).is_empty());
+            assert!(
+                !recipe_path.exists(),
+                "Release must discard the unpublished recipe"
+            );
+        } else {
+            rig.until(|events| events.iter().any(finished));
+            assert_eq!(fs::read(&recipe_path).unwrap(), fixture.recipe.encode());
+        }
+    }
 }
 
 #[path = "cutover_law.rs"]
