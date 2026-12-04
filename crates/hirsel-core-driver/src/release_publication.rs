@@ -32,8 +32,8 @@ mod foreign;
 pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal};
 #[path = "recipe_binding.rs"]
 mod binding;
-pub(super) use binding::bind_annexes;
 use binding::{Bindings, bind_module, source_bindings};
+pub(super) use binding::{bind_annexes, std_sources};
 #[path = "recipe_unit.rs"]
 mod unit;
 pub(super) use unit::prepare_std_unit;

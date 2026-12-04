@@ -369,6 +369,7 @@ pub(crate) fn is_unit_record(payload: &[u8]) -> bool {
     decode::<Parts>(payload).is_some_and(|r| r.schema == PARTS_SCHEMA)
 }
 
+#[cfg(test)]
 pub(super) fn join_modules(
     entry: &Identity,
     reached: &[Identity],
@@ -880,19 +881,17 @@ fn prepare_release_unit(
     // Load packed bodies in chunk order, then restore identity order for codegen.
     let mut ordered: Vec<_> = units.into_iter().enumerate().collect();
     ordered.sort_by_key(|(_, (_, unit))| unit.pack());
-    let mut prepared = Vec::new();
-    prepared.resize_with(ordered.len(), || None);
+    let mut prepared = crate::callable_variants::OrderedUnits::new(
+        tempfile::tempfile_in(store.root())?,
+        ordered.len(),
+    );
+    let mut owners = vec![None; ordered.len()];
     let mut rows = std::collections::HashSet::new();
     for (index, (identity, unit)) in ordered {
-        let owner = unit.owner()?;
-        let module = Cow::Owned(unit.into_bound(&identity, &mut rows));
-        prepared[index] = Some((module, owner));
+        owners[index] = Some(unit.owner()?);
+        prepared.insert(index, unit.into_bound(&identity, &mut rows))?;
     }
     drop(rows);
-    let (mut modules, owners): (Vec<_>, Vec<_>) = prepared
-        .into_iter()
-        .map(|unit| unit.expect("each release unit was prepared"))
-        .unzip();
     let mut owners = owners.into_iter();
     let variant_roots: Vec<Identity>;
     let roots = if entered.is_empty() {
@@ -903,21 +902,18 @@ fn prepare_release_unit(
             .collect();
         crate::callable_variants::Roots::All(&variant_roots)
     };
-    let body_keys = crate::callable_variants::prepare_inputs(
-        &mut modules,
-        &reached,
-        roots,
-        options.instance_limit,
-        |identity| {
-            let owner = owners.next().expect("an owner for each reached module");
-            Ok((
-                FuncId(0),
-                owner,
-                !identity.closures.is_empty() || !identity.dictionaries.is_empty(),
-            ))
-        },
-    )?;
-    let mut joined = join_modules(entry, &reached, modules, |_| FuncId(0))?;
+    let body_keys = prepared.specialize(&reached, roots, options.instance_limit, |identity| {
+        let owner = owners
+            .next()
+            .flatten()
+            .expect("an owner for each reached module");
+        Ok((
+            FuncId(0),
+            owner,
+            !identity.closures.is_empty() || !identity.dictionaries.is_empty(),
+        ))
+    })?;
+    let mut joined = prepared.join(entry, &reached)?;
     joined.0.coverage_rebound = options
         .coverage
         .is_some()

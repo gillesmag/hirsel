@@ -80,6 +80,19 @@ impl Unit {
         module
     }
 
+    /// Move the std unit's module and bind its sites by absolute position.
+    pub(in crate::native) fn into_unrelocated(
+        mut self,
+        rows: &mut HashSet<Row>,
+    ) -> (Module, Arc<Annex>) {
+        self.decode(rows);
+        let UnitModule::Decoded(mut module) = self.module else {
+            unreachable!("the std unit is decoded");
+        };
+        bind_module(&mut module, &self.annex, None);
+        (*module, self.annex)
+    }
+
     /// The owner of the unit's private callable variants, including the values
     /// bound to its body's computed constant slots.
     pub(in crate::native) fn owner(&self) -> io::Result<ContentHash> {
@@ -97,7 +110,7 @@ pub(in crate::native) fn prepare_std_unit(
     instance: &crate::instances::InstanceBody,
     sources: &hirsel_core_ir::source::SourcePositions<'_>,
 ) -> io::Result<Unit> {
-    let (annex, module) = instance.prepare_assembly(sources)?;
+    let annex = instance.annex(sources)?;
     let body = ObjectRef {
         hash: instance.body,
         len: instance.code.len() as u64,
@@ -112,7 +125,7 @@ pub(in crate::native) fn prepare_std_unit(
     );
     Ok(Unit {
         code,
-        module: UnitModule::Decoded(Box::new(module)),
+        module: UnitModule::Encoded(Arc::clone(&instance.code), instance.values.clone()),
         values: instance.values.clone(),
         annex: Arc::new(annex),
         builtins: instance_builtins(instance),

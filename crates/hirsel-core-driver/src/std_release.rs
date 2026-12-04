@@ -336,7 +336,7 @@ impl CheckProduct {
             .iter()
             .map(|(identity, unit)| {
                 let size = unit
-                    .module()
+                    .unbound()
                     .functions
                     .iter()
                     .filter_map(|f| f.body.as_ref())
@@ -551,38 +551,36 @@ fn lower(
 fn lower_module(
     options: &Generator<'_>,
     roots: Vec<Identity>,
-    mut units: BTreeMap<Identity, Unit>,
+    units: BTreeMap<Identity, Unit>,
     store: &Store,
     key: ContentHash,
     record: &mut StdRecord,
 ) -> Result<Vec<u8>, NativeStop> {
     let reached: Vec<Identity> = units.keys().cloned().collect();
-    {
-        let mut rows = std::collections::HashSet::new();
-        for unit in units.values_mut() {
-            unit.decode(&mut rows);
-        }
+    let mut prepared = crate::callable_variants::OrderedUnits::new(
+        tempfile::tempfile_in(store.root())?,
+        units.len(),
+    );
+    let mut owners = Vec::with_capacity(units.len());
+    let mut annexes = Vec::with_capacity(units.len());
+    let mut rows = std::collections::HashSet::new();
+    for (index, unit) in units.into_values().enumerate() {
+        owners.push(unit.owner());
+        let (module, annex) = unit.into_unrelocated(&mut rows);
+        prepared.insert(index, module)?;
+        annexes.push(annex);
     }
-    let bindings = super::recipe_build::bind_annexes(
-        &mut units,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        false,
-        None,
-    )?;
-    let sources = std::sync::Arc::unwrap_or_clone(bindings.sources);
-    let mut modules: Vec<_> = units
-        .values()
-        .map(|unit| Cow::Borrowed(unit.module()))
-        .collect();
+    drop(rows);
+    let sources = super::recipe_build::std_sources(&annexes)?;
+    drop(annexes);
     // Export roots only so the program can optimize the other instances for its arguments.
-    let body_keys = crate::callable_variants::prepare_inputs(
-        &mut modules,
+    let mut owners = owners.into_iter();
+    let body_keys = prepared.specialize(
         &reached,
         crate::callable_variants::Roots::All(&roots),
         SIDE_INSTANCE_LIMIT,
         |identity| {
-            let owner = units[identity].owner()?;
+            let owner = owners.next().expect("one owner per std unit")?;
             Ok((
                 FuncId(0),
                 owner,
@@ -594,13 +592,10 @@ fn lower_module(
         .first()
         .cloned()
         .ok_or_else(|| NativeStop::Entry("the release std has no root".into()))?;
-    let (mut module, _) = release::join_modules(&first, &reached, modules, |_| FuncId(0))?;
+    let (mut module, _) = prepared.join(&first, &reached)?;
     module.track_pack_owners = options.track_pack_owners;
     module.pack_module = options.pack_module;
     module.law_observation = options.recording;
-    // The joined module holds every body LLVM lowers; the per-unit modules
-    // are not read again, so they leave before the optimiser runs.
-    drop(units);
     // Each root's function: the row holding its own body.
     let mut functions: BTreeMap<Identity, FuncId> = BTreeMap::new();
     let wanted: BTreeSet<&Identity> = roots.iter().collect();

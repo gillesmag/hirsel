@@ -8,6 +8,8 @@
 //! memory: a read names no "reaching version", so a producer need not build SSA for
 //! slots or prove liveness before emitting.
 
+#[cfg(unix)]
+pub mod body_frame;
 pub mod dominance;
 mod flow;
 pub mod residue;

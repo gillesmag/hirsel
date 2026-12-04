@@ -7,7 +7,7 @@ mod inventory;
 use crate::instances::InstanceSet;
 use crate::{ContentHash, DefPath, InstanceStop, NativeStop};
 use hirsel_core_ir::{
-    Callee, FuncId, Function, Identity, Inst, Loan, Module, Param, PlaceTy, SigId,
+    Body, Callee, FuncId, Function, Identity, Inst, Loan, Module, Param, PlaceTy, SigId,
 };
 use hirsel_core_layout::{RecipeRow, TypeRef};
 use serde::Serialize;
@@ -21,8 +21,13 @@ thread_local! {
     pub(crate) static PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+mod demands;
+mod ordered;
+#[cfg(test)]
+mod ordered_laws;
 pub(crate) mod origins;
 mod recipes;
+pub(crate) use ordered::OrderedUnits;
 mod targets;
 
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +92,17 @@ pub(crate) fn prepare_inputs<'m>(
     reached: &[Identity],
     entry: Roots<'_>,
     limit: usize,
+    input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
+) -> Result<Vec<ContentHash>, NativeStop> {
+    specialize(modules, None, reached, entry, limit, input)
+}
+
+fn specialize<'m>(
+    modules: &mut Vec<Cow<'m, Module>>,
+    frames: Option<&mut ordered::Frames>,
+    reached: &[Identity],
+    entry: Roots<'_>,
+    limit: usize,
     mut input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
 ) -> Result<Vec<ContentHash>, NativeStop> {
     #[cfg(test)]
@@ -131,6 +147,7 @@ pub(crate) fn prepare_inputs<'m>(
     let body_identities = owners.clone();
     collect(
         modules,
+        frames,
         originals,
         bodies,
         owners,
@@ -153,6 +170,7 @@ pub(crate) enum Roots<'a> {
 #[allow(clippy::too_many_arguments)]
 fn collect<'m>(
     modules: &mut Vec<Cow<'m, Module>>,
+    frames: Option<&mut ordered::Frames>,
     originals: BTreeMap<Identity, Target>,
     bodies: BTreeMap<ContentHash, Target>,
     owners: Vec<ContentHash>,
@@ -165,6 +183,7 @@ fn collect<'m>(
     // private row is ever published to a library image.
     let mut c = Work {
         modules,
+        frames,
         originals,
         bodies,
         owners,
@@ -210,6 +229,9 @@ fn collect<'m>(
         if !dead.is_empty() {
             for i in dead {
                 c.modules[unit].to_mut().functions[i].body = None;
+                if let Some(frames) = &mut c.frames {
+                    frames.retire(unit, FuncId(i as u32));
+                }
             }
         }
     }
@@ -218,6 +240,7 @@ fn collect<'m>(
 // Separate lifetimes allow the original Cow modules to outlive collection.
 struct Work<'a, 'm> {
     modules: &'a mut Vec<Cow<'m, Module>>,
+    frames: Option<&'a mut ordered::Frames>,
     originals: BTreeMap<Identity, Target>,
     /// Every body of every unit, by code identity.
     bodies: BTreeMap<ContentHash, Target>,
@@ -243,6 +266,18 @@ struct Work<'a, 'm> {
     computing: RefCell<BTreeSet<ContentHash>>,
 }
 impl Work<'_, '_> {
+    fn body(&self, t: Target) -> Result<Option<Cow<'_, Body>>, NativeStop> {
+        if let Some(frames) = &self.frames
+            && let Some(body) = frames.read(t.unit, t.function)?
+        {
+            return Ok(Some(Cow::Owned(body)));
+        }
+        Ok(self.modules[t.unit].functions[t.function.index()]
+            .body
+            .as_ref()
+            .map(Cow::Borrowed))
+    }
+
     /// The semantic instance of `f` in `unit`.
     fn identity(&self, unit: usize, f: FuncId) -> Identity {
         let m = &self.modules[unit];
@@ -263,120 +298,6 @@ impl Work<'_, '_> {
     fn recipes(&self, unit: usize) -> Rc<Vec<RecipeRow>> {
         let types = &self.modules[unit].types;
         self.recipes.borrow_mut().of(unit, types)
-    }
-    /// The code words body `t` can use of what a caller knows.
-    fn demands(&self, t: Target) -> Rc<Vec<Demand>> {
-        let m = &self.modules[t.unit];
-        let code = self.callable(t.unit, t.function).code;
-        if let Some(d) = self.demands.borrow().get(&code) {
-            return d.clone();
-        }
-        let function = &m.functions[t.function.index()];
-        if self.computing.borrow().contains(&code) {
-            // A recursive forward carries nothing the outer body does not.
-            return Rc::new(Vec::new());
-        }
-        let mut keys = Vec::new();
-        if let Some(body) = function.body.as_ref()
-            && takes_code(m, t.function)
-        {
-            let signature = &m.signatures[function.signature.index()];
-            let recipes = self.recipes(t.unit);
-            let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
-            for v in &body.callable_parameters {
-                keys.push(Demand {
-                    param: entry.iter().position(|x| x == v).unwrap() as u32,
-                    offset: 0,
-                    callable: true,
-                    carries: false,
-                });
-            }
-            for (v, param, place) in origins::frozen_parameters(signature, body) {
-                if body.callable_parameters.contains(&v) {
-                    continue;
-                }
-                for offset in place
-                    .map(|t| origins::code_words(&m.types, &recipes, TypeRef(t.0)))
-                    .unwrap_or_default()
-                {
-                    keys.push(Demand {
-                        param,
-                        offset,
-                        callable: false,
-                        carries: true,
-                    });
-                }
-            }
-            if !keys.is_empty() {
-                let mut o = origins::Origins::new(m, &recipes, signature, body);
-                let called: Vec<_> = body
-                    .calls
-                    .iter()
-                    .filter_map(|c| match c.callee {
-                        Callee::Indirect(v) => o.value(v),
-                        _ => None,
-                    })
-                    .collect();
-                keys.retain(|d| {
-                    o.uses(d.param)
-                        || called.contains(&origins::Origin::Parameter(d.param, d.offset))
-                });
-                if keys.iter().any(|d| d.callable) {
-                    self.computing.borrow_mut().insert(code);
-                    for d in keys.iter_mut().filter(|d| d.callable) {
-                        d.carries = self.carries(t, &recipes, &mut o, d.param);
-                    }
-                    self.computing.borrow_mut().remove(&code);
-                }
-            }
-        }
-        let keys = Rc::new(keys);
-        self.demands.borrow_mut().insert(code, keys.clone());
-        keys
-    }
-    /// Whether `t`'s callable parameter `p` carries record-held code: `t` calls
-    /// through it passing a viewed record with a code word it knows or is bound,
-    /// or passes it on to a callee whose parameter carries.
-    fn carries(&self, t: Target, recipes: &[RecipeRow], o: &mut origins::Origins, p: u32) -> bool {
-        let m = &self.modules[t.unit];
-        let body = m.functions[t.function.index()].body.as_ref().unwrap();
-        let this = origins::Origin::Parameter(p, 0);
-        body.calls.iter().any(|call| {
-            let args = call.args.get(&body.pools.args).unwrap();
-            match call.callee {
-                Callee::Indirect(v) if o.value(v) == Some(this) => {
-                    let signature = &m.signatures[call.signature.index()];
-                    let dest = usize::from(signature.dest.is_some());
-                    args.iter().enumerate().any(|(i, &arg)| {
-                        let place = i.checked_sub(dest).and_then(|i| signature.params.get(i));
-                        let Some(Param::Address {
-                            place: PlaceTy::Declared(ty),
-                            loan: Loan::View,
-                        }) = place
-                        else {
-                            return false;
-                        };
-                        origins::code_words(&m.types, recipes, TypeRef(ty.0))
-                            .into_iter()
-                            .any(|k| o.word(arg, k).is_some())
-                    })
-                }
-                Callee::Direct(f) => {
-                    let Some(to) = self.callable(t.unit, f).original else {
-                        return false;
-                    };
-                    let forwarded: Vec<u32> = (0..args.len() as u32)
-                        .filter(|&i| o.word(args[i as usize], 0) == Some(this))
-                        .collect();
-                    !forwarded.is_empty()
-                        && self
-                            .demands(to)
-                            .iter()
-                            .any(|d| d.callable && d.carries && forwarded.contains(&d.param))
-                }
-                _ => false,
-            }
-        })
     }
     fn resolve(
         &self,
@@ -427,7 +348,10 @@ impl Work<'_, '_> {
         }
         self.optional += usize::from(!strict);
         let mut module = self.modules[base.unit].clone().into_owned();
-        let root = module.functions[base.function.index()].clone();
+        let mut root = module.functions[base.function.index()].clone();
+        if self.frames.is_some() {
+            root.body = self.body(base)?.map(Cow::into_owned);
+        }
         for f in &mut module.functions {
             f.body = None;
         }
@@ -440,6 +364,9 @@ impl Work<'_, '_> {
             unit: self.modules.len(),
             function,
         };
+        if let Some(frames) = &mut self.frames {
+            frames.seal(target.unit, &mut module)?;
+        }
         self.modules.push(Cow::Owned(module));
         self.owners.push(self.owners[base.unit]);
         self.variants.insert(hash, target);
@@ -501,10 +428,11 @@ impl Work<'_, '_> {
     fn visit(&mut self, target: Target, bindings: &Bindings) -> Result<(), NativeStop> {
         let unit = target.unit;
         let mut edits = Vec::new();
-        {
+        let mut dependencies = Vec::new();
+        let reopened = {
             let m = &self.modules[unit];
             let function = &m.functions[target.function.index()];
-            let body = function.body.as_ref().unwrap();
+            let body = self.body(target)?.expect("a visited callable has a body");
             let bases: Vec<Option<Target>> = body
                 .calls
                 .iter()
@@ -513,15 +441,22 @@ impl Work<'_, '_> {
                     _ => None,
                 })
                 .collect();
-            let needed = !bindings.is_empty()
-                || bases.iter().flatten().any(|&b| !self.demands(b).is_empty());
+            let mut needed = !bindings.is_empty();
+            if !needed {
+                for &base in bases.iter().flatten() {
+                    if !self.demands(base)?.is_empty() {
+                        needed = true;
+                        break;
+                    }
+                }
+            }
             if needed {
                 let recipes = self.recipes(unit);
                 let mut origins = origins::Origins::new(
                     m,
                     &recipes,
                     &m.signatures[function.signature.index()],
-                    body,
+                    &body,
                 );
                 for (i, call) in body.calls.iter().enumerate() {
                     // A call through known code is direct to that code's body,
@@ -543,7 +478,7 @@ impl Work<'_, '_> {
                     let args = call.args.get(&body.pools.args).unwrap();
                     let mut passed = Bindings::new();
                     let mut strict = false;
-                    for d in self.demands(to).iter() {
+                    for d in self.demands(to)?.iter() {
                         if !eligible && !d.carries {
                             continue;
                         }
@@ -560,6 +495,19 @@ impl Work<'_, '_> {
                     }
                 }
             }
+            if edits.is_empty() {
+                dependencies = body_dependencies(&body);
+                None
+            } else {
+                self.frames.is_some().then(|| body.into_owned())
+            }
+        };
+        let changed = !edits.is_empty();
+        if let Some(body) = reopened
+            && let Some(frames) = &mut self.frames
+        {
+            frames.retire(unit, target.function);
+            self.modules[unit].to_mut().functions[target.function.index()].body = Some(body);
         }
         for (i, base, passed) in edits {
             let to = match passed {
@@ -581,26 +529,22 @@ impl Work<'_, '_> {
                 .callee = Callee::Direct(f);
         }
         let m = &self.modules[unit];
-        let body = m.functions[target.function.index()].body.as_ref().unwrap();
-        let mut dependencies = body
-            .calls
-            .iter()
-            .filter_map(|c| match c.callee {
-                Callee::Direct(f) => Some(f),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        dependencies.extend(body.insts.iter().filter_map(|i| match i {
-            Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
-                Some(*function)
-            }
-            _ => None,
-        }));
+        if changed {
+            let body = m.functions[target.function.index()].body.as_ref().unwrap();
+            dependencies = body_dependencies(body);
+        }
         dependencies.extend(
             m.types
                 .iter()
                 .filter_map(|s| s.finalizer.map(|f| FuncId(f.0))),
         );
+        if changed && let Some(frames) = &mut self.frames {
+            let body = self.modules[unit].to_mut().functions[target.function.index()]
+                .body
+                .as_mut()
+                .unwrap();
+            frames.revise(unit, target.function, body)?;
+        }
         for f in dependencies {
             let callable = self.callable(unit, f);
             // A callee in a separately lowered std is not a unit here.
@@ -613,6 +557,22 @@ impl Work<'_, '_> {
         }
         Ok(())
     }
+}
+
+fn body_dependencies(body: &Body) -> Vec<FuncId> {
+    body.calls
+        .iter()
+        .filter_map(|call| match call.callee {
+            Callee::Direct(f) => Some(f),
+            _ => None,
+        })
+        .chain(body.insts.iter().filter_map(|inst| match inst {
+            Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                Some(*function)
+            }
+            _ => None,
+        }))
+        .collect()
 }
 
 #[cfg(test)]
@@ -671,8 +631,15 @@ b0(v0: ptr, v1: u64):
         )
         .unwrap()
     }
-    fn run(m: &Module, limit: usize) -> Result<Vec<Cow<'_, Module>>, NativeStop> {
-        let mut units = vec![Cow::Borrowed(m)];
+    fn run(m: &Module, limit: usize, sealed: bool) -> Result<Vec<Cow<'_, Module>>, NativeStop> {
+        let mut frames = sealed.then(|| ordered::Frames::new(tempfile::tempfile().unwrap()));
+        let mut units = if let Some(frames) = &mut frames {
+            let mut module = m.clone();
+            frames.seal(0, &mut module)?;
+            vec![Cow::Owned(module)]
+        } else {
+            vec![Cow::Borrowed(m)]
+        };
         let target = |i: usize| Target {
             unit: 0,
             function: FuncId(i as u32),
@@ -693,6 +660,7 @@ b0(v0: ptr, v1: u64):
             .collect();
         collect(
             &mut units,
+            frames.as_mut(),
             originals,
             bodies,
             vec![ContentHash::default()],
@@ -704,13 +672,20 @@ b0(v0: ptr, v1: u64):
             4,
             limit,
         )?;
+        if let Some(frames) = frames {
+            for (unit, module) in units.iter_mut().enumerate() {
+                frames.restore(unit, module.to_mut())?;
+            }
+        }
         Ok(units)
     }
     #[test]
     fn private_forwarding_reuses_recursive_variants_without_changing_semantic_keys() {
         let m = graph();
         assert_eq!(text::parse(&text::print(&m)).unwrap(), m);
-        let units = run(&m, 6).unwrap();
+        let units = run(&m, 6, true).unwrap();
+        let materialized = run(&m, 6, false).unwrap();
+        assert_eq!(units, materialized);
         assert_eq!(
             units.len(),
             3,
@@ -741,13 +716,15 @@ b0(v0: ptr, v1: u64):
     #[test]
     fn private_growth_spends_the_existing_instance_limit() {
         let m = graph();
-        assert!(matches!(
-            run(&m, 5),
-            Err(NativeStop::Instances(InstanceStop::Resource {
-                limit: 5,
-                ..
-            }))
-        ));
+        for sealed in [false, true] {
+            assert!(matches!(
+                run(&m, 5, sealed),
+                Err(NativeStop::Instances(InstanceStop::Resource {
+                    limit: 5,
+                    ..
+                }))
+            ));
+        }
     }
 }
 

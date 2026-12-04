@@ -157,6 +157,20 @@ pub(in crate::native) fn bind_annexes(
     })
 }
 
+/// Source bindings of the unrelocated std, in unit order.
+pub(in crate::native) fn std_sources(annexes: &[Arc<Annex>]) -> Result<SourceMap, NativeStop> {
+    source_map(
+        annexes
+            .iter()
+            .flat_map(|annex| annex.sites())
+            .map(|site| (site.file.as_ref(), site.line, site.column, site.digest)),
+        &BTreeMap::<Identity, Bound>::new(),
+        &BTreeMap::new(),
+        &FilePoints::new(),
+        |_| true,
+    )
+}
+
 /// Assemble the source map after emitting and releasing the projected bodies.
 pub(super) fn projected_sources(
     bound: &BTreeMap<Identity, Arc<Bound>>,
