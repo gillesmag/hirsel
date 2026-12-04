@@ -19,7 +19,7 @@ import receipt
 
 sys.path.insert(0, str(build.ROOT / "tools"))
 from perf_board import wire
-from perf_board.nightly import METRICS, PAIR_SCHEMA
+from perf_board.nightly import METRICS, PAIR_SCHEMA, i9_host
 from perf_board_guest import calibrate
 from perf_producer import digest
 
@@ -120,21 +120,22 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
     wire.object_fields(request, {"lease", "order", "reservation", "arms"})
     wire.uuid(request["lease"], "pair lease")
     wire.require(request["order"] in (["base", "head"], ["head", "base"]), "unsupported arm order")
+    host = i9_host()
+    reservation = request["reservation"]
+    wire.require(reservation.get("cpus") == {"measure": [4]} and reservation.get("hostname") == host
+                 and reservation.get("slice") == "hirsel_perf.slice" and reservation.get("physical") is True,
+                 "timed pair requires the configured i9 host's physical CPU 4 reservation")
     wire.object_fields(request["arms"], {"base", "head"})
     staged = {name: inputs(plan.resolve().parent, arm) for name, arm in request["arms"].items()}
     wire.require(staged["base"][1].keys() == staged["head"][1].keys(), "arms have different workload inventories")
     base, head = (request["arms"][name]["commit"] for name in ("base", "head"))
     if base == head:
         wire.require(staged["base"][0] == staged["head"][0], "A/A uses different release kit outputs")
-    reservation = request["reservation"]
-    wire.require(reservation.get("cpus") == {"measure": [4]} and reservation.get("hostname") == "bazelbox-04"
-                 and reservation.get("slice") == "hirsel_perf.slice" and reservation.get("physical") is True,
-                 "timed pair requires the i9's physical CPU 4 reservation")
     if preflight:
         return {"base": base, "head": head, "workloads": len(staged["base"][1]),
                 "kits": {name: staged[name][0] for name in staged}, "reservation": digest(reservation)}
     wire.utc(started_at)
-    wire.require(socket.gethostname() == "bazelbox-04", "physical pairs run on bazelbox-04")
+    wire.require(socket.gethostname() == host, "physical pairs require the configured i9 host")
     wire.require(float(Path("/proc/loadavg").read_text().split()[0]) < 1, "i9 load1 is at least 1")
     facts = calibrate(reservation)
     cpu = facts["cpus"]["measure"][0]
@@ -147,6 +148,7 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
     env = build.capped_env(raw) | {"LC_ALL": "C"}
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     method = {name: facts[name] for name in ("cpu", "kernel", "governors", "visible_smt_siblings", "reserved_cpus")}
+    method["host"] = host
     method["microcode"] = Path(f"/sys/devices/system/cpu/cpu{cpu}/microcode/version").read_text().strip()
     evidence(destination / "host.json", facts | {"boot": boot, "method": method})
     arms = {}
@@ -170,7 +172,7 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
             samples[case] = fields
         arms[name] = {"kit_sha256": kit_id, "release_platform": "//tools/buck2:release", "samples": samples}
     result = {"schema": PAIR_SCHEMA, "lease": request["lease"], "base": base, "head": head,
-              "mode": "aa" if base == head else "ab", "host": "bazelbox-04", "boot": boot,
+              "mode": "aa" if base == head else "ab", "host": host, "boot": boot,
               "environment": digest(method), "started_at": started_at, "order": request["order"],
               "arms": arms}
     evidence(destination / "acquisition.json", result)

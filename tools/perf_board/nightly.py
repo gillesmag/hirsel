@@ -3,7 +3,9 @@
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 import math
+import os
 from pathlib import Path
+import re
 from statistics import median
 
 from lib.atomic import atomic_write_bytes, atomic_write_json
@@ -16,6 +18,13 @@ FAILURES = ("deferred-capacity", "infrastructure", "timeout", "invalid-input")
 PAIR_COUNT = 5
 QUALIFY_COUNT = 3
 LEASE_SECONDS = 20 * 60
+
+
+def i9_host():
+    host = os.environ.get("HIRSEL_I9_HOST", "")
+    wire.require(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", host) is not None,
+                 "HIRSEL_I9_HOST must name the reserved i9 host by its short hostname")
+    return host
 
 
 def relative_error(before, after):
@@ -31,8 +40,8 @@ def pair_document(raw):
     receipt = wire.decode(raw)
     wire.object_fields(receipt, {"schema", "lease", "base", "head", "mode", "host", "boot", "environment",
                                  "started_at", "restored_at", "order", "released", "arms"})
-    wire.require(receipt["schema"] == PAIR_SCHEMA and receipt["host"] == "bazelbox-04"
-                 and receipt["released"] is True, "pair requires a restored bazelbox-04 lease")
+    wire.require(receipt["schema"] == PAIR_SCHEMA and receipt["host"] == i9_host()
+                 and receipt["released"] is True, "pair requires a restored lease on the configured i9 host")
     wire.uuid(receipt["lease"], "pair lease")
     wire.uuid(receipt["boot"], "host boot")
     wire.digest(receipt["environment"], "measurement environment")

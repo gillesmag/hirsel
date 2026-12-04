@@ -123,7 +123,7 @@ def main():
     record.add_argument("head")
     record.add_argument("--outcome", choices=("complete", *FAILURES), required=True)
     record.add_argument("pairs", type=Path, nargs="*")
-    run = sub.add_parser("run", help="acquire five staged windows on bazelbox-04")
+    run = sub.add_parser("run", help="acquire five staged windows on the reserved i9 host")
     run.add_argument("state", type=Path)
     run.add_argument("night")
     run.add_argument("base")

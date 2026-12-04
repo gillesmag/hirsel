@@ -214,12 +214,15 @@ Prepare them outside the measurement lease. A pair plan names its UUID,
 `base` and `head` commits, `base/head` or `head/base` order, and the
 existing CPU 4 reservation. Each arm pins the two kit locations, source
 commits, action and output tree digests, original executions and kit manifest
-SHA-256s. Run `perf_pair.py pair ... --preflight` before proposing a window.
+SHA-256s. Set `HIRSEL_I9_HOST` to the operator-approved i9's short hostname
+for plan preflight, acquisition, and receipt validation. Run
+`perf_pair.py pair ... --preflight` before proposing a window.
 
 `tools/perf-i9-lease PLAN EVIDENCE` uses the approved operator path on the
 reserved i9 host. Set `HIRSEL_I9_SCHEDULER_ADDRESS` to the operator-configured
-scheduler address. The wrapper verifies the exact idle executor registration under
-`box.lock`, arms restoration and pauses task admission. The timed scope
+scheduler address and `HIRSEL_I9_LOCK` to the absolute path of the existing
+shared box lock. The wrapper takes that lock, verifies the exact idle executor
+registration, arms restoration and pauses task admission. The timed scope
 follows the existing slice and 2 GiB process limit. The wrapper verifies
 that task admission resumed before publishing the restoration receipt.
 The host owner coordinates live windows.

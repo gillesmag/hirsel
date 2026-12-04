@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acquire one nightly performance pair under bazelbox-04 operator custody."""
+"""Acquire one nightly performance pair under reserved i9 host operator custody."""
 
 import argparse
 import fcntl
@@ -17,13 +17,11 @@ import time
 
 from lib.atomic import atomic_write_json, utc_now
 from perf_board import wire
-from perf_board.nightly import LEASE_SECONDS
+from perf_board.nightly import LEASE_SECONDS, i9_host
 
 ROOT = Path(__file__).resolve().parents[1]
 ACQUIRE = ROOT / "bench/awfy/perf_pair.py"
 UNIT = "kiln-executor.service"
-HOST = "bazelbox-04"
-PREFIX = f"kiln-{HOST}-"
 TLS = Path("/etc/kiln-executor/tls")
 ACQUISITION_SECONDS = 1030
 WATCHDOG_SECONDS = 1100
@@ -38,10 +36,11 @@ def scheduler_address():
 
 
 def admin(path, *, post=False):
+    host = i9_host()
     flags = ["-X", "POST"] if post else []
     scheduler = f"https://{scheduler_address()}:8444/admin/scheduler/MAIN_SCHEDULER"
     return call("sudo", "-n", "curl", "--max-time", "4", "-fsS", "--cacert", str(TLS / "ca.crt"),
-                "--cert", str(TLS / f"worker-{HOST}.crt"), "--key", str(TLS / f"worker-{HOST}.key"),
+                "--cert", str(TLS / f"worker-{host}.crt"), "--key", str(TLS / f"worker-{host}.key"),
                 *flags, scheduler + path)
 
 
@@ -52,11 +51,13 @@ def set_drain(worker_id, *, drained):
 
 
 def find_worker():
-    matching = [worker for worker in json.loads(admin("/workers")) if worker["id"].startswith(PREFIX)]
+    host = i9_host()
+    prefix = f"kiln-{host}-"
+    matching = [worker for worker in json.loads(admin("/workers")) if worker["id"].startswith(prefix)]
     if len(matching) != 1:
-        raise ValueError(f"{HOST}: expected one executor registration, got {len(matching)}")
+        raise ValueError(f"{host}: expected one executor registration, got {len(matching)}")
     worker = matching[0]
-    if re.fullmatch(PREFIX + r"[0-9a-f-]{36}", worker["id"]) is None:
+    if re.fullmatch(prefix + r"[0-9a-f-]{36}", worker["id"]) is None:
         raise ValueError("unexpected executor registration identity")
     return worker
 
@@ -71,7 +72,7 @@ def mainpid():
         raise ValueError("executor has no established connection to kiln-cache")
     journal = call("sudo", "-n", "journalctl", "-u", UNIT, f"_PID={pid}", "-g",
                    "Worker registered with scheduler", "-n", "1", "--no-pager", "-o", "cat")
-    seen = re.findall(PREFIX + r"[0-9a-f-]{36}", journal)
+    seen = re.findall(f"kiln-{i9_host()}-" + r"[0-9a-f-]{36}", journal)
     if len(seen) != 1:
         raise ValueError("current executor process does not identify its scheduler registration")
     return pid, seen[0]
@@ -112,7 +113,7 @@ def restore(marker):
         worker = verify(owner, drained=False)
         wire.require(time.monotonic() <= lease["deadline"], "executor restored after the 20-minute lease")
         atomic_write_json(marker.parent / "restoration.json", {
-            "lease": lease["id"], "host": HOST, "restored_at": utc_now(), "released": True,
+            "lease": lease["id"], "host": i9_host(), "restored_at": utc_now(), "released": True,
             "worker_id": worker["id"],
         })
         marker.unlink()
@@ -136,6 +137,9 @@ def interrupted(signum, _frame):
 
 
 def lease_pair(plan, destination, expected_plan=None):
+    lock_path = Path(os.environ.get("HIRSEL_I9_LOCK", ""))
+    wire.require(lock_path.is_absolute(), "HIRSEL_I9_LOCK must point to the existing shared box lock")
+    host_env = f"--setenv=HIRSEL_I9_HOST={i9_host()}"
     raw = plan.read_bytes()
     plan_hash = sha256(raw).hexdigest()
     if expected_plan is not None:
@@ -143,7 +147,7 @@ def lease_pair(plan, destination, expected_plan=None):
     request = wire.decode(raw)
     lease = wire.uuid(request["lease"], "pair lease")
     unit = measure_unit(lease)
-    with Path("/workspace/tmp/box.lock").open("a") as lock:
+    with lock_path.open("r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         pid, worker_id = mainpid()
         owner = {"pid": pid, "id": worker_id}
@@ -160,7 +164,7 @@ def lease_pair(plan, destination, expected_plan=None):
         # It runs only if the exclusive lease created an ownership record.
         call("sudo", "-n", "systemd-run", "--quiet", f"--unit={unit}-restore", f"--on-active={WATCHDOG_SECONDS}s",
              "--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=85s", f"--uid={os.getuid()}",
-             f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}",
+             f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}", host_env,
              "--working-directory=" + str(ROOT), sys.executable, str(Path(__file__)), "--restore-owned", marker)
         for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, interrupted)
@@ -178,7 +182,7 @@ def lease_pair(plan, destination, expected_plan=None):
                 "--property=MemoryMax=8G", "--property=MemorySwapMax=0", "--property=Delegate=yes",
                 "--property=DelegateSubgroup=guest", "--property=AmbientCapabilities=CAP_PERFMON",
                 "--property=NoNewPrivileges=yes", "--property=TimeoutStopSec=15s",
-                f"--property=RuntimeMaxSec={remaining}s", "--setenv=PYTHONDONTWRITEBYTECODE=1",
+                f"--property=RuntimeMaxSec={remaining}s", "--setenv=PYTHONDONTWRITEBYTECODE=1", host_env,
                 f"--uid={os.getuid()}", f"--working-directory={ROOT}", sys.executable, ACQUIRE, "pair",
                 plan, acquisition, "--lease-start", started_at, "--plan-sha256", plan_hash,
             )
@@ -209,9 +213,9 @@ if __name__ == "__main__":
     parser.add_argument("plan", type=Path, nargs="?")
     parser.add_argument("evidence", type=Path, nargs="?")
     args = parser.parse_args()
-    if socket.gethostname() != HOST:
-        raise SystemExit(f"lease is reserved for {HOST}")
     try:
+        host = i9_host()
+        wire.require(socket.gethostname() == host, f"lease is reserved for {host}")
         if args.preflight:
             pid, worker_id = mainpid()
             worker = verify({"id": worker_id, "pid": pid}, drained=False)
