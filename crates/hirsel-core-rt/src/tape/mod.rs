@@ -16,6 +16,7 @@
 mod arguments;
 pub(crate) mod clock_grants;
 mod close_replay;
+pub(crate) mod dir_grants;
 mod dispatch;
 mod error;
 mod exec;

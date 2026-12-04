@@ -13,9 +13,9 @@ mod net;
 pub(crate) mod payload;
 mod quiet;
 use calls::{Calls, PortCall, collect, settle};
+use cells::{Cells, cell, live, provide_port};
 #[cfg(feature = "record")]
-pub(crate) use cells::live_clock;
-use cells::{Cells, cell, live};
+pub(crate) use cells::{dir_mount, live_clock};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
 use wake::{ready_all, ready_servers};
@@ -74,6 +74,8 @@ struct ProcessCell {
 struct Port {
     vocab: Vocab,
     root: u64,
+    #[cfg(feature = "record")]
+    mount: Option<crate::tape::dir_grants::Mount>,
     grants: BTreeSet<u64>,
     first_call: u64,
     derived_words: Vec<host_file::CellWords>,
@@ -1012,8 +1014,6 @@ fn empty_request(operation: u8, handle: u64, site: u64) -> Request {
         site,
     }
 }
-
-use cells::provide_port;
 
 /// # Safety
 /// Context is running.

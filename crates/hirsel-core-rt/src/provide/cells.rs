@@ -93,6 +93,27 @@ pub(crate) fn live_clock(provider: &Provider, generation: u64) -> bool {
     live(provider.state, generation)
 }
 
+/// A root Dir resolves to a mount only while its exact cell generation lives.
+/// A derived directory has a different handle and cannot name the root mount.
+#[cfg(feature = "record")]
+pub(crate) fn dir_mount(
+    provider: &Provider,
+    generation: u64,
+) -> Option<crate::tape::dir_grants::Mount> {
+    if !owns(provider) || generation == 0 {
+        return None;
+    }
+    // SAFETY: the cell provider's slot is pinned for the run.
+    let Cell::Port(port) = (unsafe { cell(provider.state) }) else {
+        return None;
+    };
+    let port = lock(port);
+    if port.vocab != Vocab::Dir || port.root != generation || !live(provider.state, generation) {
+        return None;
+    }
+    port.mount
+}
+
 impl Cells {
     pub(super) fn for_run(run: &hirsel_rt_host::host_file::RunGrants) -> &Self {
         let state: &dyn std::any::Any = &**run.cells.get_or_init(|| Box::<Self>::default());
@@ -482,6 +503,15 @@ pub(super) unsafe fn provide_port(
         Ok(provider) => provider,
         Err(refused) => return refused,
     };
+    #[cfg(feature = "record")]
+    if vocab == Vocab::Dir {
+        let mount = crate::tape::dir_grants::created();
+        // SAFETY: the newly admitted port belongs to this task's limit.
+        let Cell::Port(port) = (unsafe { cell(provider.0.state) }) else {
+            unreachable!("provide_port allocated a port");
+        };
+        lock(port).mount = mount;
+    }
     cells.designate_with_terminal(files, provider, Some(CLOSE_SERVED), terminal)
 }
 

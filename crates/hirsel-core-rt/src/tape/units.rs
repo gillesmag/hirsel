@@ -23,6 +23,7 @@ pub(super) struct Takes {
     /// In-operation take points reached since the unit's last event.
     pub(super) count: u64,
     events: u64,
+    pub(super) dir_mounts: u64,
     pub(super) virtual_clocks: BTreeMap<clock_grants::Home, clock_grants::Binding>,
     pub(super) clock_hands: BTreeMap<(usize, u64), usize>,
     pub(super) local_clock_sources: BTreeMap<usize, Inner>,

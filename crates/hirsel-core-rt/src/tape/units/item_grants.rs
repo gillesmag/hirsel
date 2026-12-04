@@ -104,6 +104,7 @@ impl Designation {
 const UNGRANTED: &str = "a value holds a capability not granted through the recording";
 const VIRTUAL: &str =
     "a value holds a capability of virtual construction, whose snapshot this build does not write";
+const SERVED_DIR: &str = "a value holds a served Dir whose calls this build does not record";
 const NARROWED: &str =
     "a value holds a narrowed capability whose grant this build does not snapshot";
 const HOST_SIZE: &str = "a value holds an Env or Cred capability whose snapshot a tape cannot hold";
@@ -193,7 +194,13 @@ unsafe fn grant(
         // SAFETY: a registry's grant provider is pinned for the run.
         let provider = unsafe { &*grant.provider };
         if !dispatch::owns(provider) {
-            return Err(VIRTUAL);
+            return Err(
+                if crate::provide::dir_mount(provider, grant.handle).is_some() {
+                    SERVED_DIR
+                } else {
+                    VIRTUAL
+                },
+            );
         }
         if let Some(&kind) = registry.run_grants().host_grants.lock().unwrap().get(&word) {
             return host(provider, grant.handle, kind);
