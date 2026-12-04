@@ -773,7 +773,7 @@ fn work(
     let fetch = nanos(start);
     let recipe = admitted.release().recipe();
     let root = admitted.release().root();
-    let summary = match summary(ad, recipe, approvals.old.as_deref()) {
+    let summary = match summary(ad, admitted.release(), approvals.old.as_deref()) {
         Ok(summary) => Summary {
             gate: green,
             ..summary
@@ -781,7 +781,7 @@ fn work(
         Err(why) => return fail(why),
     };
     if let Some(hub) = &hub
-        && let Err(why) = hub.check(admitted.release(), &summary.grants.added)
+        && let Err(why) = hub.check(admitted.release(), &summary.bindings)
     {
         return fail(why);
     }
@@ -901,8 +901,14 @@ fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {
         .map_err(|e| Failure::Invalid(format!("old assembly: {e}")))
 }
 
-fn summary(ad: &Admission, recipe: &Recipe, old: Option<&[u8]>) -> Result<Summary, Failure> {
+fn summary(
+    ad: &Admission,
+    release: &RuntimeRelease,
+    old: Option<&[u8]>,
+) -> Result<Summary, Failure> {
+    let recipe = release.recipe();
     let mut summary = Summary {
+        bindings: release.entry_bindings().map_err(Failure::Invalid)?,
         root_limit: recipe.launch.root_limit,
         target: recipe.launch.target.clone(),
         n_place: recipe.launch.n_place,

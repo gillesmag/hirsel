@@ -507,6 +507,13 @@ fn session_vectors() {
                         added: vec!["Clock".into()],
                         removed: vec!["Dir=a".into()],
                     },
+                    bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
+                        kind: hirsel_core_ir::release_recipe::GrantKind::Clock,
+                        slot: 3,
+                        param: "clock".into(),
+                        values: vec!["Clock".into()],
+                        policy: None,
+                    }],
                     target: "t".into(),
                     n_place: 3,
                     sizing: None,
@@ -514,7 +521,7 @@ fn session_vectors() {
                 },
                 "l".into(),
             ),
-            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d61010000007403000000000000000000000000000000010000006c",
+            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d6101000000020000000300000005000000636c6f636b0100000005000000436c6f636b00000000010000007403000000000000000000000000000000010000006c",
         ),
         (
             Event::Admitted(
@@ -527,6 +534,13 @@ fn session_vectors() {
                         added: vec!["Clock".into()],
                         removed: vec!["Dir=a".into()],
                     },
+                    bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
+                        kind: hirsel_core_ir::release_recipe::GrantKind::Clock,
+                        slot: 3,
+                        param: "clock".into(),
+                        values: vec!["Clock".into()],
+                        policy: None,
+                    }],
                     target: "t".into(),
                     n_place: 3,
                     sizing: None,
@@ -538,7 +552,7 @@ fn session_vectors() {
                 },
                 "l".into(),
             ),
-            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d61010000007403000000000000000100000001000000aa01000000bb01000000cc00000000010000006c",
+            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d6101000000020000000300000005000000636c6f636b0100000005000000436c6f636b00000000010000007403000000000000000100000001000000aa01000000bb01000000cc00000000010000006c",
         ),
         (
             Event::Assembled(attempt(), (0..32).collect(), vec![0xdd; 32], 5, 6),

@@ -1,8 +1,8 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
 use crate::operator::{
-    ClassLine, ClassTemplate, Disposal, Forward, Front, FrontChallenge, FrontName, OpenLine,
-    Record, Registration,
+    ClassLine, ClassTemplate, Disposal, FixedLine, Forward, Front, FrontChallenge, FrontName,
+    OpenKind, OpenLine, Record, Registration,
 };
 use hirsel_config_schema::{
     Config,
@@ -545,7 +545,7 @@ impl Declaration {
         let recipe = row["recipe"].as_str().map(str::to_owned);
         let mut classes = Vec::new();
         for class in deploy.places {
-            let (param, template, grants, children, memory, retire) = match class {
+            let (param, template, children, memory, retire) = match class {
                 h::DeployClass::Class {
                     param,
                     template,
@@ -559,19 +559,12 @@ impl Declaration {
                         .and_then(hex::decode)
                         .and_then(|b| b.try_into().ok())
                         .ok_or("invalid class template recipe")?;
-                    let package =
-                        h::Package::from_value(&child["package"]).expect("checked template");
-                    let grants = lines(
-                        package
-                            .program
-                            .expect("checked Program")
-                            .grants
-                            .unwrap_or_default(),
-                    );
                     (
                         param,
-                        ClassTemplate::Fixed(digest),
-                        grants,
+                        ClassTemplate::Fixed(FixedLine {
+                            recipe: digest,
+                            bindings: Vec::new(),
+                        }),
                         children,
                         memory_bytes,
                         retire,
@@ -589,20 +582,26 @@ impl Declaration {
                     let package =
                         h::Package::from_value(&child["package"]).expect("checked template");
                     let package_roots = pins(&package)?;
-                    let grants = lines(
-                        package
-                            .program
-                            .expect("checked Program")
-                            .grants
-                            .unwrap_or_default(),
-                    );
+                    let kinds = package
+                        .program
+                        .expect("checked Program")
+                        .grants
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|g| match g {
+                            G::Clock => Ok(OpenKind::Clock),
+                            G::Random => Ok(OpenKind::Random),
+                            G::Tasks => Ok(OpenKind::Tasks),
+                            other => Err(format!("invalid open class grant {}", grant(other))),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     (
                         param,
                         ClassTemplate::Open(OpenLine {
                             package_roots,
                             templates,
+                            kinds,
                         }),
-                        grants,
                         children,
                         memory_bytes,
                         retire,
@@ -612,7 +611,6 @@ impl Declaration {
             classes.push(ClassLine {
                 param,
                 template,
-                grants,
                 children,
                 memory,
                 retire: match retire {

@@ -15,7 +15,7 @@ use class_install::serving_recipe_from_root;
 #[path = "place_image/runtime.rs"]
 mod runtime;
 use runtime::launch_plan;
-pub use runtime::{read_packed_launch, read_serve_services};
+pub use runtime::{read_packed_launch, read_serve_bindings, read_serve_services};
 #[path = "place_image/describe.rs"]
 mod describe;
 

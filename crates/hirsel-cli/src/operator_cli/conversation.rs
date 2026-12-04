@@ -8,9 +8,7 @@ use super::{
     wait::Wait,
 };
 use crate::launcher::session::{Attempt, Wire};
-use crate::operator::{
-    Answer, Ask, ClassTemplate, DeployPlan, Forward, FrontChallenge, Needed, Pause, Phase,
-};
+use crate::operator::{Answer, Ask, DeployPlan, Forward, FrontChallenge, Needed, Pause, Phase};
 use hirsel_core_driver::code_admission::{ObjectKind, read_stored_recipe};
 use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
@@ -38,7 +36,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
         "trusted":g.trusted,"memory_bytes":g.memory.map(|v|v.to_string()),"args":g.args,
         "package_roots":g.packages.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),
         "recording":g.record.as_ref().map(|r|json!({"dir":r.dir,"retention_seconds":r.retention_s.to_string()})),
-        "places":g.classes.iter().map(|c|json!({"param":c.param,"template":match &c.template{ClassTemplate::Fixed(r)=>Some(hex::encode(r)),ClassTemplate::Open(_)=>None},"open":match &c.template{ClassTemplate::Fixed(_)=>None,ClassTemplate::Open(o)=>Some(json!({"package_roots":o.package_roots.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),"templates":o.templates}))},"grants":c.grants,"children":c.children,"memory_bytes":c.memory.map(|v|v.to_string()),"retire":super::preview::disposal_name(c.retire)})).collect::<Vec<_>>(),
+        "places":g.classes.iter().map(|class| super::preview::class_json(class, false)).collect::<Vec<_>>(),
         "fronts":g.fronts.iter().map(|front| {
             let names: Vec<_> = front.names.iter().map(|name| {
                 let challenge = match name.challenge.as_ref() {

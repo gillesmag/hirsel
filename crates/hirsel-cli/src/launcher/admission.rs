@@ -2,6 +2,9 @@
 //! and assemble"): what an `Admit` verifies, the host's approvals, the `Admitted` summary
 //! with the law gate's green verdict, and why an admission failed.
 use super::{Grants, Reader, Wire, Writer, malformed};
+use hirsel_core_driver::native::recipe_grants::EntryBinding;
+use hirsel_core_ids::ContentHash;
+use hirsel_core_ir::release_recipe::GrantKind;
 use std::io;
 
 /// What an admission verifies: a root R with its encoded recipe and objects requested via Need; a
@@ -79,6 +82,7 @@ pub(crate) struct Summary {
     pub(crate) root_limit: u64,
     pub(crate) old_root_limit: u64,
     pub(crate) grants: Grants,
+    pub(crate) bindings: Vec<EntryBinding>,
     pub(crate) target: String,
     pub(crate) n_place: u64,
     /// The law gate's green verdict when the admission ran it.
@@ -206,11 +210,54 @@ impl Wire for Input {
     }
 }
 
+impl Wire for EntryBinding {
+    fn put(&self, w: &mut Writer) {
+        w.u32(self.kind as u32);
+        w.u32(self.slot);
+        w.bytes(self.param.as_bytes());
+        w.strings(&self.values);
+        w.option(&self.policy, |w, hash| w.bytes(&hash.0));
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        let kind = u8::try_from(r.u32()?)
+            .ok()
+            .and_then(GrantKind::from_tag)
+            .ok_or_else(|| malformed("binding kind"))?;
+        Ok(Self {
+            kind,
+            slot: r.u32()?,
+            param: r.string()?,
+            values: r.strings()?,
+            policy: r.option(|r| {
+                r.bytes()?
+                    .try_into()
+                    .map(ContentHash)
+                    .map_err(|_| malformed("binding policy hash"))
+            })?,
+        })
+    }
+}
+
+impl Wire for Vec<EntryBinding> {
+    fn put(&self, w: &mut Writer) {
+        w.len(self.len());
+        for binding in self {
+            binding.put(w);
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        (0..r.u32()?).map(|_| EntryBinding::get(r)).collect()
+    }
+}
+
 impl Wire for Summary {
     fn put(&self, w: &mut Writer) {
         w.u64(self.root_limit);
         w.u64(self.old_root_limit);
         self.grants.put(w);
+        self.bindings.put(w);
         w.bytes(self.target.as_bytes());
         w.u64(self.n_place);
         w.option(&self.gate, |w, green| {
@@ -225,6 +272,7 @@ impl Wire for Summary {
             root_limit: r.u64()?,
             old_root_limit: r.u64()?,
             grants: Grants::get(r)?,
+            bindings: Vec::get(r)?,
             target: r.string()?,
             n_place: r.u64()?,
             gate: r.option(|r| {

@@ -13,8 +13,7 @@ use super::{
 use crate::{
     launcher::session::Wire,
     operator::{
-        Answer, Ask, ClassTemplate, Disposal, Forward, FrontChallenge, Input, Registration,
-        StackCondition,
+        Answer, Ask, ClassTemplate, Forward, FrontChallenge, Input, Registration, StackCondition,
     },
 };
 use hirsel_cli_args::{DeployOption as O, Request};
@@ -202,6 +201,18 @@ impl Inputs {
                     hirsel_core_driver::reachability::foreign_recording_refusal(&u.recipe)
             {
                 return Err(Failure::input("recording", why));
+            }
+        }
+        for class in &mut registration.classes {
+            if let ClassTemplate::Fixed(template) = &mut class.template {
+                let proof = upload.as_ref().ok_or_else(|| {
+                    Failure::input("template", "a Fixed class requires an attested code store")
+                })?;
+                template
+                    .resolve_bindings(&proof.store, proof.limits.recipe_bytes)
+                    .map_err(|why| {
+                        Failure::input("template", format!("Places `{}`: {why}", class.param))
+                    })?;
             }
         }
         let assets = if declaration.assets.is_empty() || self.rollback.is_some() {
@@ -752,27 +763,7 @@ fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
         })),
         "pitr_days": g.pitr_days,
         "spread": spread,
-        "places": g.classes.iter().map(|c| json!({
-            "param": c.param,
-            "template": match &c.template {
-                ClassTemplate::Fixed(r) => Some(hex::encode(r)),
-                ClassTemplate::Open(_) => None,
-            },
-            "open": match &c.template {
-                ClassTemplate::Fixed(_) => None,
-                ClassTemplate::Open(o) => Some(json!({
-                    "package_roots": o.package_roots.iter().map(|v| hex::encode(v)).collect::<Vec<_>>(),
-                    "templates": o.templates,
-                })),
-            },
-            "grants": c.grants,
-            "children": c.children.to_string(),
-            "memory_bytes": c.memory.map(|v| v.to_string()),
-            "retire": match c.retire {
-                Disposal::Keep => "keep",
-                Disposal::Delete => "delete",
-            },
-        })).collect::<Vec<_>>(),
+        "places": g.classes.iter().map(|class| super::preview::class_json(class, true)).collect::<Vec<_>>(),
         "fronts": g.fronts.iter().map(|front| {
             let names: Vec<_> = front.names.iter().map(|name| {
                 let challenge = match name.challenge.as_ref() {

@@ -2,9 +2,54 @@
 //! and the refusals of an entry's grants that do not match its parameters.
 use super::selection;
 use super::{EntryParameter, NativeOptions, NativeStop};
+use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind, Recipe};
 use hirsel_pkg::grant::{GRANT_NAMES, kind};
 use std::collections::BTreeSet;
+
+/// The authority bound to one named parameter of a recipe's Serve entry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntryBinding {
+    pub kind: GrantKind,
+    pub slot: u32,
+    pub param: String,
+    pub values: Vec<String>,
+    pub policy: Option<ContentHash>,
+}
+
+pub(super) fn entry_bindings(
+    recipe: &Recipe,
+    parameters: &[EntryParameter],
+) -> Result<Vec<EntryBinding>, String> {
+    let grants = &recipe.launch.grants;
+    if parameters.len() != grants.len() {
+        return Err("grant bindings do not match Serve parameters".into());
+    }
+    let mut bindings = Vec::new();
+    for (slot, (grant, parameter)) in grants.iter().zip(parameters).enumerate() {
+        let kind = if parameter.foreign_interface().is_some() {
+            Some(GrantKind::Foreign as u8)
+        } else {
+            hirsel_pkg::grant::kind_of_type(&parameter.ty)
+        };
+        if grant.ordinal as usize != slot || kind != Some(grant.kind as u8) {
+            return Err(format!(
+                "invalid recipe binding for parameter {}",
+                parameter.name
+            ));
+        }
+        if grant.kind != GrantKind::Args && !grant.values.is_empty() {
+            bindings.push(EntryBinding {
+                kind: grant.kind,
+                slot: grant.ordinal,
+                param: parameter.name.clone(),
+                values: grant.values.clone(),
+                policy: grant.policy,
+            });
+        }
+    }
+    Ok(bindings)
+}
 
 pub(super) fn grant_name(kind: GrantKind) -> &'static str {
     GRANT_NAMES[kind as usize]

@@ -16,6 +16,22 @@ use std::sync::Arc;
 mod wire;
 include!(concat!(env!("OUT_DIR"), "/operator_wire.rs"));
 
+impl FixedLine {
+    pub(crate) fn resolve_bindings(
+        &mut self,
+        code: &hirsel_core_driver::code_store::CodeStore,
+        recipe_limit: usize,
+    ) -> io::Result<()> {
+        use hirsel_core_driver::code_admission::read_stored_recipe;
+        use hirsel_core_driver::native::recipe_build::read_serve_bindings;
+        use hirsel_core_ids::ContentHash;
+
+        let recipe = read_stored_recipe(code, ContentHash(self.recipe), Some(recipe_limit))?;
+        self.bindings = read_serve_bindings(code, &recipe).map_err(io::Error::other)?;
+        Ok(())
+    }
+}
+
 impl TryFrom<Input> for BeginInput {
     type Error = &'static str;
     fn try_from(input: Input) -> Result<Self, Self::Error> {

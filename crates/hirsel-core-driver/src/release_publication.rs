@@ -49,7 +49,8 @@ mod place_revisions;
 #[cfg(unix)]
 pub use place_image::ServingInput;
 pub use place_image::{
-    EvaluatorPlace, ServingExecutor, packed_module, read_packed_launch, read_serve_services,
+    EvaluatorPlace, ServingExecutor, packed_module, read_packed_launch, read_serve_bindings,
+    read_serve_services,
 };
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]

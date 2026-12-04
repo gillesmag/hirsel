@@ -13,6 +13,15 @@ impl crate::code_admission::RuntimeRelease {
         matches!(main.role, Role::Serve(wire::Serve::Place(_)))
     }
 
+    /// The bound grants and their names from the admitted Serve declaration.
+    pub fn entry_bindings(&self) -> Result<Vec<super::recipe_grants::EntryBinding>, String> {
+        let main = self.recipe().serve().ok_or("recipe lacks a Serve export")?;
+        bindings_from_serve_annex(
+            self.recipe(),
+            &self.closure.export.units[&main.identity].annex,
+        )
+    }
+
     /// Executor selection from the runtime verifier's checked serving annex.
     pub fn serving_plan(
         &self,
@@ -204,6 +213,23 @@ pub(super) fn project_place(
         units,
         addresses: Arc::new(addresses),
     })
+}
+
+/// The bound grants and parameter names committed by a pinned recipe and its Serve annex.
+pub fn read_serve_bindings(
+    code: &CodeStore,
+    recipe: &Recipe,
+) -> Result<Vec<super::recipe_grants::EntryBinding>, String> {
+    let (_, annex) = read_serve_entry(code, recipe)?;
+    bindings_from_serve_annex(recipe, &annex)
+}
+
+fn bindings_from_serve_annex(
+    recipe: &Recipe,
+    annex: &Annex,
+) -> Result<Vec<super::recipe_grants::EntryBinding>, String> {
+    let parameters = annex.1.as_deref().ok_or("Serve lacks startup parameters")?;
+    super::recipe_grants::entry_bindings(recipe, parameters)
 }
 
 /// Read the launcher `Services` declared by `recipe`'s Serve entry directly from

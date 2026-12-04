@@ -143,6 +143,9 @@ impl<'a> Schema<'a> {
                     "launcher.Attempt" => "Attempt".into(),
                     "launcher.Group" => "Group".into(),
                     "launcher.Grants" => "Grants".into(),
+                    "launcher.Binding" => {
+                        "hirsel_core_driver::native::recipe_grants::EntryBinding".into()
+                    }
                     "launcher.Wanted" => "Needed".into(),
                     "places.Fates" => "Fates".into(),
                     "runner.EdgePolicy" => "hirsel_config_schema::pkg_v1::EdgePolicy".into(),
@@ -171,6 +174,7 @@ impl<'a> Schema<'a> {
                 let ty = match (name, field, ty.as_str()) {
                     ("Registration", "packages", "Vec<Vec<u8>>")
                     | ("OpenLine", "package_roots", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
+                    ("FixedLine", "recipe", "Vec<u8>") => "[u8; 32]".into(),
                     _ => ty,
                 };
                 (field, ty)
@@ -349,8 +353,6 @@ impl<'a> Schema<'a> {
                             | ("StackRollbackAction", "RollbackRelease", "Registration") => {
                                 format!("Box<{ty}>")
                             }
-                            // A fixed class template is a 32-byte recipe hash.
-                            ("ClassTemplate", "FixedTemplate", "Vec<u8>") => "[u8; 32]".into(),
                             _ => ty,
                         }
                     })

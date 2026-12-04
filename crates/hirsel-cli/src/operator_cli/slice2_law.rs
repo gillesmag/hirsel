@@ -353,8 +353,16 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
             packages: vec![],
             classes: vec![ClassLine {
                 param: "tenants".into(),
-                template: ClassTemplate::Fixed([0xab; 32]),
-                grants: vec!["Clock".into()],
+                template: ClassTemplate::Fixed(crate::operator::FixedLine {
+                    recipe: [0xab; 32],
+                    bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
+                        kind: hirsel_core_ir::release_recipe::GrantKind::Clock,
+                        slot: 0,
+                        param: "clock".into(),
+                        values: vec!["Clock".into()],
+                        policy: None,
+                    }],
+                }),
                 children: 16,
                 memory: Some(67_108_864),
                 retire: Disposal::Keep,

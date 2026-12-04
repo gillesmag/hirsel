@@ -3,7 +3,9 @@ use super::{
     Failure, PublishChild, PublishLimits, RuntimeRelease, Source, Tree, TreeLimits, bounded,
     submitted,
 };
+use crate::operator::OpenKind;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
+use hirsel_core_driver::native::recipe_grants::EntryBinding;
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ir::release_recipe::GrantKind;
 use std::path::{Path, PathBuf};
@@ -39,7 +41,7 @@ pub(in crate::launcher) type Image = (u64, u64, Vec<u8>);
 
 pub(in crate::launcher) fn check_grants(
     requested: &[String],
-    bindings: &[String],
+    bindings: &[EntryBinding],
     directories: &[String],
 ) -> Result<(), Failure> {
     if !directories.is_empty() && directories != ["."] {
@@ -47,9 +49,22 @@ pub(in crate::launcher) fn check_grants(
             "the template may bind only its own Store directory, Dir=.".into(),
         ));
     }
+    let allowed = requested
+        .iter()
+        .map(|name| {
+            OpenKind::parse(name)
+                .ok_or_else(|| Failure::Invalid(format!("invalid open template grant {name}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     for bind in bindings {
-        if bind != "Dir=." && !requested.contains(bind) {
-            return Err(Failure::Denied(format!("the template binds {bind}")));
+        if bind.kind == GrantKind::Dir && bind.values.as_slice() == ["."] {
+            continue;
+        }
+        if !OpenKind::for_grant(bind.kind).is_some_and(|kind| allowed.contains(&kind)) {
+            return Err(Failure::Denied(format!(
+                "the template binds {:?}",
+                bind.kind
+            )));
         }
     }
     Ok(())
@@ -59,7 +74,7 @@ impl Hub<'_> {
     pub(super) fn check(
         &self,
         release: &RuntimeRelease,
-        bindings: &[String],
+        bindings: &[EntryBinding],
     ) -> Result<(), Failure> {
         let recipe = release.recipe();
         if recipe.has_foreign() {

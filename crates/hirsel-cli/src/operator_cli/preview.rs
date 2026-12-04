@@ -1,7 +1,8 @@
 //! Semantic facts projected from the operator protocol.
 use crate::launcher::session::Grants;
 use crate::operator::{
-    Decision, DecisionStage, Disposal, EntryChange, HeldBy, HeldFate, Migration, Preview,
+    ClassLine, ClassTemplate, Decision, DecisionStage, Disposal, EntryChange, HeldBy, HeldFate,
+    Migration, Preview,
 };
 use hirsel_core_ids::hex;
 
@@ -10,6 +11,58 @@ pub(super) fn disposal_name(disposal: Disposal) -> &'static str {
         Disposal::Keep => "keep",
         Disposal::Delete => "delete",
     }
+}
+
+pub(super) fn class_json(class: &ClassLine, string_counts: bool) -> serde_json::Value {
+    use hirsel_core_ir::release_recipe::GrantKind;
+    use serde_json::json;
+
+    let (template, open, grants) = match &class.template {
+        ClassTemplate::Fixed(line) => {
+            let grants = line
+                .bindings
+                .iter()
+                .map(|binding| {
+                    let name = hirsel_pkg::grant::GRANT_NAMES[binding.kind as usize];
+                    match binding.kind {
+                        GrantKind::Secret | GrantKind::Cred => {
+                            format!("{name}:{}={}", binding.param, binding.values.join(" "))
+                        }
+                        GrantKind::Dir
+                        | GrantKind::Env
+                        | GrantKind::Exec
+                        | GrantKind::Foreign
+                        | GrantKind::Loader
+                        | GrantKind::Net => {
+                            format!("{name}={}", binding.values.join(";"))
+                        }
+                        _ => name.to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            (Some(hex::encode(&line.recipe)), None, grants)
+        }
+        ClassTemplate::Open(line) => (
+            None,
+            Some(json!({
+                "package_roots": line.package_roots.iter().map(|v| hex::encode(v)).collect::<Vec<_>>(),
+                "templates": line.templates,
+            })),
+            line.kinds
+                .iter()
+                .map(|kind| kind.name().to_owned())
+                .collect(),
+        ),
+    };
+    json!({
+        "param": class.param,
+        "template": template,
+        "open": open,
+        "grants": grants,
+        "children": if string_counts { json!(class.children.to_string()) } else { json!(class.children) },
+        "memory_bytes": class.memory.map(|v| v.to_string()),
+        "retire": disposal_name(class.retire),
+    })
 }
 
 /// The decision a held request awaits, as `hirsel op decide` and State print it.

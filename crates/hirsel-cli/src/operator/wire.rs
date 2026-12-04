@@ -97,6 +97,7 @@ list!(NodeReservation);
 list!(NodeAssignment);
 list!(ClassCount);
 list!(ClassLine);
+list!(super::OpenKind);
 list!(ClassRollout);
 list!(AssetFile);
 
@@ -388,5 +389,34 @@ mod tests {
             EdgePolicy::decode(&trailing).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+}
+
+impl super::OpenKind {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Clock => "Clock",
+            Self::Random => "Random",
+            Self::Tasks => "Tasks",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text {
+            "Clock" => Some(Self::Clock),
+            "Random" => Some(Self::Random),
+            "Tasks" => Some(Self::Tasks),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn for_grant(kind: hirsel_core_ir::release_recipe::GrantKind) -> Option<Self> {
+        use hirsel_core_ir::release_recipe::GrantKind;
+        match kind {
+            GrantKind::Clock => Some(Self::Clock),
+            GrantKind::Random => Some(Self::Random),
+            GrantKind::Tasks => Some(Self::Tasks),
+            _ => None,
+        }
     }
 }
