@@ -42,6 +42,7 @@ pkg_v1.Package(
         ("http-body.hirsel", "http"),
         ("http-ingress.hirsel", "http"),
         ("http-server.hirsel", "http"),
+        ("http-serving.hirsel", "http"),
         ("http.hirsel", "http"),
         ("http1.hirsel", "http1"),
         ("http_client.hirsel", "http_client"),

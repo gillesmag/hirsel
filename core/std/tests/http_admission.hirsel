@@ -217,3 +217,171 @@ fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         _ => false,
     }
 }
+
+type TestStatus: shareable + send {
+    code: u16
+}
+
+type TestPlan: shareable + send {
+    routes: Arc[router.Router[TestStatus]],
+    status: Arc[TestStatus]
+}
+
+fn selected_router(plan: TestPlan) -> Arc[router.Router[TestStatus]] noalloc {
+    arc.share(plan.routes)
+}
+
+fn selected_state(plan: TestPlan) -> Arc[TestStatus] noalloc {
+    arc.share(plan.status)
+}
+
+fn which_plan(_request: http.Request, _scratch: Region, mut _body: http.Responder,
+    selected: TestStatus) -> Result[http.Outcome, http.HandlerError] {
+    http.empty_reply(selected.code, false)
+}
+
+fn plan_stream(req: http.Request, _scratch: Region, mut body: http.Responder,
+    selected: TestStatus) -> Result[http.Outcome, http.HandlerError] waits {
+    let mut input: Bytes = list.with_capacity(1)
+    if http.read(mut body, mut input) != Ok(1) || input != b"x" {
+        return http.empty_reply(400, true)
+    }
+    Ok(Stream(stream.spec_contextual(req, selected.code,
+        stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192))?))
+}
+
+fn test_plan(code: u16, first: bool) -> Arc[TestPlan] {
+    let mut builder: router.Builder[TestStatus] = router.builder()
+    if first {
+        result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
+    }
+    let mut route = router.raw(plan_stream)
+    route.stream_bytes = Some(131072)
+    result.unwrap(router.add(mut builder, "POST", "/events", take route))
+    if !first {
+        result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
+        assert(router.set_admission(mut builder, "POST", "/events",
+            router.RouteAdmission(requests_max: Some(1), upgrades_max: None)))
+    }
+    arc.new(TestPlan(routes: arc.new(result.unwrap(router.build(take builder))),
+        status: arc.new(TestStatus(code))))
+}
+
+type StreamWitness: send {
+    epoch: u16,
+    entered: Sender[(u16, Sender[()])]
+}
+
+fn finish_stream(mut _state: ()) -> Result[Option[Bytes], ()] noalloc {
+    Ok(None)
+}
+
+fn witness_producer(take seed: stream.Seed, _c: Clock, take context: StreamWitness) waits {
+    let (release, gate): (Sender[()], Receiver[()]) = channel.new(1)
+    result.unwrap(channel.send(context.entered, (context.epoch, take release)))
+    result.unwrap(channel.receive(gate))
+    stream.produce_owned(take seed, (), finish_stream)
+}
+
+fn witness_driver(take job: stream.Work, take context: StreamWitness) waits {
+    stream.drive_contextual(take job, take context, witness_producer)
+}
+
+type PlannedServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks,
+    plans: Latest[TestPlan],
+    entered: Sender[(u16, Sender[()])],
+    retired: Sender[()],
+    stop: Receiver[u64]
+}
+
+fn plan_config() -> http.Config {
+    let mut cfg = admission_config()
+    cfg.streams_max = 1
+    cfg.http_max = 2
+    cfg.ip_sockets_max = 4
+    cfg.heartbeat_ms = 1000
+    cfg.out_cap = 512
+    cfg.state_max = 32
+    take cfg
+}
+
+fn run_plans(take job: PlannedServer) waits {
+    let PlannedServer(listener: take listener, c, tasks, plans: take plans, entered: take entered,
+        retired: take retired, stop: take stop) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let cfg = plan_config()
+    let (err, _) = provide.stderr(bytes 0, None)
+    let serving: http.PlanServing[TestPlan, TestStatus, StreamWitness, ()] = http.PlanServing(
+        routes: selected_router, state: selected_state, stream_bytes: 0, make_stream: fn(plan: Arc[
+        TestPlan]) -> Option[StreamWitness] {
+        Some(StreamWitness(epoch: plan.status.code, entered: channel.sender(entered)))
+    }, drive: witness_driver, retired: Some(scoped fn() {
+        result.unwrap(channel.try_send(retired, ()))
+    }), make_session: None)
+    result.unwrap(http.serve_planned(Listeners(take listeners, None), c, tasks, err, take cfg,
+        take plans, serving, Some(take stop)))
+}
+
+// expect: run published_plan_spans_head_and_promotion(network) = true
+fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let old = test_plan(201, true)
+    let root = latest.new(arc.share(old))
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (entered, observed): (Sender[(u16, Sender[()])], Receiver[(u16, Sender[()])]) = channel.new(
+        1)
+    let (retired, joined): (Sender[()], Receiver[()]) = channel.new(1)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let funding = option.unwrap(
+        http.planned_supervisor_bytes(plan_config(), 1, 0, None, Some(131072)))
+    let server = task.spawn(tasks, bytes funding, PlannedServer(listener: take listener, c, tasks,
+        plans: latest.handle(root), entered: take entered, retired: take retired, stop: take stop),
+        run_plans)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take left, take to_left) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut client = take left
+    let mut request = take to_left
+    let query = b"GET /plan HTTP/1.1\r\nHost: a\r\n\r\n"
+    send_request(mut request, query, until)
+    assert(status(mut client, until) == 201)
+    let (take right, take to_right) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut stream_input = take right
+    let mut upload = take to_right
+    send_request(mut upload,
+        b"POST /events HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+        until)
+    assert(status(mut stream_input, until) == 100)
+    latest.publish(root, test_plan(202, false))
+    send_request(mut request, query, until)
+    assert(status(mut client, until) == 202)
+    send_request(mut upload, b"x", until)
+    let (epoch, take release) = result.unwrap(channel.receive_until(observed, until))
+    assert(epoch == 201)
+    assert(status(mut stream_input, until) == 201)
+    // With the keep-alive still occupying one HTTP slot, a fresh accepted request
+    // proves the original HTTP child surrendered the other slot after promotion.
+    let (take third, take to_third) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut probe = take third
+    let mut to_probe = take to_third
+    send_request(mut to_probe, query, until)
+    assert(status(mut probe, until) == 202)
+    send_request(mut to_probe, b"POST /events HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\nx",
+        until)
+    assert(status(mut probe, until) == 503)
+    let remaining = match arc.try_unwrap(take old) {
+        Error(take held) => take held,
+        Ok(_) => fail("promoted stream released the head plan"),
+    }
+    result.unwrap(channel.send(release, ()))
+    result.unwrap(channel.receive_until(joined, until))
+    assert(match arc.try_unwrap(take remaining) {
+        Ok(plan) => plan.status.code == 201u16,
+        Error(_) => false,
+    })
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    true
+}

@@ -191,7 +191,13 @@ type Step =
     | Keep(u64, u64)
     | RepliedAndClose(RequestEnd)
     | CloseConnection(RequestEnd)
-    | MoveSocket(u64, Handover)
+    | MoveSocket(RouteLease, Handover)
+
+/// The route a promoted socket stays counted against, taken from the router its head bound.
+type RouteLease: send {
+    name: Arc[router.RouteName],
+    upgrades_max: Option[u64]
+}
 
 fn discard(take bytes_to_drop: Bytes) noalloc {}
 
@@ -525,9 +531,13 @@ fn notify_owned[S: send](hook: fn(S, RequestEnd) waits, state: Box[S], end: Requ
     hook(state, end)
 }
 
+fn route_lease[S: send](entry: router.Entry[S]) -> RouteLease noalloc {
+    RouteLease(name: arc.share(entry.name), upgrades_max: entry.admission.upgrades_max)
+}
+
 fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     meta: http_connection_fields.RequestHead, frame: Framing, peer: TransportPeer, mut out: Bytes,
-    cfg: Arc[Config], routes: Arc[router.Router[S]], mut state: Option[E],
+    cfg: Arc[Config], routes: Arc[router.Router[S]], published: bool, mut state: Option[E],
     mut cache: http_writer.DateCache, tasks: Tasks, invoke: fn(take Invocation[S], E) -> Result[
     Answer, HandlerError] waits, notify: fn(fn(S), E), mut note: Option[http_diagnostics.Note]) ->
     Step waits {
@@ -584,8 +594,8 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             mut cache, no_finish, state, notify, None)
     }
     let index = entry.index
-    if let Some(max) = entry.admission.requests_max {
-        if !claim_route(b.read_control, index, max) {
+    if published || option.is_some(entry.admission.requests_max) {
+        if !claim_route(b.read_control, arc.share(entry.name), entry.admission.requests_max) {
             return reject(mut b, 503)
         }
         b.route_claimed = true
@@ -606,7 +616,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
         }) {
             Ok(take child) => take child,
             Error(_) => {
-                note = Some(Selected(index, StepAdmission(n)));
+                note = Some(Selected(arc.share(entry.name), entry.route.steps, StepAdmission(n)));
                 return reject(mut b, 500)
             },
         }
@@ -616,7 +626,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     let child = match take started {
         Ok(take child) => take child,
         Error((cap, _)) => {
-            note = Some(Selected(index, WorkerAdmission(cap)));
+            note = Some(Selected(arc.share(entry.name), entry.route.steps, WorkerAdmission(cap)));
             return reject(mut b, 500)
         },
     }
@@ -652,7 +662,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
         },
         Error(Cancelled(_)) => return CloseConnection(PeerLost),
         Error(Failed(take causes)) => {
-            note = Some(Selected(index, Trapped(take causes)))
+            note = Some(Selected(arc.share(entry.name), entry.route.steps, Trapped(take causes)))
             if b.output_failed {
                 return CloseConnection(PeerLost)
             }
@@ -697,7 +707,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
         Ok(Switch(take offer)) => if let Some(e) = b.fault {
             Ok(reject(mut b, e.status))
         } else {
-            Ok(MoveSocket(index, ToUpgrade(take offer)))
+            Ok(MoveSocket(route_lease(entry), ToUpgrade(take offer)))
         },
         Ok(StreamReply(take spec, at, max)) => if let Some(e) = b.fault {
             Ok(reject(mut b, e.status))
@@ -709,7 +719,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
                     Ok(if required > max {
                         BudgetRefused(StreamBytes(max, required))
                     } else {
-                        MoveSocket(index, ToStream(take offer))
+                        MoveSocket(route_lease(entry), ToStream(take offer))
                     })
                 },
                 Error(e) => Error(e),
@@ -733,13 +743,13 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             if let Some(value) = reason {
                 BudgetRefused(value)
             } else {
-                note = Some(Selected(index, Returned(e)))
+                note = Some(Selected(arc.share(entry.name), entry.route.steps, Returned(e)))
                 reject(mut b, 500)
             }
         },
     }
     if let BudgetRefused(reason) = decision {
-        note = Some(Selected(index, Refused(reason)))
+        note = Some(Selected(arc.share(entry.name), entry.route.steps, Refused(reason)))
     }
     take decision
 }

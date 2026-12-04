@@ -24,9 +24,19 @@ pub type RouteAdmission: shareable + send {
     upgrades_max: Option[u64]
 }
 
-pub type Entry[S: send]: shareable + send {
+/// A registration's method and pattern as written. Admission counts and
+/// diagnostics identify a route by this name across separately built routers.
+pub type RouteName: shareable + send {
     method: String,
-    registered: String,
+    registered: String
+}
+
+pub fn same_route(a: RouteName, b: RouteName) -> bool noalloc {
+    a.method == b.method && a.registered == b.registered
+}
+
+pub type Entry[S: send]: shareable + send {
+    name: Arc[RouteName],
     index: u64,
     pattern: Pattern,
     route: Route[S],
@@ -88,8 +98,8 @@ pub fn published_routes[S: send](r: Router[S]) -> List[(String, String)] {
     let mut published: List[(String, String)] = list.with_capacity(list.len(r.entries))
     for entry in r.entries {
         let mut pattern = string.new()
-        if entry.method == "CONNECT" {
-            list.push(mut published, (string.from(entry.method), string.from("*")))
+        if entry.name.method == "CONNECT" {
+            list.push(mut published, (string.from(entry.name.method), string.from("*")))
             continue
         }
         for part in entry.pattern.pieces {
@@ -110,7 +120,7 @@ pub fn published_routes[S: send](r: Router[S]) -> List[(String, String)] {
         } else if list.len(entry.pattern.pieces) == 0u64 {
             string.push(mut pattern, "/")
         }
-        list.push(mut published, (string.from(entry.method), take pattern))
+        list.push(mut published, (string.from(entry.name.method), take pattern))
     }
     take published
 }
@@ -237,10 +247,10 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
             return Error(InvalidMethod)
         }
     }
-    let entry = Entry(method: string.from(method), registered: string.from(pattern),
-        index: list.len(b.entries), pattern: method_pattern(method, pattern)?, route: take route,
-        tag: tag, admission: RouteAdmission(requests_max: None, upgrades_max: None),
-        finished: finished)
+    let name = arc.new(RouteName(method: string.from(method), registered: string.from(pattern)))
+    let entry = Entry(name: take name, index: list.len(b.entries),
+        pattern: method_pattern(method, pattern)?, route: take route, tag: tag,
+        admission: RouteAdmission(requests_max: None, upgrades_max: None), finished: finished)
     list.push(mut b.entries, take entry)
     Ok(())
 }
@@ -250,7 +260,7 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
 pub fn set_admission[S: send](mut b: Builder[S], method: String, pattern: String,
     admission: RouteAdmission) -> bool noalloc {
     for i in 0u64 .. list.len(b.entries) {
-        if b.entries[i].method == method && b.entries[i].registered == pattern {
+        if b.entries[i].name.method == method && b.entries[i].name.registered == pattern {
             b.entries[i].admission = admission
             return true
         }
@@ -363,7 +373,7 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
     let Builder(entries: take entries) = take b
     for i in 0u64 .. list.len(entries) {
         for j in 0u64 .. i {
-            if entries[i].method == entries[j].method && relationship(entries[i].pattern,
+            if entries[i].name.method == entries[j].name.method && relationship(entries[i].pattern,
                 entries[j].pattern) == Conflict {
                 return Error(RouteConflict())
             }
@@ -371,7 +381,7 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
     }
     let mut index = RouteIndex(methods: map.new())
     for i in 0u64 .. list.len(entries) {
-        index_route(mut index, entries[i].method, entries[i].pattern, i)
+        index_route(mut index, entries[i].name.method, entries[i].pattern, i)
     }
     Ok(Router(entries: take entries, index: take index))
 }
@@ -491,9 +501,9 @@ fn add_method(mut methods: Bytes, from: u64, method: String) {
 pub fn allow[S: send](r: Router[S], mut out: Bytes, path: List[String], all: bool) {
     let from = list.len(out)
     for entry in r.entries {
-        if all || entry.method != "CONNECT" && matches(entry.pattern, path) {
-            add_method(mut out, from, entry.method)
-            if entry.method == "GET" {
+        if all || entry.name.method != "CONNECT" && matches(entry.pattern, path) {
+            add_method(mut out, from, entry.name.method)
+            if entry.name.method == "GET" {
                 add_method(mut out, from, "HEAD")
             }
         }

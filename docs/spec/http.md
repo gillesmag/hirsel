@@ -142,6 +142,15 @@ and require no retirement. The connection and stream factories, driver, optional
 notification and upgrade factory are named fields. HTTP-15 accounts for the surviving state. A generated handler receives its relay endpoint
 in this state.
 
+After the original HTTP child joins, the supervisor checks `needs_retirement` and
+schedules `ConnectionLifecycle.retire` when requested, including after a socket transfer.
+After a managed stream child joins, the supervisor calls `PromotionConfig.retired`.
+WebSocket and CONNECT upgrades follow the protocol-task path. For a contextual upgrade,
+`make_session` can place an application per-IP claim in the owned `upgrade.Session.state`.
+A refused spawn drops that state. Once admitted, the protocol task owns its cleanup through
+startup, cancellation and completion. The built-in socket charge stays on the promoted
+slot until the child joins.
+
 TLS is a property of the ingress, not of the state mode. Every form that takes an
 `Ingress` serves HTTPS over `TlsListeners` with its own state: `serve`, `serve_with_stop`,
 `serve_connection_ingress` and `serve_ingress`. A CONNECT route with per-connection state
@@ -490,6 +499,14 @@ confer shareability.
 captures, and optional final `{name...}`. The most specific pattern wins, including a
 literal match over a capture. Overlapping patterns for one method with neither more specific
 fail build in either order. Raw and generated routes share this check.
+
+`http.serve_planned` reads one immutable `Arc[P]` from the application's `Latest[P]`
+when a complete head arrives, before source attribution. Both the router and the handler
+state come from that plan. A promoted stream or upgrade retains the same plan until its
+owner finishes. Each subsequent head on a keep-alive connection takes a fresh snapshot.
+The listener retains its source policy, pre-head limits and socket counts across publication.
+A new route limit counts outstanding claims for the same registered method and pattern
+across plan generations.
 
 An unknown path gives 404. A known path with an unrouted method gives 405 with `Allow`
 listing the routed methods. HEAD prefers an explicit HEAD route and otherwise runs GET with

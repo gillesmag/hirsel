@@ -15,7 +15,12 @@ pub type FailureNote: send =
     | WorkerAdmission(Capacity)
     | Refused(HandlerBudget)
 
-pub type Note: send = Selected(u64, FailureNote) | Promoted(u64, Causes) | Admission(HandlerBudget)
+/// A selected or promoted route is named by the router its head bound. A selected
+/// route also carries that router's step limit.
+pub type Note: send =
+    Selected(Arc[router.RouteName], Option[u64], FailureNote)
+    | Promoted(Arc[router.RouteName], Causes)
+    | Admission(HandlerBudget)
 
 /// Report a promotion refused because upgrades are disabled.
 pub fn refuse_upgrade(limit: u64, reports: Sender[Note]) -> bool noalloc {
@@ -60,29 +65,26 @@ fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
     let _ = stderr.write(err, word)
 }
 
-pub fn diagnostics[S: send](take job: (Stderr, Arc[http.Config], Arc[router.Router[S]], Receiver[
-    Note])) waits {
-    let (err, take cfg, take routes, take inbox) = take job
+pub fn diagnostics(take job: (Stderr, Arc[http.Config], Receiver[Note])) waits {
+    let (err, take cfg, take inbox) = take job
     while let Ok(take report) = channel.receive(inbox) {
-        report_failure(routes, err, cfg, take report)
+        report_failure(err, cfg, take report)
     }
 }
 
-fn report_failure[S: send](routes: router.Router[S], err: Stderr, cfg: http.Config,
-    take report: Note) waits {
-    let (index, handler, take why) = match take report {
-        Selected(i, take cause) => (i, true, take cause),
-        Promoted(i, take causes) => (i, false, Trapped(take causes)),
+fn report_failure(err: Stderr, cfg: http.Config, take report: Note) waits {
+    let (take route, steps, take why) = match take report {
+        Selected(take name, steps, take cause) => (take name, Some(steps), take cause),
+        Promoted(take name, take causes) => (take name, None, Trapped(take causes)),
         Admission(reason) => {
             let _ = stderr.write(err, "HTTP admission")
             report_budget(err, cfg, reason)
             return
         },
     }
-    let entry = router.registered_entry(routes, index)
-    let _ = stderr.write(err, entry.method)
+    let _ = stderr.write(err, route.method)
     let _ = stderr.write(err, " ")
-    let _ = stderr.write(err, entry.registered)
+    let _ = stderr.write(err, route.registered)
     let mut word = string.with_capacity(112)
     match take why {
         Trapped(take causes) => {
@@ -102,15 +104,13 @@ fn report_failure[S: send](routes: router.Router[S], err: Stderr, cfg: http.Conf
                 string.push(mut word, kind)
                 string.push_u64(mut word, site_word(cause.site))
                 if let OutOfTime = cause.kind {
-                    if let Some(n) = entry.route.steps {
-                        if handler {
-                            string.push(mut word, " limit=")
-                            string.push_u64(mut word, n)
-                        }
+                    if let Some(Some(n)) = steps {
+                        string.push(mut word, " limit=")
+                        string.push_u64(mut word, n)
                     }
                 }
                 if let Capacity(cap) = cause.kind {
-                    if handler {
+                    if steps != None {
                         string.push(mut word, " limit=")
                         string.push_u64(mut word, cfg.handler_bytes)
                     }

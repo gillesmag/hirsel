@@ -108,6 +108,14 @@ and `drive`. Set `lifecycle` to `promotion_defaults(state_bytes)` for zero
 stream-context bytes and idle lifecycle hooks. Set an unused `retired` or
 `make_session` callback to `None`.
 
+`serve_planned` takes a `Latest[P]` and a `PlanServing[P, S, Q, U]`. Each complete
+request head reads the current plan. The `routes` and `state` functions share its router
+and handler state. The stream and contextual upgrade factories receive the same plan.
+Keep the publishing handle to call `latest.publish`. An idle keep-alive connection
+uses the next publication for its next head. Listener configuration, source resolution
+and pre-head reservations belong to the ingress. Size its supervisor with
+`planned_supervisor_bytes`. The publisher funds the root and all live generations.
+
 Build `routes` with [router](router.md). A raw handler receives an anchored
 `Request`, a scratch `Region`, a mutable `Responder` and a read-only
 view of shared state. The region's allocations
