@@ -5,13 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 from tempfile import TemporaryDirectory
 import time
 from urllib.request import Request, urlopen
 
 import linux_cut
-from release_queue import read_json, sync_directory, sync_files, write_bytes
+from release_queue import read_json, sync_directory, sync_files, version_core, write_bytes
 from release_record import check, checksums, encode, sha
 
 TOOLS = Path(__file__).resolve().parent
@@ -199,8 +200,31 @@ def catalog(directory, *args):
     invoke(TOOLS / "catalog", "--tool", signer(directory), *args, env=catalog_env())
 
 
+def stranger_gate(directory, record, qualifier=None):
+    if version_core(record["tag"]) < (0, 4, 5):
+        return
+    receipt = directory / "stranger-staged.json"
+    target = f"{platform.machine()}-unknown-linux-gnu"
+    archive = next((entry for entry in record["hosts"] if entry["host"] == target), None)
+    check(archive is not None, f"stranger walkthrough has no staged archive for {target}")
+    required = dict(result="pass", mode="staged", tag=record["tag"], commit=record["commit"],
+                    sums_sha256=record["sums_sha256"], target=target, archive_sha256=archive["sha256"],
+                    registry="https://pkg.hirsel.ai")
+
+    def qualified():
+        proof = read_json(receipt)
+        return proof and all(proof.get(field) == value for field, value in required.items())
+
+    if not qualified():
+        invoke(TOOLS / "stranger-cold-start", record["tag"], "--candidate", directory / "candidate",
+               "--release", directory / "release", "--qualifier",
+               qualifier or directory / target / "build/fault-worker", "--receipt", receipt)
+        check(qualified(), f"stranger walkthrough did not qualify the sealed inventory: {receipt}")
+
+
 def stage_assets(queue, directory, request, ready):
     if request["kind"] == "pre":
+        stranger_gate(directory, ready["candidate"])
         github_stage(queue, directory, request, ready)
     else:
         catalog(directory, "upload", request["tag"], directory / "release")
@@ -208,6 +232,8 @@ def stage_assets(queue, directory, request, ready):
 
 def publish(queue, directory, request, ready, key):
     tag = request["tag"]
+    if request["kind"] == "pre":
+        stranger_gate(directory, ready["candidate"])
     envelope = directory / "record.json"
     expected = ready["candidate"] if request["kind"] == "canary" else prerelease_payload(directory, ready)
     if not envelope.is_file():

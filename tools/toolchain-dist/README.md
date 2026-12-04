@@ -202,6 +202,22 @@ archives and the Darwin archive, including their split checksum inventories.
 Use `cut pre TAG --all-hosts --key KEY` or
 `cut promote TAG --all-hosts --key KEY` when the all-host release is approved.
 
+For `v0.4.5-pre` and later prereleases, staging or publishing requires
+`stranger-cold-start` on the signing host. It runs the shell installer and
+Homebrew in separate Linux containers. The shell installer uses the existing
+candidate authority. Homebrew uses a local copy of the tap formula whose archive
+URLs and checksums select the sealed candidate. Each install must report the
+requested version, create and test a Place, sign in and save and read a note with
+the host's Chrome for Testing pair, then add decimal from `https://pkg.hirsel.ai`
+and check the same project. The controller retains `stranger-staged.json` with
+the release inventory and observed results.
+
+After publication and tap refresh, run
+`tools/toolchain-dist/stranger-cold-start TAG --receipt /path/to/stranger-public.json`.
+This uses the tagged GitHub installer and the public tap. Once the install guide
+selects the tag, repeat with `--installer-url https://hirsel.ai/install.sh` and a
+separate receipt for the guide's route.
+
 Dispatch `release-macos.yml` for an existing tag, or dispatch it with
 `candidate_tag` and `candidate_commit` on an exact source ref while Linux
 builds. Apple Silicon qualification can finish before Linux publication.

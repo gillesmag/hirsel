@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import platform
 import runpy
 import subprocess
 import sys
@@ -207,6 +208,27 @@ class ReadyCutTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "inventory changed"):
                 self.controller["promote"](self.queue, directory, request, self.root / "key", time.time())
         signing.assert_not_called()
+
+    def test_stranger_failure_blocks_draft_and_promotion(self):
+        tag = "v0.4.5-pre"
+        request = dict(kind="pre", tag=tag, commit=self.first)
+        target = f"{platform.machine()}-unknown-linux-gnu"
+        record = dict(tag=tag, commit=self.first, sums_sha256="a" * 64,
+                      hosts=[dict(host=target, sha256="b" * 64)])
+        ready = {"candidate": record}
+        failure = subprocess.CalledProcessError(1, ["stranger-cold-start", tag])
+        with patch.object(release_publish, "invoke", side_effect=failure) as invoke, \
+             patch.object(release_publish, "github_stage") as draft, \
+             patch.object(release_publish, "github_publish") as publish:
+            with self.assertRaises(subprocess.CalledProcessError):
+                release_publish.stage_assets(self.queue, self.root, request, ready)
+            with self.assertRaises(subprocess.CalledProcessError):
+                release_publish.publish(self.queue, self.root, request, ready, self.root / "key")
+        draft.assert_not_called()
+        publish.assert_not_called()
+        self.assertEqual(invoke.call_count, 2)
+        for call in invoke.call_args_list:
+            self.assertEqual(call.args[1:4], (tag, "--candidate", self.root / "candidate"))
 
     def test_ready_cut_does_not_wait_behind_a_background_build(self):
         directory, request = self.ready()
