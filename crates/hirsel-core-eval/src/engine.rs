@@ -285,11 +285,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 H::closed(self, i)?;
                 vec![]
             }
-            // net.class is pure (LANG-20): an initialiser may call it.
-            RtOp::Host(HostOp::NetClass) => {
-                let class = hirsel_core_net::class::class_of(a[0] as u8, a[1], a[2]);
-                vec![class as u64, 0, 0, 0]
-            }
             _ => return H::rt(self, t, op, a),
         })
     }

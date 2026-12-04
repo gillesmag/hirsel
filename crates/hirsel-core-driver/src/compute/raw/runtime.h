@@ -104,7 +104,6 @@ extern uint64_t hirsel_core_p384_verify(const uint8_t *, uint64_t, const uint8_t
 extern uint64_t hirsel_core_p384_verify_der(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
 extern uint64_t hirsel_core_rsa_verify_pkcs1_sha256(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
 extern uint64_t hirsel_core_rsa_verify_pss_sha256(const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
-extern uint64_t hirsel_core_net_class(uint64_t, uint64_t, uint64_t);
 static unsigned fits(word p, word size) {
     return p <= MEMORY_BYTES && size <= MEMORY_BYTES - p;
 }

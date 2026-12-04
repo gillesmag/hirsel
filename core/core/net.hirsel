@@ -13,7 +13,97 @@ pub fn listener_addr(l: Listener) -> Result[Addr, NetError] waits noalloc
 pub fn narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]
 
 /// The class of an address under NET-18's table, which the `Public` reach reads.
-pub fn class(ip: Ip) -> AddressClass noalloc
+pub fn class(ip: Ip) -> AddressClass noalloc {
+    match ip {
+        V4(a, b, c, d) => class_v4(
+            (int.widen(a) : u32) << 24 | (int.widen(b) : u32) << 16 | (int.widen(c) : u32) << 8 |
+                (int.widen(d) : u32),
+        ),
+        V6(a, b, c, d, e, f, g, h) => {
+            let high: u64 = (int.widen(a) : u64) << 48 | (int.widen(b) : u64) << 32 | (int.widen(
+                c) : u64) << 16 | (int.widen(d) : u64)
+            let low: u32 = (int.widen(g) : u32) << 16 | (int.widen(h) : u32)
+            if (high == 0 && e == 0 && f == 0xffff) || (high == 0x0064ff9b00000000 && e == 0 && f ==
+                0) {
+                return class_v4(low)
+            }
+            if a == 0x2002 {
+                return class_v4((int.widen(b) : u32) << 16 | (int.widen(c) : u32))
+            }
+            if a == 0x2001 && b == 0 {
+                let server = class_v4(int.truncate(high))
+                return match server {
+                    Public => class_v4(~low),
+                    _ => server,
+                }
+            }
+            if high == 0 && e == 0 && f == 0 {
+                if low == 0 {
+                    return Unspecified
+                }
+                if low == 1 {
+                    return Loopback
+                }
+            }
+            if high >> 16 == 0x0064ff9b0001 {
+                return Nat64Local
+            }
+            if high >> 32 == 0x20010db8 || high >> 44 == 0x3fff0 {
+                return Documentation
+            }
+            if high >> 41 == 0x100080 {
+                return Protocol
+            }
+            if a >> 9 == 0x7e {
+                return UniqueLocal
+            }
+            if a >> 6 == 0x3fa {
+                return LinkLocal
+            }
+            if a >> 8 == 0xff {
+                return Multicast
+            }
+            if a >> 13 == 1 {
+                Public
+            } else {
+                NotGlobal6
+            }
+        },
+    }
+}
+
+// A more specific row precedes its containing prefix.
+const V4_CLASSES: Inline[(u32, u32, AddressClass), 17] = [
+    (0x00000000, 0xffffffff, Unspecified),
+    (0x00000000, 0xff000000, ThisNetwork),
+    (0x0a000000, 0xff000000, Private),
+    (0xac100000, 0xfff00000, Private),
+    (0xc0a80000, 0xffff0000, Private),
+    (0x64400000, 0xffc00000, SharedCgnat),
+    (0x7f000000, 0xff000000, Loopback),
+    (0xa9fe0000, 0xffff0000, LinkLocal),
+    (0xc0000000, 0xffffff00, Protocol),
+    (0xc0000200, 0xffffff00, Documentation),
+    (0xc6336400, 0xffffff00, Documentation),
+    (0xcb007100, 0xffffff00, Documentation),
+    (0xc0586300, 0xffffff00, Relay6to4),
+    (0xc6120000, 0xfffe0000, Benchmarking),
+    (0xe0000000, 0xf0000000, Multicast),
+    (0xffffffff, 0xffffffff, Broadcast),
+    (0xf0000000, 0xf0000000, Reserved),
+]
+
+fn class_v4(ip: u32) -> AddressClass noalloc {
+    let mut i: u64 = 0
+    while i < 17 {
+        let (prefix, mask, kind) = V4_CLASSES[i]
+        if ip & mask == prefix {
+            return kind
+        }
+        i += 1
+    }
+    Public
+}
 
 /// The provider's run counters and the endpoint of its most recent missing address rule.
 pub fn denials(n: Net) -> NetDenials noalloc

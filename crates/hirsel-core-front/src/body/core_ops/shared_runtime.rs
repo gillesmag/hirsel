@@ -5,7 +5,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn runtime_net_apart(
         &mut self,
         op: HostOp,
-        f: usize,
         vals: &[Option<ValueId>],
         result: TyId,
         n: NodeId,
@@ -25,7 +24,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             | HostOp::SharedCredit
             | HostOp::SharedAddCredit
             | HostOp::SharedForget => self.runtime_shared(op, vals, result, n),
-            HostOp::NetClass => self.runtime_net_class(f, vals, result, n),
             HostOp::NetDenials => self.runtime_net_denials(vals, result, n),
             _ => return None,
         })

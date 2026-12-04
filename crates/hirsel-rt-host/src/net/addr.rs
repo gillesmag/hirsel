@@ -195,22 +195,6 @@ unsafe fn count_refusal(
 }
 
 /// # Safety
-/// The class of an address under NET-18's table, in `value`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_net_class(
-    _context: *mut Context,
-    family: u8,
-    hi: u64,
-    lo: u64,
-    _site: u64,
-) -> Outcome {
-    Outcome {
-        value: hirsel_core_net::class::class_of(family, hi, lo) as u64,
-        ..Outcome::default()
-    }
-}
-
-/// # Safety
 /// `n` is a live Net designation. `missing` points to a writable u64.
 /// The outcome snapshots counts and the last missing rule under one lock.
 #[unsafe(no_mangle)]

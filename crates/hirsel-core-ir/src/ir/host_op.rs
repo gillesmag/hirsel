@@ -167,7 +167,6 @@ pub enum HostOp {
     SecretRedactorAdd = 103,
     SecretRedact = 104,
     SecretRedactFinish = 105,
-    NetClass = 168,
     NetDenials = 169,
     NetNarrowBegin = 170,
     NetNarrowEnd = 171,
@@ -415,7 +414,6 @@ impl HostOp {
         HostOp::RecvReady,
         HostOp::SendPair,
         HostOp::NetNarrow,
-        HostOp::NetClass,
         HostOp::NetDenials,
         HostOp::NetNarrowBegin,
         HostOp::NetNarrowEnd,
@@ -592,7 +590,6 @@ impl HostOp {
                 outcome,
             ),
             HostOp::NetNarrowUnix => (vec![V(u64_), V(u8_), V(p), V(p)], outcome),
-            HostOp::NetClass => (vec![V(u8_), V(u64_), V(u64_)], outcome),
             HostOp::NetNarrowBegin | HostOp::NetNarrowEnd => (vec![V(u64_)], outcome),
             HostOp::NetNarrow => (
                 vec![

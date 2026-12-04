@@ -12,7 +12,6 @@ impl HostOp {
                     | HostOp::BootNs
                     | HostOp::Random
                     | HostOp::NetNarrow
-                    | HostOp::NetClass
                     | HostOp::NetDenials
                     | HostOp::NetNarrowBegin
                     | HostOp::NetNarrowEnd

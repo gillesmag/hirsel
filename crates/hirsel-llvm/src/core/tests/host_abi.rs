@@ -14,7 +14,6 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
             &["u64"]
         }
         HostOp::NetDenials => &["u64", "ptr"],
-        HostOp::NetClass => &["u8", "u64", "u64"],
         HostOp::RecvBounded => &["u64", "ptr", "u64", "u8", "u64", "u64"],
         HostOp::SendPair => &["u64", "ptr", "ptr", "u8", "u64", "u64"],
         HostOp::NetNarrow => &["u64", "u8", "u8", "u64", "u64", "u8", "u8", "u16", "u16"],

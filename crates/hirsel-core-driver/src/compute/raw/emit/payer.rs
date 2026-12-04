@@ -196,7 +196,6 @@ fn runtime_payer_transparent(op: RtOp) -> bool {
         | RtOp::P384VerifyDer
         | RtOp::RsaVerifyPkcs1Sha256
         | RtOp::RsaVerifyPssSha256
-        | RtOp::Host(HostOp::NetClass)
         | RtOp::ResourceOrigin { .. }
         | RtOp::DropStaticStrings
         | RtOp::ReleaseStaticBytes => true,

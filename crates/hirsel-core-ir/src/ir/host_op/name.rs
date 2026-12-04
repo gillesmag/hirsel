@@ -79,7 +79,6 @@ impl HostOp {
             HostOp::RecvReady => "host_recv_ready",
             HostOp::SendPair => "host_send_pair",
             HostOp::NetNarrow => "net_narrow",
-            HostOp::NetClass => "net_class",
             HostOp::NetDenials => "net_denials",
             HostOp::NetNarrowBegin => "net_narrow_begin",
             HostOp::NetNarrowEnd => "net_narrow_end",

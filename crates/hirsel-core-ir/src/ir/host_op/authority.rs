@@ -171,8 +171,7 @@ impl HostOp {
             | Self::TlsResumptionMaster
             | Self::SecretAgree
             | Self::ScheduleDtls12 => &[GrantKind::Secret],
-            Self::NetClass
-            | Self::ClockAdvance
+            Self::ClockAdvance
             | Self::ClockAdvanceBoot
             | Self::ClockSetWall
             | Self::ClockIdle

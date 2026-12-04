@@ -1,6 +1,6 @@
 //! Rows supported by the freestanding compute target. Adding an IR opcode requires
 //! deciding its status here even when ordinary authority collection reports no grant.
-use hirsel_core_ir::{AllocPlace, Body, Callee, HostOp, Inst, Module, RtOp, Terminator};
+use hirsel_core_ir::{AllocPlace, Body, Callee, Inst, Module, RtOp, Terminator};
 
 enum Runtime {
     Plain,
@@ -71,8 +71,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::P384Verify
         | RtOp::P384VerifyDer
         | RtOp::RsaVerifyPkcs1Sha256
-        | RtOp::RsaVerifyPssSha256
-        | RtOp::Host(HostOp::NetClass) => Ok(Runtime::Plain),
+        | RtOp::RsaVerifyPssSha256 => Ok(Runtime::Plain),
         RtOp::IsolateCatch | RtOp::WorkSteps | RtOp::Argon2id => Ok(Runtime::MayFail),
         RtOp::MapHashBytes
         | RtOp::MapHashWord

@@ -14,6 +14,38 @@ pub fn separate64(a: u64, b: u64, c: u64) -> u64 {
     float.to_bits64(float.from_bits64(a) * float.from_bits64(b) + float.from_bits64(c))
 }
 
+pub fn address_class(family: u64, hi: u64, lo: u64, steps: u64) -> u64 {
+    let ip: Ip = if family == 0 {
+        V4(int.truncate(lo >> 24), int.truncate(lo >> 16), int.truncate(lo >> 8), int.truncate(lo))
+    } else {
+        V6(int.truncate(hi >> 48), int.truncate(hi >> 32), int.truncate(hi >> 16), int.truncate(hi),
+            int.truncate(lo >> 48), int.truncate(lo >> 32), int.truncate(lo >> 16),
+            int.truncate(lo))
+    }
+    match (bound steps steps {
+        net.class(ip)
+    }) {
+        Ok(Public) => 0,
+        Ok(Unspecified) => 1,
+        Ok(ThisNetwork) => 2,
+        Ok(Private) => 3,
+        Ok(SharedCgnat) => 4,
+        Ok(Loopback) => 5,
+        Ok(LinkLocal) => 6,
+        Ok(Protocol) => 7,
+        Ok(Documentation) => 8,
+        Ok(Relay6to4) => 9,
+        Ok(Benchmarking) => 10,
+        Ok(Multicast) => 11,
+        Ok(Reserved) => 12,
+        Ok(Broadcast) => 13,
+        Ok(UniqueLocal) => 14,
+        Ok(Nat64Local) => 15,
+        Ok(NotGlobal6) => 16,
+        Error(_) => 17,
+    }
+}
+
 pub fn quotient(a: i64, b: i64) -> i64 {
     a / b
 }

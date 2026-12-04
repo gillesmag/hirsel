@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 
 use hirsel_core_front::{SourceMapRow, ValidationHook};
 use hirsel_core_ids::{ContentHash, DefPath};
-use hirsel_core_ir::{Callee, FuncId, HostOp, Identity, Inst, Module, RtOp};
+use hirsel_core_ir::{Callee, FuncId, Identity, Inst, Module, RtOp};
 use hirsel_core_layout::BuildTarget as Target;
 
 use crate::CheckProduct;
@@ -486,8 +486,6 @@ pub(crate) fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
 /// Why a hook may not reach runtime operation `op`, if it may not.
 fn refused_operation(op: RtOp) -> Option<&'static str> {
     Some(match op {
-        // net.class is pure (LANG-20).
-        RtOp::Host(HostOp::NetClass) => return None,
         RtOp::Host(_) => "a host operation",
         RtOp::ArgsLen
         | RtOp::ArgsGet

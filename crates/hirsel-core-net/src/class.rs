@@ -1,11 +1,10 @@
-//! NET-18's address-class table, behind both the `Public` reach preflight and
-//! `net.class`, and shared with TURN-7's peer policy.
+//! NET-18's address-class table for `Public` reach preflight.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[cfg(test)]
 mod tests;
 
-/// The class of an address, in `core.net.AddressClass` case order.
+/// The class of an address under NET-18.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AddressClass {
@@ -133,7 +132,7 @@ pub fn embedded_v4(ip: u128) -> impl Iterator<Item = u32> {
     first.into_iter().chain(second)
 }
 
-/// `net.class`: the class of `ip` under NET-18's table.
+/// The class of `ip` under NET-18's table.
 pub fn class(ip: IpAddr) -> AddressClass {
     match ip {
         IpAddr::V4(ip) => v4_class(u32::from(ip)),

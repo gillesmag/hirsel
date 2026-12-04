@@ -163,7 +163,6 @@ impl Machine<'_> {
                 | HostOp::ExecWait
                 | HostOp::ExecSignal
                 | HostOp::NetNarrow
-                | HostOp::NetClass
                 | HostOp::NetDenials
                 | HostOp::NetNarrowBegin
                 | HostOp::NetNarrowEnd
@@ -448,7 +447,6 @@ impl Machine<'_> {
             | HostOp::SharedSend
             | HostOp::SharedCommit
             | HostOp::SharedWritable => self.shared_host(op, a),
-            HostOp::NetClass => unreachable!("net.class runs on the pure core"),
             HostOp::NetDenials => {
                 let provider = self.host.world.port_grants.get(&a[0]).copied();
                 let (count, last) = self

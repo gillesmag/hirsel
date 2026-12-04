@@ -18,7 +18,7 @@ mod isolate;
 mod join;
 mod media;
 mod net_addr;
-mod net_class;
+mod net_denials;
 mod net_error;
 mod provide;
 mod scram;
@@ -2110,7 +2110,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if hirsel_core_ids::host_op::udp_operation(op.code()) {
             return self.runtime_udp(op, f, vals, result, n);
         }
-        if let Some(lowered) = self.runtime_net_apart(op, f, vals, result, n) {
+        if let Some(lowered) = self.runtime_net_apart(op, vals, result, n) {
             return lowered;
         }
         if matches!(

@@ -464,9 +464,7 @@ embedding rows. The embedded forms are judged, not denied outright, because a NA
 gateway or 6to4 relay forwards to the IPv4 address inside the IPv6 one. Judging that
 address blocks `64:ff9b::a9fe:a9fe` (`169.254.169.254`) as the IPv4 rule blocks the
 address itself, and leaves IPv6-only hosts able to reach public IPv4 servers through
-NAT64. The table is one Rust table (`crates/hirsel-core-net/src/class.rs`)
-behind both the preflight and `net.class`, a core operation, so Hirsel code and the
-runtime cannot disagree.
+NAT64. Both `net.class` and the provider's preflight follow these rules.
 
 - An embedded address's class is the class of the IPv4 address inside it, so
   `net.class(64:ff9b::7f00:1)` is `Loopback`. For Teredo, the server's class is

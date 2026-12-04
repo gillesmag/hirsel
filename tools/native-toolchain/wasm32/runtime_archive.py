@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-UNITS = ("float", "sha", "crc", "xxh3", "argon2", "verify", "net_class")
+UNITS = ("float", "sha", "crc", "xxh3", "argon2", "verify")
 
 RUNTIME_SOURCE_PREFIXES = ("libc/", "compiler-rt/lib/builtins/")
 RUNTIME_SOURCE_FILES = frozenset({

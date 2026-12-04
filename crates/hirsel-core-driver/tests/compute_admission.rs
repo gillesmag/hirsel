@@ -105,8 +105,9 @@ pub fn argon2_hash_len() -> u64 {
 pub fn ed25519_bad() -> bool {
     ed25519.verify(b"", b"msg", b"")
 }
+const LOOPBACK: AddressClass = net.class(V4(127, 0, 0, 1))
 pub fn net_loopback() -> bool {
-    match net.class(V4(127, 0, 0, 1)) {
+    match LOOPBACK {
         Loopback => true,
         _ => false,
     }

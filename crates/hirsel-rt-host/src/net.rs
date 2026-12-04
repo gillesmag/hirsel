@@ -7,8 +7,8 @@ pub use addr::{Counts, Denials, Refusal, authorize, denials, listen_ports, permi
 #[cfg(feature = "record")]
 pub use addr::{address_bytes, denial};
 pub use addr::{
-    hirsel_core_net_class, hirsel_core_net_denials, hirsel_core_net_local_addr,
-    hirsel_core_net_narrow, hirsel_core_net_peer_addr,
+    hirsel_core_net_denials, hirsel_core_net_local_addr, hirsel_core_net_narrow,
+    hirsel_core_net_peer_addr,
 };
 
 use crate::{

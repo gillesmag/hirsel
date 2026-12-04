@@ -15,8 +15,14 @@ use hirsel_core_driver::{
 };
 use hirsel_core_ids::DefPath;
 use instance::Raw;
-use std::{error::Error, path::Path};
+use std::{error::Error, net::IpAddr, path::Path};
 hirsel_guard::install!();
+
+mod net_cases {
+    use AddressClass::*;
+    use hirsel_core_net::AddressClass;
+    include!("../../hirsel-core-net/src/class/cases.rs");
+}
 
 const PROFILE: ComputeProfile = ComputeProfile {
     memory_pages: 4,
@@ -197,6 +203,7 @@ const ROOTS: &[&str] = &[
     "fused64",
     "separate32",
     "separate64",
+    "address_class",
     "quotient",
     "remainder",
     "recurse",
@@ -260,6 +267,22 @@ fn exercise(
     };
     match group {
         "numeric and layout" => {
+            for &(text, class, _) in net_cases::CASES {
+                let (family, hi, lo) = match text.parse::<IpAddr>()? {
+                    IpAddr::V4(ip) => (0, 0, u64::from(u32::from(ip))),
+                    IpAddr::V6(ip) => {
+                        let address = u128::from(ip);
+                        (1, (address >> 64) as u64, address as u64)
+                    }
+                };
+                run(
+                    "address_class",
+                    &[family, hi, lo, 1],
+                    100,
+                    (0, class as u64),
+                )?;
+                run("address_class", &[family, hi, lo, 0], 100, (0, 17))?;
+            }
             let f32 = [0x3f800001, 0x3f7ffffe, 0xbf800000];
             let f64 = [0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000];
             run("fused32", &f32, 100, (0, 0xa8800000))?;

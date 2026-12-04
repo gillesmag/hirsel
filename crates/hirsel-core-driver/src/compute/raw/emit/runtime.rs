@@ -206,15 +206,6 @@ impl Code<'_> {
                 )
                 .unwrap();
             }
-            RtOp::Host(HostOp::NetClass) => {
-                result(
-                    0,
-                    format!("hirsel_core_net_class({}, {}, {})", arg(0), arg(1), arg(2)),
-                );
-                for i in 1..results.len() {
-                    result(i, "0".into());
-                }
-            }
             RtOp::ResourceOrigin { .. } | RtOp::DropStaticStrings | RtOp::ReleaseStaticBytes => {}
             _ => {
                 return Err(io::Error::other(format!(

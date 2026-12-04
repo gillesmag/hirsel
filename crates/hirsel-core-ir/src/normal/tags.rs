@@ -664,7 +664,7 @@ tags!(HostOp {
     169 => SecretHmacSha1,
     170 => SecretVerifyHmacSha1,
     171 => SecretDeriveDigest,
-    172 => NetClass,
+    // 172 was the retired net.class host operation.
     173 => NetDenials,
     174 => NetNarrowBegin,
     175 => NetNarrowEnd,

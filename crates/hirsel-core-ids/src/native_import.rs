@@ -203,7 +203,6 @@ macro_rules! native_imports {
             hirsel_core_map_strong_word Metered,
             hirsel_core_media_drop Provider,
             hirsel_core_mldsa65_verify Pure,
-            hirsel_core_net_class Provider,
             hirsel_core_net_denials Provider,
             hirsel_core_net_join Provider,
             hirsel_core_net_local_addr Provider,

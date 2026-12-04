@@ -608,7 +608,6 @@ HirselCoreHostOutcome hirsel_core_secret_aead_open(HirselCoreContext *, uint64_t
 HirselCoreHostOutcome hirsel_core_net_narrow_tls(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint16_t, uint16_t, uint8_t, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_net_narrow(HirselCoreContext *, uint64_t, uint8_t, uint8_t, uint64_t, uint64_t, uint8_t, uint8_t, uint16_t, uint16_t, uint64_t);
 /* NET-18: the class of an address (value), and a provider's not_public denials (value). */
-HirselCoreHostOutcome hirsel_core_net_class(HirselCoreContext *, uint8_t, uint64_t, uint64_t, uint64_t);
 HirselCoreAddressOutcome hirsel_core_net_denials(HirselCoreContext *, uint64_t, uint64_t *, uint64_t);
 /* NET-6: net.narrow's list. begin(net) gives a builder; each narrow_* call above adds one rule to it in place of a Net; end(builder) gives the narrowed Net or Invalid. */
 HirselCoreHostOutcome hirsel_core_net_narrow_begin(HirselCoreContext *, uint64_t, uint64_t);
