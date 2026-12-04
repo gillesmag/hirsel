@@ -19,20 +19,39 @@ standalone runtime slot on its release targets.
 The editor parser checks the corpus when its grammar or corpus inputs change.
 Explicit
 expectation comments exclude refusal/gap fixtures to preserve diagnostic coordinates.
+
+The checks run as stages, cheapest first, and stop at the first red; each prints its
+elapsed time. `--budget SECONDS` bounds the whole run: the stage running when it runs out
+is stopped, and the run fails as incomplete (exit 124), naming the stages that passed and
+those that never ran. A `--check` stage that passes records a receipt keyed on a superset
+of what it reads (the exact contents of its tracked and untracked inputs, its Buck targets'
+inputs with the build graph) and on the tool and environment identity: this script, the
+generated build inputs, toolchain receipts, config projections, the execution configuration
+with the pool's worker fingerprint, Python and the environment. A later run with the same
+key reports the stage as passed without running it. A failure, a stopped stage or one that
+did not run records nothing.
 """
 
+import argparse
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import platform
 import re
+import signal
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/buck2')]
 from check_boundaries import check as check_boundaries
 from check_pool_budgets import check as check_pool_budgets
 from check_file_lengths import check_changed as check_file_lengths
@@ -67,9 +86,21 @@ DARWIN_GRAPH_ROOTS = (
 # Cargo manifests sync.py turns into BUCK, and the toolchains and prelude prepare.py materializes
 # from tools/buck2 pins (ignored files, so a change shows up only in their generator's inputs).
 BUILD_GRAPH_NAMES = {'BUCK', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.buckconfig', '.buckroot'}
-BUILD_GRAPH_ROOTS = ('.cargo', 'tools/buck2', 'tools/native-toolchain')
+BUILD_GRAPH_ROOTS = ('.cargo', 'tools/buck2', 'tools/lib', 'tools/native-toolchain', 'third-party')
 OPENAT2_SUITE = 'root//:core-driver-static-pie-openat2'
 COMPILER = 'root//:hirsel-cli-bin-hirsel'
+SYNTAX = 'root//:hirsel-core-syntax-bin-hirsel-core-syntax'
+RUNTIME_PIC = 'root//:core-driver-runtime-pic'
+APPLE_CHECK = 'root//:apple-check'
+RELEASE_ARCHIVES = 'root//:native-host-release-archives'
+# What the release archives build reads that the change may touch.
+RELEASE_ARCHIVE_INPUTS = (
+    'crates/hirsel-core-ids/src/native_import.rs', 'crates/hirsel-core-rt/src/pack_rows.rs', 'crates/hirsel-pack/src',
+    'crates/hirsel-pack/Cargo.toml', 'crates/hirsel-mod/src/rows.rs', 'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl',
+    'tools/buck2/runtime_archives.bzl', 'tools/buck2/rust_rules.bzl', 'tools/buck2/toolchain_dist.bzl',
+    'tools/buck2/profile.bzl', 'tools/buck2/sync.py', 'tools/buck2/starlark_emit.py',
+    'tools/buck2/distribution_gates.py', 'tools/toolchain-dist/product.hcfg',
+)
 # `hirsel settings describe launch` prints hirsel_config_schema::launch::reference() and nothing else.
 LAUNCH_SETTINGS = 'root//:hirsel-config-schema'
 LAUNCH_SETTINGS_PATHS = ('crates/hirsel-cli/src/request/dispatch.rs', 'crates/hirsel-cli/src/launch_settings.rs',
@@ -77,6 +108,68 @@ LAUNCH_SETTINGS_PATHS = ('crates/hirsel-cli/src/request/dispatch.rs', 'crates/hi
 # `--libraries core` reads core and std whole; the scripts read the std API contracts and index there.
 COMPILER_METADATA_PATHS = ('core/core', 'core/std', 'core/tools/std_api_index.py',
                            'core/tools/check_std_api_recipes.py')
+# Every Buck target a stage's receipt keys on, queried once.
+QUERIED = (OPENAT2_SUITE, COMPILER, LAUNCH_SETTINGS, DARWIN_IMPORT_LAW,
+           SYNTAX, RUNTIME_PIC, APPLE_CHECK, RELEASE_ARCHIVES)
+
+
+RECEIPTS = Path('.buck2/fmt-receipts.json')
+RECEIPTS_PER_STAGE = 16
+# The exit status of a run the budget stopped, as timeout(1) reports it.
+INCOMPLETE = 124
+
+
+class Exhausted(Exception):
+    """The budget ran out before a stage finished."""
+
+
+class Budget:
+    def __init__(self, seconds=None):
+        self.deadline = None if seconds is None else time.monotonic() + seconds
+
+    def remaining(self):
+        """Seconds left, None without a budget; raises Exhausted when none are."""
+        if self.deadline is None:
+            return None
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise Exhausted
+        return left
+
+
+BUDGET = Budget()
+
+
+def call(command, check=False, **popen):
+    """subprocess.run within the budget. Under a budget the command gets its own process group,
+    which is stopped, TERM then KILL, when the budget runs out; that raises Exhausted."""
+    timeout = BUDGET.remaining()
+    process = subprocess.Popen(command, start_new_session=timeout is not None, **popen)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException as error:
+        if timeout is not None:
+            stop(process)
+        if isinstance(error, subprocess.TimeoutExpired):
+            raise Exhausted from None
+        raise
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def stop(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=2)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    # A child can outlive the process that started it, even after wait returns.
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
 
 
 def is_refusal_fixture(path):
@@ -91,7 +184,7 @@ def under(path, root):
 
 
 def git_output(*args):
-    return subprocess.check_output(['git', *args], cwd=ROOT).decode('utf-8', 'surrogateescape')
+    return call(['git', *args], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout.decode('utf-8', 'surrogateescape')
 
 
 def changed_paths(*paths):
@@ -109,11 +202,10 @@ class Change:
         self.paths = paths
         self.inputs = None
 
-    def target_inputs(self, targets):
-        if self.inputs is None:
-            query = subprocess.run([str(BUCK2), 'uquery', '--json', 'inputs(deps(%s))',
-                                    OPENAT2_SUITE, COMPILER, LAUNCH_SETTINGS, DARWIN_IMPORT_LAW],
-                                   cwd=ROOT, check=True, capture_output=True, text=True)
+    def target_inputs(self, targets, *, refresh=False):
+        if self.inputs is None or refresh:
+            query = call([str(BUCK2), 'uquery', '--json', 'inputs(deps(%s))', *QUERIED],
+                         cwd=ROOT, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.inputs = {target: set(paths) for target, paths in json.loads(query.stdout).items()}
         return set().union(*(self.inputs[target] for target in targets))
 
@@ -173,8 +265,7 @@ def darwin_import_changed(change):
 
 
 def check_darwin_import_law():
-    return subprocess.run(
-        [str(BUCK2), 'test', DARWIN_IMPORT_LAW], cwd=ROOT).returncode
+    return call([str(BUCK2), 'test', DARWIN_IMPORT_LAW], cwd=ROOT).returncode
 
 
 def manifest_paths():
@@ -217,8 +308,8 @@ def changed_cases():
 
 
 def build_executable(target):
-    built = subprocess.check_output([str(BUCK2), 'build', '--show-json-output', target],
-                                    cwd=ROOT, text=True)
+    built = call([str(BUCK2), 'build', '--show-json-output', target],
+                 check=True, cwd=ROOT, stdout=subprocess.PIPE, text=True).stdout
     return ROOT / json.loads(built)[target]
 
 
@@ -231,20 +322,25 @@ def check_compiler_metadata(change):
         config = Path(work) / 'config'
         config.mkdir()
         env = dict(os.environ, HIRSEL=str(compiler), XDG_CONFIG_HOME=str(config))
-        index = subprocess.run([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
-                               cwd=work, env=env)
+        index = call([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
+                     cwd=work, env=env)
         if index.returncode:
             return index.returncode
-        return subprocess.run(
+        return call(
             [sys.executable, str(ROOT / 'core/tools/check_std_api_recipes.py'), '--compiler', str(compiler)],
             cwd=ROOT, env=env).returncode
+
+
+def settings_module():
+    sys.path.insert(0, str(ROOT / 'core/tools'))
+    import settings_reference
+    return settings_reference
 
 
 def check_settings_reference(change):
     """docs/launch-settings.md matches the compiler and docs/operator-settings.md matches its
     declarations, each whenever the change touches one of its inputs."""
-    sys.path.insert(0, str(ROOT / 'core/tools'))
-    import settings_reference
+    settings_reference = settings_module()
     launch = change.reads((LAUNCH_SETTINGS,), LAUNCH_SETTINGS_PATHS)
     operator = bool(changed_paths(*settings_reference.operator_inputs()))
     if not (launch or operator):
@@ -256,17 +352,17 @@ def check_settings_reference(change):
     with tempfile.TemporaryDirectory(prefix='hirsel-settings-config-') as config:
         env = dict(os.environ, XDG_CONFIG_HOME=config)
         if operator:
-            runtime = build_executable('root//:core-driver-runtime-pic')
+            runtime = build_executable(RUNTIME_PIC)
             command.extend(('operator', '--runtime', str(runtime)))
             # The bare driver links the probe with the prepared LLVM, not an installed toolchain's.
             env['LLVM_SYS_231_PREFIX'] = str(ROOT / 'tools/buck2/toolchains/llvm-files')
-        return subprocess.run(command, cwd=ROOT, env=env).returncode
+        return call(command, cwd=ROOT, env=env).returncode
 
 
 def check_cases(paths):
     if not paths:
         return 0
-    executable = build_executable('root//:hirsel-core-syntax-bin-hirsel-core-syntax')
+    executable = build_executable(SYNTAX)
     foreign = declared_foreign_sources()
     status = 0
     for signatures in (True, False):
@@ -274,7 +370,7 @@ def check_cases(paths):
                     if (p in foreign or Path(p).parts[:2] == ('core', 'core')) == signatures]
         if selected:
             flags = ['--signatures'] if signatures else []
-            status = subprocess.run([str(executable), '--check', *flags, *selected], cwd=ROOT).returncode or status
+            status = call([str(executable), '--check', *flags, *selected], cwd=ROOT).returncode or status
     return status
 
 
@@ -300,10 +396,9 @@ def changed_rust_roots():
 
 def rust_roots():
     query = 'kind("^rust_(library|binary)$", root//:)'
-    attributes = json.loads(subprocess.run(
-        [str(BUCK2), 'uquery', query,
-         '--output-attribute', 'crate_root', '--output-attribute', 'edition'],
-        cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+    attributes = json.loads(call(
+        [str(BUCK2), 'uquery', query, '--output-attribute', 'crate_root', '--output-attribute', 'edition'],
+        cwd=ROOT, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout)
     if not attributes:
         raise SystemExit('fmt: empty target query; refusing an unchecked aggregate')
     roots = {}
@@ -322,10 +417,6 @@ def rust_roots():
     return roots
 
 
-def main():
-    status = run(sys.argv[1:])
-    print(f'fmt: {"fail" if status else "pass"}', flush=True)
-    return status
 
 
 def check_notices():
@@ -343,69 +434,291 @@ def check_notices():
     return True
 
 
-def run(argv):
-    if argv == ['--darwin-import-law']:
-        return check_darwin_import_law()
-    if (not check_file_lengths(ROOT) or not check_repo_hygiene(ROOT)
-            or not check_spec_narration(ROOT, blocking=True)
-            or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)
-            or not check_pool_budgets(ROOT) or not check_notices()):
-        return 1
-    flags = [arg for arg in argv if arg != '--full-tree']
-    changed_only = '--check' in flags and '--full-tree' not in argv
-    roots = changed_rust_roots() if changed_only else rust_roots()
-    if changed_only:
+def workspace_paths():
+    return set(filter(None, git_output('ls-files', '--cached', '--others', '--exclude-standard', '-z').split('\0')))
+
+
+def file_digest(path):
+    try:
+        with open(path, 'rb') as source:
+            mode = stat.S_IMODE(os.fstat(source.fileno()).st_mode)
+            return (mode, hashlib.file_digest(source, 'sha256').hexdigest())
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return ''
+
+
+def file_identity(path):
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_ctime_ns
+
+
+def environment():
+    """What every stage runs with besides the tracked files it reads: this script, the ignored
+    build inputs, toolchain receipts and config projections that prepare.py writes, the
+    execution configuration with the pool's worker fingerprint, Python, and the environment."""
+    import generated
+
+    files = [Path(__file__).resolve(), *(ROOT / name for name in generated.BUILD_INPUTS),
+             ROOT / '.buckconfig.local', ROOT / 'tools/buck2/toolchains/rust-files/.hirsel-toolchain.json',
+             *sorted((ROOT / 'tools/buck2/toolchains').glob('llvm-files*/.hirsel-llvm.json')),
+             hcfg.projection_path(ROOT)]
+    paths = (shutil.which(name) for name in ('bash', 'sh', 'git', 'cc', 'clang', 'ld', 'ar', 'nm',
+                                           'bwrap', 'node', 'python3', 'cargo', 'rustc', 'rustfmt'))
+    tools = [BUCK2, RUSTFMT, Path(sys.executable), *(Path(path) for path in paths if path),
+             *BUCK2.parent.glob('buck2-*'), *(ROOT / '.buck2/prelude').rglob('*.bzl'),
+             *(ROOT / 'tools/buck2/toolchains').glob('*/bin/*')]
+    return {'python': sys.version, 'host': tuple(os.uname()), 'uid': os.getuid(),
+            'files': {str(path): file_digest(path) for path in files},
+            'tools': {str(path): file_identity(path) for path in tools}, 'environment': dict(os.environ)}
+
+
+class Reads:
+    """A superset of what a stage reads from the tree: the Buck inputs of `targets` with the build
+    graph that defines them, every path under `roots`, every path `match` accepts, and `paths`.
+    `extra` names whatever else selects the stage's work, such as the files it was given."""
+
+    def __init__(self, targets=(), roots=(), match=None, paths=(), extra=None):
+        self.targets, self.roots, self.match, self.paths, self.extra = targets, roots, match, paths, extra
+
+    def key(self, plan, stage, *, refresh=False):
+        sources = plan.change.target_inputs(self.targets, refresh=refresh) if self.targets else set()
+        selected = {path for path in workspace_paths()
+                    if path in sources or any(under(path, root) for root in self.roots)
+                    or (self.targets and build_graph(path)) or (self.match and self.match(path))}
+        selected.update((*self.paths, *sources))
+        record = {'stage': stage, 'environment': environment(), 'extra': self.extra,
+                  'files': {path: file_digest(ROOT / path) for path in sorted(selected)}}
+        return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
+class Receipts:
+    """Keys of stages that passed, newest last. Only a stage that ran to completion and passed is
+    recorded: never a failure, a stage the budget stopped, or one that did not run."""
+
+    def __init__(self):
+        self.path = ROOT / RECEIPTS
+
+    def load(self):
+        try:
+            receipts = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return ({name: keys for name, keys in receipts.items() if isinstance(keys, list)}
+                if isinstance(receipts, dict) else {})
+
+    def passed(self, stage, key):
+        return key in self.load().get(stage, [])
+
+    def record(self, stage, key):
+        import generated
+
+        receipts = self.load()
+        receipts[stage] = [*(k for k in receipts.get(stage, []) if k != key), key][-RECEIPTS_PER_STAGE:]
+        generated.write(self.path, json.dumps(receipts, sort_keys=True) + '\n')
+
+
+class Plan:
+    """One run: its mode, the change it checks, and the tree and environment its receipts key on."""
+
+    def __init__(self, check, full_tree):
+        self.check, self.full_tree = check, full_tree
+        self.changed_only = check and not full_tree
+        self.change = Change(changed_paths() if self.changed_only else None)
+        self.roots = None
+
+    def rust_roots(self):
+        if self.roots is None:
+            self.roots = changed_rust_roots() if self.changed_only else rust_roots()
+        return self.roots
+
+
+def preflight(check):
+    def run(_plan):
+        timeout = BUDGET.remaining()
+        if timeout is None:
+            return int(not check())
+
+        def expired(_signal, _frame):
+            raise Exhausted
+
+        handler = signal.signal(signal.SIGALRM, expired)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, timeout)
+            return int(not check())
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, handler)
+
+    return run
+
+
+def run_rustfmt(plan):
+    flags = ['--check'] if plan.check else []
+    if plan.changed_only:
         flags.extend(('--config', 'skip_children=true'))
     status = 0
-    for edition, files in sorted(roots.items()):
-        command = [str(RUSTFMT), '--edition', edition, *flags, '--', *sorted(files)]
-        status = subprocess.run(command, cwd=ROOT).returncode or status
-    synced = subprocess.run([sys.executable, str(ROOT / 'tools/buck2/sync.py'), '--if-stale'], cwd=ROOT)
-    if synced.returncode:
-        return synced.returncode
-    if apple_check.rust_changed():
-        status = apple_check.check() or status
-    if status:
-        return status
-    change = Change(changed_paths() if changed_only else None)
-    if darwin_import_changed(change):
-        status = check_darwin_import_law()
-        if status:
-            return status
-    if '--check' in flags and change.reads((OPENAT2_SUITE,)):
-        status = subprocess.run([str(BUCK2), 'test', '-j4', OPENAT2_SUITE],
-                                cwd=ROOT).returncode
-        if status:
-            return status
-    if changed_paths('crates/hirsel-core-ids/src/native_import.rs', 'crates/hirsel-core-rt/src/pack_rows.rs',
-                     'crates/hirsel-pack/src', 'crates/hirsel-pack/Cargo.toml', 'crates/hirsel-mod/src/rows.rs',
-                     'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl', 'tools/buck2/runtime_archives.bzl',
-                     'tools/buck2/rust_rules.bzl', 'tools/buck2/toolchain_dist.bzl', 'tools/buck2/profile.bzl',
-                     'tools/buck2/sync.py', 'tools/buck2/starlark_emit.py', 'tools/buck2/distribution_gates.py',
-                     'tools/toolchain-dist/product.hcfg'):
-        status = subprocess.run([str(BUCK2), 'build', '--target-platforms', '//tools/buck2:release',
-                                 '--materializations', 'none', '//:native-host-release-archives'], cwd=ROOT).returncode
-        if status:
-            return status
-    if change.paths is None or any(map(editor_corpus_input, change.paths)):
-        corpus = subprocess.run(
-            [sys.executable, str(ROOT / 'editors/tree-sitter-hirsel/check-local')], cwd=ROOT)
-        if corpus.returncode:
-            return corpus.returncode
+    for edition, files in sorted(plan.rust_roots().items()):
+        status = call([str(RUSTFMT), '--edition', edition, *flags, '--', *sorted(files)], cwd=ROOT).returncode or status
+    return status
+
+
+def rustfmt_reads(plan):
+    if not plan.changed_only:
+        return None  # The full-tree invocation follows module paths outside the Git inventory.
+    roots = {edition: sorted(files) for edition, files in plan.rust_roots().items()}
+    return Reads(match=lambda path: path.endswith('.rs') or Path(path).name in ('Cargo.toml', 'rustfmt.toml', '.rustfmt.toml'),
+                 extra={'roots': roots, 'changed_only': plan.changed_only})
+
+
+def script(path, *args):
+    return lambda plan: call([sys.executable, str(ROOT / path), *args], cwd=ROOT).returncode
+
+
+def corpus_applies(plan):
+    return plan.change.paths is None or any(map(editor_corpus_input, plan.change.paths))
+
+
+def release_archives_applies(plan):
+    return bool(changed_paths(*RELEASE_ARCHIVE_INPUTS))
+
+
+def run_release_archives(plan):
+    return call([str(BUCK2), 'build', '--target-platforms', '//tools/buck2:release',
+                 '--materializations', 'none', RELEASE_ARCHIVES], cwd=ROOT).returncode
+
+
+def settings_applies(plan):
+    return plan.change.reads((LAUNCH_SETTINGS,), LAUNCH_SETTINGS_PATHS) or bool(
+        changed_paths(*settings_module().operator_inputs()))
+
+
+def settings_reads(plan):
+    paths = settings_module().operator_inputs()
+    selected = (plan.change.reads((LAUNCH_SETTINGS,), LAUNCH_SETTINGS_PATHS), bool(changed_paths(*paths)))
+    return Reads((LAUNCH_SETTINGS, COMPILER, RUNTIME_PIC), ('core/tools', 'tools/lib'),
+                 paths=(*LAUNCH_SETTINGS_PATHS, *paths), extra=selected)
+
+
+def cases_reads(plan):
+    paths = changed_cases()
+    return Reads((SYNTAX,), paths=(*paths, *manifest_paths()), extra=paths)
+
+
+class Stage:
+    def __init__(self, name, run, applies=lambda plan: True, reads=None):
+        self.name, self.run, self.applies, self.reads = name, run, applies, reads
+
+
+# Run cheap source checks first. Synchronize before the runner census and any Buck build.
+STAGES = (
+    Stage('file lengths', preflight(lambda: check_file_lengths(ROOT))),
+    Stage('repo hygiene', preflight(lambda: check_repo_hygiene(ROOT))),
+    Stage('spec narration', preflight(lambda: check_spec_narration(ROOT, blocking=True))),
+    Stage('boundaries', preflight(lambda: check_boundaries(ROOT))),
+    Stage('workflows', preflight(lambda: check_workflows(ROOT))),
+    Stage('pool budgets', preflight(lambda: check_pool_budgets(ROOT))),
+    Stage('notices', preflight(lambda: check_notices())),
+    Stage('doc references', script('tools/check_doc_refs.py')),
+    Stage('skill primer', script('tools/skill_primer.py', '--check')),
+    Stage('doc gate', script('tools/doc_gate.py')),
+    Stage('rustfmt', run_rustfmt, lambda plan: bool(plan.rust_roots()), rustfmt_reads),
+    Stage('build inputs', script('tools/buck2/sync.py', '--if-stale')),
+    Stage('target', preflight(lambda: check_target(ROOT)), reads=lambda plan: Reads(
+        match=lambda path: path.startswith('crates/') and path.endswith('.rs'),
+        paths=('tools/check_target.py', 'tools/check_file_lengths.py'))),
+    Stage('runners', preflight(lambda: check_runners(ROOT)), reads=lambda plan: Reads(match=lambda path: True)),
+    Stage('editor corpus', script('editors/tree-sitter-hirsel/check-local'), corpus_applies),
+    Stage('apple check', lambda plan: call(apple_check.command(), cwd=ROOT).returncode, lambda plan: apple_check.rust_changed(),
+          lambda plan: Reads((APPLE_CHECK,), paths=('tools/apple_check.py',))),
+    Stage('darwin import law', lambda plan: check_darwin_import_law(), lambda plan: darwin_import_changed(plan.change),
+          lambda plan: Reads((DARWIN_IMPORT_LAW,), DARWIN_GRAPH_ROOTS)),
+    Stage('openat2 suite', lambda plan: call([str(BUCK2), 'test', '-j4', OPENAT2_SUITE], cwd=ROOT).returncode,
+          lambda plan: plan.check and plan.change.reads((OPENAT2_SUITE,)), lambda plan: Reads((OPENAT2_SUITE,))),
+    Stage('release archives', run_release_archives, release_archives_applies,
+          lambda plan: Reads((RELEASE_ARCHIVES,))),
+    Stage('settings reference', lambda plan: check_settings_reference(plan.change), settings_applies, settings_reads),
+    Stage('compiler metadata', lambda plan: check_compiler_metadata(plan.change),
+          lambda plan: plan.change.reads((COMPILER,), COMPILER_METADATA_PATHS),
+          lambda plan: Reads((COMPILER,), COMPILER_METADATA_PATHS)),
+    Stage('cases', lambda plan: check_cases(changed_cases()), lambda plan: bool(changed_cases()), cases_reads),
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--check', action='store_true', help='Check; change nothing.')
+    parser.add_argument('--full-tree', action='store_true', help='Check every target, not only the change.')
+    parser.add_argument('--budget', type=float, metavar='SECONDS',
+                        help='Fail as incomplete when the stages cannot finish within SECONDS.')
+    parser.add_argument('--darwin-import-law', action='store_true', help='Run only the Darwin archive import law.')
+    args = parser.parse_args()
+    if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
+        parser.error('--budget must be a positive, finite number of seconds')
+    global BUDGET
+    BUDGET = Budget(args.budget)
     try:
-        docs = (subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT).returncode
-                or subprocess.run([sys.executable, str(ROOT / 'tools/skill_primer.py'), '--check'],
-                                  cwd=ROOT).returncode
-                or check_settings_reference(change)
-                or subprocess.run([sys.executable, str(ROOT / 'tools/doc_gate.py')], cwd=ROOT).returncode)
-        if docs or not check_runners(ROOT):
-            return docs or 1
-        return check_compiler_metadata(change) or check_cases(changed_cases())
-    except subprocess.CalledProcessError as error:
-        return error.returncode
-    except hcfg.ProjectionUnavailable as error:
-        print(f'fmt: {error}', file=sys.stderr)
-        return 1
+        if args.darwin_import_law:
+            status = check_darwin_import_law()
+            BUDGET.remaining()
+        else:
+            status = run(Plan(args.check, args.full_tree), args.budget)
+    except Exhausted:
+        where = 'darwin import law' if args.darwin_import_law else 'stage selection'
+        print(f'fmt: budget of {args.budget:g}s exhausted during {where}', flush=True)
+        status = INCOMPLETE
+    print(f'fmt: {"incomplete" if status == INCOMPLETE else "fail" if status else "pass"}', flush=True)
+    return status
+
+
+def run(plan, budget):
+    started = time.monotonic()
+    receipts = Receipts() if plan.check else None
+    results = []
+    for index, stage in enumerate(STAGES):
+        began = time.monotonic()
+        try:
+            BUDGET.remaining()
+            if not stage.applies(plan):
+                BUDGET.remaining()
+                continue
+            reads = stage.reads(plan) if receipts and stage.reads else None
+            key = reads.key(plan, stage.name) if reads else None
+            BUDGET.remaining()
+            if key and receipts.passed(stage.name, key):
+                results.append(f'{stage.name} (receipt)')
+                print(f'fmt: {stage.name}: passed before with these exact inputs in '
+                      f'{time.monotonic() - began:.1f}s (receipt lookup)', flush=True)
+                continue
+            status = stage.run(plan)
+            BUDGET.remaining()
+            if not status and key:
+                if key != reads.key(plan, stage.name, refresh=True):
+                    print(f'fmt: {stage.name}: inputs changed during the check, run fmt again', flush=True)
+                    return INCOMPLETE
+                BUDGET.remaining()
+                receipts.record(stage.name, key)
+        except Exhausted:
+            spent = time.monotonic() - began
+            remaining = [later.name for later in STAGES[index + 1:]]
+            print(f'fmt: budget of {budget:g}s exhausted during {stage.name} (stopped after {spent:.1f}s); '
+                  f'completed: {", ".join(results) or "none"}; not run: {", ".join(remaining) or "none"}',
+                  flush=True)
+            return INCOMPLETE
+        except subprocess.CalledProcessError as error:
+            status = error.returncode or 1
+        except hcfg.ProjectionUnavailable as error:
+            print(f'fmt: {error}', file=sys.stderr)
+            status = 1
+        spent = time.monotonic() - began
+        print(f'fmt: {stage.name}: {"fail" if status else "pass"} in {spent:.1f}s', flush=True)
+        if status:
+            return status
+        results.append(f'{stage.name} {spent:.1f}s')
+    print(f'fmt: every stage passed in {time.monotonic() - started:.1f}s', flush=True)
+    return 0
 
 
 if __name__ == '__main__':

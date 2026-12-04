@@ -39,7 +39,12 @@ BUCK_INPUTS = {
 GATED = ('static-PIE openat2 suite', 'launch settings reference', 'API signatures')
 
 
-class ChangedCases(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A checkout whose Buck, compiler, formatters and check scripts are fakes that print their
+    names and exit with the status their FIXTURE_* variable names."""
+
+    receipts = False
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -81,7 +86,7 @@ os.execv({formatter!r}, [{formatter!r}, *sys.argv[1:]])
         buck = self.write('.buck2/bin/buck2', '''#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:4] == ['uquery', '--json', 'inputs(deps(%s))']:
- print(json.dumps({target: INPUTS[target] for target in sys.argv[4:]}))
+ print(json.dumps({target: INPUTS.get(target, []) for target in sys.argv[4:]}))
 elif sys.argv[1] == 'uquery':
  print(json.dumps({'root//:test': {'crate_root': 'src/lib.rs', 'edition': '2024'}}))
 elif sys.argv[1:] == ['test', 'root//:hirsel-core-rt-archives-darwin-import-law']:
@@ -90,7 +95,11 @@ elif sys.argv[1:] == ['test', 'root//:hirsel-core-rt-archives-darwin-import-law'
 else:
  assert sys.argv[1:] == ['test', '-j4', 'root//:core-driver-static-pie-openat2'] or sys.argv[1] == 'build', sys.argv
  if sys.argv[1] == 'test':
-  print('static-PIE openat2 suite')
+  print('static-PIE openat2 suite', flush=True)
+  if pause := os.environ.get('FIXTURE_OPENAT2_PAUSE'):
+   import time
+   time.sleep(float(pause))
+   open(os.environ['FIXTURE_OPENAT2_FINISHED'], 'w').close()
   sys.exit(int(os.environ.get('FIXTURE_OPENAT2_STATUS', '0')))
  target = sys.argv[-1]
  executables = {'root//:hirsel-core-syntax-bin-hirsel-core-syntax': FORMATTER,
@@ -143,9 +152,13 @@ sys.exit(index.read_text() != 'current')
                                check_workflows=lambda root: True, check_pool_budgets=lambda root: True,
                                check_notices=lambda: True,
                                check_spec_narration=lambda root, *, blocking: True,
-                               apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
-        for active in [patch.multiple(fmt, **self.preflights),
-                       patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]:
+                               apple_check=SimpleNamespace(rust_changed=lambda: True, command=lambda: ['true']))
+        actives = [patch.multiple(fmt, **self.preflights),
+                   patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]
+        if not self.receipts:
+            # These cases vary a fake check's status, which no receipt keys on, between runs of one tree.
+            actives.append(patch.object(fmt.Receipts, 'passed', return_value=False))
+        for active in actives:
             active.start()
             self.addCleanup(active.stop)
 
@@ -188,6 +201,7 @@ sys.exit(index.read_text() != 'current')
         return [args for args in self.formatter_invocations() if path in args]
 
 
+class ChangedCases(Fixture):
     def test_documentation_runs_doc_checks_without_compiler_or_driver_checks(self):
         self.write('tools/check_doc_refs.py', 'print("doc references")\n')
         self.git('add', '.')
@@ -464,6 +478,68 @@ if __name__ == '__main__':
             self.write(path, 'pub fn f(x: u64) -> u64\n' if path.startswith('core/core/') else 'fn f() {}\n')
         self.assertEqual(fmt.changed_cases(), sorted(paths))
         self.assertEqual(self.run_fmt('--check'), 0)
+
+
+class StagesAndReceipts(Fixture):
+    """A passing stage is not rerun for the exact inputs and tools it passed with; a failure or a
+    stopped stage is never remembered; a budget stops the running stage and names what never ran."""
+
+    receipts = True
+    OPENAT2 = 'static-PIE openat2 suite'
+
+    def test_a_pass_is_reused_only_for_the_same_inputs_and_tools(self):
+        self.write('crates/hirsel-core-rt/src/runtime.rs', 'fn one() {}\n')
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 0, output)
+        self.assertIn(self.OPENAT2, output)
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 0, output)
+        self.assertNotIn(self.OPENAT2, output)
+        self.assertIn('openat2 suite: passed before', output)
+        for change in (lambda: self.write('crates/hirsel-core-rt/src/runtime.rs', 'fn two() {}\n'),
+                       lambda: self.write('.buckconfig.local', '[hirsel]\nremote_properties = worker-2\n'),
+                       lambda: self.write('BUCK', '# regenerated build file\n'),
+                       lambda: fmt.BUCK2.write_text(fmt.BUCK2.read_text() + '\n# changed executable\n')):
+            change()
+            status, output = self.run_fmt_result('--check')
+            self.assertEqual(status, 0, output)
+            self.assertIn(self.OPENAT2, output)
+
+    def test_budget_stops_an_in_process_check(self):
+        def stalled(_root):
+            time.sleep(10)
+            self.fail('the stage ran past its budget')
+
+        with patch.object(fmt, 'check_file_lengths', stalled):
+            status, output = self.run_fmt_result('--check', '--budget', '1')
+        self.assertEqual(status, fmt.INCOMPLETE, output)
+        self.assertIn('exhausted during file lengths', output)
+
+    def test_a_failure_is_never_remembered(self):
+        self.write('crates/hirsel-core-rt/src/runtime.rs', 'fn one() {}\n')
+        with patch.dict(os.environ, {'FIXTURE_OPENAT2_STATUS': '7'}):
+            self.assertEqual(self.run_fmt('--check'), 7)
+        with patch.dict(os.environ, {'FIXTURE_OPENAT2_STATUS': '7'}):
+            status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 7, output)
+        self.assertIn(self.OPENAT2, output)
+
+    def test_the_budget_stops_the_running_stage_and_remembers_nothing(self):
+        self.write('crates/hirsel-core-rt/src/runtime.rs', 'fn one() {}\n')
+        finished = self.root / 'openat2-finished'
+        environment = {'FIXTURE_OPENAT2_PAUSE': '30', 'FIXTURE_OPENAT2_FINISHED': str(finished)}
+        began = time.monotonic()
+        with patch.dict(os.environ, environment):
+            status, output = self.run_fmt_result('--check', '--budget', '3')
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertEqual(status, fmt.INCOMPLETE, output)
+        self.assertRegex(output, r'exhausted during openat2 suite .*not run: release archives, settings reference')
+        self.assertIn('fmt: incomplete', output.splitlines())
+        time.sleep(1)
+        self.assertFalse(finished.exists(), 'the stopped stage kept running')
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 0, output)
+        self.assertIn(self.OPENAT2, output)
 
 
 if __name__ == '__main__':

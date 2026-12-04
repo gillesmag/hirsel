@@ -20,9 +20,12 @@ def rust_changed():
     return bool(changed.strip() or untracked.strip())
 
 
+def command():
+    return [str(BUCK2), 'build', '--keep-going', '--materializations', 'none', 'root//:apple-check']
+
+
 def check():
-    return subprocess.run([str(BUCK2), 'build', '--keep-going', '--materializations', 'none',
-                           'root//:apple-check'], cwd=ROOT).returncode
+    return subprocess.run(command(), cwd=ROOT).returncode
 
 
 def main():
