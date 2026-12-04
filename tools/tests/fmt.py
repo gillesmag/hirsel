@@ -57,7 +57,7 @@ class Fixture(unittest.TestCase):
         self.write('Cargo.toml', '[workspace.package]\nedition = "2024"\n')
         self.write('core/front/cases/case.hirsel', 'fn f() -> u64 {\n    1\n}\n')
         self.write('core/front/cases/deleted.hirsel', 'fn f() {}\n')
-        self.write('core/front/cases/legacy.hirsel', 'fn old(){1}')
+        self.write('core/front/cases/legacy.hirsel', 'fn old() {}\n')
         fake = self.write('.buck2/bin/fake-case-formatter', '''#!/usr/bin/env python3
 # The fixture's formatter oracle: canonical hirsel ends in a newline and carries no
 # compact `){` or mid-line doubled spaces. Selection logic is what these tests check.
@@ -236,7 +236,11 @@ class ChangedCases(Fixture):
     def test_full_run_runs_every_gated_check(self):
         with patch.dict(os.environ, {'FIXTURE_PARSER_STATUS': '0'}):
             status, output = self.run_fmt_result('--check', '--full-tree')
-        self.assertEqual(status, 0)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.formatter_invocations(), [[
+            '--check', 'core/front/cases/case.hirsel', 'core/front/cases/deleted.hirsel',
+            'core/front/cases/legacy.hirsel',
+        ]])
         for check in GATED + ('Darwin archive import law', 'parser corpus'):
             self.assertIn(check, output)
 
@@ -329,10 +333,18 @@ class ChangedCases(Fixture):
                 self.assertEqual(case.read_bytes(), before, 'case diagnostics must not move during a check')
 
     def test_changed_canonical_case_does_not_check_unchanged_noncanonical_neighbor(self):
+        legacy = self.write('core/front/cases/legacy.hirsel', 'fn old(){1}')
+        self.git('add', str(legacy))
+        self.git('commit', '-qm', 'unchanged canonical debt')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
         self.write('core/front/cases/case.hirsel', 'fn g() -> u64 {\n    1\n}\n')
         self.assertEqual(self.run_fmt('--check'), 0)
         self.assertEqual(self.formatter_invocations(), [['--check', 'core/front/cases/case.hirsel']])
-        self.assertEqual((self.root / 'core/front/cases/legacy.hirsel').read_text(), 'fn old(){1}')
+        self.assertEqual(legacy.read_text(), 'fn old(){1}')
+        status, output = self.run_fmt_result('--check', '--full-tree')
+        self.assertEqual(status, 1, output)
+        self.assertIn('core/front/cases/legacy.hirsel', output)
+        self.assertEqual(legacy.read_text(), 'fn old(){1}')
 
     def test_selection_includes_branch_index_worktree_and_untracked_cases_only(self):
         self.write('core/front/cases/branch.hirsel', 'fn f(){1}')
@@ -349,7 +361,7 @@ class ChangedCases(Fixture):
         for file in ['core/front/cases/reports/old.hirsel', 'stdlib/std@1/string.hir',
                      'native-tests/library/format-fixture.hirsel']:
             self.write(file, 'fn old(){1}')
-        self.assertEqual(fmt.changed_cases(), [
+        self.assertEqual(list(fmt.case_modes(True)), [
             'core/front/cases/branch.hirsel', 'core/front/cases/case.hirsel',
             'core/front/cases/staged.hirsel', 'core/front/cases/untracked.hirsel'])
 
@@ -443,7 +455,7 @@ if __name__ == '__main__':
         self.assertEqual(status, 0)
         self.assertEqual(self.formatter_invocations_with(path), [])
 
-    def test_modified_foreign_source_is_checked_in_signature_mode(self):
+    def test_foreign_source_reaches_the_restrictive_foreign_parser(self):
         path = 'core/programs/ffi_laws/native.hirsel'
         manifest = self.write('core/programs/ffi_laws/hirsel.hcfg', '''pkg_v1.Package(
     name: "hirsel.ai/ffi_laws",
@@ -463,21 +475,36 @@ if __name__ == '__main__':
         self.write(fmt.hcfg.PROJECTIONS, json.dumps({
             key: {'status': 0, 'stdout': json.dumps(projection), 'stderr': ''},
         }))
-        self.write(path, 'pub  fn  f(x:u64)->u64\n')
+        self.write(path, 'pub fn f(x: u64) -> u64\n')
         status, output = self.run_fmt_result('--check')
-        self.assertEqual(status, 1)
-        self.assertIn(path, output)
-        invocations = self.formatter_invocations_with(path)
-        self.assertTrue(any('--signatures' in args for args in invocations), invocations)
-        self.assertFalse(any('--signatures' not in args for args in invocations), invocations)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.formatter_invocations_with(path), [['--check', '--foreign', path]])
 
-    def test_core_headers_use_signature_mode_and_all_new_source_families_are_selected(self):
-        paths = ['core/core/int.hirsel', 'core/std/int.hirsel',
-                 'core/programs/m1/files/main.hirsel', 'core/langarena/sort.hirsel']
-        for path in paths:
-            self.write(path, 'pub fn f(x: u64) -> u64\n' if path.startswith('core/core/') else 'fn f() {}\n')
-        self.assertEqual(fmt.changed_cases(), sorted(paths))
-        self.assertEqual(self.run_fmt('--check'), 0)
+        if 'HIRSEL_TEST_CASE_FORMATTER' in os.environ:
+            # This is canonical and legal in Signatures, but Foreign forbids function bodies.
+            self.write(path, 'pub fn f(x: u64) -> u64 {\n    x\n}\n')
+            self.assertEqual(self.run_fmt('--check'), 1)
+
+    def test_all_modes_are_dispatched_from_their_actual_file_roles(self):
+        cases = {
+            'core/core/int.hirsel': ('signatures', 'pub fn f(x: u64) -> u64\n'),
+            'core/core/tests/int.hirsel': ('source', 'fn f() {}\n'),
+            'core/std/int.hirsel': ('source', 'fn f() {}\n'),
+            'core/programs/m1/files/main.hirsel': ('source', 'fn f() {}\n'),
+            'core/langarena/sort.hirsel': ('source', 'fn f() {}\n'),
+            'deploy/example.hcfg': ('data', 'settings.Config(enabled: true)\n'),
+        }
+        for path, (_, source) in cases.items():
+            self.write(path, source)
+        self.assertEqual(fmt.case_modes(True), {path: mode for path, (mode, _) in cases.items()})
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 0, output)
+        expected = [
+            ['--check', '--signatures', 'core/core/int.hirsel'],
+            ['--check', *sorted(path for path, (mode, _) in cases.items() if mode == 'source')],
+            ['--check', '--data', 'deploy/example.hcfg'],
+        ]
+        self.assertEqual(self.formatter_invocations(), expected)
 
 
 class StagesAndReceipts(Fixture):

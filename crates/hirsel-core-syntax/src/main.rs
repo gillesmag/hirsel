@@ -7,10 +7,25 @@ use std::{io::Write, path::PathBuf, process::ExitCode};
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut paths = vec![];
     let mut action = None;
-    let mut mode = ParseMode::Source;
+    let mut mode = None;
+    const USAGE: &str = "usage: hirsel-core-syntax [--check|--write] [--foreign|--signatures|--source|--data] FILE...";
+
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
-            "--signatures" => mode = ParseMode::Signatures,
+            "--foreign" | "--signatures" | "--source" | "--data" => {
+                let selected = match arg.as_str() {
+                    "--foreign" => ParseMode::Foreign,
+                    "--signatures" => ParseMode::Signatures,
+                    "--source" => ParseMode::Source,
+                    _ => ParseMode::Data,
+                };
+                if mode
+                    .replace(selected)
+                    .is_some_and(|previous| previous != selected)
+                {
+                    return Err("choose one parse mode".into());
+                }
+            }
             "--check" | "--write" => {
                 if action.is_some() {
                     return Err("choose one of --check or --write".into());
@@ -26,8 +41,9 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
     }
     if paths.is_empty() || action.is_none() && paths.len() != 1 {
-        return Err("usage: hirsel-core-syntax [--check|--write] [--signatures] FILE...".into());
+        return Err(USAGE.into());
     }
+    let mode = mode.unwrap_or(ParseMode::Source);
     if let Some(action) = action {
         let report = format_paths(
             &paths.into_iter().map(|p| (p, mode)).collect::<Vec<_>>(),

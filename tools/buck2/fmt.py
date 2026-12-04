@@ -3,7 +3,7 @@
 
 `--check` checks changed Rust files against the merge-base with origin/main.
 `--check --full-tree` starts from every target root and follows its modules.
-Changed new-language sources are checked, never rewritten. Documentation references
+Selected Hirsel and HCFG sources are checked, never rewritten. Documentation references
 and the std operation index must match the code. Workflows must pass the pinned actionlint. Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
 production sources must keep test code out, and platform decisions
@@ -296,15 +296,31 @@ def covered_case(path, foreign):
             or path in foreign)
 
 
-def changed_cases():
-    """Branch, index, worktree and new cases; never sweep unrelated main debt."""
+def case_mode(path, foreign):
+    file = Path(path)
+    if file.suffix == '.hcfg':
+        return 'data'
+    if path in foreign:
+        return 'foreign'
+    if under(path, 'core/core') and not under(path, 'core/core/tests'):
+        return 'signatures'
+    return 'source'
+
+
+def case_modes(changed_only):
+    """Select changed cases or the full tracked case set, with modes resolved before checking."""
+    paths = changed_files() if changed_only else sorted(workspace_paths())
+    candidates = [p for p in paths if Path(p).suffix in ('.hirsel', '.hcfg')]
+    if not candidates:
+        return {}
     foreign = declared_foreign_sources()
-    selected = [*SOURCE_ROOTS, PROGRAM_ROOT, *sorted(foreign)]
-    return [path for path in changed_files(*selected) if Path(path).suffix == '.hirsel'
-            and covered_case(path, foreign)
+    return {path: case_mode(path, foreign) for path in candidates
+            if (Path(path).suffix == '.hcfg' or covered_case(path, foreign))
             and path not in BYTE_SENSITIVE_FIXTURES
             and 'reports' not in Path(path).parts
-            and not is_refusal_fixture(path)]
+            and (ROOT / path).is_file()
+            and not (ROOT / path).is_symlink()
+            and not is_refusal_fixture(path)}
 
 
 def build_executable(target):
@@ -359,17 +375,13 @@ def check_settings_reference(change):
         return call(command, cwd=ROOT, env=env).returncode
 
 
-def check_cases(paths):
-    if not paths:
-        return 0
+def check_cases(cases):
     executable = build_executable(SYNTAX)
-    foreign = declared_foreign_sources()
     status = 0
-    for signatures in (True, False):
-        selected = [p for p in paths
-                    if (p in foreign or Path(p).parts[:2] == ('core', 'core')) == signatures]
+    for mode in ('foreign', 'signatures', 'source', 'data'):
+        selected = [path for path, effective_mode in cases.items() if effective_mode == mode]
         if selected:
-            flags = ['--signatures'] if signatures else []
+            flags = [] if mode == 'source' else [f'--{mode}']
             status = call([str(executable), '--check', *flags, *selected], cwd=ROOT).returncode or status
     return status
 
@@ -542,12 +554,18 @@ class Plan:
         self.changed_only = check and not full_tree
         self.change = Change(changed_paths() if self.changed_only else None)
         self.roots = None
+        self.cases = None
         self.tool_cache = {}
 
     def rust_roots(self):
         if self.roots is None:
             self.roots = changed_rust_roots() if self.changed_only else rust_roots()
         return self.roots
+
+    def case_modes(self):
+        if self.cases is None:
+            self.cases = case_modes(self.changed_only)
+        return self.cases
 
 
 def preflight(check):
@@ -618,8 +636,9 @@ def settings_reads(plan):
 
 
 def cases_reads(plan):
-    paths = changed_cases()
-    return Reads((SYNTAX,), paths=(*paths, *manifest_paths()), extra=paths)
+    modes = plan.case_modes()
+    return Reads((SYNTAX,), match=lambda path: Path(path).name == 'hirsel.hcfg',
+                 paths=modes, extra=modes)
 
 
 class Stage:
@@ -658,7 +677,7 @@ STAGES = (
     Stage('compiler metadata', lambda plan: check_compiler_metadata(plan.change),
           lambda plan: plan.change.reads((COMPILER,), COMPILER_METADATA_PATHS),
           lambda plan: Reads((COMPILER,), COMPILER_METADATA_PATHS)),
-    Stage('cases', lambda plan: check_cases(changed_cases()), lambda plan: bool(changed_cases()), cases_reads),
+    Stage('cases', lambda plan: check_cases(plan.case_modes()), lambda plan: bool(plan.case_modes()), cases_reads),
 )
 
 
