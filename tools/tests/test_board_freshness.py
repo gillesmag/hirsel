@@ -102,7 +102,8 @@ class PerfScheduleLaw(unittest.TestCase):
         from perf_schedule import Job, Schedule
         from perf_schedule_worker import work_attempt
 
-        fallback = {"host": "i9-13900-p-core", "resource": "bazelbox-04", "reservation": {"host_id": "bazelbox-04"}}
+        fallback = {"host": "i9-13900-p-core", "resource": "kiln-i9-fixture", "reservation": {"host_id": "kiln-i9-fixture",
+                         "hostname": "kiln-i9-fixture", "slice": "hirsel_perf.slice"}}
         job = Job("awfy", "main", "boat-zen5-4300", 3600, 0, 600, resource="boat", fallback=fallback,
                   reservation={"cpus": {"measure": [2]}, "cpu": {"family": 26, "model": 68}})
         with tempfile.TemporaryDirectory() as directory:
@@ -454,7 +455,8 @@ class PerfScheduleLaw(unittest.TestCase):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import BACKOFF_SECONDS, Job, Schedule
 
-        kiln = {"host": "i9-p-core", "resource": "bazelbox-04", "reservation": {"host_id": "bazelbox-04"}}
+        kiln = {"host": "i9-p-core", "resource": "kiln-i9-fixture", "reservation": {"host_id": "kiln-i9-fixture",
+                         "hostname": "kiln-i9-fixture", "slice": "hirsel_perf.slice"}}
         booked = {"cpus": {"measure": [2]}}
         jobs = (Job("awfy", "main", "boat-zen5", 3600, 0, 600, targets=("//:kit",), resource="boat",
                     reservation=booked, fallback=kiln),
@@ -486,7 +488,7 @@ class PerfScheduleLaw(unittest.TestCase):
             fallback = placed["awfy", "i9-p-core"]
             starved = boat["awfy", "boat-zen5"]
             self.assertEqual([fallback[key] for key in ("pool", "sha", "slot", "selected", "reservation")],
-                             ["bazelbox-04", sha, starved["slot"], starved["selected"], kiln["reservation"]])
+                             ["kiln-i9-fixture", sha, starved["slot"], starved["selected"], kiln["reservation"]])
             waiting, _ = claimed(now + 1 + BACKOFF_SECONDS)
             self.assertEqual(set(waiting), {("structures", "boat-zen5")}, "no fallback class: it waits on Boat")
             self.assertTrue(schedule.finish(fallback["id"], "ok", now + 700, {"value": 1}))

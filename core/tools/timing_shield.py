@@ -24,7 +24,14 @@ SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 
 
 def local_host():
-    return os.getuid() == 1000 and os.uname().nodename.split(".")[0] == "turbo2-sam"
+    if os.getuid() != 1000:
+        return False
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        hostname = (config / "hirsel/timing-shield-host").read_text().strip()
+    except FileNotFoundError:
+        return False
+    return hostname == os.uname().nodename.split(".")[0]
 
 
 def uses_shield(paths, force=False):

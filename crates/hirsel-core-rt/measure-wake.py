@@ -15,9 +15,9 @@ gap reported by the decoder (Intel PT overflow) drops the wake in flight; the
 wakes not timed are reported as `lost`, and p50 and p99 are of the timed ones.
 Each sample records the committing CPU and the woken CPU (`cpu`).
 
-On hybrid hosts (bazelbox-04/05 are i9-13900: P-cores 0-15, E-cores 16-31) the
-sender and the woken Unit usually share one CPU, so a sample's time is that
-CPU's speed: state the `--cpus` used with every reading.
+On hybrid hosts the sender and the woken Unit usually share one CPU, so the
+sample reflects that core's speed. Check which CPUs belong to the P-core and
+E-core PMUs on the measurement host and record the `--cpus` used.
 """
 import argparse
 from decimal import Decimal

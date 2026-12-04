@@ -29,10 +29,16 @@ CLAIM_SECONDS = 120
 BACKOFF_SECONDS = 60
 BOAT_TRANSFER_SECONDS = 10 * 60
 BOAT_POOLS = {"boat", "boat-law"}
-KILN_HOSTS = {"bazelbox-02", "bazelbox-03", "bazelbox-04"}
 ACTIVE = ("leased", "running")
 OUTCOMES = {"ok", "failed-oracle", "regression", "build-error", "timeout",
             "infrastructure", "deferred-capacity", "unavailable"}
+
+
+def kiln_route(pool, reservation):
+    """Recognize the named machine in an operator's reserved Kiln placement."""
+    return (reservation.get("slice") == "hirsel_perf.slice"
+            and reservation.get("hostname") == pool
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", pool) is not None)
 
 
 @dataclass(frozen=True)
@@ -469,8 +475,9 @@ class Schedule:
             row = self.attempt(attempt)
             if row["ended"] is not None or row["state"] != "leased" or now >= row["deadline"]:
                 return False
-            budget = json.loads(row["payload"])["seconds"]
-            if row["pool"] in BOAT_POOLS or row["pool"] in KILN_HOSTS:
+            payload = json.loads(row["payload"])
+            budget = payload["seconds"]
+            if row["pool"] in BOAT_POOLS or kiln_route(row["pool"], payload.get("reservation", {})):
                 budget += BOAT_TRANSFER_SECONDS
             self.db.execute("UPDATE dispatch_attempt SET started = ?, deadline = ? WHERE id = ?",
                             (now, now + budget, attempt))

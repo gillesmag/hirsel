@@ -18,8 +18,8 @@ from perf_board import wire
 from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
 from perf_canary_runner import Deadline
 from perf_canary_state import TARGET as CANARY_TARGET, utc, write_json
-from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, PROFILE, Job, Schedule
-from perf_schedule_worker import RETURN_GRACE, SSH_OPTIONS, work_attempt
+from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, OUTCOMES, PROFILE, Job, Schedule, kiln_route
+from perf_schedule_worker import RETURN_GRACE, SSH_OPTIONS, kiln_unit, work_attempt
 
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[1]
@@ -68,7 +68,10 @@ def registrations(path, catalog):
                 raise ValueError(f"{job.suite}/{job.shard} host class differs from its catalog booking")
             if placed.pool == "boat" and not placed.reservation:
                 raise ValueError("a Boat producer must supply a measurement reservation")
-            if placed.reservation.get("physical") and placed.pool not in KILN_HOSTS | {"boat"}:
+            kiln = kiln_route(placed.pool, placed.reservation)
+            if "slice" in placed.reservation and (not kiln or placed.pool in BOAT_POOLS):
+                raise ValueError("the Kiln slice requires an explicit matching host")
+            if placed.reservation.get("physical") and not kiln and placed.pool != "boat":
                 raise ValueError("a physical CPU booking requires a named Kiln host")
             expected = catalog.hosts[placed.host].get("cpus", {}).get("measure")
             if expected is not None and placed.reservation.get("cpus", {}).get("measure") != expected:
@@ -152,7 +155,7 @@ class Controller:
 
     def launch(self, request, ancestors):
         allowance = request["seconds"] + RETURN_GRACE + 30
-        remote = request["pool"] in BOAT_POOLS or request["pool"] in KILN_HOSTS
+        remote = request["pool"] in BOAT_POOLS or kiln_route(request["pool"], request.get("reservation", {}))
         if remote:
             allowance += BOAT_TRANSFER_SECONDS
         root = self.schedule.root
@@ -274,9 +277,14 @@ class Controller:
 
     def live_kiln(self, row, work, now):
         marker = work / "kiln.pending"
-        if row["pool"] not in KILN_HOSTS or not marker.is_file():
+        if not marker.is_file():
+            return False
+        payload = json.loads(row["payload"])
+        if not kiln_route(row["pool"], payload.get("reservation", {})):
             return False
         claim = json.loads(marker.read_text())
+        if claim["host"] != row["pool"] or claim["unit"] != kiln_unit(row["id"]):
+            raise ValueError("Kiln dispatch marker differs from the leased route")
         try:
             result = control(["ssh", *SSH_OPTIONS, claim["host"], "sudo", "-n", "systemctl", "show",
                               "--property=LoadState", "--property=ActiveState", claim["unit"]])
@@ -287,7 +295,7 @@ class Controller:
                 return state["ActiveState"] not in ("inactive", "failed")
         except (OSError, subprocess.SubprocessError):
             pass
-        return now < marker.stat().st_mtime + json.loads(row["payload"])["seconds"] + 2 * RETURN_GRACE
+        return now < marker.stat().st_mtime + payload["seconds"] + 2 * RETURN_GRACE
 
     def reconcile(self, now):
         for row in self.schedule.active():

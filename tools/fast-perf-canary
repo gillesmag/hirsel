@@ -21,7 +21,7 @@ from perf_canary_state import (COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENT
                               Store, atomic_file, build_key, compare, metric_keys,
                               qualification, read_json, readiness, render, select_candidate, utc, write_json)
 
-BRIEFS = Path('/workspace/code/hirsel-briefs')
+BRIEFS = Path(os.environ.get('HIRSEL_BRIEFS') or Path.home() / '.local/share/hirsel-briefs')
 SERVICE = 'hirsel-perf-canary'
 MAX_DELIVERY = 8 * 1024 ** 2
 # A release driver rlib alone takes about 480 s on a fast worker; queueing shares the rest.

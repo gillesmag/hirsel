@@ -52,7 +52,7 @@
     ]
   },
   "started": "2026-11-22T17:32:41.531665+01:00",
-  "host": "turbo2-sam",
+  "host": "zen3-5950x",
   "host_load_start": [
     6.771484375,
     15.38818359375,
@@ -288,11 +288,11 @@
     "runtime_archive_profile": "shipping-release-fat-lto",
     "runtime_archive_sha256": "45a6ec0d2d3696c7fbbb2aac4fb2cee3bec57b40449052db66db9304ca105930",
     "diagnostic": false,
-    "compiler": "/workspace/code/hirsel-briefs/mc-units-fair-bench/source/buck-out/measurement/pinned/v1/sha256/compiler/hirsel_core-release-82d183fdeb824723066c3c4c288a444681b5bce43680eaf9401b34c3ce47b938",
-    "runtime": "/workspace/code/hirsel-briefs/mc-units-fair-bench/source/buck-out/measurement/pinned/v1/sha256/runtime/libhirsel_core_rt-shipping-release-fat-lto-45a6ec0d2d3696c7fbbb2aac4fb2cee3bec57b40449052db66db9304ca105930.a",
-    "compiler_source": "/workspace/code/hirsel-briefs/mc-units-fair-bench/source/buck-out/v2/art/root/967aa399796c0942/__hirsel-core-driver-bin-hirsel__/hirsel",
-    "runtime_source": "/workspace/code/hirsel-briefs/mc-units-fair-bench/source/buck-out/v2/art/root/967aa399796c0942/__hirsel-core-rt-archives__/hirsel-core-rt-archives/x86_64-unknown-linux-gnu/libhirsel_core_rt.a",
-    "pins": "/workspace/code/hirsel-briefs/mc-units-fair-bench/source/buck-out/measurement/pinned/v1/sha256",
+    "compiler": "buck-out/measurement/pinned/v1/sha256/compiler/hirsel_core-release-82d183fdeb824723066c3c4c288a444681b5bce43680eaf9401b34c3ce47b938",
+    "runtime": "buck-out/measurement/pinned/v1/sha256/runtime/libhirsel_core_rt-shipping-release-fat-lto-45a6ec0d2d3696c7fbbb2aac4fb2cee3bec57b40449052db66db9304ca105930.a",
+    "compiler_source": "buck-out/v2/art/root/967aa399796c0942/__hirsel-core-driver-bin-hirsel__/hirsel",
+    "runtime_source": "buck-out/v2/art/root/967aa399796c0942/__hirsel-core-rt-archives__/hirsel-core-rt-archives/x86_64-unknown-linux-gnu/libhirsel_core_rt.a",
+    "pins": "buck-out/measurement/pinned/v1/sha256",
     "compiler_target": "//:hirsel-core-driver-bin-hirsel",
     "runtime_archive_target": "//:hirsel-core-rt-archives",
     "target": "x86_64-unknown-linux-gnu"

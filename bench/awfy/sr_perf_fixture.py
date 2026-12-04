@@ -23,6 +23,7 @@ S4 = "keynote2/a0-off-c32"
 S4_P40 = "keynote2/a0-40-c32"
 METAL_CPU = "metal/a0-off-c32/place-cpu"
 METAL_TPS = "metal/a0-off-c32/tps"
+R1_HOST = "kiln-i9-fixture"
 TOTALS = {"count": 100_000, "sum": 100_000_000_000_000, "min": 1, "changed": 128}
 
 
@@ -32,13 +33,13 @@ def input_row(row, engine, host, raw):
 
 
 def records():
-    pcore = dict(class_="i9-13900-p-core-memory", id="bazelbox-03", cpu_model="Intel i9-13900",
+    pcore = dict(class_="i9-13900-p-core-memory", id=R1_HOST, cpu_model="Intel i9-13900",
                  core_kind="p-core", cpus={"store": [2]}, kernel="7.0.0",
                  environment=DIGEST, storage="memory")
     pcore["class"] = pcore.pop("class_")
     boat = pcore | {"class": "boat-epyc-disk", "id": "boat-fixture", "core_kind": "zen",
                     "cpu_model": "EPYC", "storage": "disk", "filesystem": "ext4", "sync": "fsync"}
-    epyc = boat | {"class": "epyc", "id": "bazelbox-02", "cpus": {"server": [2], "client": [4]}}
+    epyc = boat | {"class": "epyc", "id": "kiln-epyc-fixture", "cpus": {"server": [2], "client": [4]}}
     r1 = dict(profile="dev", backend="cranelift", workload="R1", oracle_ok=True, done_result=5_000_750_000,
               runtime_profile="shipping-release-fat-lto", storage="memory",
               counts={"instructions:u": 1000, "cycles:u": 500}, active={"instructions:u": 100, "cycles:u": 100})
@@ -99,6 +100,7 @@ CASES = (
     ("disk class", (DISK, "hirsel"), ("raw", "storage"), "tmpfs", ("kernel_instructions", "wall_seconds")),
     ("round count", (S4, "rust"), ("raw", "rounds"), None, ("tps", "p50", "p99")),
     ("peer durability", (S4, "spacetimedb"), ("raw", "rounds", 1, "confirmed_reads"), False, ("tps", "p50", "p99")),
+    ("host booking", (R1, "hirsel"), ("host", "id"), "other-kiln-host", ("instructions", "cycles")),
     ("CPU class", (R1_RELEASE, "hirsel"), ("host", "core_kind"), "e-core", ("instructions", "cycles")),
     ("RSS denominator", (RSS, "rust"), ("raw", "connections"), 63, ("rss_per_session",)),
     ("oracle", (METAL_TPS, "hirsel"), ("raw", "reopened_totals", "sum"), 0, ("tps",)),
@@ -142,7 +144,8 @@ def documents(rows, tickets=None):
         suite, shard = slot(row)
         ticket = (tickets[suite, shard] if tickets is not None else
                   dict(attempt_id=str(uuid5(UUID(int=0), f"{suite}/{shard}")), suite=suite, shard=shard,
-                       commit=REVISION, catalog_revision=DIGEST, cohort="matched"))
+                       commit=REVISION, catalog_revision=DIGEST, cohort="matched",
+                       host_id=R1_HOST if shard == "r1" else None))
         result[row, engine] = sample_event(ticket | {"contracts": {row: DIGEST}}, row, engine,
                                            pins=PINS, evidence="fixture/evidence.json", **data)
     return result

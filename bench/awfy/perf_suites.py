@@ -255,7 +255,10 @@ def check_affinity(request, raw):
     if len(assigned) != width:
         raise ValueError(f"{ticket['suite']}/{ticket['shard']} requires {width} measurement CPUs")
     if ticket["suite"] == "compile" and ticket["shard"] == "registry":
-        if request["host"]["id"] not in ("bazelbox-03", "bazelbox-04"):
+        host_id = ticket.get("host_id")
+        reservation = request["reservation"]
+        if (not host_id or request["host"]["id"] != host_id or reservation.get("hostname") != host_id
+                or reservation.get("slice") != "hirsel_perf.slice" or reservation.get("physical") is not True):
             raise ValueError("Compile registry requires the four-core Kiln reservation")
     siblings = sibling_cpus(assigned)
     if not assigned | set(siblings) <= reserved:

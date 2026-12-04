@@ -315,7 +315,7 @@ class Host:
         if (not memory or int(memory[1]) * 1024 < (28 if build else 25) * GIB or
                 os.getloadavg()[0] >= 24 or shutil.disk_usage('/dev/shm').free < 10 * GIB):
             raise Refused('host-deferred', 'MemAvailable, Buck daemon headroom, load or tmpfs admission')
-        if socket.gethostname() != self.config['hostname'] or self.config['hostname'] != 'bazelbox-05':
+        if socket.gethostname() != self.config['hostname']:
             raise Refused('contract-mismatch', 'controller host changed')
 
     def lease(self):

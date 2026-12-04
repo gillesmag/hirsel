@@ -28,8 +28,8 @@ an allowlisted HTTPS URL. The producer needs these suite-specific inputs.
   and `sync` for journal and disk runs. Memory rows use `store/r1/dev`
   and `store/r1/release` (and R2/R3 where booked). Journal rows use
   `store/<phase>/<profile>/i<index>`. The real-disk row is
-  `store/r4/release/fsync`. Mount the same grant on the target. Reserve an
-  i9 P-core on bazelbox-03/04 for R1 and an admitted Boat disk for fsync.
+  `store/r4/release/fsync`. Mount the same grant on the target. Book an
+  i9-13900 P-core for R1 and an admitted Boat disk for fsync.
 - **Checkbox.** Prepare the Hirsel server and protocol wants with
   `python3 bench/awfy/checkbox_perf.py ARTIFACTS.json OUT`. Use the paired
   `wire-reference` and `wire-load` binaries from the same pinned wire build.

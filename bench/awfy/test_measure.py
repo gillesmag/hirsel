@@ -619,15 +619,17 @@ class PerfProducerLaw(unittest.TestCase):
                       "clang": build.sha256(clang), "tools": {}, "release": {}}
             for shard, cpus, owner, order in (
                 ("main", {2}, "boat-vm", ["langarena", "sdk", "dev"]),
-                ("registry", {2, 4, 6, 8}, "bazelbox-03", ["registry"]),
+                ("registry", {2, 4, 6, 8}, "kiln-registry-fixture", ["registry"]),
             ):
                 with self.subTest(shard=shard):
                     observed = []
-                    ticket = {"suite": "compile", "shard": shard}
+                    ticket = {"suite": "compile", "shard": shard, "host_id": owner if shard == "registry" else None}
+                    reservation = {"hostname": owner, "slice": "hirsel_perf.slice", "physical": True}
                     producer = Producer()
                     producer.ticket = ticket
                     host = {"id": owner}
-                    request = {"ticket": ticket, "host": host, "measurement_cpu": 2, "affinity": sorted(cpus),
+                    request = {"ticket": ticket, "host": host, "reservation": reservation,
+                               "measurement_cpu": 2, "affinity": sorted(cpus),
                                "reserved_cpus": sorted(cpus), "calibration": utc()}
                     with (patch("perf_suites.os.sched_getaffinity", return_value=cpus),
                           patch("perf_suites.sibling_cpus", return_value=[]),
@@ -782,7 +784,7 @@ class PerfProducerLaw(unittest.TestCase):
         from perf_producer import Producer
 
         commit = "a" * 40
-        host = {"class": "i9-13900-p-core-registry", "id": "bazelbox-03",
+        host = {"class": "i9-13900-p-core-registry", "id": "kiln-registry-fixture",
                 "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900", "core_kind": "p-core",
                 "kernel": "7.0.0-22-generic", "cpus": {"measure": [4, 6, 12, 14]}, "environment": "c" * 64}
         ticket = {

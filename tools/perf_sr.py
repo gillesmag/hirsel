@@ -52,7 +52,7 @@ STORE_COUNTERS = (*USER_COUNTERS, ("cache_misses", "cache-misses:u", "cache-miss
                   ("dtlb_load_misses", "dTLB-load-misses:u", "dTLB-load-misses:u"))
 
 
-def store_metrics(row, host, raw):
+def store_metrics(row, host, raw, booked_host):
     parts = row.split("/")
     _, workload, profile = parts[:3]
     if (raw["profile"] != profile or raw["backend"] != PROFILES[profile]
@@ -64,9 +64,9 @@ def store_metrics(row, host, raw):
         return refuse("Store storage class mismatch")
     if len(parts) == 4 and not disk and parts[3] != f"i{raw['indexes']}":
         return refuse("Store index mode mismatch")
-    if workload == "r1" and (host["id"].split(".")[0] not in {"bazelbox-03", "bazelbox-04"}
+    if workload == "r1" and (not booked_host or host["id"] != booked_host
                              or "i9-13900" not in host["cpu_model"] or host["core_kind"] != "p-core"):
-        return refuse("R1 requires a reserved i9 P-core on bazelbox-03/04")
+        return refuse("R1 requires a reserved i9-13900 P-core on the booked host")
     if raw.get("oracle_ok") is not True:
         return refuse(raw.get("censored") or "Store READY/DONE or post-phase oracle failed")
     if workload == "r1" and raw.get("done_result") != 5_000_750_000:
@@ -159,9 +159,9 @@ def s4_metrics(cell, engine, lineup, rounds):
             "p99": metric(median(r["p99_ms"] for r in rounds), "ms")}, None
 
 
-def qualify(row, engine, host, raw):
+def qualify(row, engine, host, raw, booked_host):
     if row.startswith("store/"):
-        return store_metrics(row, host, raw)
+        return store_metrics(row, host, raw, booked_host)
     if row.startswith("checkbox/"):
         return checkbox_metrics(row, raw)
     if row.startswith("metal/"):
@@ -177,7 +177,7 @@ def sample_event(ticket, row, engine, host, pins, evidence, raw):
     if measured_at is None:
         metrics, reason = refuse(raw.get("reason") or "measurement never reached its terminal marker")
     else:
-        metrics, reason = qualify(row, engine, host, raw)
+        metrics, reason = qualify(row, engine, host, raw, ticket.get("host_id"))
     event = envelope(ticket, "sample", f"{row}/{engine}")
     event.update(row=row, engine=engine, host={key: host[key] for key in WIRE_HOST}, pins=pins, evidence=str(evidence),
                  contract=ticket["contracts"][row], cohort=ticket["cohort"],

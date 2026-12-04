@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perf_canary_runner import (TARGET, Deadline, Git, Refused, Scope, build_bundle, execution_properties, fingerprint, probe_home,
+from perf_canary_runner import (TARGET, Deadline, Git, Host, Refused, Scope, build_bundle, execution_properties, fingerprint, probe_home,
                                 properties, run_group, submit_inputs)
 from perf_canary_state import (Store, build_key, compare, qualification, read_json, select_candidate,
                                store_scaling, utc, write_json)
@@ -91,6 +91,19 @@ class CanaryFixture(unittest.TestCase):
 
 
 class CanaryLaw(CanaryFixture):
+    def test_host_admission_matches_the_configured_machine(self):
+        write_json(self.root / "host.json", {"hostname": "canary-fixture.example"})
+        host = Host(self.root, self.root, self.root)
+        with (patch("perf_canary_runner.Path.read_text", return_value="MemAvailable: 48000000 kB\n"),
+              patch("perf_canary_runner.os.getloadavg", return_value=(0, 0, 0)),
+              patch("perf_canary_runner.shutil.disk_usage") as disk,
+              patch("perf_canary_runner.socket.gethostname", return_value="canary-fixture.example") as hostname):
+            disk.return_value.free = 20 * 1024**3
+            host.admit(build=True)
+            hostname.return_value = "other-fixture.example"
+            with self.assertRaisesRegex(Refused, "controller host changed"):
+                host.admit(build=False)
+
     def test_measurement_scopes_allocate_only_required_write_authority(self):
         work = self.root / 'runs' / 'fixture'
         shared = work / 'qualify-compile'
@@ -120,8 +133,8 @@ class CanaryLaw(CanaryFixture):
         (source / "awfy").mkdir(parents=True)
         (source / "awfy/hirsel-harness").write_bytes(b"pinned size image")
         (source / "kit.json").write_bytes(b"prepared recipe")
-        request = {"id": "physical-fixture", "phase": "measure", "pool": "bazelbox-03", "seconds": 10,
-                   "reservation": {"physical": True, "hostname": "bazelbox-03", "slice": "hirsel_perf.slice",
+        request = {"id": "physical-fixture", "phase": "measure", "pool": "kiln-fixture.example", "seconds": 10,
+                   "reservation": {"physical": True, "hostname": "kiln-fixture.example", "slice": "hirsel_perf.slice",
                                    "reserved_cpus": [2, 3, 4, 5, 10, 11, 12, 13]},
                    "kit": [{"target": "//:recipe", "destination": "language"}],
                    "artifacts": {"//:recipe": {"path": str(source), "sha256": "tree-digest", "checkout": "/build"}}}
@@ -137,7 +150,7 @@ class CanaryLaw(CanaryFixture):
               patch("perf_schedule_worker.reproduce_events") as replay):
             outcome, detail = work_attempt(request, self.root, self.root, None, ["receiver"])
         _, launch, fetch, _ = [call.args[0] for call in run.call_args_list]
-        self.assertEqual((outcome, detail["host"]), ("ok", "bazelbox-03"))
+        self.assertEqual((outcome, detail["host"]), ("ok", "kiln-fixture.example"))
         self.assertIn(f"--unit={kiln_unit(request['id'])}", launch[-1])
         self.assertIn("--property=AllowedCPUs=2,3,4,5,10,11,12,13", launch[-1])
         self.assertTrue(fetch[-2].endswith("/perf-evidence"))

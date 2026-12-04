@@ -17,7 +17,7 @@ import time
 from perf_board_transport import EVENTS, submit
 from perf_canary_runner import CommandError, Deadline, Refused, command, submit_inputs
 from perf_canary_state import write_json
-from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS
+from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, kiln_route
 
 TOOLS = Path(__file__).resolve().parent
 RETURN_GRACE = 60
@@ -358,7 +358,7 @@ def kiln_unit(attempt):
 def measure_kiln(request, repository, work, deadline, receiver):
     reservation = request["reservation"]
     host = request["pool"]
-    if reservation.get("hostname") != host or reservation.get("slice") != "hirsel_perf.slice":
+    if not kiln_route(host, reservation):
         raise ValueError("Kiln measurement requires an explicit host and v2 slice reservation")
     reserved = reservation["reserved_cpus"]
     if any(type(cpu) is not int or cpu < 0 for cpu in reserved) or not reserved:
@@ -427,7 +427,7 @@ def work_attempt(request, repository, work, deadline, receiver):
         if request["reservation"].get("physical"):
             return "unavailable", {"phase": "admit", "reason": "Boat does not attest distinct physical cores"}
         return measure_boat(request, repository, work, deadline, receiver)
-    if request["pool"] in KILN_HOSTS:
+    if "slice" in request["reservation"]:
         return measure_kiln(request, repository, work, deadline, receiver)
     before = time.monotonic()
     path = work / "request.json"

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from perf_board.catalog import Catalog
 from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
 from perf_canary_feed import catalog as canary_catalog, specs
-from perf_schedule import BOAT_POOLS, CANONICAL_TARGETS, KILN_HOSTS, PROFILE
+from perf_schedule import BOAT_POOLS, CANONICAL_TARGETS, PROFILE, kiln_route
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -164,7 +164,8 @@ def check_plan(settings, manifest):
                 interval, offset = 86400, 3 * 3600 + 15 * 60
             job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
                                targets=meta["targets"], command=[meta["worker"]])
-            if suite == "place-density" and route.get("resource", route["host"]) in BOAT_POOLS | KILN_HOSTS:
+            pool = route.get("resource", route["host"])
+            if suite == "place-density" and (pool in BOAT_POOLS or kiln_route(pool, route.get("reservation", {}))):
                 job.update(command=[f'source/{meta["worker"]}'], kit=[
                     {"tree": ("bench", "core/tools", "tools"), "destination": "source"},
                     {"target": meta["targets"][0], "destination": "toolchain"},

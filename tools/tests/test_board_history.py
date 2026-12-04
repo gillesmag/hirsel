@@ -243,7 +243,7 @@ class BoardHistoryTest(unittest.TestCase):
 
         sys.path.insert(0, str(TOOLS.parent / "bench/awfy"))
         from perf_sr import envelope
-        from sr_perf_fixture import DIGEST, PINS, REVISION, contract_matrix, documents, expected_values, records, slot
+        from sr_perf_fixture import DIGEST, PINS, R1_HOST, REVISION, contract_matrix, documents, expected_values, records, slot
 
         metric_specs = {
             "instructions": ("instructions:u", True), "cycles": ("cycles:u", True),
@@ -279,12 +279,14 @@ class BoardHistoryTest(unittest.TestCase):
                 for suite, details in catalog.suites.items():
                     for shard, config in details["shards"].items():
                         host_class, = config["hosts"]
-                        store.schedule(catalog, suite, shard, REVISION, host_class, 1, "01:00Z")
+                        store.schedule(catalog, suite, shard, REVISION, host_class, 1, "01:00Z",
+                                       host_id=R1_HOST if shard == "r1" else None)
                         tickets[suite, shard] = store.claim(catalog, owner, suite, shard, REVISION)
                 received = {key: [] for key in tickets}
                 events = documents(rows, tickets)
                 for (row, engine), event in events.items():
-                    if change == "CPU class" and event["host"]["core_kind"] == "e-core":
+                    if ((change == "CPU class" and event["host"]["core_kind"] == "e-core")
+                            or (change == "host booking" and event["host"]["id"] == "other-kiln-host")):
                         with self.assertRaisesRegex(ValueError, "booked host"):
                             store.submit(owner, wire.canonical(event))
                         continue
