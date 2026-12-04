@@ -1,7 +1,7 @@
 use crate::CheckProduct;
 use hirsel_core_ids::PackageId;
 use hirsel_core_resolve::DefinitionKind;
-use hirsel_core_syntax::{Item, NodeKind, TokenKind};
+use hirsel_core_syntax::{Item, NodeKind};
 use serde::Serialize;
 use std::{collections::BTreeMap, io};
 #[derive(Serialize)]
@@ -165,34 +165,7 @@ pub fn interface<'a>(
 }
 
 pub fn doc_comment(item: Item<'_>) -> Option<String> {
-    let leading: Vec<_> = item
-        .range
-        .tokens
-        .clone()
-        .map(|index| item.tree.tokens[index as usize])
-        .take_while(|token| token.span.end <= item.file_offset)
-        .collect();
-    let mut lines = Vec::new();
-    let mut next_start = item.file_offset as usize;
-    for token in leading.into_iter().rev() {
-        if token.kind != TokenKind::DocLine {
-            break;
-        }
-        let gap = &item.text[token.span.end as usize..next_start];
-        if gap.bytes().filter(|&b| b == b'\n').count() > 1 {
-            break;
-        }
-        let raw = &item.text[token.span.start as usize..token.span.end as usize];
-        let body = raw.strip_prefix("///").unwrap_or(raw);
-        let body = body.strip_prefix(' ').unwrap_or(body);
-        lines.push(body);
-        next_start = token.span.start as usize;
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    lines.reverse();
-    Some(lines.join("\n"))
+    item.doc_before(item.file_offset)
 }
 
 pub fn signature(item: Item<'_>, kind: DefinitionKind, opaque: bool) -> &str {

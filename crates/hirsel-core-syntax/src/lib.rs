@@ -340,6 +340,26 @@ pub struct Item<'a> {
     pub root: NodeId,
 }
 impl Item<'_> {
+    /// The contiguous `///` run before an absolute byte offset in this item.
+    pub fn doc_before(&self, mut start: u32) -> Option<String> {
+        let tokens =
+            &self.tree.tokens[self.range.tokens.start as usize..self.range.tokens.end as usize];
+        let end = tokens.partition_point(|token| token.span.end <= start);
+        let mut lines = Vec::new();
+        for token in tokens[..end].iter().rev() {
+            if !doc_attaches_to(token, self.text, start) {
+                break;
+            }
+            let body = &self.text[token.span.start as usize + 3..token.span.end as usize];
+            lines.push(body.strip_prefix(' ').unwrap_or(body));
+            start = token.span.start;
+        }
+        (!lines.is_empty()).then(|| {
+            lines.reverse();
+            lines.join("\n")
+        })
+    }
+
     pub fn source_text(&self) -> &str {
         &self.text[self.file_offset as usize..self.range.end as usize]
     }
@@ -354,6 +374,16 @@ impl Item<'_> {
         self.tree.tokens[t.0 as usize].symbol
     }
 }
+
+fn doc_attaches_to(token: &Token, text: &str, next_start: u32) -> bool {
+    token.kind == TokenKind::DocLine
+        && text.as_bytes()[token.span.end as usize..next_start as usize]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .nth(1)
+            .is_none()
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SyntaxFile {
     pub source: String,

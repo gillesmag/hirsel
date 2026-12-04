@@ -587,36 +587,8 @@ fn site(
         file,
         span,
         name: item.tree.tokens[token.0 as usize].span,
-        doc: doc(item, span.start),
+        doc: item.doc_before(span.start),
     }
-}
-
-/// The `///` lines directly before `start`, joined.
-fn doc(item: Item<'_>, start: u32) -> Option<String> {
-    let mut lines = Vec::new();
-    let mut next = start as usize;
-    for index in item.range.tokens.clone().rev() {
-        let token = item.tree.tokens[index as usize];
-        if token.span.end as usize > next {
-            continue;
-        }
-        let gap = &item.text[token.span.end as usize..next];
-        if token.kind != TokenKind::DocLine || gap.bytes().filter(|&b| b == b'\n').count() > 1 {
-            break;
-        }
-        let raw = &item.text[token.span.start as usize..token.span.end as usize];
-        let body = raw.strip_prefix("///").unwrap_or(raw);
-        lines.push(
-            body.strip_prefix(' ')
-                .unwrap_or(body)
-                .trim_end_matches('\r'),
-        );
-        next = token.span.start as usize;
-    }
-    (!lines.is_empty()).then(|| {
-        lines.reverse();
-        lines.join("\n")
-    })
 }
 
 /// The `hirsel data check` result of one document.

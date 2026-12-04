@@ -181,6 +181,10 @@ parses to the tree of its input. Where it breaks a line inside an expression out
 brackets, it breaks before a continuation token, which starts the next line one level
 deeper, and after a `-`, which ends its line.
 
+A `///` run documents the declaration, including its leading attributes, or
+schema field immediately after it. An ordinary comment or blank line breaks
+attachment. The formatter preserves blank lines that detach a documentation run.
+
 A trailing comma in a parenthesized or bracketed list puts each entry on its own
 line, indented one level from the surrounding block or list. The closing
 delimiter returns to the surrounding indentation. This applies to arguments,

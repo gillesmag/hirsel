@@ -68,7 +68,7 @@ fn scaffold_keeps_existing_gitignore_and_agents_md_and_refuses_existing_main_wit
 }
 
 #[test]
-fn doc_comment_extracts_attached_triple_slash_lines_and_stops_at_blank_or_regular_comment() {
+fn formatting_preserves_extracted_declaration_and_schema_field_docs() {
     let source = "\
 // Module header comment
 pub type Plain = u64
@@ -82,22 +82,72 @@ pub fn documented(x: u64) -> u64 { x }
 
 pub fn detached() -> u64 { 0 }
 
+/// Detached from attribute.
+
+@compact(u32)
+pub type DetachedAttribute { value: u64 }
+
 /// Attached to attributed type.
 @compact(u32)
 pub type Attributed { value: u64 }
+
+/// Earlier run.
+
+/// Blocked by an ordinary comment.
+// Barrier
+pub type Schema {
+    /// Detached field.
+
+    detached: u64
+    /// Blocked field.
+    // Barrier
+    blocked: u64
+    /// Earlier field run.
+
+    /// Attached field.
+    /// Second line.
+    attached: u64
+}
 ";
-    let mut symbols = Symbols::default();
-    let parsed = parse_syntax(source, ParseMode::Source, &mut symbols);
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let docs: Vec<_> = parsed.syntax.items().map(doc_comment).collect();
-    assert_eq!(docs.len(), 4);
-    assert_eq!(docs[0], None);
-    assert_eq!(
-        docs[1].as_deref(),
-        Some("First line of doc.\n\nEx: `let x = documented(1)`")
-    );
-    assert_eq!(docs[2], None);
-    assert_eq!(docs[3].as_deref(), Some("Attached to attributed type."));
+    let expected_declarations = [
+        None,
+        Some("First line of doc.\n\nEx: `let x = documented(1)`"),
+        None,
+        None,
+        Some("Attached to attributed type."),
+        None,
+    ];
+    for source in [source.to_owned(), source.replace('\n', "\r\n")] {
+        let mut symbols = Symbols::default();
+        let parsed = parse_syntax(&source, ParseMode::Source, &mut symbols);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let formatted =
+            hirsel_core_syntax::format_verified(&parsed, ParseMode::Source, &mut symbols)
+                .unwrap()
+                .unwrap();
+        assert_ne!(formatted, source);
+        for text in [&source, &formatted] {
+            let parsed = parse_syntax(text, ParseMode::Source, &mut symbols);
+            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+            let docs: Vec<_> = parsed.syntax.items().map(doc_comment).collect();
+            assert_eq!(
+                docs.iter().map(Option::as_deref).collect::<Vec<_>>(),
+                expected_declarations
+            );
+            let mut sites = crate::data_check::Sites::default();
+            sites.add("schema.hirsel".into(), text, &["example".to_owned()]);
+            for (field, expected) in [
+                ("detached", None),
+                ("blocked", None),
+                ("attached", Some("Attached field.\nSecond line.")),
+            ] {
+                let site = sites
+                    .member("example", "Schema", None, Some(field))
+                    .unwrap();
+                assert_eq!(site.doc.as_deref(), expected, "{field}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -439,6 +439,12 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         if break_here && !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
+        if index > 0
+            && tokens[index - 1].kind == TokenKind::DocLine
+            && !doc_attaches_to(&tokens[index - 1], text, token.span.start)
+        {
+            out.push('\n');
+        }
         if token.kind == TokenKind::RawLine && previous_raw_line {
             out.push('\n');
         }
