@@ -1,14 +1,25 @@
 //! Internal formatter entry used by the formatting gate; the user CLI lives in the driver.
 hirsel_guard::install!();
+use format_audit::Audit;
+use hirsel_core_syntax as syntax;
 use hirsel_core_syntax::{
     FormatAction, ParseMode, Symbols, format_paths, format_verified, parse_bytes,
 };
 use std::{io::Write, path::PathBuf, process::ExitCode};
+
+mod format_audit;
+mod format_oracle;
+
+enum Action {
+    Format(FormatAction),
+    Audit(Audit),
+}
+
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut paths = vec![];
     let mut action = None;
     let mut mode = None;
-    const USAGE: &str = "usage: hirsel-core-syntax [--check|--write] [--foreign|--signatures|--source|--data] FILE...";
+    const USAGE: &str = "usage: hirsel-core-syntax [--check|--write|--audit|--audit-original|--audit-rendered] [--foreign|--signatures|--source|--data] FILE...";
 
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
@@ -26,15 +37,17 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     return Err("choose one parse mode".into());
                 }
             }
-            "--check" | "--write" => {
-                if action.is_some() {
-                    return Err("choose one of --check or --write".into());
+            "--check" | "--write" | "--audit" | "--audit-original" | "--audit-rendered" => {
+                let selected = match arg.as_str() {
+                    "--check" => Action::Format(FormatAction::Check),
+                    "--write" => Action::Format(FormatAction::Write),
+                    "--audit-original" => Action::Audit(Audit::Original),
+                    "--audit-rendered" => Action::Audit(Audit::Rendered),
+                    _ => Action::Audit(Audit::Format),
+                };
+                if action.replace(selected).is_some() {
+                    return Err("choose one formatter action".into());
                 }
-                action = Some(if arg == "--check" {
-                    FormatAction::Check
-                } else {
-                    FormatAction::Write
-                });
             }
             _ if arg.starts_with('-') => return Err(format!("unknown argument {arg}").into()),
             _ => paths.push(PathBuf::from(arg)),
@@ -44,7 +57,11 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         return Err(USAGE.into());
     }
     let mode = mode.unwrap_or(ParseMode::Source);
-    if let Some(action) = action {
+    if let Some(Action::Audit(audit)) = action {
+        format_audit::audit(mode, &paths, audit)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(Action::Format(action)) = action {
         let report = format_paths(
             &paths.into_iter().map(|p| (p, mode)).collect::<Vec<_>>(),
             action,

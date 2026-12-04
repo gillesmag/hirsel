@@ -165,7 +165,7 @@ def python_gates(out, reads, root):
     out.append("\n" + call("suite", name="test-board-freshness",
                            tests=[":" + name for name, _, _ in freshness_owners.values()]))
     out.append("\n" + call("hirsel_script_test", name="test-fmt", script="tools/tests/fmt.py", host=True,
-                           data=["//tools/buck2:fmt.py"],
+                           data=["//tools/buck2:fmt.py", "tools/fmt_corpus.py"],
                            files_env={"HIRSEL_TEST_CASE_FORMATTER": "//:hirsel-core-syntax-bin-hirsel-core-syntax"}))
     # Runs the driver against a loopback TLS proxy whose CA openssl creates on the host.
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-read", script="tools/tests/upgrade_read.py",

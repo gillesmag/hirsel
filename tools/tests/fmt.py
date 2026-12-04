@@ -507,6 +507,32 @@ if __name__ == '__main__':
         self.assertEqual(self.formatter_invocations(), expected)
 
 
+class CorpusInventory(Fixture):
+    def test_inventory_reads_one_exact_git_tree_and_its_original_blobs(self):
+        import fmt_corpus
+
+        unusual = 'core/front/cases/space and newline\nname.hirsel'
+        source = self.write(unusual, '')
+        original = b'fn f() {}\r\n'
+        source.write_bytes(original)
+        self.write('config.hcfg', 'demo.Config()\n')
+        (self.root / 'link.hirsel').symlink_to(source)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'inventory fixture')
+        candidate = self.git('rev-parse', 'HEAD').strip()
+        source.write_text('worktree bytes')
+        self.write('untracked.hirsel', 'untracked bytes')
+
+        with patch.object(fmt_corpus, 'fmt', fmt):
+            sha, paths = fmt_corpus.tracked_corpus(candidate)
+            self.assertEqual(sha, candidate)
+            self.assertEqual(set(paths), {
+                'config.hcfg', 'core/front/cases/case.hirsel', 'core/front/cases/deleted.hirsel',
+                'core/front/cases/legacy.hirsel', unusual,
+            })
+            self.assertEqual(fmt_corpus.committed_bytes(paths)[unusual], original)
+
+
 class StagesAndReceipts(Fixture):
     """A passing stage is not rerun for the exact inputs and tools it passed with; a failure or a
     stopped stage is never remembered; a budget stops the running stage and names what never ran."""

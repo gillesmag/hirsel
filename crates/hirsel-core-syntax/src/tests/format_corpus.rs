@@ -1,5 +1,8 @@
 use super::{ParseMode, formatted};
 
+#[path = "oracle_tests.rs"]
+mod oracle_tests;
+
 #[test]
 fn formatter_preserves_tokens_and_ast_across_the_live_source_corpus() {
     use std::{

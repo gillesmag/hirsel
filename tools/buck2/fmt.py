@@ -269,16 +269,16 @@ def check_darwin_import_law():
 
 
 def manifest_paths():
-    paths = set(git_output('ls-files', '-z', '--', '**/hirsel.hcfg').split('\0'))
-    paths.update(git_output('ls-files', '--others', '--exclude-standard', '-z', '--', '**/hirsel.hcfg').split('\0'))
+    paths = set(git_output('ls-files', '-z', '--', 'hirsel.hcfg', '**/hirsel.hcfg').split('\0'))
+    paths.update(git_output('ls-files', '--others', '--exclude-standard', '-z', '--', 'hirsel.hcfg', '**/hirsel.hcfg').split('\0'))
     return sorted(path for path in paths if path and (ROOT / path).is_file())
 
 
-def declared_foreign_sources():
+def declared_foreign_sources(manifests, project):
     """Every source file its package manifest declares as a foreign module."""
     foreign = set()
-    for manifest in manifest_paths():
-        projection = config_projection(manifest)
+    for manifest in manifests:
+        projection = project(manifest)
         document = projection['value']
         if projection['root'] == 'pkg_v1.Workspace':
             document = hcfg.option(document['root_package'])
@@ -313,7 +313,7 @@ def case_modes(changed_only):
     candidates = [p for p in paths if Path(p).suffix in ('.hirsel', '.hcfg')]
     if not candidates:
         return {}
-    foreign = declared_foreign_sources()
+    foreign = declared_foreign_sources(manifest_paths(), config_projection)
     return {path: case_mode(path, foreign) for path in candidates
             if (Path(path).suffix == '.hcfg' or covered_case(path, foreign))
             and path not in BYTE_SENSITIVE_FIXTURES
