@@ -318,12 +318,18 @@ class Catalog:
             return candidate.digest != current.digest and self.appends(candidate, current)
         return json.loads(self.run("compare-tags", candidate.tag, current.tag)) > 0
 
+    def reviewed_predecessor(self, selector):
+        return False
+
     def plan(self, selectors, record, expiry, commit_expiry, key, *, ancestry=None):
         pending = {}
         for selector in selectors:
             path = pointer_path(selector)
             before, body = pending.get(path) or self.snapshot(path)
             current = self.current(selector, body[selector] if path == CHANNELS else body)
+            if (current and selector in (record.kind, "latest")
+                    and current[1].kind in ("pre", "canary") and current[1].fields["schema"] == 2):
+                require(self.reviewed_predecessor(selector), f"{selector} requires the reviewed G-27 migration")
             if ancestry and current and selector == record.kind:
                 require(ancestry(current[1].fields["commit"], record.fields["commit"]),
                         f"{record.tag} would move {selector} to an older or divergent commit")
@@ -348,10 +354,16 @@ class Catalog:
         for path, (before, body) in pending.items():
             self.store.put(path, encode(body), previous=before.etag if before else None)
 
-    def promote(self, record, key, lifetime, *, verify_served_bytes=False):
+    def promote(self, record, key, lifetime, *, verify_served_bytes=False, stable_run=None):
         require(record.kind in ("stable", "pre"), "promote requires a tagged record")
+        require(record.kind != "stable" or stable_run is not None, "stable promotion requires --stable-run")
         self.check_exact(record)
-        check_assets(record, rolling=False, verify_served_bytes=verify_served_bytes)
+        linux_sums = check_assets(record, rolling=False, verify_served_bytes=verify_served_bytes or stable_run is not None)
+        if record.kind == "stable":
+            linux = {row["host"]: row["sha256"] for row in record.fields["hosts"] if "-linux-" in row["host"]}
+            subprocess.run([sys.executable, Path(__file__).with_name("sign-release"), "check-stable",
+                            "--run", str(stable_run), "--tag", record.tag, "--commit", record.fields["commit"],
+                            "--sums", linux_sums, "--archives", json.dumps(linux)], check=True)
         deadline = self.now + lifetime
         selectors = [record.kind, "latest"]
         if record.kind == "stable":
@@ -495,9 +507,13 @@ class G27Migration(Catalog):
             with envelope.open("rb") as stream:
                 record = self.record(tag, bounded(stream, LIMIT))
             require(record.kind == "canary", "G-27 rolling migration requires a canary")
+        installed = {host["host"]: host["sha256"] for host in record.fields["hosts"]}
+        require(record.kind != "pre" or installed.keys() == load_product()["hosts"].keys(),
+                "G-27 tagged activation requires both Linux hosts and the qualified Darwin attachment")
         require(record.fields["schema"] == 3 and record.fields["commit"] == self.review["new_verifier"]["source"]
-                and self.review["successor"] == {"tag": record.tag, "record_sha256": record.digest},
-                "successor differs from the reviewed record or verifier source")
+                and self.review["successor"] == {"tag": record.tag, "record_sha256": record.digest,
+                                                "install_run": installed},
+                "successor differs from the reviewed record, verifier source or exact install inventory")
 
         commit = f"commit:{record.fields['commit']}"
         self.primary = pointer_path(record.kind)
@@ -544,6 +560,9 @@ class G27Migration(Catalog):
         approved, checkpoint = self.checkpoints[selector]
         require(wire == approved, f"unreviewed predecessor pointer for {selector}")
         return checkpoint
+
+    def reviewed_predecessor(self, selector):
+        return selector in self.legacy
 
     def apply(self, pending):
         require(self.primary in pending, "G-27 successor did not advance the channel")
@@ -684,6 +703,7 @@ def main():
                                  help="require the selected rolling source to be an ancestor")
         if name == "promote":
             command.add_argument("--verify-served-bytes", action="store_true")
+            command.add_argument("--stable-run", type=int, help="successful exact Release workflow run")
         if name in ("publish", "promote", "renew"):
             command.add_argument("--key", type=Path, required=True)
             command.add_argument("--lifetime", type=int, help="pointer lifetime in seconds")
@@ -741,7 +761,7 @@ def main():
             catalog.renew(args.selector, args.key, lifetime, retention, args.after)
         elif args.command == "promote":
             catalog.promote(catalog.tag_record(args.tag), args.key, lifetime,
-                            verify_served_bytes=args.verify_served_bytes)
+                            verify_served_bytes=args.verify_served_bytes, stable_run=args.stable_run)
         else:
             with args.envelope.open("rb") as stream:
                 record = catalog.record(args.tag, bounded(stream, LIMIT))

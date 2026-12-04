@@ -121,7 +121,7 @@ def seal(directory, request, checkout, lock, timed):
         release.replace(directory / "release")
         candidate.replace(directory / "candidate")
         if request["kind"] == "canary":
-            write_bytes(directory / "qualified.json", candidate_body)
+            write_bytes(directory / "qualified.json", (work / "qualified.json").read_bytes())
         sync_directory(directory)
         return dict(candidate=sealed, install_run_at=time.time(),
                     install_run_seconds=round(time.monotonic() - start, 3), **timed)

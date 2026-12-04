@@ -43,6 +43,35 @@ class Store:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_stable_qualification_refuses_an_incomplete_or_failed_run_before_receipt_use(self):
+        source = runpy.run_path(str(HERE / "sign-release"))
+        evidence = source["evidence"]
+        tag, commit = "v1.2.3", "a" * 40
+        run = dict(path=source["WORKFLOW"], head_sha=commit, head_branch=tag, event="push",
+                   status="completed", conclusion="success", run_attempt=3)
+        hosts = dict.fromkeys(source["LINUX"], "b" * 64)
+        receipt_calls = []
+        jobs = [dict(name=name, head_sha=commit, conclusion="success")
+                for name in source["required_jobs"]().values()]
+
+        def receipt(*args):
+            receipt_calls.append(args)
+            return dict(tag=tag, hosts=hosts, sums_sha256="c" * 64, record={})
+
+        with patch.dict(evidence.__globals__, api=lambda _: run, attempt_jobs=lambda _: jobs, receipt=receipt):
+            run["conclusion"] = "failure"
+            with self.assertRaisesRegex(ValueError, "completed stable tag run"):
+                evidence(tag, commit, 42)
+            run["conclusion"] = "success"
+            jobs[2]["conclusion"] = "skipped"
+            with self.assertRaisesRegex(ValueError, "has not passed"):
+                evidence(tag, commit, 42)
+            self.assertFalse(receipt_calls)
+            jobs[2]["conclusion"] = "success"
+            self.assertEqual(evidence(tag, commit, 42), ("c" * 64, hosts, {}))
+            self.assertEqual(receipt_calls, [(42, f"qualified-{tag}-attempt-3", source["WORKFLOW"],
+                                             f"refs/tags/{tag}", commit)])
+
     def test_expired_pointer_renews_from_checkpoint_without_overwriting_a_concurrent_snapshot(self):
         fixtures = HERE.parents[1] / "crates/hirsel-distribution/src/statements/fixtures/corpus.json"
         corpus = json.loads(fixtures.read_bytes())
@@ -102,9 +131,10 @@ class CatalogTest(unittest.TestCase):
             sums = release / "SHA256SUMS"
             sums.write_text("".join(f"{sha(p)}  {p.name}\n" for p in sorted(release.iterdir()) if p != sums))
             receipt = dict(schema=3, tag=tag, commit="0" * 40, published_at=1700000000,
-                           sums_sha256=sha(sums), hosts=hosts, evidence=dict(notices="passed",
-                           aarch64_install_run=hosts[0]["sha256"], x86_64_install_run=hosts[1]["sha256"]))
+                           sums_sha256=sha(sums), hosts=hosts)
             receipt["class"] = "canary"
+            proof = dict(record=receipt, notices="passed",
+                         install_run={entry["host"]: entry["sha256"] for entry in hosts})
             store = Store({SOURCE["KEYS"]: corpus["inputs"]["keys-rolling"].encode()})
             catalog = Catalog(store, tool, work, now=1700000000)
             catalog.root = catalog.file("root.pub", base64.b64decode(corpus["root"]))
@@ -158,12 +188,12 @@ class CatalogTest(unittest.TestCase):
                  patch.object(main.__globals__["time"], "time", return_value=receipt["published_at"]), \
                  patch.dict(os.environ, XDG_STATE_HOME=str(work / "state")), \
                  patch.dict(publish.__globals__, KEY=key, catalog_env=dict, run=run):
-                stale = dict(receipt, evidence=dict(receipt["evidence"], aarch64_install_run=hosts[1]["sha256"]))
+                stale = dict(proof, install_run=dict(proof["install_run"], **{linux[0]: hosts[1]["sha256"]}))
                 catalog.file("qualified.json", SOURCE["encode"](stale))
-                with self.assertRaisesRegex(ValueError, "differs from the qualified candidate"):
+                with self.assertRaisesRegex(ValueError, "install-run receipt differs"):
                     sign(args)
                 self.assertFalse(out.exists())
-                catalog.file("qualified.json", SOURCE["encode"](receipt))
+                catalog.file("qualified.json", SOURCE["encode"](proof))
                 archive = release / hosts[0]["name"]
                 qualified_body = archive.read_bytes()
                 archive.write_bytes(qualified_body[:-1])
@@ -241,7 +271,7 @@ class CatalogTest(unittest.TestCase):
 
             def signed(payload):
                 wire = catalog.run("sign-record", catalog.root, catalog.keys, signer, tag,
-                                   catalog.file("revision.json", SOURCE["encode"](payload)))
+                                   catalog.file("revision.json", SOURCE["encode"](dict(payload, schema=3))))
                 return catalog.record(tag, wire)
 
             baseline = signed(original)

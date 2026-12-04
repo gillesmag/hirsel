@@ -114,7 +114,7 @@ fn signed_release_fixture_table() {
 }
 
 #[test]
-fn signer_and_reader_require_the_class_evidence() {
+fn signer_emits_metadata_only_records_while_reader_accepts_frozen_predecessors() {
     use serde_json::{Value, json};
     use sha2::{Digest as _, Sha256};
 
@@ -144,31 +144,24 @@ fn signer_and_reader_require_the_class_evidence() {
         };
         let mut old = valid.clone();
         old["schema"] = json!(2);
-        old.as_object_mut().unwrap().remove("evidence");
-        refuse(old);
-        for field in valid["evidence"].as_object().unwrap().keys() {
-            let mut missing = valid.clone();
-            missing["evidence"].as_object_mut().unwrap().remove(field);
-            refuse(missing);
-            let mut failed = valid.clone();
-            failed["evidence"][field] = json!("failed");
-            refuse(failed);
-        }
+        assert!(sign(&old).is_err());
+        let envelope = seal(RECORD, &key, &serde_json::to_vec(&old).unwrap()).unwrap();
+        trust.record(&envelope, &tag, None).unwrap();
+
+        let mut outcome = valid.clone();
+        outcome["evidence"] = json!({"selected_tests": "passed"});
+        refuse(outcome);
+
         if class == "canary" {
-            let mut full = valid.clone();
-            full["evidence"]["selected_tests"] = json!("passed");
-            refuse(full);
-            for (index, witness) in ["x86_64_install_run", "aarch64_install_run"]
-                .iter()
-                .enumerate()
-            {
-                let mut missing = valid.clone();
-                missing["hosts"].as_array_mut().unwrap().remove(index);
-                refuse(missing);
-                let mut stale = valid.clone();
-                stale["evidence"][witness] = valid["hosts"][1 - index]["sha256"].clone();
-                refuse(stale);
-            }
+            let mut missing = valid.clone();
+            missing["hosts"].as_array_mut().unwrap().remove(0);
+            refuse(missing);
+            let mut missing = valid.clone();
+            missing["hosts"][0]["assets"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+            refuse(missing);
         }
     }
 }

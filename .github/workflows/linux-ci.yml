@@ -69,6 +69,7 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Check every Linux host's notice record and the Darwin crate notices
+        if: inputs.release_cut != true
         run: |
           HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
           export HIRSEL_CONFIG_EXPORTER

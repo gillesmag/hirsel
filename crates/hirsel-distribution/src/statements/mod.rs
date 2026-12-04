@@ -6,8 +6,6 @@ use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
-mod evidence;
-
 pub const ENVELOPE_LIMIT: usize = 128 * 1024;
 const RECORD: &[u8] = b"hirsel.release.record.v2\0";
 const POINTER: &[u8] = b"hirsel.release.pointer.v2\0";
@@ -315,12 +313,6 @@ pub struct Record {
     pub class: Class,
     pub published_at: u64,
     pub sums_sha256: Digest,
-    #[serde(
-        default,
-        deserialize_with = "evidence::read",
-        skip_serializing_if = "Option::is_none"
-    )]
-    evidence: Option<evidence::Evidence>,
     #[serde(deserialize_with = "objects")]
     pub hosts: Vec<Host>,
 }
@@ -329,8 +321,7 @@ impl Record {
     /// A tagged revision may add hosts to the same qualified release.
     pub fn appends(&self, before: &Self) -> bool {
         !self.class.is_rolling()
-            && self.schema == before.schema
-            && self.evidence == before.evidence
+            && self.schema == 3
             && self.class == before.class
             && self.tag == before.tag
             && self.commit == before.commit
@@ -511,6 +502,10 @@ fn commit(s: &str) -> bool {
 impl Record {
     fn validate(&self) -> Result<()> {
         require(
+            matches!(self.schema, 2 | 3),
+            "unsupported release record schema",
+        )?;
+        require(
             commit(&self.commit) && self.published_at > 0,
             "invalid release identity",
         )?;
@@ -558,7 +553,20 @@ impl Record {
                 )?;
             }
         }
-        self.validate_evidence()
+        if self.schema == 3 && self.class.is_rolling() {
+            require(
+                self.hosts.len() == 2
+                    && ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+                        .iter()
+                        .all(|host| {
+                            self.hosts
+                                .iter()
+                                .any(|entry| entry.host == *host && entry.assets.len() == 2)
+                        }),
+                "rolling record requires both Linux archives and their bootstrap helpers",
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -638,6 +646,11 @@ pub fn sign_record(
     bytes: &[u8],
     tag: &Tag,
 ) -> Result<Vec<u8>> {
+    let record: Record = parse(bytes)?;
+    require(
+        record.schema == 3,
+        "new signatures require a schema 3 release record",
+    )?;
     let envelope = seal(RECORD, key, bytes)?;
     trust.record(&envelope, tag, None)?;
     Ok(envelope)

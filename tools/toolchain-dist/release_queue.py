@@ -17,7 +17,7 @@ MAIN = "refs/hirsel-release/main"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 DAY = 86400
 RETENTION = 14 * DAY
-CANARY_EVIDENCE = "crates/hirsel-distribution/src/statements/evidence.rs"
+CANARY_EVIDENCE = "tools/toolchain-dist/release_record.py"
 QUALIFICATION = "0d076981b81692bda6480cac1a8e2d2635899b6b"
 
 
@@ -149,6 +149,8 @@ class Queue:
         else:
             check(self.ancestor(QUALIFICATION, commit), "prerelease source predates revision-bound qualification")
         check(self.git("ls-tree", commit, "--", CANARY_EVIDENCE), "commit predates schema 3 evidence")
+        check(not self.git("ls-tree", commit, "--", "crates/hirsel-distribution/src/statements/evidence.rs"),
+              "candidate source still embeds qualification claims in signed release records")
         check(self.git("ls-tree", commit, "--", "tools/toolchain-dist/archive_members.py"),
               "commit predates the ready-candidate packager")
 

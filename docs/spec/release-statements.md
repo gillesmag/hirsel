@@ -40,7 +40,7 @@ Verify the signature before interpreting payload fields.
 
 | Field | Value |
 | --- | --- |
-| `schema`, `tag`, `commit` | Class-specific schema version, canonical `v` plus exact SemVer, and the full 40-digit lowercase Git commit ID. |
+| `schema`, `tag`, `commit` | Schema version, canonical `v` plus exact SemVer, and the full 40-digit lowercase Git commit ID. |
 | `class`, `published_at` | The class the tag determines, and a positive publication instant. |
 | `sums_sha256` | SHA-256 of the complete published `SHA256SUMS` bytes. |
 | `hosts` | Nonempty array of host objects. Each host triple occurs once. |
@@ -54,18 +54,13 @@ The tag alone determines the class. A record whose `class` differs from its tag'
 | `canary` | `v<core>-canary.<instant>.g<commit7>` | The signing host, from a commit on main. |
 | `nightly` | `v<core>-nightly.<instant>.g<commit7>` | The Nightly workflow, from a commit on main. |
 
-Canary and pre records require an `evidence` object. Its members depend on the class.
-
-| Class | Required evidence |
-| --- | --- |
-| `canary` | `notices` is the string `"passed"`. `x86_64_install_run` and `aarch64_install_run` each contain the SHA-256 of the host archive that passed a clean exact install and program execution. |
-| `pre` | `release_gates`, `selected_tests` and `workspace_laws` each contain the string `"passed"`. The signer witnessed all three on the record's commit and configuration. |
-
-A canary contains exactly one `x86_64-unknown-linux-gnu` and one
-`aarch64-unknown-linux-gnu` host. Each binds its worker and launcher, and its archive
-digest must match its install-run witness. The evidence object is closed to additional
-claims. Stable and nightly records omit this object. A verifier refuses a schema
-version or evidence object that disagrees with the class.
+New release records use schema 3 and attest the release identity and
+artifact digests. Qualification outcomes and dated waivers belong to the
+separate CI or GitHub qualification receipt. The record rejects additional
+fields. A rolling record contains exactly one `x86_64-unknown-linux-gnu`
+host and one `aarch64-unknown-linux-gnu` host. Each binds its installation
+worker and launcher. Schema 2 predecessor envelopes remain readable at their
+original addresses and retain their original digests.
 
 No two distinct release tags have the same `MAJOR.MINOR.PATCH`. `sign-release`
 and `catalog stage` enforce this rule against the trusted tag history. A package's
@@ -297,14 +292,14 @@ A failed qualification leaves the previous record selected. The host can still r
 pointer to that record.
 
 The trust directory retains the historical schema 2 record for `v0.4.2-pre`.
-Its signature predates the required prerelease evidence. Schema 3 readers refuse it.
+Readers verify and accept it under the original signature and exact pin.
 The shared fixture corpus
 under `crates/hirsel-distribution/src/statements/fixtures/` contains original envelope strings
 and an independent table of expected outcomes. Test Ed25519 seeds are SHA-256 of the UTF-8
 string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next`, `pointer`,
 `other`, `limited` or `rolling`.
 
-## Promote `v0.4.4-pre` and later releases
+## Promote tagged releases
 
 1. For each new `MAJOR.MINOR.PATCH`, create `release/<MAJOR.MINOR.PATCH>` at the selected commit on
    main and push the branch to origin. Land release fixes on that branch, then forward-port
@@ -320,7 +315,8 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    full Linux tests, builds both compilers on Kiln with the pinned glibc 2.28
    sysroots and smokes both bundles before uploading, signing and promoting the
    qualified inventory. For a stable tag, wait for `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
-   published archive.
+   published archive. Stable promotion rechecks the completed green Release workflow
+   and its attested qualification receipt against the served Linux inventory.
 3. For a stable tag, build `//:hirsel-distribution-bin-hirsel-release` and run
    `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
    its path as `--key`. Keep the signed output for the next step.
@@ -333,6 +329,7 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    release under the production root through the published `install.sh` and launcher. Do not
    promote a tag whose run failed.
 6. Run `tools/toolchain-dist/catalog promote "$tag" --key "$release_signing_key"`.
+   Pass `--stable-run RUN`<!-- doc-ref: external --> for a stable cut.
    The producer checks the published hosts and both exact URLs, then signs the commit
    pointer and the affected series and channel pointers. It conditionally writes each
    object against the version read from the catalog origin. On a conflict, run `promote`

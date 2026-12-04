@@ -43,7 +43,12 @@ REPRO_JOB = "validate / repro ({host})"
 
 
 def required_jobs():
-    jobs = {f"{host} qualification": name for host, name in HOST_JOBS.items()}
+    jobs = {"input gates": "plan", "publication": "publish",
+            "core laws": "test-linux / Core build and laws",
+            "Cargo release laws": "test-linux / Cargo release build and laws",
+            "ownership proof": "test-linux / CoreIR ownership proof",
+            "installed hosts": "validate / qualified", "qualification attestation": "qualification"}
+    jobs.update({f"{host} qualification": name for host, name in HOST_JOBS.items()})
     for host in HOST_JOBS:
         jobs[f"{host} reproducibility against the published archive"] = REPRO_JOB.format(host=host)
     return jobs
@@ -57,7 +62,7 @@ def api_bytes(path):
     return subprocess.check_output(["gh", "api", "--hostname", HOSTNAME, f"repos/{REPO}/{path}"])
 
 
-def receipt(run_id, name):
+def receipt(run_id, name, workflow, ref, commit):
     """The qualification receipt artifact `name` of a workflow run."""
     artifacts = api(f"actions/runs/{run_id}/artifacts?name={quote(name)}")["artifacts"]
     matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
@@ -67,7 +72,12 @@ def receipt(run_id, name):
         check(len(blob) <= 65536 and archive.namelist() == ["qualified.json"]
               and archive.infolist()[0].file_size <= 16384,
               "unexpected qualification artifact inventory")
-        data = decode(archive.read("qualified.json"))
+        raw = archive.read("qualified.json")
+    with tempfile.TemporaryDirectory(prefix="hirsel-qualification-") as directory:
+        path = Path(directory) / "qualified.json"
+        path.write_bytes(raw)
+        attested([path], workflow, ref, commit)
+    data = decode(raw)
     check(data["v"] == 1 and data["managed"] is True, "incomplete installer qualification")
     return data
 
@@ -82,15 +92,16 @@ def attempt_jobs(run):
 def evidence(tag, commit, run_id):
     run = api(f"actions/runs/{run_id}")
     check(run["path"] == WORKFLOW and run["head_sha"] == commit
-          and run["head_branch"] == tag and run["event"] in ("push", "workflow_dispatch"),
-          "qualification run does not match release workflow, commit and tag")
+          and run["head_branch"] == tag and run["event"] == "push"
+          and run["status"] == "completed" and run["conclusion"] == "success",
+          "qualification requires a successful completed stable tag run at the exact commit")
     jobs = attempt_jobs(run)
-    data = receipt(run_id, f"qualified-{tag}-attempt-{run['run_attempt']}")
-    check(data["tag"] == tag and set(data["hosts"]) == LINUX, "missing host qualification receipt")
     for what, job_name in required_jobs().items():
         passed = [job for job in jobs if job["name"] == job_name and job["conclusion"] == "success"
                   and job["head_sha"] == commit]
         check(len(passed) == 1, f"{what} job ({job_name}) has not passed")
+    data = receipt(run_id, f"qualified-{tag}-attempt-{run['run_attempt']}", WORKFLOW, f"refs/tags/{tag}", commit)
+    check(data["tag"] == tag and set(data["hosts"]) == LINUX, "missing host qualification receipt")
     return data["sums_sha256"], data["hosts"], data["record"]
 
 
@@ -199,7 +210,7 @@ def nightly_mode(argv):
     tag = names[0].removeprefix("qualified-").removesuffix(suffix)
     check(tag_class(tag) == "nightly" and commit.startswith(tag.rsplit(".g", 1)[1]),
           "the receipt does not name a nightly tag of the run's commit")
-    data = receipt(args.run, names[0])
+    data = receipt(args.run, names[0], NIGHTLY, "refs/heads/main", commit)
     check(data["tag"] == tag and set(data["hosts"]) == LINUX, "missing Linux qualification receipt")
     with tempfile.TemporaryDirectory(prefix="hirsel-nightly-") as scratch:
         directory = Path(scratch)
@@ -303,14 +314,17 @@ def attach_macos(argv):
         check(all(uploaded.get(path.name) == f"sha256:{sha(path)}" for path in mac.iterdir()),
               "GitHub macOS assets differ from the qualified inventory")
         digest = hashlib.sha256(linux_sums + mac_sums).hexdigest()
-        record = dict(prior, sums_sha256=digest, hosts=sorted([*prior["hosts"], *qualified], key=lambda row: row["host"]))
+        record = dict(prior, schema=3, sums_sha256=digest,
+                      hosts=sorted([*prior["hosts"], *qualified], key=lambda row: row["host"]))
         sign(args, record)
 
 
 def canary_evidence(directory):
     """The canary's evidence: `qualified.json`, written by tools/toolchain-dist/canary after the
     host built, checked and smoked one commit, and the sealed `release` directory beside it."""
-    data = decode((directory / "qualified.json").read_bytes())
+    qualification = decode((directory / "qualified.json").read_bytes())
+    check(qualification["notices"] == "passed", "canary notices did not pass")
+    data = qualification["record"]
     tag, commit = data["tag"], data["commit"]
     check(data["schema"] == 3 and re.fullmatch(TAG, tag) and tag_class(tag) == "canary"
           and re.fullmatch(r"[0-9a-f]{40}", commit) and tag.endswith(".g" + commit[:7])
@@ -326,6 +340,7 @@ def canary_evidence(directory):
         check(not path.is_symlink() and path.is_file() and sha(path) == digest, f"{name} differs from SHA256SUMS")
     receipts = {entry["host"]: entry["sha256"] for entry in data["hosts"]}
     check(receipts.keys() == LINUX, "canary requires both Linux hosts")
+    check(qualification["install_run"] == receipts, "canary install-run receipt differs from the archives")
     entries, used = hosts(tag, commit, release, sums, receipts)
     # A rolling inventory is the host archives and their helpers; it has no fixtures.
     check(used - {f"hirsel-fixtures-{tag}-{host}.tar.gz" for host in receipts} == sums.keys(),
@@ -356,6 +371,19 @@ def pointer_mode(argv):
                     args.selector, args.now, args.previous, args.payload, args.record])
 
 
+def check_stable(argv):
+    parser = argparse.ArgumentParser(description="Require a full-green exact stable qualification before promotion.")
+    parser.add_argument("--run", type=int, required=True)
+    for field in ("tag", "commit", "sums", "archives"):
+        parser.add_argument("--" + field, required=True)
+    args = parser.parse_args(argv)
+    check(args.run > 0 and re.fullmatch(TAG, args.tag) and tag_class(args.tag) == "stable",
+          "stable promotion requires an exact tag and qualification run")
+    sums, hosts, _ = evidence(args.tag, args.commit, args.run)
+    check(sums == args.sums and hosts == decode(args.archives),
+          "stable qualification does not match the served inventory and archive digests")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
@@ -369,6 +397,8 @@ if __name__ == "__main__":
             nightly_mode(sys.argv[2:])
         elif sys.argv[1:2] == ["canary"]:
             canary_mode(sys.argv[2:])
+        elif sys.argv[1:2] == ["check-stable"]:
+            check_stable(sys.argv[2:])
         elif sys.argv[1:2] == ["attach-macos"]:
             attach_macos(sys.argv[2:])
         else:

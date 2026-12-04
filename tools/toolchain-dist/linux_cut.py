@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-from release_record import check, sha
+from release_record import check, encode, sha
 
 TARGETS = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu')
 TOOLS = Path('tools/toolchain-dist')
@@ -90,7 +90,8 @@ def qualify(checkout, targets, tag, commit, work, release, *, rolling, invoke=No
         for smoke in smokes:
             smoke.result()
     if rolling:
-        (work / 'qualified.json').write_bytes(sealed)
+        (work / 'qualified.json').write_bytes(encode(dict(
+            record=json.loads(sealed), notices='passed', install_run=archives)))
     return candidate
 
 

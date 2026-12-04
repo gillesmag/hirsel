@@ -16,7 +16,9 @@ tools.
 ### First schema 3 catalog publication
 
 `catalog --tool CURRENT migrate-g27 TAG --old-tool PRE_G27 --review REVIEW --key KEY`
-advances a reviewed origin snapshot. Use a staged schema 3 prerelease or
+advances a reviewed origin snapshot. Binary provenance is the signed record.
+Qualification receipts and dated waivers stay with their CI or GitHub evidence.
+Use a staged, host-complete schema 3 prerelease or
 supply `--envelope SIGNED_CANARY --upload-from SEALED_ASSETS` for the
 combined canary path.
 
@@ -25,7 +27,9 @@ The review JSON has these entries.
 - `old_verifier` and `new_verifier` each contain the full Git `source` SHA and
   the executable's `sha256`. Record these when building the verifier pair.
   The current verifier's source must match the signed successor commit.
-- `successor` contains the exact `tag` and signed `record_sha256`.
+- `successor` contains the exact `tag`, signed `record_sha256` and an
+  `install_run` map from every qualified host to the archive SHA-256
+  observed by the parallel exact installs.
 - `objects` maps the exact commit object address and the affected channel
   object address to `etag`, `sha256` of the full origin body, and `legacy`.
   Use JSON null for the ETag and body digest of a missing object. The
@@ -152,7 +156,9 @@ Prerelease and canary builds cross-link
 both Linux compilers on Kiln with `dist-floor-x86_64` and `dist-floor-aarch64`.
 The signing host uses AArch64 binfmt for actions that run the target compiler.
 The host checks the glibc floor and smokes a clean container for each
-architecture before it publishes. Signing keys remain on that host.
+architecture before it publishes. Stable promotion takes `--stable-run RUN` and checks
+the full green release and attested exact Linux inventory before it signs a
+pointer. Signing keys remain on that host.
 
 The ready-candidate controller runs on the signing host. Start with a
 prepared controller checkout and state owned by the signing user. The

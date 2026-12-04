@@ -136,3 +136,19 @@ jobs:
       # Nothing has signed the release yet, so the hosts install it under the
       # candidate record. The signed path is validated before promotion.
       candidate: true
+
+  qualification:
+    needs: [publish, validate]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: qualified-${{ needs.publish.outputs.tag }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-qualification
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: ${{ runner.temp }}/release-qualification/qualified.json
