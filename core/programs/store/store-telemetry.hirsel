@@ -142,16 +142,29 @@ type StoreOpenRecord {
     sweep_entries: u64
 }
 
-fn note_wake_phase(t: Option[Telemetry], phase: u64) {
-    if let Some(sink) = t {
-        telemetry.emit(sink, telemetry.Name(id: WAKE_PHASE_NAME), WakePhaseRecord(phase))
+type OpenEvent = WakePhase(u64) | OpenStats(StoreOpenRecord)
+
+pub opaque type OpenDiagnostics: send {
+    sink: Telemetry,
+    // The caller that installs the emitter reaches TelemetryEmit.
+    emit: fn(Telemetry, OpenEvent) -> (),
+}
+
+/// Attach cold-wake diagnostics using the caller's Telemetry capability.
+pub fn open_diagnostics(sink: Telemetry) -> OpenDiagnostics {
+    OpenDiagnostics(sink, emit: emit_open_event)
+}
+
+fn emit_open_event(sink: Telemetry, event: OpenEvent) {
+    match event {
+        WakePhase(phase) => telemetry.emit(sink, telemetry.Name(id: WAKE_PHASE_NAME),
+            WakePhaseRecord(phase)),
+        OpenStats(stats) => telemetry.emit(sink, telemetry.Name(id: STORE_OPEN_STATS_NAME), stats),
     }
 }
 
-fn note_store_open(t: Option[Telemetry], segments_replayed: u64, frames_replayed: u64,
-    sweep_entries: u64) {
-    if let Some(sink) = t {
-        telemetry.emit(sink, telemetry.Name(id: STORE_OPEN_STATS_NAME),
-            StoreOpenRecord(segments_replayed, frames_replayed, sweep_entries))
+fn note_open_event(diagnostics: Option[OpenDiagnostics], event: OpenEvent) {
+    if let Some(OpenDiagnostics(sink, emit: emit_event)) = diagnostics {
+        emit_event(sink, event)
     }
 }

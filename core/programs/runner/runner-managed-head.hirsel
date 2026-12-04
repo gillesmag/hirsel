@@ -599,7 +599,10 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     }
     let persistent = persistent_backing(backing)
     let mut opening = take options
-    opening.telemetry = telemetry
+    opening.diagnostics = match telemetry {
+        Some(sink) => Some(store.open_diagnostics(sink)),
+        None => None,
+    }
     let mut head_source = Some(take head_registry)
     let mut registration: Option[(Registry[G, H], Bytes, ReleaseRecord)] = None
     if fields.wake {
