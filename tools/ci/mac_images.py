@@ -20,12 +20,15 @@ MAC_RUNTIME = "root//:hirsel-core-rt-archives[aarch64-apple-darwin]"
 CONTAINED = "contained_simd_and_trap"
 ARCHIVE = "libcore_cranelift_fixture.a"
 LAW_COUNTS = {
-    CONTAINED: 1,
     "a_patched_macho_link_is_the_lld_link_of_the_edited_objects": 5,
     "an_edited_weak_copy_is_not_patched_over_the_copy_lld_kept": 1,
     "an_edited_weak_copy_under_a_strong_definition_falls_back": 4,
     "an_edited_static_patches_a_macho_image": 1,
     "a_function_body_edit_patches_a_macho_image": 3,
+}
+PARTS = {
+    "resident": (LAW_COUNTS, (HARNESS, KIT)),
+    "contained": ({CONTAINED: 1}, (COMPILER, MAC_RUNTIME, KIT, RUNTIME)),
 }
 
 
@@ -34,9 +37,9 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def images(root):
+def images(root, counts):
     result = []
-    for law, count in LAW_COUNTS.items():
+    for law, count in counts.items():
         paths = sorted((root / law).glob("*.macho"))
         if len(paths) != count:
             raise SystemExit(f"{law}: expected {count} images, found {len(paths)}")
@@ -86,36 +89,51 @@ def export_contained(root, compiler, runtime, kit):
         raise ValueError(f"{image}: expected one 64 KiB-aligned __TEXT,__text artifact: {rows}")
 
 
-def export(root):
-    root.mkdir(parents=True)
-    built = json.loads(subprocess.check_output(
-        [BUCK, "build", "-j4", "--show-json-output", HARNESS, KIT, RUNTIME, COMPILER, MAC_RUNTIME], text=True,
-    ))
+def export_resident(root, built):
     prefix = Path("tools/buck2/toolchains/llvm-files").resolve()
     env = dict(os.environ, LLVM_SYS_231_PREFIX=str(prefix),
                HIRSEL_LINK_KIT=str(Path(built[KIT]).resolve()), HIRSEL_EXPORT_DARWIN_IMAGES=str(root))
     subprocess.run([built[HARNESS], "resident_link::tests::"], check=True, env=env)
-    export_contained(root, *(Path(built[key]).resolve() for key in (COMPILER, MAC_RUNTIME, KIT)))
-    paths = [*images(root), root / ARCHIVE]
-    shutil.copyfile(built[RUNTIME], root / ARCHIVE)
-    manifest = {path.relative_to(root).as_posix(): sha256(path) for path in paths}
-    (root / "sha256.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+
+def manifest(root, part):
+    counts, _ = PARTS[part]
+    paths = images(root, counts)
+    if part == "contained":
+        paths.append(root / ARCHIVE)
+    return {path.relative_to(root).as_posix(): sha256(path) for path in paths}
+
+
+def export(root, part):
+    root.mkdir(parents=True)
+    _, targets = PARTS[part]
+    built = json.loads(subprocess.check_output(
+        [BUCK, "build", "-j4", "--show-json-output", *targets], text=True,
+    ))
+    if part == "resident":
+        export_resident(root, built)
+    else:
+        export_contained(root, *(Path(built[key]).resolve() for key in (COMPILER, MAC_RUNTIME, KIT)))
+        shutil.copyfile(built[RUNTIME], root / ARCHIVE)
+    (root / f"sha256-{part}.json").write_text(json.dumps(manifest(root, part), indent=2, sort_keys=True) + "\n")
 
 
 def verify(root):
-    paths = [*images(root), root / ARCHIVE]
-    actual = {path.relative_to(root).as_posix(): sha256(path) for path in paths}
-    expected = json.loads((root / "sha256.json").read_text())
-    if actual != expected:
-        mismatch = sorted(name for name in actual.keys() | expected.keys()
-                          if actual.get(name) != expected.get(name))
-        raise SystemExit(f"Linux artifact digest mismatch: {mismatch}")
-    print(f"Verified {len(paths) - 1} Linux image digests and the native C fixture archive")
+    count = 0
+    for part in PARTS:
+        actual = manifest(root, part)
+        expected = json.loads((root / f"sha256-{part}.json").read_text())
+        if actual != expected:
+            mismatch = sorted(name for name in actual.keys() | expected.keys()
+                              if actual.get(name) != expected.get(name))
+            raise SystemExit(f"Linux artifact digest mismatch ({part}): {mismatch}")
+        count += len(actual)
+    print(f"Verified {count - 1} Linux image digests and the native C fixture archive")
 
 
 def run(root):
     failed = set()
-    for source in images(root):
+    for source in images(root, {CONTAINED: 1, **LAW_COUNTS}):
         law = source.parent.name
         name, status = source.stem.rsplit(".", 1)
         with tempfile.TemporaryDirectory(prefix="hirsel-mac-law-") as scratch:
@@ -146,11 +164,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("export", "verify", "run"))
     parser.add_argument("root", type=Path)
+    parser.add_argument("--part", choices=PARTS)
     args = parser.parse_args()
+    if (args.command == "export") != bool(args.part):
+        parser.error("--part is required for export only")
     root = args.root.resolve()
     match args.command:
         case "export":
-            export(root)
+            export(root, args.part)
         case "verify":
             verify(root)
         case "run":

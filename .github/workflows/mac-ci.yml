@@ -108,11 +108,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   cross:
-    name: Cross-build Linux artifacts
+    name: Cross-build Linux artifacts (${{ matrix.part }})
     needs: plan
     if: ${{ needs.plan.outputs.cross_reason == '' && needs.plan.outputs.control != 'unexplained-skip' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [resident, contained]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -126,10 +130,12 @@ jobs:
           echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Cross-build the Mach-O law images
-        run: python3 tools/ci/mac_images.py export "$RUNNER_TEMP/mac-artifacts"
+        env:
+          PART: ${{ matrix.part }}
+        run: python3 tools/ci/mac_images.py export "$RUNNER_TEMP/mac-artifacts" --part "$PART"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: linux-mac-images
+          name: linux-mac-images-${{ matrix.part }}
           path: ${{ runner.temp }}/mac-artifacts
           if-no-files-found: error
           retention-days: 3
@@ -163,7 +169,8 @@ jobs:
         id: download
         if: ${{ needs.cross.result == 'success' }}
         with:
-          name: linux-mac-images
+          pattern: linux-mac-images-*
+          merge-multiple: true
           path: ${{ runner.temp }}/mac-artifacts
       - name: Verify Linux-image digests
         id: digests
