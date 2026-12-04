@@ -258,6 +258,7 @@ fn need_covers(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(limits), 0)
     capture_test_catalog(mut page_record, id, d)?
     capture_test_meta_ceiling(mut page_record)?
+    failure_result_from_rep(manifest.disk_write_synced(d, "LOCK", b""))?
     failure_result_from_rep(manifest.write_manifest_slots_synced(d, failure_result_from_rep(
         manifest.disk_page_manifest_bytes(store_key_to_rep(id), page_record))?))?
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 1)
