@@ -5,6 +5,7 @@
     tools/ci-dispatch release.yml vX.Y.Z --push-tag [--dry-run]
     tools/ci-dispatch release.yml vX.Y.Z-pre --push-tag [--dry-run]
     tools/ci-dispatch release-macos.yml vX.Y.Z[-pre] [--dry-run]
+    tools/ci-dispatch release-macos.yml REF -f candidate_tag=TAG -f candidate_commit=SHA
 
 A prerelease tag does not start a hosted build. Run `tools/toolchain-dist/cut-linux-pre`
 from this same checkout on the signing host after the dispatcher creates the tag.
@@ -108,8 +109,22 @@ def main(argv):
     release_branch = None
     version = RELEASE_TAG.fullmatch(args.ref)
     prerelease = version is not None and version[2] is not None
-    if workflow == 'release-macos.yml' and not tag:
-        return refuse('release-macos.yml requires an existing release tag')
+    if workflow == 'release-macos.yml':
+        candidate_fields = [field.partition('=') for field in args.field]
+        candidate_fields = [(name, value) for name, _, value in candidate_fields
+                            if name in {'candidate_tag', 'candidate_commit'}]
+        if candidate_fields:
+            candidate = dict(candidate_fields)
+            if len(candidate_fields) != 2 or set(candidate) != {'candidate_tag', 'candidate_commit'}:
+                return refuse('provide candidate_tag and candidate_commit once each')
+            try:
+                check_release_tag(candidate['candidate_tag'])
+            except (OSError, ValueError) as error:
+                return refuse(str(error))
+            if candidate['candidate_commit'] != head:
+                return refuse('candidate_commit must equal the checked-out commit')
+        elif not tag:
+            return refuse('release-macos.yml requires an existing tag or an exact candidate')
     if workflow == 'release.yml' and prerelease and not args.push_tag:
         return refuse('run tools/toolchain-dist/cut-linux-pre on the signing host for a prerelease')
     if args.push_tag or (tag and workflow == 'release.yml'):

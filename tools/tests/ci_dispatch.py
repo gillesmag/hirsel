@@ -26,7 +26,7 @@ class Dispatch(unittest.TestCase):
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
         self.git('remote', 'add', 'origin', self.origin)
-        for workflow in ('nightly.yml', 'release.yml'):
+        for workflow in ('nightly.yml', 'release.yml', 'release-macos.yml'):
             self.file(f'.github/workflows/{workflow}', '# fixture\n')
         self.file('tools/check_workflows.py', 'def check(root): return True\n')
         self.executable('tools/toolchain-dist/link-probe/check', f'echo probe >> "{self.calls}"')
@@ -68,6 +68,21 @@ class Dispatch(unittest.TestCase):
             'run list --workflow nightly.yml --branch main --limit 50 --json databaseId,status,headSha,createdAt',
             'probe', 'workflow run nightly.yml --ref main -f fixture=value',
         ])
+
+    def test_macos_candidate_dispatches_from_the_exact_branch_head(self):
+        tag = 'candidate_tag=v1.2.3-pre'
+        commit = f'candidate_commit={self.head}'
+        self.dispatch('release-macos.yml', 'main', '-f', tag, '-f', commit)
+        self.assertEqual(self.calls.read_text().splitlines()[-1],
+                         f'workflow run release-macos.yml --ref main -f {tag} -f {commit}')
+        self.assertEqual(self.git('tag', '--list'), '')
+
+        result = subprocess.run(
+            [sys.executable, '-B', 'tools/ci-dispatch', 'release-macos.yml', 'main',
+             '-f', tag, '-f', 'candidate_commit=' + '0' * 40],
+            cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('candidate_commit must equal', result.stderr)
 
     def test_red_sentinel_does_not_block_release_tag(self):
         self.git('push', '-q', 'origin', 'HEAD:release/1.2.3')
