@@ -171,7 +171,7 @@ class FullTestsCliTest(unittest.TestCase):
                                  target_label=dict(label=label, configuration=dict(full_name={observed_config!r}))),
                                  command_report=report)
                 events.append(event("SpanEnd", TestRun=execution))
-                result = event("Instant", TestResult=dict(name=target, status=status, duration_us=1000, details=""))
+                result = event("Instant", TestResult=dict(name=target, status=status, duration_us=1000 * (1 + int(target[-2:])), details=""))
                 events.extend([result] * (2 if {duplicate!r} else 1))
             events.append(event("SpanEnd", Command={{}}))
             if report_path is not None:
@@ -252,6 +252,7 @@ class FullTestsCliTest(unittest.TestCase):
         self.assertEqual(report["shard"], "1/8")
         self.assertEqual(report["total_targets"], len(self.targets))
         self.assertEqual(report["selected_targets"], 3)
+        self.assertEqual(report["wall_time"], {"//:suite-00": 0.001, "//:suite-08": 0.009, "//:suite-16": None})
         self.assertEqual(report["verdicts"], {
             "//:suite-00": "pass",
             "//:suite-08": "fail",
@@ -277,6 +278,7 @@ class FullTestsCliTest(unittest.TestCase):
         report = json.loads(receipt.read_text())
         self.assertEqual(report["verdicts"], {"//:suite-04": "unknown"})
         self.assertEqual(report["executions"], {"//:suite-04": "cached"})
+        self.assertEqual(report["wall_time"], {"//:suite-04": None})
 
     def test_partial_selection_rejects_mismatched_execution_evidence(self):
         for defect in (dict(observed_sha="b" * 40), dict(observed_config="wrong"),

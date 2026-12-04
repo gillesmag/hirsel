@@ -136,6 +136,28 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def wall_times(configured, sha, verdicts, event_records, invocation):
+    """Record fresh test wall seconds only for exact, unambiguous executions."""
+    times = dict.fromkeys(configured)
+    if qualification.invocation_errors(invocation, sha, configured):
+        return times
+    observed = set()
+    for name, result in event_records:
+        label = qualification.canonical_label(name)
+        if verdicts.get(label) not in ("pass", "fail"):
+            continue
+        if label in observed:
+            times[label] = None
+            continue
+        observed.add(label)
+        run = result.get("provenance", {})
+        if (run.get("execution") == "fresh" and run.get("suite") == label[3:]
+                and (run.get("configuration") or {}).get("full_name") == configured[label]
+                and result.get("status") in (event_logs.PASS, *qualification.FAIL)):
+            times[label] = result.get("wall_time")
+    return times
+
+
 def main(argv=None):
     args = parse_args(argv)
     all_targets = query_targets(BUCK, ROOT, exact=args.target is not None)
@@ -216,6 +238,7 @@ def main(argv=None):
             "configured": configured,
             "verdicts": verdicts,
             "executions": executions,
+            "wall_time": wall_times(configured, sha, verdicts, event_records, invocation),
             "errors": errors,
         })
     if buck_exit_code:

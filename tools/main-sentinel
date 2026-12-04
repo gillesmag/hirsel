@@ -19,6 +19,7 @@ import argparse
 from datetime import datetime, timezone
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -237,7 +238,7 @@ class Checkout:
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
     def test_shard(self, prepared, shard_index, total_shards=FULL_TEST_SHARDS):
-        """Run one full-tests shard and return (verdict, verdicts, universe, errors, prepared)."""
+        """Run one full-tests shard and return (verdict, verdicts, wall_time, universe, errors, prepared)."""
         head = self.git("rev-parse", "HEAD")
         fresh = self.stale(prepared)
         try:
@@ -245,11 +246,11 @@ class Checkout:
                 if fresh:
                     errors = self.prepare()
                     if errors:
-                        return "unknown", {}, [], errors, None
+                        return "unknown", {}, {}, [], errors, None
                     prepared = head
-                verdict, verdicts, universe, errors = self._run_full_tests_shard(head, shard_index, total_shards)
+                verdict, verdicts, wall_time, universe, errors = self._run_full_tests_shard(head, shard_index, total_shards)
                 if verdict != "unknown" or fresh:
-                    return verdict, verdicts, universe, errors, prepared
+                    return verdict, verdicts, wall_time, universe, errors, prepared
                 fresh = True
         finally:
             self.kill_buck()
@@ -262,16 +263,21 @@ class Checkout:
         errors = report.get("errors") if isinstance(report.get("errors"), list) else []
         if verdicts is None:
             fallback = first_errors(done.stdout) or [f"full-tests exited {done.returncode} without a verdict report"]
-            return "unknown", {}, [], fallback
+            return "unknown", {}, {}, [], fallback
         verdicts = {target: outcome if outcome in ("pass", "fail") else "unknown"
                     for target, outcome in verdicts.items()}
+        wall_time = report.get("wall_time")
         selected = report.get("selected_targets")
         expected = set(universe[shard_index - 1::total_shards])
         if (report.get("version") != 1 or report.get("sha") != head or report.get("local_changes") is not False
                 or report.get("shard") != f"{shard_index}/{total_shards}" or report.get("partial") is not True
                 or not universe or universe != sorted(set(universe)) or report.get("total_targets") != len(universe)
-                or type(selected) is not int or selected != len(verdicts) or verdicts.keys() != expected):
-            return "incomplete", {}, [], ["full-tests receipt does not match the candidate's exact shard"]
+                or type(selected) is not int or selected != len(verdicts) or verdicts.keys() != expected
+                or not isinstance(wall_time, dict) or wall_time.keys() != expected
+                or any(seconds is not None and (verdicts[target] == "unknown"
+                       or type(seconds) not in (int, float) or not 0 <= seconds < math.inf)
+                       for target, seconds in wall_time.items())):
+            return "incomplete", {}, {}, [], ["full-tests receipt does not match the candidate's exact shard"]
         incomplete = "unknown" in verdicts.values()
         if incomplete:
             verdict = "incomplete"
@@ -285,7 +291,7 @@ class Checkout:
             verdict = "incomplete"
             if not errors:
                 errors = first_errors(done.stdout) or [f"full-tests exited {done.returncode}"]
-        return verdict, verdicts, universe, errors
+        return verdict, verdicts, wall_time, universe, errors
 
     def run_full_tests(self, *selection):
         env = self.build_env()
@@ -342,7 +348,7 @@ def publish(share, track, sha, verdict, errors, failed):
     return state
 
 
-def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, verdicts, universe, errors):
+def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, verdicts, wall_time, universe, errors):
     """Persist one sharded full-tests run under the state lock without altering primary build state."""
     path = share / "state.json"
     with (share / "state.lock").open("a") as lock:
@@ -361,7 +367,8 @@ def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, ver
             previous = targets.get(target)
             previous = previous if isinstance(previous, dict) else {}
             if outcome == "pass":
-                targets[target] = {"verdict": "pass", "sha": sha, "checked_at": stamp}
+                targets[target] = {"verdict": "pass", "sha": sha, "checked_at": stamp,
+                                   "wall_time": wall_time[target]}
             elif outcome == "fail":
                 was_red = previous.get("verdict") == "fail"
                 first_red = (previous.get("first_red_sha") or previous.get("sha") or sha) if was_red else sha
@@ -369,6 +376,7 @@ def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, ver
                     "verdict": "fail",
                     "sha": sha,
                     "first_red_sha": first_red,
+                    "wall_time": wall_time[target],
                     "checked_at": stamp,
                 }
                 if not was_red:
@@ -378,6 +386,7 @@ def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, ver
                 "sha": entry["sha"],
                 "first_red_sha": entry["first_red_sha"],
                 "checked_at": entry["checked_at"],
+                "wall_time": entry.get("wall_time"),
             }
             for target, entry in sorted(targets.items())
             if isinstance(entry, dict) and entry.get("verdict") == "fail"
@@ -390,6 +399,7 @@ def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, ver
             "checked_at": stamp,
             "total": len(verdicts),
             "selected": verdicts,
+            "wall_time": wall_time,
             "pass": sum(1 for outcome in verdicts.values() if outcome == "pass"),
             "fail": sum(1 for outcome in verdicts.values() if outcome == "fail"),
             "unknown": sum(1 for outcome in verdicts.values() if outcome == "unknown"),
@@ -432,14 +442,14 @@ def judge_tests(checkout, share, sha, shard_index=None, total_shards=FULL_TEST_S
     path = share / "tests-prepared.json"
     prepared = read_json(path).get("prepared")
     path.unlink(missing_ok=True)
-    verdict, verdicts, universe, errors, prepared = checkout.test_shard(prepared, shard_index, total_shards)
+    verdict, verdicts, wall_time, universe, errors, prepared = checkout.test_shard(prepared, shard_index, total_shards)
     write_json(path, dict(prepared=prepared))
     passed = sum(1 for outcome in verdicts.values() if outcome == "pass")
     failed = sum(1 for outcome in verdicts.values() if outcome == "fail")
     unknown = sum(1 for outcome in verdicts.values() if outcome == "unknown")
     summary = f"tests shard {shard_index}/{total_shards} at {sha[:12]} is {verdict} ({passed} pass, {failed} fail, {unknown} unknown)"
     log(summary + (f": {errors[0]}" if verdict in ("unknown", "incomplete") and errors else ""))
-    return publish_test_shard(share, sha, shard_index, total_shards, verdict, verdicts, universe, errors)
+    return publish_test_shard(share, sha, shard_index, total_shards, verdict, verdicts, wall_time, universe, errors)
 
 
 def unit_name(track):

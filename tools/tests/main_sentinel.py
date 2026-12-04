@@ -346,6 +346,7 @@ class Cycle(unittest.TestCase):
                              (self.base, 'green', 2, 0))
             root, sha, targets = self.calls()[-1]
             self.assertEqual((root, sha), ('tests-checkout', self.base))
+            self.assertEqual(shard_info['wall_time'], {target.removeprefix('root'): 0.001 for target in targets})
             seen_targets.extend(targets)
 
         # Exact disjoint union of all 16 targets across 1/8..8/8.
@@ -353,7 +354,8 @@ class Cycle(unittest.TestCase):
         self.assertEqual(sorted(seen_targets), sorted(self.TEST_TARGETS))
         self.assertEqual(len(state['full_test_targets']), 16)
         self.assertEqual(state['full_test_reds'], {})
-        self.assertTrue(all(entry_val['verdict'] == 'pass' and 'first_red_sha' not in entry_val
+        self.assertTrue(all(entry_val['verdict'] == 'pass' and entry_val['wall_time'] == 0.001
+                            and 'first_red_sha' not in entry_val
                             for entry_val in state['full_test_targets'].values()))
 
         # All 8 shards are already green at self.base: a 9th tick skips redundant test work.
@@ -392,6 +394,7 @@ class Cycle(unittest.TestCase):
         self.assertEqual(state['full_test_shards']['1/8']['verdict'], 'red')
         self.assertEqual(state['full_test_targets']['//:qual-test-00']['verdict'], 'fail')
         self.assertEqual(state['full_test_targets']['//:qual-test-00']['first_red_sha'], red1)
+        self.assertIsNone(state['full_test_shards']['1/8']['wall_time']['//:qual-test-00'])
         self.assertEqual(state['full_test_targets']['//:qual-test-08']['verdict'], 'pass')
         self.assertEqual(state['full_test_reds']['//:qual-test-00']['first_red_sha'], red1)
         self.assertEqual(state['full_test_reds']['//:qual-test-00']['sha'], red1)

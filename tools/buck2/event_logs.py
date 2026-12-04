@@ -320,11 +320,13 @@ def test_results(event_log, *, history=None, all_results=False, buck2=None, invo
         date = (datetime.fromtimestamp(stamp[0] + stamp[1] / 1e9, timezone.utc) if stamp
                 else datetime.now(timezone.utc)).isoformat()
         name = result['name'].removeprefix('root//:').split(' ')[0]
-        seconds = (result.get('duration_us') or 0) / 1e6
+        duration = result.get('duration_us')
+        wall_time = duration / 1e6 if type(duration) is int and duration >= 0 else None
+        seconds = wall_time or 0
         details = result.get('details') or ''
         sources = executions.get(name, [])
         provenance = (sources[0] if len(sources) == 1 else dict(execution='unknown', executions=sources))
-        decoded = dict(status=result.get('status'), details=details, seconds=seconds,
+        decoded = dict(status=result.get('status'), details=details, seconds=seconds, wall_time=wall_time,
                        provenance=provenance | dict(event_timestamp=stamp))
         results[name] = decoded
         observed.append((name, decoded))
