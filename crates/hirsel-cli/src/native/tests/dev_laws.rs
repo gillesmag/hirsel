@@ -153,31 +153,13 @@ impl Fixture {
     fn launch(&self, label: &str, args: &[&str], fault: Option<(&str, &Path)>) -> Dev {
         let output = self.law.path(&format!("{label}.stdout"));
         let error = self.law.path(&format!("{label}.stderr"));
-        let mut command = Command::new(&self.compiler);
+        let mut command = place_starter::fixture_command(self, "dev");
         command
-            .args([
-                "dev",
-                "runner",
-                "--set",
-                &format!("place.n_place={}", self.allowance),
-                "--backend",
-                "cranelift",
-                "--source-core",
-                "--source-std",
-                "--runtime",
-            ])
-            .arg(&self.runtime)
-            .arg("--libraries")
-            .arg(self.law.path("libraries"))
             .arg("--platform-host")
             .arg(place_starter::platform_host())
             .args(self.dev_args)
             .args(args)
-            .current_dir(self.law.dir.path())
             .env("XDG_RUNTIME_DIR", self.law.path("run"))
-            .env("XDG_CACHE_HOME", self.law.path("cache"))
-            // The seed's store key, which vouches for its code packs.
-            .env("XDG_STATE_HOME", self.law.path("cache/state"))
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap());
         if self.trace_commit {

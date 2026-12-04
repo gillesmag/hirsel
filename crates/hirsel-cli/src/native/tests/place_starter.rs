@@ -310,9 +310,43 @@ fn address<'a>(output: &'a str, prefix: &str) -> &'a str {
         .0
 }
 
+pub(super) fn fixture_command(fixture: &super::Fixture, verb: &str) -> Command {
+    let mut command = Command::new(&fixture.compiler);
+    command
+        .args([
+            verb,
+            "runner",
+            "--set",
+            &format!("place.n_place={}", fixture.allowance),
+            "--backend",
+            "cranelift",
+            "--source-core",
+            "--source-std",
+            "--runtime",
+        ])
+        .arg(&fixture.runtime)
+        .arg("--libraries")
+        .arg(fixture.law.path("libraries"))
+        .current_dir(fixture.law.dir.path())
+        .env("XDG_CACHE_HOME", fixture.law.path("cache"))
+        // The seed's store key, which vouches for its code packs.
+        .env("XDG_STATE_HOME", fixture.law.path("cache/state"));
+    command
+}
+
 pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
+    // The active generation is a Place module. Run the fixture's seed action
+    // through a standalone build of the same program and its declared grants.
+    let seed = fixture.law.path("seed-place");
     checked(
-        Command::new(image)
+        fixture_command(fixture, "build")
+            .arg("--store")
+            .arg(fixture.law.path("runner/.hirsel-dev/compiler"))
+            .arg("--output")
+            .arg(&seed),
+    );
+    checked(
+        Command::new(&seed)
             .arg("seed-fixture")
             .current_dir(fixture.store()),
     );
@@ -320,15 +354,20 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
     dev.wait_for(PUBLIC);
     let stdout = fs::read_to_string(&dev.output).unwrap();
     let public = address(&stdout, PUBLIC);
-    let description =
-        crate::sdk_command::describe(image, super::ALLOWANCE, Duration::from_secs(30)).unwrap();
-    let description = hirsel_sdk::Describe::read(&description).unwrap();
-    hirsel_sdk::write_with_frame(
-        &description,
-        hirsel_bundled::FRAME_SCHEMA,
-        &fixture.law.path("sdk/runner"),
-    )
-    .unwrap();
+    checked(
+        Command::new(&fixture.compiler)
+            .args(["sdk", "ts"])
+            .arg(image)
+            .args([
+                "--set",
+                &format!("place.n_place={}", super::ALLOWANCE),
+                "--set",
+                "build.place_timeout_ms=30000",
+                "--output",
+            ])
+            .arg(fixture.law.path("sdk/runner"))
+            .current_dir(fixture.law.dir.path()),
+    );
     fixture.law.write(
         "dev_keyed.mjs",
         include_str!("../../testdata/dev_keyed.mjs"),
