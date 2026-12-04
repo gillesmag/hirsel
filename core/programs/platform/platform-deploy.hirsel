@@ -433,11 +433,22 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
             Ok(Some(clone(r.group)))
         })
     }
-    if let Ok(Some(grp)) = decided(mut h, take made) {
-        let mut v = vol_read(h, grp.name)
-        v.admit = None
-        vol_put(mut h, grp.name, take v)
-        list.push(mut h.later, Close(grp))
+    match decided(mut h, take made) {
+        Ok(Some(grp)) => {
+            let mut v = vol_read(h, grp.name)
+            v.admit = None
+            vol_put(mut h, grp.name, take v)
+            list.push(mut h.later, Close(grp))
+        },
+        Ok(None) => (),
+        Error(e) => {
+            // End the attachment before the transport closes, so detach leaves its work alone.
+            let _ = map.remove(mut h.shown, d)
+            if let Some(conn) = map.remove(mut h.owners, d) {
+                refuse(mut h, conn, StoreClass,
+                    "could not record operation failure: \(refused_text(e))")
+            }
+        },
     }
 }
 

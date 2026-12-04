@@ -55,6 +55,7 @@ pub fn refused_text(e: Refused) -> String {
         Retiring => "retiring",
         Missing(w) => "missing \(w)",
         Denied(w) => string.from(w),
+        Store(Full(cause)) => "catalog store: \(store.full_refusal(cause))",
         Store(_) => "store error",
         FrontConfig(NameTaken(name)) => "SNI name already registered: \(name)",
         FrontConfig(InvalidName(name)) => "invalid SNI name: \(name)",

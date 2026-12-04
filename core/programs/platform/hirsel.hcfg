@@ -160,6 +160,7 @@ pkg_v1.Package(
             ("platform@1/local_laws/test_local_start_full", TestRun(root_limit: Some(134217728))),
             ("platform@1/platform/bucket_activation_witness_distinguishes_prepared", TestRun(root_limit: Some(134217728))),
             ("platform@1/platform/replaced_catalog", TestRun(root_limit: Some(134217728))),
+            ("platform@1/platform/catalog_refusal_ends_attachment", TestRun(root_limit: Some(134217728))),
             ("platform@1/platform/class_rollout_approved_template", TestRun(root_limit: Some(134217728))),
             ("platform@1/platform/bucket_moved_activation_recovery", TestRun(root_limit: Some(134217728))),
             ("platform@1/platform/bucket_hand_install_adopts_at_12", TestRun(root_limit: Some(134217728))),

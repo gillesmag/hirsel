@@ -252,6 +252,129 @@ fn register_as(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 wa
     conn
 }
 
+// Reserve the journal's remaining room with an open keyed claim. The claim's admission
+// frame stays below the checkpoint threshold, so the boundary has no background cut race.
+fn exhaust_catalog_journal(mut db: store.Db, limit: u64) -> store.ClaimCompletion waits {
+    let key = store.ClaimKey(op: b"fixture", caller: store.Caller(issuer: 2u8, subject: b"law"),
+        key: b"journal")
+    let args = b""
+    let digest = store.request_digest(b"journal", args)
+    let mut policy = store.KeyedPolicy(retention_ms: 10000u64, keys_max: 1u64,
+        principal_keys_max: 1u64, arg_max: 0u64, entry: b"fixture", record: b"fixture",
+        reply_max: limit - 2048u64)
+    let Error(Full(Journal(cap))) = store.admit_claim(mut db, key, digest, args,
+        Some(clone(policy))) else {
+        fail("the calibration claim did not reach the journal limit")
+    }
+    expect(cap.available > 0u64 && cap.requested > cap.available,
+        "the calibration claim did not measure the journal shortfall")
+    policy.reply_max -= cap.requested - cap.available
+    let Accepted(take claim) = result.unwrap(
+        store.admit_claim(mut db, key, digest, args, Some(take policy))) else {
+        fail("the claim did not reserve the remaining journal room")
+    }
+    expect(store.accounts(db).journal == cap.requested, "the reservation changed its frame size")
+    take claim
+}
+
+fn catalog_refusal_on(r: Rig, conn: u64, since: u64, prefix: String, available: u64) {
+    let mut detail: Option[String] = None
+    for i in since .. list.len(r.got) {
+        let sent = view r.got[i]
+        if sent.conn == conn {
+            let ErrorAnswer(StoreClass, text) = view sent.answer else {
+                fail("the attached operator received a phase instead of a Store refusal")
+            }
+            expect(sent.close && option.is_none(detail),
+                "the Store refusal was not the sole final reply")
+            detail = Some(string.from(text))
+        }
+    }
+    let Some(text) = detail else {
+        fail("the attached operator received no final Store refusal")
+    }
+    let Some(body) = string.strip_prefix(text, "\(prefix)Full(Journal(requested: ") else {
+        fail("the Store refusal lost its operation context or journal capacity")
+    }
+    let Some(requested) = string.strip_suffix(body, ", available: \(available)))") else {
+        fail("the Store refusal reported the wrong available journal bytes")
+    }
+    expect(result.unwrap(int.parse_uint(requested, 10u32)) > available,
+        "the Store refusal did not report requested journal bytes above the limit")
+}
+
+@test
+fn catalog_refusal_ends_attachment(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let mut prefix = string.with_capacity(64u64)
+    string.push(mut prefix, "platform-catalog-refusal-")
+    let directory = result.unwrap(host.mkdtemp(d, mut prefix))
+    let mut opts = store.default_settings()
+    let checkpoint = 262144u64
+    let frame = 69712u64
+    let limit = checkpoint + frame
+    opts.checkpoint_bytes = Some(checkpoint)
+    opts.journal_limit = Some(limit)
+    opts.limits = Some(store.StoreLimits(frame: frame, value: 4096u64, meta: 4096u64))
+    let opening = store.writer_opening(Directory, 1074790400u64, take opts)
+    let db = result.unwrap(store.open(tasks, directory, c, rnd, opening))
+    let mut r = rig_on(take db, rnd, launcher.fake(), settings(Some(4u64), Some(1000u64)),
+        Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let direct = request_id(1u64)
+    let _ = register_as(mut r, direct, registration("direct", "direct"))
+    let direct_attempt = r.a
+    let grants = grants_of("Clock", "")
+    feed(mut r, [Admitted(direct_attempt, image_two(), summary_of(1u64, 0u64, clone(grants)), "")])
+    let Some(AwaitDecision(facts)) = status_of(mut r, direct) else {
+        fail("the direct decision control did not reach its admission hold")
+    }
+    let hold_id = request_id(2u64)
+    let hold_conn = register_as(mut r, hold_id, registration("hold", "hold"))
+    let hold_attempt = r.a
+    let install_id = request_id(3u64)
+    let install_conn = register_as(mut r, install_id, registration("install", "install"))
+    let install_attempt = r.a
+    feed(mut r,
+        [Admitted(install_attempt, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), "")])
+    let claim = exhaust_catalog_journal(mut r.h.db, limit)
+    let available = store.accounts(r.h.db).journal
+    let before = store.version(store.snapshot(r.h.db))
+    let since = list.len(r.got)
+    feed(mut r, [Admitted(hold_attempt, image_two(), summary_of(1u64, 0u64, take grants), ""),
+        Assembled(install_attempt, image_two(), image_two(), 5u64, 6u64)])
+    let failure = "could not record operation failure: catalog store: "
+    catalog_refusal_on(r, hold_conn, since, failure, available)
+    catalog_refusal_on(r, install_conn, since, failure, available)
+    let decide_conn = decide_with(mut r, direct, clone(facts), Approve(runner.fate.none()))
+    catalog_refusal_on(r, decide_conn, since, "catalog store: ", available)
+    expect(store.version(store.snapshot(r.h.db)) == before,
+        "a refused transaction changed the catalog version")
+    expect(awaits(status_of(mut r, direct), "Clock", ""), "the refused decision lost its hold")
+    let unchanged: Inline[(Bytes, String, launcher.Attempt), 2] = [(clone(hold_id), "hold",
+        hold_attempt), (install_id, "install", install_attempt)]
+    for (id, name, attempt) in unchanged {
+        let Some(AwaitInput(saved)) = status_of(mut r, id) else {
+            fail("the refused failure record changed the request's phase")
+        }
+        expect(same_attempt(saved, attempt) && !closed(r, name) && option.is_some(
+            must(group_row(r.h, name), "group")),
+            "the refused failure record retired the request or group")
+        expect(option.is_none(owner_of(r.h, id)) && option.is_none(map.get(r.h.shown, id)),
+            "the final refusal left an attachment or its shown phase")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
+    let again = register_as(mut r, hold_id, registration("hold", "hold"))
+    let retried = r.a
+    feed(mut r, [AdmissionFailed(retried, Invalid("bad recipe"))])
+    expect(phase_failed(phase_on(r, again), InvalidClass, "bad recipe") && phase_failed(
+        status_of(mut r, hold_id), InvalidClass, "bad recipe") && closed(r, "hold") &&
+        option.is_none(must(group_row(r.h, "hold"), "group")),
+        "the recorded terminal failure did not reach the owner and retire the group")
+    let Rig(h: take host, ..) = take r
+    result.unwrap(store.close(close(take host)))
+    Ok(())
+}
+
 // A group g serving at gen 1 whose release memory allowance is `memory`, by `author`.
 fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) -> Rig waits {
     let mut r = rig(c, rnd, 4u64)
