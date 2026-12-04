@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import * as vscode from "vscode";
 import { waitFor } from "./wait";
 
@@ -11,6 +13,7 @@ async function wire() {
   return content.trim().split("\n").filter(Boolean)
     .map((line) => JSON.parse(line) as {
       argv?: string[];
+      executable?: string;
       method?: string;
       changes?: { uri: string }[];
     });
@@ -58,6 +61,7 @@ export async function run() {
 
   const messages = await wire();
   assert.deepEqual(messages[0].argv, ["hirsel", "lsp"]);
+  assert.equal(messages[0].executable, process.env.HIRSEL_MOCK_CONFIGURED);
   const methods = messages.map((message) => message.method);
   for (const method of ["initialize", "didOpen", "didChange", "hover", "definition"]) {
     assert.ok(methods.includes(method === "initialize" ? method : "textDocument/" + method), method);
@@ -84,5 +88,17 @@ export async function run() {
   assert.ok(await reopened(2));
   await config.update("executable", "", vscode.ConfigurationTarget.Global);
   await waitFor(() => reopened(3), "PATH discovery after executable change");
+  const candidates = [
+    process.env.HIRSEL_MOCK_PATH!,
+    ...[".local", ".cargo", ".hirsel"].map((prefix) => join(homedir(), prefix, "bin", "hirsel")),
+  ];
+  for (const [index, path] of candidates.entries()) {
+    if (index > 0) {
+      await unlink(candidates[index - 1]);
+      await vscode.commands.executeCommand("hirsel.restartServer");
+      await waitFor(() => reopened(3 + index), `didOpen using ${path}`);
+    }
+    assert.equal((await wire()).filter(({ argv }) => argv).at(-1)?.executable, path);
+  }
   console.log("VS Code stdio, semantic tokens, format-on-save, file watchers and restarts passed");
 }

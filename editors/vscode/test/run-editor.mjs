@@ -25,8 +25,10 @@ try {
   const bin = join(scratch, "bin");
   await mkdir(bin);
   const executable = join(bin, "hirsel");
+  const home = join(scratch, "home");
+  const configured = join(scratch, "configured", "hirsel");
   const settings = {
-    ...(real ? {} : { "hirsel.executable": executable }),
+    ...(real ? {} : { "hirsel.executable": configured }),
     "[hirsel]": { "editor.defaultFormatter": "hirsel.hirsel", "editor.formatOnSave": true },
   };
   const workspace = join(scratch, "workspace");
@@ -42,7 +44,11 @@ try {
     await writeFile(join(workspace, "hirsel.hcfg"), "");
     await writeFile(join(workspace, "main.hirsel"), "fn  main() -> u8 { 0 }\n");
     await writeFile(join(workspace, "target.hirsel"), "fn target() -> u8 { 0 }\n");
-    await symlink(join(adapter, "test/mock-lsp.py"), executable);
+    for (const dir of [join(scratch, "configured"), bin, ...[".local", ".cargo", ".hirsel"]
+      .map((prefix) => join(home, prefix, "bin"))]) {
+      await mkdir(dir, { recursive: true });
+      await symlink(join(adapter, "test/mock-lsp.py"), join(dir, "hirsel"));
+    }
   }
   await runTests({
     version: "1.105.1",
@@ -54,6 +60,7 @@ try {
       workspace],
     extensionTestsEnv: {
       PATH: [bin, process.env.PATH].join(delimiter),
+      ...(real ? {} : { HOME: home, HIRSEL_MOCK_CONFIGURED: configured, HIRSEL_MOCK_PATH: executable }),
       NODE_PATH: "",
       HIRSEL_MOCK_LOG: join(scratch, "wire.jsonl"),
     },

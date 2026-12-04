@@ -41,7 +41,7 @@ def record(**entry):
 def serve():
     argv = [Path(sys.argv[0]).name, *sys.argv[1:]]
     assert argv == ["hirsel", "lsp"], argv
-    record(argv=argv)
+    record(argv=argv, executable=sys.argv[0])
 
     documents = {}
     while (message := receive()) is not None:

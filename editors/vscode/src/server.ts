@@ -22,6 +22,7 @@ async function findExecutable(): Promise<string> {
     ...(process.env.PATH?.split(delimiter) ?? []),
     join(homedir(), ".local", "bin"),
     join(homedir(), ".cargo", "bin"),
+    ...(process.platform === "win32" ? [] : [join(homedir(), ".hirsel", "bin")]),
   ];
   for (const directory of directories) {
     const candidate = resolve(directory, name);

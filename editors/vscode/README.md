@@ -1,8 +1,14 @@
 # Hirsel for VS Code
 
-Install Hirsel on PATH, in `~/.local/bin`, or in `~/.cargo/bin`. The extension
-searches those locations in order. Set `hirsel.executable` in your user settings
+The extension searches PATH, `~/.local/bin`, `~/.cargo/bin`, then the managed
+`~/.hirsel/bin` on Linux and macOS. Set `hirsel.executable` in your user settings
 to use a specific binary. Changing the setting restarts `hirsel lsp`.
+
+For a WSL workspace, install Microsoft's WSL extension in VS Code on Windows.
+In the WSL terminal, run `code .` from the project directory. Install the Hirsel
+VSIX in that WSL window so the extension runs `hirsel lsp` inside the distro.
+If you installed Hirsel to a custom location, set the remote `hirsel.executable`
+setting to the absolute path printed by `command -v hirsel` in the WSL terminal.
 
 The Hirsel status bar item shows the compiler version and server state. Click it
 to open the Hirsel output channel. Use **Hirsel: Restart Language Server** to

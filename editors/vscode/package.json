@@ -53,7 +53,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Path to the Hirsel executable. Leave empty to search PATH, ~/.local/bin, and ~/.cargo/bin in that order."
+          "description": "Path to the Hirsel executable. Leave empty to search PATH, ~/.local/bin, ~/.cargo/bin, and the managed ~/.hirsel/bin on Linux and macOS, in that order."
         }
       }
     },
