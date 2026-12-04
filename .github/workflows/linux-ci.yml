@@ -80,6 +80,27 @@ jobs:
         run: python3 tools/toolchain-dist/test_ready_cut.py
       - name: Build the compiler and runtime
         run: .buck2/bin/buck2 build -j4 //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic
+      - name: Run finite HTTP/1 request and relay laws
+        if: ${{ !inputs.release_cut }}
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT" == pull_request ]] && git diff --quiet "$BASE" HEAD -- \
+              core/core/net.hirsel 'core/std/http*.hirsel' 'core/std/stream*.hirsel' \
+              core/std/net.hirsel core/std/router.hirsel core/std/sim 'core/std/tests/http*.hirsel' \
+              'core/programs/runner/runner-front-*.hirsel' 'core/programs/runner/runner-http-*.hirsel' \
+              core/tools/std_native.py core/tools/std_contracts.py core/tools/contract_exec.py \
+              .github/workflows/linux-ci.yml; then
+            exit 0
+          fi
+          compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
+          runtime=$(.buck2/bin/buck2 build --show-simple-output //:core-driver-runtime-pic)
+          export LLVM_SYS_231_PREFIX="$PWD/tools/buck2/toolchains/llvm-files"
+          python3 core/tools/std_native.py --compiler "$compiler" --runtime "$runtime" \
+            --backend cranelift --filter http_connection_request:http_finite_body_schedules \
+            --filter http_connection_request:http_buffered_binary_post \
+            --filter http_connection_request:http_route_body_limits --filter http_relay
       - name: Select the h2spec gate
         id: h2spec
         env:
