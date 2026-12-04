@@ -1,11 +1,16 @@
 //! What the loader does with dead code (PACK-4 step 5): retiring a dead image and
 //! recycling a dead cohort.
 
-use super::{CauseDataHandle, ContentHash, Image, Refusal, Shared, Slab, State, host};
+use super::{CauseDataHandle, ContentHash, Image, Refusal, Shared, Slab, State, TARGET, host};
+use hirsel_core_layout::Arch;
 use host::Access;
 use std::ptr::null_mut;
 use std::sync::Weak;
 use std::sync::atomic::Ordering;
+
+#[cfg(test)]
+#[path = "tests/retire.rs"]
+mod tests;
 
 /// What a dead image leaves for the loader to retire. It is made at install, so the
 /// last drop of a handle allocates nothing and takes no lock.
@@ -76,28 +81,59 @@ impl Drop for Image {
     }
 }
 
+fn trap_write_range(
+    arch: Arch,
+    writer: usize,
+    band_bytes: usize,
+    from: usize,
+    to: usize,
+) -> Option<(usize, usize)> {
+    assert!(
+        from <= to && to <= band_bytes,
+        "trap range outside text band"
+    );
+    if from == to {
+        return None;
+    }
+    let end = writer.checked_add(to).expect("trap address overflow");
+    let at = writer + from;
+    let bytes = end - at;
+    match arch {
+        Arch::X86_64 => {}
+        Arch::Aarch64 => assert!(
+            at.is_multiple_of(4) && bytes.is_multiple_of(4),
+            "unaligned AArch64 trap range"
+        ),
+    }
+    Some((at, bytes))
+}
+
+// The caller must pass a checked range it holds exclusively in the writer mapping.
+unsafe fn write_traps(at: usize, bytes: usize) {
+    host::write(&mut || {
+        // SAFETY: the checked range remains writable and exclusive inside the window.
+        unsafe {
+            #[cfg(target_arch = "x86_64")]
+            std::ptr::write_bytes(at as *mut u8, 0xcc, bytes);
+            #[cfg(target_arch = "aarch64")]
+            for offset in (0..bytes).step_by(4) {
+                ((at + offset) as *mut u32).write_volatile(0); // one aligned UDF #0
+            }
+        }
+    });
+}
+
 impl Shared {
+    fn trap_range(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        trap_write_range(TARGET.arch(), self.writer, self.config.band_bytes, from, to)
+    }
+
     /// Fill `[from, to)` of the text band with the trap pattern.
     pub(super) fn trap(&self, from: usize, to: usize) {
-        debug_assert!(from <= to && to <= self.config.band_bytes);
-        if from == to {
-            return;
+        if let Some((at, bytes)) = self.trap_range(from, to) {
+            // SAFETY: the range was checked above and the slab lock owns this code-free extent.
+            unsafe { write_traps(at, bytes) };
         }
-        host::write(&mut || {
-            let at = self.writer + from;
-            // SAFETY: the slab lock owns this disjoint extent; the last call has returned.
-            unsafe {
-                #[cfg(target_arch = "x86_64")]
-                std::ptr::write_bytes(at as *mut u8, 0xcc, to - from);
-                #[cfg(target_arch = "aarch64")]
-                {
-                    debug_assert!((at | to).is_multiple_of(4));
-                    for offset in (0..to - from).step_by(4) {
-                        ((at + offset) as *mut u32).write_volatile(0); // one aligned UDF #0
-                    }
-                }
-            }
-        });
     }
 
     pub(super) fn synchronize(&self, start: usize, end: usize) -> std::io::Result<()> {
@@ -126,11 +162,20 @@ impl Shared {
     }
 
     fn retire(&self, slab: &mut Slab, record: &Retire) {
+        let (at, length) = record.text;
+        assert!(
+            length <= record.owned,
+            "retiring text exceeds its owned range"
+        );
+        let end = at
+            .checked_add(record.owned)
+            .expect("retiring text range overflow");
+        let trap = self.trap_range(at, end);
+
         let mine = |held: &(u64, Weak<Image>)| held.0 == record.serial;
         if slab.images.get(&record.digest).is_some_and(mine) {
             slab.images.remove(&record.digest);
         }
-        let (at, length) = record.text;
         let (from, bytes) = record.data;
         let cohort = record
             .cohort
@@ -160,12 +205,14 @@ impl Shared {
         cohort
             .data_owners
             .retain(|row| bytes == 0 || !is(row.start, row.length, record.data));
-        if record.owned != 0 {
-            self.trap(at, at + record.owned);
-            if self.synchronize(at, at + record.owned).is_err() {
-                cohort.unsynchronized.push((at, record.owned));
+        if let Some((writer, trap_bytes)) = trap {
+            // SAFETY: the range was checked before editing the tables. The last call
+            // has returned, and the slab lock holds the extent until the write finishes.
+            unsafe { write_traps(writer, trap_bytes) };
+            if self.synchronize(at, end).is_err() {
+                cohort.unsynchronized.push((at, trap_bytes));
                 self.unrevoked
-                    .fetch_add(record.owned as u64, Ordering::Relaxed);
+                    .fetch_add(trap_bytes as u64, Ordering::Relaxed);
             }
         }
         if cohort.live == 0 && cohort.state != State::Open && cohort.unsynchronized.is_empty() {
