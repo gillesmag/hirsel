@@ -1751,7 +1751,7 @@ half is consumed whatever the result: on an error it is closed. A half of a proc
 or of a datagram socket, and a name the shared receive already holds, are refused with
 `Other(EINVAL)`. Bytes that reached the socket before the add are taken
 like any others. A TLS stream's read half gives its decrypted application bytes, and its
-failures are those of a TLS receive ([TLS-2](tls.md#tls-2-io-and-effects)).
+failures are those of a TLS receive ([TLS-2](tls.md#tls-2-plaintext-on-a-tls-stream)).
 
 `std.net.shared_add_credit(mut s, take r, key, credit)` adds a read half with an initial
 allowance in application bytes. Its ownership and duplicate-name rules match `shared_add`.
@@ -1792,7 +1792,7 @@ of the two are committed to the stream, in order, and no later byte is. When not
 be committed now it returns `Error(TimedOut)`: nothing was committed, no byte of the
 caller's buffers is kept, and the half is owed one wake. Any other error is terminal for
 the half. On a TLS stream a committed byte is sealed into the session's ciphertext slot
-and is never sealed again ([TLS-2](tls.md#tls-2-io-and-effects)); the shared receive
+and is never sealed again ([TLS-2](tls.md#tls-2-plaintext-on-a-tls-stream)); the shared receive
 moves committed ciphertext to the socket at the half's later writable edges without
 waking the holder. A send of two empty buffers commits nothing: it returns `Ok(0)` when
 no committed ciphertext is left to move and `Error(TimedOut)`, with a wake owed, until

@@ -212,14 +212,14 @@ at the operation:
 - `bound bytes` (`bound steps` is allowed);
 - the creation of an owning closure, a resource, a task, a channel, a counted or boxed
   value or a region, and every other operation that
-  [MEM-24](budgets.md#mem-24-allocation-sizes) charges, a byte-string literal used as an
+  [MEM-24](budgets.md#mem-24-logical-charges) charges, a byte-string literal used as an
   owned `Bytes` included;
 - `clone` of a value that is not `plain`;
 - the drop of a value whose type is not `noalloc_drop`
   ([OWN-4](ownership.md#own-4-bounds)).
 
-Growth is an admission ([MEM-26](budgets.md#mem-26-growth)), so a function that may grow a
-parameter is not `noalloc`, whatever its caller reserved; no signature states "admits only by
+Growth is an admission ([MEM-26](budgets.md#mem-26-growth-charges-the-current-limit)), so a
+function that may grow a parameter is not `noalloc`, whatever its caller reserved; no signature states "admits only by
 growing `out`". A function has one form: it either grows and is unmarked, or is `noalloc` and
 never grows, and then reports "does not fit" as a value of its own error type, never as
 `Capacity`.

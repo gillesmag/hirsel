@@ -221,7 +221,7 @@ must be inside `DIR`, and opens no manifest above `DIR`. Without `--version` the
 required, and a checkout without one exits 2. With both, `--version` wins and the pin is still
 reported. The command verifies the release as any selection does and retains the signed
 decision in `$HIRSEL_HOME`. `--catalog DIR` reads the signed statements from a directory laid
-out as [the site publishes them](release-statements.md#promote-v043-pre-and-later-releases)
+out as [the site publishes them](release-statements.md#promote-v044-pre-and-later-releases)
 instead of the network: `keys.json`, `records/<digest>.json`, `tags/<tag>.json`,
 `channels.json`, `series/<major.minor>.json`, `rolling/<class>.json` and `commits/<oid>.json`. Its bytes are
 untrusted and pass the same verification, so it seeds an empty offline home.

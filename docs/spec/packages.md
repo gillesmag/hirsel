@@ -46,10 +46,6 @@ whole prerelease is at most 255 bytes. There is no build metadata (`+…`). Vers
 ordered by [Semantic Versioning 2.0.0 §11](https://semver.org/#spec-item-11).
 The identity's major is `MAJOR`. The version, including its prerelease, enters `C`.
 
-**Minimum Hirsel.** Every package with a scoped or local name declares the least Hirsel
-release that can build it: `min_hirsel`, a `MAJOR.MINOR.PATCH` in the number ranges above,
-with no prerelease ([MIN-1](#minimum-hirsel)). It enters `C`.
-
 **Encoding.** In `C`, a number is unsigned LEB128 with no redundant byte, and a text is its
 byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
 
@@ -189,6 +185,12 @@ not a decoding failure, whatever follows it in `C`.
 bytes. Diagnostics, sites and annexes name the requested member's files by their
 package-relative paths. Every other file is `name@major/path`, including those of
 coalesced members. Neither the workspace path nor the store path enters the name.
+
+### Minimum Hirsel
+
+Every package with a scoped or local name declares `min_hirsel` (MIN-1), the least Hirsel
+release that can build it. This is a `MAJOR.MINOR.PATCH` in the number ranges above without a
+prerelease suffix. It enters `C`. The minimum base is recorded in `docs/spec/package-minimum-base`.
 
 ## 2. `hirsel.hcfg`
 
