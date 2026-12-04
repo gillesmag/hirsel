@@ -1,5 +1,5 @@
 use super::*;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 
@@ -7,25 +7,23 @@ pub fn check_transport() {
     let (ours, peer) = wire::pair().unwrap();
     // Saturate the real stream without blocking this test. Only the transport
     // thread may wait for the other end to start reading.
+    // Darwin's MSG_DONTWAIT can still wait for buffer space on a blocking socket.
+    let mut ours = UnixStream::from(ours);
+    ours.set_nonblocking(true).unwrap();
     let bytes = [0u8; 4096];
     let mut filled = 0;
     loop {
-        let n = unsafe {
-            libc::send(
-                ours.as_raw_fd(),
-                bytes.as_ptr().cast(),
-                bytes.len(),
-                libc::MSG_DONTWAIT,
-            )
-        };
-        if n < 0 {
-            assert_eq!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock);
-            break;
+        match ours.write(&bytes) {
+            Ok(n) => filled += n,
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+                break;
+            }
         }
-        filled += n as usize;
     }
+    ours.set_nonblocking(false).unwrap();
     let shared = Arc::new(Shared {
-        socket: ours,
+        socket: ours.into(),
         state: Mutex::default(),
         replied: Condvar::new(),
     });
