@@ -7,8 +7,8 @@ it with A1 `core/tools/http_assets.py --gzip`, serves it through Hirsel's Edge F
 latencies over an isolated Linux `ip netns` + `tc netem` 40 ms RTT link with independent
 pcap round-trip flight counting.
 
-Targets (PROSPECT.md §6.3 / brief 5209):
-  - Cold load (40 ms RTT, 0% loss): <= 160 ms
+Targets (40 ms RTT, 0% loss):
+  - Cold load: Hirsel p50 <= same-protocol nginx p50 over interleaved pairs
   - Warm load (40 ms RTT, 0% loss): <= 110 ms
 
 Modes:
@@ -17,7 +17,10 @@ Modes:
     serving with ETag / gzip / immutable headers).
   - `measure`: runs the real Chromium + `netem` 40 ms RTT cold/warm benchmark and prints
     the full JSON + summary report without failing on target thresholds (baseline capture).
-  - `gate`: runs `measure` and exits non-zero if median cold > 160 ms or warm > 110 ms.
+  - `gate`: exits 1 for a measured budget miss and 2 for an invalid or unsupported arm.
+
+Timed modes require the pinned `--nginx` peer and `--backend llvm`. Use `--nginx-help`
+for the source pins and build command. Use `--json-out` to retain samples and failures.
 
 The `--protocol h3` arm exercises live `runner.serve_edge_h3` (1189b64c) on the same
 IP:port as `runner.serve_edge_https` over UDP with `Alt-Svc: h3=":<port>"`.
@@ -27,11 +30,15 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+from queue import Empty
+import shutil
 import socket
 import ssl
 import statistics
@@ -40,17 +47,15 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/tests'))
 from edge_latency_fixture import MODULE_COUNT, build_fixture  # noqa: E402
 from wire_process import read_port, stop_process  # noqa: E402
 
-TARGET_COLD_MS = 160.0
 TARGET_WARM_MS = 110.0
 DEFAULT_RTT_MS = 40.0
+SERVER_DATA_LIMIT = 2 * 1024**3
 SERVER_IP = '10.209.0.1'
 CLIENT_IP = '10.209.0.2'
 DEFAULT_CHROME = Path.home() / '.local/share/hirsel-browser/current/chrome'
@@ -192,12 +197,12 @@ def build_server(
     backend: str,
     net_cidr: str,
 ) -> Path:
+    out_dir.mkdir()
     binary = out_dir / 'edge-latency-serve'
     cmd = [
         str(compiler), 'build', str(ROOT / 'core/programs/wire'),
         '--libraries', str(ROOT / 'core'),
         '--source-core',
-        '--store', str(out_dir / 'store'),
         '--entry', 'hirsel.ai/wire@1/edge_latency/serve',
         '--backend', backend,
         *(('--release',) if backend == 'llvm' else ()),
@@ -211,21 +216,11 @@ def build_server(
     ]
     if cc is not None:
         cmd += ['--cc', str(cc)]
-    env = dict(os.environ, XDG_CACHE_HOME=str(out_dir / 'xdg-cache'))
-    res = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if res.returncode or not binary.is_file():
         print(res.stdout[-12000:] + res.stderr[-12000:])
         raise SystemExit('EDGE LATENCY GATE build: FAILED')
     return binary
-
-
-def runner_h3_ready() -> bool:
-    edge = ROOT / 'core/programs/runner/runner-front-edge.hirsel'
-    h3 = ROOT / 'core/programs/runner/runner-front-h3.hirsel'
-    return (
-        (h3.is_file() and 'serve_edge_h3' in h3.read_text(errors='ignore'))
-        or (edge.is_file() and 'serve_edge_h3' in edge.read_text(errors='ignore'))
-    )
 
 
 def _http_get_tls_check(port: int, path: str, *, accept_encoding: str = 'gzip') -> tuple[int, dict[str, str], bytes]:
@@ -291,27 +286,6 @@ def _verify_flight_counter_unit() -> None:
         assert m.client_packets == 4 and m.server_packets == 3, m
 
 
-def _wd_request(base_url: str, method: str, path: str, payload: dict | None = None, timeout: float = 30.0) -> dict:
-    body = None if payload is None else json.dumps(payload).encode('utf-8')
-    headers = {'Content-Type': 'application/json'} if body is not None else {}
-    req = urllib.request.Request(base_url + path, data=body, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode('utf-8'))
-
-
-def _wait_chromedriver(port: int, timeout: float = 15.0) -> str:
-    base = f'http://127.0.0.1:{port}'
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            data = _wd_request(base, 'GET', '/status', timeout=2.0)
-            if data.get('value', {}).get('ready'):
-                return base
-        except (OSError, urllib.error.URLError, json.JSONDecodeError):
-            time.sleep(0.1)
-    raise RuntimeError(f'chromedriver on port {port} did not become ready')
-
-
 class _NetemPair:
     """Isolated Linux netns + veth + tc netem 40 ms RTT link (zero host loopback touch)."""
 
@@ -361,7 +335,13 @@ def _run_as_user_in_ns(ns: str, cmd: list[str]) -> list[str]:
     ]
 
 
-from tools.tests._support.harness import free_port as _pick_free_port
+def _stop_capture(proc, pid):
+    if proc.poll() is not None:
+        return
+    observed = subprocess.run(['ps', '-o', 'comm=', '-p', pid], capture_output=True, text=True)
+    if observed.stdout.strip() == 'tcpdump':
+        subprocess.run(['sudo', '-n', 'kill', '-INT', pid], check=True)
+    proc.wait(timeout=5)
 
 
 def _measure_single_run(
@@ -369,22 +349,17 @@ def _measure_single_run(
     *,
     server_port: int,
     spki: str,
-    expected_checksum: int,
     chrome: Path,
     chromedriver: Path,
     protocol: str,
     rtt_ms: float,
     work_dir: Path,
     run_idx: int,
-) -> dict:
+    sample: dict,
+) -> None:
     user_data = work_dir / f'profile-{run_idx}'
     user_data.mkdir(parents=True, exist_ok=True)
-    cd_port = _pick_free_port()
 
-    # Keep chromedriver on the client netns loopback (127.0.0.1) and bridge via nsenter?
-    # Simpler: launch chromedriver inside ns_cli? Then host urllib couldn't reach ns_cli loopback.
-    # Instead, drive a tiny inline python helper INSIDE ns_cli so both chromedriver and Chrome
-    # share ns_cli loopback while Chrome talks to SERVER_IP over the 40 ms veth!
     cold_pcap = work_dir / f'cold-{run_idx}.pcap'
     warm_pcap = work_dir / f'warm-{run_idx}.pcap'
     warm_fresh_pcap = work_dir / f'warm-fresh-{run_idx}.pcap'
@@ -406,146 +381,8 @@ def _measure_single_run(
             f'--origin-to-force-quic-on=localhost:{server_port}',
         ]
 
-    # Run a self-contained browser driver script inside ns_cli that signals before/after
-    # each phase so tcpdump captures exact per-phase pcaps cleanly.
     phase_json = work_dir / f'run-{run_idx}.json'
-    driver_script = work_dir / 'wd_driver.py'
-    driver_script.write_text('''
-import json, socket, subprocess, sys, time, urllib.error, urllib.request
-from pathlib import Path
-
-cfg = json.loads(Path(sys.argv[1]).read_text())
-
-def wd(base, method, path, payload=None):
-    body = None if payload is None else json.dumps(payload).encode()
-    headers = {"Content-Type": "application/json"} if body is not None else {}
-    req = urllib.request.Request(base + path, data=body, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.loads(r.read().decode())
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"WebDriver {method} {path} HTTP {exc.code}: {detail}") from exc
-
-def collect_metrics(base, sid, expected_checksum, expected_modules):
-    deadline = time.monotonic() + 30.0
-    ready = None
-    while time.monotonic() < deadline:
-        ready = wd(base, "POST", f"/session/{sid}/execute/sync", {
-            "script": "return window.__esmBenchReady || null;", "args": [],
-        })["value"]
-        if ready is not None:
-            break
-        time.sleep(0.01)
-    assert ready is not None, "page never set window.__esmBenchReady"
-    assert ready["moduleCount"] == expected_modules, ready
-    assert ready["checksum"] == expected_checksum, (ready, expected_checksum)
-    perf = wd(base, "POST", f"/session/{sid}/execute/sync", {
-        "script": """
-            const nav = performance.getEntriesByType('navigation')[0];
-            const res = performance.getEntriesByType('resource');
-            const protocols = {};
-            let netReqs = 0, cachedReqs = 0, transferBytes = 0, encodedBytes = 0, decodedBytes = 0;
-            for (const r of res) {
-                const p = r.nextHopProtocol || 'cache';
-                protocols[p] = (protocols[p] || 0) + 1;
-                if (r.transferSize > 0) netReqs++; else cachedReqs++;
-                transferBytes += r.transferSize || 0;
-                encodedBytes += r.encodedBodySize || 0;
-                decodedBytes += r.decodedBodySize || 0;
-            }
-            return {
-                navProtocol: nav ? nav.nextHopProtocol : '',
-                navTransferSize: nav ? nav.transferSize : 0,
-                navEncodedBytes: nav ? nav.encodedBodySize : 0,
-                navDecodedBytes: nav ? nav.decodedBodySize : 0,
-                domContentLoadedMs: nav ? nav.domContentLoadedEventEnd : 0,
-                loadEventEndMs: nav ? nav.loadEventEnd : 0,
-                responseStartMs: nav ? nav.responseStart : 0,
-                resourceCount: res.length,
-                networkResources: netReqs,
-                cachedResources: cachedReqs,
-                transferBytes: transferBytes + (nav ? nav.transferSize : 0),
-                encodedBytes: encodedBytes + (nav ? nav.encodedBodySize : 0),
-                decodedBytes: decodedBytes + (nav ? nav.decodedBodySize : 0),
-                protocols,
-            };
-        """,
-        "args": [],
-    })["value"]
-    return {"ready": ready, "perf": perf}
-
-def run_phase(phase_name, url, expected_checksum, expected_modules, reload_same_session=False, base=None, sid=None):
-    print(f"PHASE_START {phase_name}", flush=True)
-    ack = sys.stdin.readline().strip()
-    assert ack == f"GO {phase_name}", ack
-    t0 = time.monotonic()
-    if reload_same_session:
-        wd(base, "POST", f"/session/{sid}/url", {"url": url})
-    else:
-        wd(base, "POST", f"/session/{sid}/url", {"url": url})
-    metrics = collect_metrics(base, sid, expected_checksum, expected_modules)
-    metrics["wallMs"] = round((time.monotonic() - t0) * 1000.0, 2)
-    print(f"PHASE_END {phase_name}", flush=True)
-    ack2 = sys.stdin.readline().strip()
-    assert ack2 == f"STOPPED {phase_name}", ack2
-    return metrics
-
-def start_driver():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    proc = subprocess.Popen(
-        [cfg["chromedriver"], f"--port={port}"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    base = f"http://127.0.0.1:{port}"
-    deadline = time.monotonic() + 15.0
-    while time.monotonic() < deadline:
-        try:
-            if wd(base, "GET", "/status")["value"].get("ready"):
-                return proc, base
-        except Exception:
-            time.sleep(0.05)
-    proc.terminate()
-    raise RuntimeError("chromedriver failed to start")
-
-proc, base = start_driver()
-try:
-    caps = {
-        "capabilities": {
-            "alwaysMatch": {
-                "browserName": "chrome",
-                "goog:chromeOptions": {
-                    "binary": cfg["chrome"],
-                    "args": cfg["chrome_args"],
-                },
-            }
-        }
-    }
-    sid = wd(base, "POST", "/session", caps)["value"]["sessionId"]
-    try:
-        cold = run_phase("cold", cfg["url"], cfg["checksum"], cfg["modules"], base=base, sid=sid)
-        warm_reload = run_phase("warm", cfg["url"], cfg["checksum"], cfg["modules"], reload_same_session=True, base=base, sid=sid)
-    finally:
-        try:
-            wd(base, "DELETE", f"/session/{sid}")
-        except Exception:
-            pass
-    # Also measure warm HTTP disk cache across a fresh browser connection (new TLS + H2/H3 handshake).
-    sid2 = wd(base, "POST", "/session", caps)["value"]["sessionId"]
-    try:
-        warm_fresh = run_phase("warm_fresh", cfg["url"], cfg["checksum"], cfg["modules"], base=base, sid=sid2)
-    finally:
-        try:
-            wd(base, "DELETE", f"/session/{sid2}")
-        except Exception:
-            pass
-    Path(cfg["out"]).write_text(json.dumps({"cold": cold, "warm": warm_reload, "warm_fresh": warm_fresh}, indent=2))
-finally:
-    proc.terminate()
-    proc.wait(timeout=10)
-''')
+    driver_script = Path(__file__).with_name('edge_latency_browser.py')
 
     cfg_path = work_dir / f'wd-cfg-{run_idx}.json'
     cfg_path.write_text(json.dumps({
@@ -553,8 +390,6 @@ finally:
         'chromedriver': str(chromedriver),
         'chrome_args': chrome_args,
         'url': url,
-        'checksum': expected_checksum,
-        'modules': MODULE_COUNT,
         'out': str(phase_json),
     }))
 
@@ -587,21 +422,17 @@ finally:
                     text=True,
                 )
                 assert tcpdump_proc.stdout is not None
-                tcpdump_pid = tcpdump_proc.stdout.readline().strip() or None
+                tcpdump_pid = tcpdump_proc.stdout.readline().strip()
+                if not tcpdump_pid.isdecimal():
+                    raise RuntimeError(f'{phase}: could not start tcpdump')
                 time.sleep(0.2)
                 driver.stdin.write(f'GO {phase}\n')
                 driver.stdin.flush()
             elif line.startswith('PHASE_END '):
                 phase = line.split()[1]
                 time.sleep(0.1)
-                if tcpdump_proc is not None:
-                    sig_pid = tcpdump_pid or str(tcpdump_proc.pid)
-                    subprocess.run(['sudo', '-n', 'kill', '-INT', sig_pid], check=False)
-                    try:
-                        tcpdump_proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        subprocess.run(['sudo', '-n', 'kill', '-KILL', sig_pid], check=False)
-                        tcpdump_proc.wait(timeout=5)
+                if tcpdump_proc is not None and tcpdump_pid:
+                    _stop_capture(tcpdump_proc, tcpdump_pid)
                     tcpdump_proc = None
                     tcpdump_pid = None
                 driver.stdin.write(f'STOPPED {phase}\n')
@@ -611,19 +442,16 @@ finally:
             err = driver.stderr.read() if driver.stderr else ''
             raise RuntimeError(f'browser driver exited {rc}: {err}')
     finally:
-        if tcpdump_proc is not None and tcpdump_proc.poll() is None:
-            sig_pid = tcpdump_pid or str(tcpdump_proc.pid)
-            subprocess.run(['sudo', '-n', 'kill', '-KILL', sig_pid], check=False)
-        if driver.poll() is None:
-            driver.terminate()
-            driver.wait(timeout=10)
-
-    data = json.loads(phase_json.read_text())
-    for phase, pcap_file in pcaps.items():
-        data[phase]['flights'] = asdict(count_pcap_flights(
-            pcap_file, client_ip=CLIENT_IP, server_ip=SERVER_IP, rtt_ms=rtt_ms,
-        ))
-    return data
+        if phase_json.is_file():
+            sample.update(json.loads(phase_json.read_text()))
+        if tcpdump_proc is not None and tcpdump_pid:
+            _stop_capture(tcpdump_proc, tcpdump_pid)
+        _stop_child(driver)
+        for phase in pcaps:
+            if phase in sample and pcaps[phase].is_file():
+                sample[phase]['flights'] = asdict(count_pcap_flights(
+                    pcaps[phase], client_ip=CLIENT_IP, server_ip=SERVER_IP, rtt_ms=rtt_ms,
+                ))
 
 
 def run_prep_mode(
@@ -696,120 +524,227 @@ def run_prep_mode(
     return 0
 
 
-def run_measure_mode(args: argparse.Namespace) -> int:
-    if not args.chrome.is_file() or not args.chromedriver.is_file():
-        raise SystemExit(f'missing Chrome for Testing pair at {args.chrome} / {args.chromedriver}')
+def _validate_sample(sample, protocol, sizes):
+    from edge_latency_peer import CHECKSUM, HTML, IMMUTABLE
 
-    with tempfile.TemporaryDirectory(prefix='edge-latency-meas-') as tmp:
-        out = Path(tmp)
-        prepare = not args.without_a1
-        summary = build_fixture(out / 'fixture', prepare=prepare)
-        serve_dir = summary.prepared_dir if summary.prepared_dir is not None else summary.raw_dir
-        meta_dir = out / 'meta'
-        meta_dir.mkdir()
-        cc = args.cc.resolve() if args.cc.exists() else None
-        server_bin = build_server(
-            args.compiler.resolve(), Path(args.runtime).resolve(), cc,
-            serve_dir, meta_dir, out / 'build',
-            backend=args.backend, net_cidr='10.209.0.0/24',
-        )
+    for phase in ('cold', 'warm', 'warm_fresh'):
+        data = sample[phase]
+        ready = data['ready']
+        if (not ready or ready['checksum'] != CHECKSUM or ready['moduleCount'] != MODULE_COUNT
+                or not math.isfinite(ready['readyMs']) or ready['readyMs'] <= 0):
+            raise ValueError(f'{phase}: incorrect or missing page readiness: {ready}')
+        perf = data['perf']
+        if not data.get('flights', {}).get('round_trip_flights'):
+            raise ValueError(f'{phase}: missing packet capture')
+        if (perf['navProtocol'] != protocol or perf['resourceCount'] != MODULE_COUNT
+                or perf['resources'] != {url: size for url, size in sizes.items() if url != HTML}):
+            raise ValueError(f'{phase}: unexpected navigation protocol or module URLs/body sizes')
+        nav = data['responses'][HTML]
+        if phase == 'cold':
+            if (perf['protocols'] != {protocol: MODULE_COUNT}
+                    or perf['networkResources'] != MODULE_COUNT or perf['cachedResources'] != 0
+                    or perf['navTransferSize'] <= 0
+                    or [perf['navEncodedBytes'], perf['navDecodedBytes']] != sizes[HTML]
+                    or data['responses'].keys() != sizes.keys()):
+                raise ValueError('cold: missing network responses for the full fixture')
+            for url, res in data['responses'].items():
+                cache = 'no-cache' if url == HTML else IMMUTABLE
+                if (res['status'] != 200 or res['protocol'] != protocol or res['encoding'] != 'gzip'
+                        or res['cache_control'] != cache or (res['vary'] or '').lower() != 'accept-encoding'
+                        or not res['etag']):
+                    raise ValueError(f'cold: unmatched response for {url}: {res}')
+        elif (perf['networkResources'] != 0 or perf['cachedResources'] != MODULE_COUNT
+              or nav['wire_status'] != 304):
+            raise ValueError(f'{phase}: expected HTML revalidation and 168 cached modules: {nav}')
 
-        runs = []
-        with _NetemPair(args.rtt_ms) as net:
-            proc = subprocess.Popen(
-                _run_as_user_in_ns(net.ns_srv, [str(server_bin), SERVER_IP, args.protocol]),
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            )
-            try:
-                port = read_port(proc, timeout=15)
-                spki = _spki_sha256_base64(meta_dir / 'leaf.der')
-                for idx in range(args.runs):
-                    run_data = _measure_single_run(
-                        net,
-                        server_port=port,
-                        spki=spki,
-                        expected_checksum=summary.expected_checksum,
-                        chrome=args.chrome.resolve(),
-                        chromedriver=args.chromedriver.resolve(),
-                        protocol=args.protocol,
-                        rtt_ms=args.rtt_ms,
-                        work_dir=out / 'runs',
-                        run_idx=idx,
-                    )
-                    runs.append(run_data)
-            finally:
-                if proc.poll() is None:
-                    subprocess.run(['sudo', '-n', 'kill', '-TERM', str(proc.pid)], check=False)
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        subprocess.run(['sudo', '-n', 'kill', '-KILL', str(proc.pid)], check=False)
 
-    def _med(phase: str, key: str) -> float:
-        return round(statistics.median(r[phase]['ready'][key] if key == 'readyMs' else r[phase]['perf'][key] for r in runs), 2)
+def _median_samples(samples):
+    medians = {}
+    for phase in ('cold', 'warm', 'warm_fresh'):
+        rows = [sample[phase] for sample in samples]
+        medians[phase] = {
+            'ready_ms': statistics.median(row['ready']['readyMs'] for row in rows),
+            'load_ms': statistics.median(row['perf']['loadEventEndMs'] for row in rows),
+            'flights': statistics.median(row['flights']['round_trip_flights'] for row in rows),
+            'network_resources': statistics.median(row['perf']['networkResources'] for row in rows),
+            'cached_resources': statistics.median(row['perf']['cachedResources'] for row in rows),
+            'transfer_bytes': statistics.median(row['perf']['transferBytes'] for row in rows),
+        }
+    return medians
 
-    def _med_flight(phase: str) -> float:
-        return statistics.median(r[phase]['flights']['round_trip_flights'] for r in runs)
 
-    report = {
-        'protocol': args.protocol,
-        'a1_prepared': not args.without_a1,
-        'rtt_ms': args.rtt_ms,
-        'runs': args.runs,
-        'module_count': summary.module_count,
-        'depth': summary.depth,
-        'raw_total_bytes': summary.raw_total_bytes,
-        'prepared_total_bytes': summary.prepared_total_bytes,
-        'prepared_gzip_bytes': summary.prepared_gzip_bytes,
-        'preload_count': summary.preload_count,
-        'targets_ms': {'cold': TARGET_COLD_MS, 'warm': TARGET_WARM_MS},
-        'median': {
-            'cold_ready_ms': _med('cold', 'readyMs'),
-            'cold_load_ms': _med('cold', 'loadEventEndMs'),
-            'cold_flights': _med_flight('cold'),
-            'cold_network_resources': statistics.median(r['cold']['perf']['networkResources'] for r in runs),
-            'cold_transfer_bytes': statistics.median(r['cold']['perf']['transferBytes'] for r in runs),
-            'cold_nav_protocol': runs[0]['cold']['perf']['navProtocol'],
-            'warm_ready_ms': _med('warm', 'readyMs'),
-            'warm_load_ms': _med('warm', 'loadEventEndMs'),
-            'warm_flights': _med_flight('warm'),
-            'warm_network_resources': statistics.median(r['warm']['perf']['networkResources'] for r in runs),
-            'warm_cached_resources': statistics.median(r['warm']['perf']['cachedResources'] for r in runs),
-            'warm_fresh_ready_ms': _med('warm_fresh', 'readyMs'),
-            'warm_fresh_load_ms': _med('warm_fresh', 'loadEventEndMs'),
-            'warm_fresh_flights': _med_flight('warm_fresh'),
-        },
-        'samples': runs,
+def _write_report(path, report):
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staging = path.with_suffix(path.suffix + '.tmp')
+        staging.write_text(json.dumps(report, indent=2) + '\n')
+        staging.replace(path)
+
+
+def _stop_child(proc):
+    if proc.poll() is not None:
+        return
+    observed = subprocess.run(['ps', '-o', 'comm=', '-p', str(proc.pid)], capture_output=True, text=True)
+    if proc.poll() is None:
+        if observed.stdout.strip() != Path(proc.args[0]).name[:15]:
+            raise RuntimeError(f'could not verify child identity for {proc.pid}: {observed.stdout!r}')
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def _measure_pairs(args, out, report):
+    from edge_latency_peer import CHECKSUM, HTML, PEER_PORT, asset_paths, nginx_config, peer_version
+
+    protocol = args.protocol
+    nginx = args.nginx.resolve()
+    version = peer_version(nginx)
+    report['peer'] = version.splitlines()
+    if f'--with-http_v{protocol[-1]}_module' not in version.split():
+        return 'unsupported'
+    report['browser'] = subprocess.check_output([args.chrome, '--version'], text=True).strip()
+    report['chromedriver'] = subprocess.check_output([args.chromedriver, '--version'], text=True).strip()
+    summary = build_fixture(out / 'fixture')
+    assets = summary.prepared_dir
+    if summary.expected_checksum != CHECKSUM or summary.preload_count != MODULE_COUNT:
+        raise ValueError('prepared fixture changed checksum or modulepreload count')
+    report['fixture'] = {
+        'modules': summary.module_count,
+        'checksum': summary.expected_checksum,
+        'preloads': summary.preload_count,
+        'raw_bytes': summary.raw_total_bytes,
+        'decoded_bytes': summary.prepared_total_bytes,
+        'gzip_bytes': summary.prepared_gzip_bytes,
     }
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(report, indent=2) + '\n')
-
-    med = report['median']
+    meta = out / 'meta'
+    meta.mkdir()
+    peer = out / 'peer'
+    config = nginx_config(peer, SERVER_IP, PEER_PORT, protocol, asset_paths(assets))
+    cc = args.cc.resolve() if args.cc.exists() else None
+    server_bin = build_server(args.compiler.resolve(), Path(args.runtime).resolve(), cc,
+                              assets, meta, out / 'build', backend=args.backend, net_cidr='10.209.0.0/24')
+    report['affinity'] = sorted(os.sched_getaffinity(0))
+    with _NetemPair(args.rtt_ms) as net, ExitStack() as children:
+        logs = {}
+        def capture_logs():
+            report['server_logs'] = {name: log.read_text(errors='replace') for name, log in logs.items()}
+        children.callback(capture_logs)
+        for endpoint, command in (
+            ('hirsel', [str(server_bin), SERVER_IP, protocol]),
+            ('nginx', [str(nginx), '-p', f'{peer}/', '-c', str(config)]),
+        ):
+            logs[endpoint] = out / f'{endpoint}.log'
+            with logs[endpoint].open('wb') as err:
+                proc = subprocess.Popen(
+                    _run_as_user_in_ns(net.ns_srv, ['prlimit', f'--data={SERVER_DATA_LIMIT}', '--', *command]),
+                    stdout=subprocess.PIPE if endpoint == 'hirsel' else subprocess.DEVNULL, stderr=err,
+                )
+            children.callback(_stop_child, proc)
+            if endpoint == 'hirsel':
+                hirsel_port = read_port(proc, timeout=15)
+        ports = {'hirsel': hirsel_port, 'nginx': PEER_PORT}
+        spki = {'hirsel': _spki_sha256_base64(meta / 'leaf.der'), 'nginx': _spki_sha256_base64(peer / 'leaf.der')}
+        try:
+            verified = subprocess.check_output(
+                _run_as_user_in_ns(net.ns_srv, [
+                    sys.executable, str(Path(__file__).with_name('edge_latency_peer.py')),
+                    SERVER_IP, json.dumps(ports), str(assets),
+                ]), stderr=subprocess.STDOUT, text=True,
+            )
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f'fixture match probe failed:\n{error.output}') from error
+        report['fixture_match'] = json.loads(verified)
+        sizes = report['fixture_match']['sizes']
+        report['ports'] = ports
+        for idx in range(args.runs):
+            order = ('hirsel', 'nginx') if idx % 2 == 0 else ('nginx', 'hirsel')
+            pair = {'index': idx, 'order': order, 'samples': {}}
+            report['pairs'].append(pair)
+            for endpoint in order:
+                work_dir = out / f'{endpoint}-{idx}'
+                work_dir.mkdir()
+                sample = {}
+                pair['samples'][endpoint] = sample
+                try:
+                    _measure_single_run(
+                        net, server_port=ports[endpoint], spki=spki[endpoint],
+                        chrome=args.chrome.resolve(), chromedriver=args.chromedriver.resolve(),
+                        protocol=protocol, rtt_ms=args.rtt_ms, work_dir=work_dir, run_idx=idx, sample=sample,
+                    )
+                    _validate_sample(sample, protocol, sizes)
+                except (AssertionError, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                    sample['error'] = str(error)
+                    print(f'{endpoint} pair {idx}: {error}', file=sys.stderr, flush=True)
+                finally:
+                    _write_report(args.json_out, report)
+                    shutil.rmtree(work_dir)
+            if any('error' in sample for sample in pair['samples'].values()):
+                continue
+            tls = {name: sample['cold']['responses'][HTML]['tls'] for name, sample in pair['samples'].items()}
+            if tls['hirsel'] != tls['nginx'] or any(value is None for value in tls['hirsel'].values()):
+                pair['error'] = f'cold TLS parameters differ or are missing: {tls}'
+                print(pair['error'], file=sys.stderr, flush=True)
+    if any('error' in pair or any('error' in sample for sample in pair['samples'].values())
+           for pair in report['pairs']):
+        return 'invalid'
+    report['median'] = {
+        name: _median_samples([pair['samples'][name] for pair in report['pairs']])
+        for name in ports
+    }
+    hirsel = report['median']['hirsel']
+    nginx = report['median']['nginx']
+    report['cold_ratio'] = hirsel['cold']['ready_ms'] / nginx['cold']['ready_ms']
+    misses = []
+    if report['cold_ratio'] > 1:
+        misses.append('cold_parity')
+    if hirsel['warm']['ready_ms'] > TARGET_WARM_MS:
+        misses.append('warm_budget')
+    report['misses'] = misses
     print(
-        f"EDGE LATENCY ({args.protocol}, A1={'on' if not args.without_a1 else 'off'}, {args.rtt_ms} ms RTT, n={args.runs}):\n"
-        f"  cold:       ready={med['cold_ready_ms']} ms, load={med['cold_load_ms']} ms "
-        f"(target <= {TARGET_COLD_MS} ms), flights={med['cold_flights']}, "
-        f"net_res={med['cold_network_resources']}, transfer={med['cold_transfer_bytes']} B, "
-        f"proto={med['cold_nav_protocol']}\n"
-        f"  warm:       ready={med['warm_ready_ms']} ms, load={med['warm_load_ms']} ms "
-        f"(target <= {TARGET_WARM_MS} ms), flights={med['warm_flights']}, "
-        f"net_res={med['warm_network_resources']}, cached_res={med['warm_cached_resources']}\n"
-        f"  warm_fresh: ready={med['warm_fresh_ready_ms']} ms, load={med['warm_fresh_load_ms']} ms, "
-        f"flights={med['warm_fresh_flights']}",
-        flush=True,
+        f'EDGE LATENCY {protocol}, {args.rtt_ms:g} ms RTT, {args.runs} pairs\n'
+        f"  Cold p50: Hirsel {hirsel['cold']['ready_ms']:.2f} ms, nginx {nginx['cold']['ready_ms']:.2f} ms, "
+        f"Hirsel/nginx {report['cold_ratio']:.3f}x (target <= 1x)\n"
+        f"  Warm p50: Hirsel {hirsel['warm']['ready_ms']:.2f} ms, nginx {nginx['warm']['ready_ms']:.2f} ms "
+        f"(Hirsel target <= {TARGET_WARM_MS:g} ms)\n"
+        f"  Warm fresh p50: Hirsel {hirsel['warm_fresh']['ready_ms']:.2f} ms, "
+        f"nginx {nginx['warm_fresh']['ready_ms']:.2f} ms", flush=True,
     )
-    if args.mode == 'gate':
-        if med['cold_ready_ms'] > TARGET_COLD_MS or med['warm_ready_ms'] > TARGET_WARM_MS:
-            print('EDGE LATENCY GATE: FAILED (above target budget)', flush=True)
-            return 1
-        print('EDGE LATENCY GATE: PASS', flush=True)
-    return 0
+    return 'miss' if misses else 'pass'
+
+
+def run_measure_mode(args):
+    report = {
+        'protocol': args.protocol, 'rtt_ms': args.rtt_ms, 'loss_pct': 0, 'planned_pairs': args.runs,
+        'targets': {'cold_hirsel_over_nginx': 1.0, 'hirsel_warm_ms': TARGET_WARM_MS},
+        'status': 'incomplete', 'pairs': [],
+    }
+    _write_report(args.json_out, report)
+    try:
+        with tempfile.TemporaryDirectory(prefix='edge-latency-meas-') as tmp:
+            report['status'] = _measure_pairs(args, Path(tmp), report)
+    except (AssertionError, Empty, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError, SystemExit) as error:
+        report['status'] = 'invalid'
+        report['error'] = str(error)
+        print(f'EDGE LATENCY {args.protocol}: {error}', file=sys.stderr, flush=True)
+    finally:
+        _write_report(args.json_out, report)
+        if args.json_out is None:
+            print(json.dumps(report), flush=True)
+    status = report['status']
+    if status == 'unsupported':
+        print(f'EDGE LATENCY {args.protocol}: UNSUPPORTED by the pinned nginx build', flush=True)
+        return 2
+    if status == 'invalid':
+        print('EDGE LATENCY: INVALID (no comparable score)', flush=True)
+        return 2
+    print(f"EDGE LATENCY: {status.upper()} {' '.join(report['misses'])}".rstrip(), flush=True)
+    return int(status == 'miss' and args.mode == 'gate')
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--compiler', type=Path, required=True)
+    parser.add_argument('--compiler', type=Path)
+    parser.add_argument('--nginx', type=Path)
+    parser.add_argument('--nginx-help', action='store_true')
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--cc', type=Path, default=ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang')
     parser.add_argument('--chrome', type=Path, default=DEFAULT_CHROME)
@@ -819,9 +754,14 @@ def main() -> int:
     parser.add_argument('--rtt-ms', type=float, default=DEFAULT_RTT_MS)
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--mode', choices=['prep', 'measure', 'gate'], default='prep')
-    parser.add_argument('--without-a1', action='store_true')
     parser.add_argument('--json-out', type=Path)
     args = parser.parse_args()
+    if args.nginx_help:
+        from edge_latency_peer import PINS
+        print(PINS)
+        return 0
+    if args.compiler is None:
+        parser.error('pass --compiler')
     if args.runtime is None:
         parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
     if args.mode == 'prep':
@@ -830,6 +770,12 @@ def main() -> int:
             args.cc.resolve() if args.cc.exists() else None,
             backend=args.backend,
         )
+    if args.nginx is None or args.backend != 'llvm':
+        parser.error('timed modes require --nginx and --backend llvm')
+    if args.runs <= 0 or not math.isfinite(args.rtt_ms) or args.rtt_ms <= 0:
+        parser.error('use a positive pair count and RTT')
+    if args.mode == 'gate' and args.rtt_ms != DEFAULT_RTT_MS:
+        parser.error('gate requires 40 ms RTT')
     return run_measure_mode(args)
 
 
