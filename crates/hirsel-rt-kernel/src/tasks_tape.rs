@@ -370,6 +370,18 @@ impl Scheduler {
         }
     }
 
+    /// Test before applying any clock wake in this pump. A clock made ready by
+    /// the tape is already in the FIFO when the following port wake arrives.
+    fn can_idle_before_tape_wake(&self) -> bool {
+        self.runnable.is_empty()
+            && self.timers.deadline().is_none()
+            && !self.has_outside_wait()
+            && !self.readies.has_pending()
+            && self.cancels.is_empty()
+            && !crate::run_stop::is_ended()
+            && (self.net.is_null() || !crate::units::on_unit() || !crate::units::has_xready())
+    }
+
     /// Record writes a turn's inputs in two places: CANCEL before its
     /// cancels, then WAKE and DONE at its readiness. Replay takes each at the
     /// same place: `readiness` false takes only CANCEL, true takes the rest.
@@ -398,6 +410,7 @@ impl Scheduler {
                 use crate::recording::group::Turn;
                 // No WAKE, CANCEL, DONE or OBSERVE is due while the next frame
                 // is later, or is the TURN of the dispatch after these inputs.
+                let mut idle_clock_woke = false;
                 while group.due_before_turn() {
                     let turn = group.turn();
                     if phase == crate::tasks::host_input::WakePhase::Cancellation
@@ -412,6 +425,7 @@ impl Scheduler {
                         | Turn::Observe(id, _) => id,
                         _ => break,
                     };
+                    let after_idle_clocks = std::mem::take(&mut idle_clock_woke);
                     let target = self.recorded_task(id);
                     if target.is_null() {
                         group.fail();
@@ -435,6 +449,25 @@ impl Scheduler {
                                 hirsel_tape_format::WakeReason::Deadline => Wake::Timer,
                             };
                             self.wake_operation(target, wake);
+                            if after_idle_clocks
+                                && wake == Wake::Ready
+                                && (*target).state == State::Provider
+                                && matches!(
+                                    (*(*target).operation).state,
+                                    OperationState::Issued { .. }
+                                )
+                                && (*(*(*target).operation).request).operation
+                                    == hirsel_core_ids::host_op::PORT_NEXT
+                            {
+                                // Capture marks the empty servers before posting the idle
+                                // clock and port tokens together. Only the clock's tape
+                                // wake made this previously idle dispatcher runnable.
+                                let decision = self.quiet();
+                                self.active();
+                                if matches!(decision, crate::readiness::quiescence::Decision::Run) {
+                                    self.wake_operation(target, wake);
+                                }
+                            }
                             if (*target).state != State::Ready {
                                 // A local waiter can still need quiescence
                                 // before its callback can deliver the wake.
@@ -448,8 +481,16 @@ impl Scheduler {
                                     OperationState::Waiting
                                 ) =>
                         {
+                            let op = &*(*target).operation;
+                            idle_clock_woke = matches!(
+                                turn,
+                                Turn::Wake(_, hirsel_tape_format::WakeReason::Ready)
+                            ) && (*op.request).operation
+                                == hirsel_core_ids::host_op::CLOCK_IDLE
+                                && op.provider.driven_by(group)
+                                && (after_idle_clocks || self.can_idle_before_tape_wake());
                             group.consume_input();
-                            group.cancel_wait((*(*target).operation).request);
+                            group.cancel_wait(op.request);
                             self.runnable(
                                 target,
                                 OperationState::ReadyToIssue,
