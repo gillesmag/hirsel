@@ -1,4 +1,4 @@
-use super::{BorrowToken, RawSlot, Worker};
+use super::{BorrowKind, RawSlot, Worker};
 use crate::{Config, Loader, RawCode};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -20,13 +20,9 @@ fn slot() -> (Loader, RawSlot) {
 }
 
 fn rejects_invalid_release(worker: &mut Worker, at: usize) {
-    assert!(
-        catch_unwind(AssertUnwindSafe(
-            || worker.end_dispatch(BorrowToken::Row(at))
-        ))
-        .is_err()
-    );
-    let mut token = BorrowToken::Row(at);
+    let token = worker.token(BorrowKind::Row(at));
+    assert!(catch_unwind(AssertUnwindSafe(|| worker.end_dispatch(token))).is_err());
+    let mut token = worker.token(BorrowKind::Row(at));
     assert!(catch_unwind(AssertUnwindSafe(|| worker.promote(&mut token))).is_err());
 }
 
@@ -35,7 +31,7 @@ fn a_row_release_requires_an_active_borrow() {
     let (loader, slot) = slot();
     let mut worker = loader.worker();
     let (_, token) = worker.begin_dispatch(&slot).unwrap();
-    let BorrowToken::Row(at) = token else {
+    let BorrowKind::Row(at) = token.kind else {
         panic!("the first dispatch uses a row");
     };
     worker.end_dispatch(token);
@@ -48,4 +44,24 @@ fn a_row_release_requires_an_active_borrow() {
     worker.promote(&mut token);
     worker.end_dispatch(token);
     assert_eq!(worker.active_borrows(), 0);
+}
+
+#[test]
+fn a_foreign_token_cannot_release_or_promote_a_local_borrow() {
+    let (loader, slot) = slot();
+    let mut owner = loader.worker();
+    let mut other = loader.worker();
+    let (_, for_end) = owner.begin_dispatch(&slot).unwrap();
+    let (_, mut for_promote) = owner.begin_dispatch(&slot).unwrap();
+    let (_, local) = other.begin_dispatch(&slot).unwrap();
+
+    assert!(catch_unwind(AssertUnwindSafe(|| other.end_dispatch(for_end))).is_err());
+    assert!(catch_unwind(AssertUnwindSafe(|| other.promote(&mut for_promote))).is_err());
+    assert_eq!((owner.active_borrows(), other.active_borrows()), (2, 1));
+
+    let mut moved = Box::new(owner);
+    moved.promote(&mut for_promote);
+    other.end_dispatch(for_promote);
+    other.end_dispatch(local);
+    assert_eq!((moved.active_borrows(), other.active_borrows()), (1, 0));
 }

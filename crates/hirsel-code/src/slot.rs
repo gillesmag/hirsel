@@ -403,7 +403,12 @@ impl CodePin {
 }
 
 /// Token tracking one in-flight worker borrow from `begin_dispatch` to `end_dispatch`.
-pub enum BorrowToken {
+pub struct BorrowToken {
+    worker: u64,
+    kind: BorrowKind,
+}
+
+enum BorrowKind {
     /// Borrowed from worker-private row `index` (zero shared-line writes on hit).
     Row(usize),
     /// All worker rows were pinned by nested calls; this call holds its own pin.
@@ -425,6 +430,7 @@ struct Row {
 /// One worker's private table of the code it dispatches to (PACK-6, PACK-14).
 pub struct Worker {
     shared: Arc<Shared>,
+    id: u64,
     rows: Vec<Option<Row>>,
     clock: u64,
     seen: u64,
@@ -434,12 +440,32 @@ impl Worker {
     pub const ROWS: usize = 64;
 
     pub(super) fn new(shared: Arc<Shared>) -> Self {
+        static NEXT_WORKER: AtomicU64 = AtomicU64::new(1);
+        // The worker can move, and a token can outlive it. Never reuse an ID.
+        let id = NEXT_WORKER
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("worker ID exhausted");
         Self {
             shared,
+            id,
             rows: Vec::with_capacity(Self::ROWS),
             clock: 0,
             seen: 0,
         }
+    }
+
+    fn token(&self, kind: BorrowKind) -> BorrowToken {
+        BorrowToken {
+            worker: self.id,
+            kind,
+        }
+    }
+
+    fn assert_owns(&self, token: &BorrowToken) {
+        assert!(
+            token.worker == self.id || matches!(token.kind, BorrowKind::Promoted),
+            "dispatch token belongs to another worker"
+        );
     }
 
     /// Begin a dispatch through `cell`, borrowing a worker-owned generation on hit
@@ -460,7 +486,7 @@ impl Worker {
             let row = self.rows[at].as_mut().unwrap();
             row.used = self.clock;
             row.borrows = row.borrows.checked_add(1).expect("worker borrow overflow");
-            return Some((row.code.1, version, BorrowToken::Row(at)));
+            return Some((row.code.1, version, self.token(BorrowKind::Row(at))));
         }
         // Miss: acquire entry and version together under the slot lock.
         let (version, code) = {
@@ -482,16 +508,16 @@ impl Worker {
                 .is_some_and(|row| Arc::ptr_eq(&row.cell, cell) && row.borrows == 0)
         }) {
             self.rows[at] = Some(new_row);
-            return Some((entry, version, BorrowToken::Row(at)));
+            return Some((entry, version, self.token(BorrowKind::Row(at))));
         }
         if let Some(at) = self.rows.iter().position(Option::is_none) {
             self.rows[at] = Some(new_row);
-            return Some((entry, version, BorrowToken::Row(at)));
+            return Some((entry, version, self.token(BorrowKind::Row(at))));
         }
         if self.rows.len() < Self::ROWS {
             let at = self.rows.len();
             self.rows.push(Some(new_row));
-            return Some((entry, version, BorrowToken::Row(at)));
+            return Some((entry, version, self.token(BorrowKind::Row(at))));
         }
         if let Some(least) = self
             .rows
@@ -506,10 +532,14 @@ impl Worker {
             .map(|(i, _)| i)
         {
             self.rows[least] = Some(new_row);
-            return Some((entry, version, BorrowToken::Row(least)));
+            return Some((entry, version, self.token(BorrowKind::Row(least))));
         }
         // All 64 rows are concurrently borrowed by nested calls: hold an owned pin.
-        Some((entry, version, BorrowToken::Owned(new_row.code.0)))
+        Some((
+            entry,
+            version,
+            self.token(BorrowKind::Owned(new_row.code.0)),
+        ))
     }
 
     /// Begin a dispatch through an untyped `RawSlot`.
@@ -519,24 +549,28 @@ impl Worker {
     }
 
     /// Release one dispatch borrow on return or unwind.
+    /// Panics if an active token belongs to another worker.
     pub fn end_dispatch(&mut self, token: BorrowToken) {
-        match token {
-            BorrowToken::Row(at) => self.release_row(at, |_| ()),
-            BorrowToken::Owned(image) => drop(image),
-            BorrowToken::Promoted => {}
+        self.assert_owns(&token);
+        match token.kind {
+            BorrowKind::Row(at) => self.release_row(at, |_| ()),
+            BorrowKind::Owned(image) => drop(image),
+            BorrowKind::Promoted => {}
         }
     }
 
     /// Promote an active borrow into an owning [`CodePin`] before its activation
     /// leaves worker custody (suspension / worker migration). After this returns,
     /// the worker may freely evict or drop the row.
+    /// Panics if an active token belongs to another worker.
     pub fn promote(&mut self, token: &mut BorrowToken) -> CodePin {
-        let pin = match token {
-            BorrowToken::Row(at) => self.release_row(*at, |row| CodePin(row.code.0.clone())),
-            BorrowToken::Owned(image) => CodePin(image.take()),
-            BorrowToken::Promoted => CodePin::static_pin(),
+        self.assert_owns(token);
+        let pin = match &mut token.kind {
+            BorrowKind::Row(at) => self.release_row(*at, |row| CodePin(row.code.0.clone())),
+            BorrowKind::Owned(image) => CodePin(image.take()),
+            BorrowKind::Promoted => CodePin::static_pin(),
         };
-        *token = BorrowToken::Promoted;
+        token.kind = BorrowKind::Promoted;
         pin
     }
 
@@ -647,12 +681,12 @@ impl Worker {
             if version != checkout.version {
                 return Err(Refusal::NoEntry);
             }
-            let image = match token {
-                BorrowToken::Row(at) => worker.rows[*at]
+            let image = match &token.kind {
+                BorrowKind::Row(at) => worker.rows[*at]
                     .as_ref()
                     .and_then(|row| row.code.0.as_deref()),
-                BorrowToken::Owned(image) => image.as_deref(),
-                BorrowToken::Promoted => None,
+                BorrowKind::Owned(image) => image.as_deref(),
+                BorrowKind::Promoted => None,
             }
             .ok_or(Refusal::NoEntry)?;
             with(image)
