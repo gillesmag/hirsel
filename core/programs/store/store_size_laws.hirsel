@@ -937,12 +937,21 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
         let mut o = group_override(group)
         o.pack_bytes = Some(65536)
         o.resident_limit = Some(mib)
-        let local_buffers: u64 = 2 * (((group / 2 + 4095) / 4096) * 4096 + 4096) + 80
-        let worker: u64 = 32768 + 288 + bytes[Result[(), types.Failure]]
+        // The head owns an unsealed batch and three cells. The Log Unit owns
+        // two aligned buffers, a creation block, the inbox and an active chunk.
+        // Every payload in this law fits in one 256 KiB chunk.
+        let payload = group / 2
+        let head_batch = ((payload + 7) / 8) * 8 + 24 + 8 + 24
+        let registered = 2 * (((payload + 4095) / 4096) * 4096 + 4096)
+        let inbox = 64 + 2 * bytes[journal.DirJournalMsg] + payload
+        let worker = registered + 4096 + inbox + payload + 32768 + 288 + bytes[Result[(),
+            types.Failure]]
         let cut: u64 = 16777736 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680
-        let dir_floor: u64 = local_buffers + worker + 4096 + 640 + 1768 + banks + mib + cut
-        if result.unwrap(place_need(Directory, o)) != dir_floor {
-            fail("Directory journal task, paired buffers and cut must fit the host")
+        let dir_floor = head_batch + worker + 528 + 1768 + banks + mib + cut
+        let directory_need = result.unwrap(place_need(Directory, o))
+        if directory_need != dir_floor {
+            fail(
+                "Directory journal and cut at group \(group): expected \(dir_floor), got \(directory_need)")
         }
         let dir_kind: Kind = Directory
         let remote_kind: Kind = Bucket(bucket_law_lanes(1))
@@ -980,13 +989,22 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
         let workspace: u64 = 2 * entry + 2 * 65776 + 64
         let timer: u64 = 4096 + 288 + 64
         let provision = capture_provision_floor()
-        let bucket_floor: u64 = mib + workspace + remote_worker + timer + 28762 + 1768 + banks +
-            mib + 68493788 + provision
+        // With group_commits = 64, the five channels hold 128 requests,
+        // 195 acknowledgments, one startup value and two write notices.
+        let bucket_channels = 5 * 64 + 128 * bytes[object_writer.JournalMsg] + 195 *
+            bytes[object_writer.ObjectAck] + bytes[object_writer.ObjectJournalStart] + 2 *
+            bytes[journal.WriteNotice]
+        let bucket_floor: u64 = mib + workspace + remote_worker + timer + bucket_channels + 1768 +
+            banks + mib + 68493788 + provision
+        let bucket_need = result.unwrap(place_need(remote_kind, o))
+        if bucket_need != bucket_floor {
+            fail(
+                "Bucket journal, timer, transport and follower at group \(group): expected \(bucket_floor), got \(bucket_need)")
+        }
         let plan = result.unwrap(planned(remote_kind, bucket_floor, o))
         let capture = option.unwrap(planned_capture(plan))
-        if result.unwrap(place_need(remote_kind, o)) != bucket_floor || plan_bytes(capture) !=
-            bucket_floor - provision - mib - banks {
-            fail("Bucket journal, timer, transport and follower grants must fit the host")
+        if plan_bytes(capture) != bucket_floor - provision - mib - banks {
+            fail("Bucket capture must exclude provisioning, transport and the head directory")
         }
     }
     Ok(())
