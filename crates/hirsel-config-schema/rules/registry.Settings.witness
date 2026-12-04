@@ -1,5 +1,5 @@
 hirsel.builtin.rules.v1
-source 96b26aee733472e3cae386eb93d4bb831e4ce22697474d5e2cd3ece92f6e1648
+source 913f9e2db8b7451ba0f9b4cac4a5a4867c98524703bb335f1a500f43ccfe11ad
 witness 6843
 3399
 [1,"registry",[{"module":"registry","name":"Settings","body":{"Record":[{"name":"host","shape":{"Named":1},"default":null}]}},{"module":"registry","name":"Host","body":{"Record":[{"name":"registry","shape":{"Option":{"Named":2}},"default":null},{"name":"compiler","shape":{"Option":{"Named":7}},"default":null}]}},{"module":"registry","name":"Registry","body":{"Record":[{"name":"zstd_window_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"witness_fresh_s","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"cache_immutable_s","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"purge","shape":{"Option":{"Named":3}},"default":null},{"name":"checkpoint_cache_s","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"mcp_source_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"http_slots","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"max_body","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"pending_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"attempts_per_subject","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"upload","shape":{"Option":{"Named":4}},"default":null},{"name":"quota","shape":{"Option":{"Named":5}},"default":null},{"name":"check","shape":{"Option":{"Named":6}},"default":null}]}},{"module":"registry","name":"Purge","body":{"Record":[{"name":"endpoint","shape":{"Scalar":"String"},"default":null},{"name":"credential","shape":{"Scalar":"String"},"default":null}]}},{"module":"registry","name":"Upload","body":{"Record":[{"name":"frame_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"total_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null}]},"validate":"check_upload"},{"module":"registry","name":"Quota","body":{"Record":[{"name":"releases","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"bytes_day","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"bytes_total","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"frame","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"scopes_subject","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"scopes_self_certified","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"scopes_external","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"registry","name":"Check","body":{"Record":[{"name":"cpu_seconds","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"memory_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"wall_ms","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"history_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"output_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"diagnostics_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"raw_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"total_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"packages","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"images","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"image_bytes","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"registry","name":"CompilerPool","body":{"Record":[{"name":"workers","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"queue","shape":{"Option":{"Scalar":"U64"}},"default":null}]}}]]64
@@ -1123,19 +1123,19 @@ b2:
   address a22 at i0 273..286
   store a22, v30 at i0 273..286
   v34: ptr = pointer a19 at i0 273..286
-  live s5 at i0 254..255
-  address a23 at i0 254..255
-  address a24 at i0 254..255
-  v35: u64 = held_size t0 at i0 254..255
-  copy a23, a24, v35 at i0 254..255
-  v36: ptr = pointer a23 at i0 254..255
-  step fail b3 at i0 240..287
-  live s6 at i0 240..287
-  address a25 at i0 240..287
-  address a26 at i0 240..287
-  address a27 at i0 240..287
-  call f2 g3 (&a25, &a26, &a27) fail b3 at i0 240..287
-  v37: ptr = pointer a25 at i0 240..287
+  live s5 at i0 270..271
+  address a23 at i0 270..271
+  address a24 at i0 270..271
+  v35: u64 = held_size t0 at i0 270..271
+  copy a23, a24, v35 at i0 270..271
+  v36: ptr = pointer a23 at i0 270..271
+  step fail b3 at i0 256..287
+  live s6 at i0 256..287
+  address a25 at i0 256..287
+  address a26 at i0 256..287
+  address a27 at i0 256..287
+  call f2 g3 (&a25, &a26, &a27) fail b3 at i0 256..287
+  v37: ptr = pointer a25 at i0 256..287
   live s7 at i0 289..293
   address a28 at i0 289..293
   set_case a28, 0 at i0 289..293
@@ -1158,12 +1158,12 @@ b2:
   drop a13 t7 at i0 164..304
   jump b5 at i0 164..304
 b3:
-  address a38 at i0 240..287
-  drop a38 t7 at i0 240..287
-  address a39 at i0 240..287
-  drop a39 t7 at i0 240..287
-  drop a13 t7 at i0 240..287
-  propagate at i0 240..287
+  address a38 at i0 256..287
+  drop a38 t7 at i0 256..287
+  address a39 at i0 256..287
+  drop a39 t7 at i0 256..287
+  drop a13 t7 at i0 256..287
+  propagate at i0 256..287
 b4:
   address a40 at i0 178..294
   drop a40 t9 at i0 178..294
@@ -1250,19 +1250,19 @@ b8:
   address a65 at i0 518..531
   store a65, v67 at i0 518..531
   v71: ptr = pointer a62 at i0 518..531
-  live s13 at i0 499..500
-  address a66 at i0 499..500
-  address a67 at i0 499..500
-  v72: u64 = held_size t0 at i0 499..500
-  copy a66, a67, v72 at i0 499..500
-  v73: ptr = pointer a66 at i0 499..500
-  step fail b9 at i0 485..532
-  live s14 at i0 485..532
-  address a68 at i0 485..532
-  address a69 at i0 485..532
-  address a70 at i0 485..532
-  call f2 g3 (&a68, &a69, &a70) fail b9 at i0 485..532
-  v74: ptr = pointer a68 at i0 485..532
+  live s13 at i0 515..516
+  address a66 at i0 515..516
+  address a67 at i0 515..516
+  v72: u64 = held_size t0 at i0 515..516
+  copy a66, a67, v72 at i0 515..516
+  v73: ptr = pointer a66 at i0 515..516
+  step fail b9 at i0 501..532
+  live s14 at i0 501..532
+  address a68 at i0 501..532
+  address a69 at i0 501..532
+  address a70 at i0 501..532
+  call f2 g3 (&a68, &a69, &a70) fail b9 at i0 501..532
+  v74: ptr = pointer a68 at i0 501..532
   live s15 at i0 534..538
   address a71 at i0 534..538
   set_case a71, 0 at i0 534..538
@@ -1285,12 +1285,12 @@ b8:
   drop a56 t7 at i0 409..549
   jump b11 at i0 409..549
 b9:
-  address a81 at i0 485..532
-  drop a81 t7 at i0 485..532
-  address a82 at i0 485..532
-  drop a82 t7 at i0 485..532
-  drop a56 t7 at i0 485..532
-  propagate at i0 485..532
+  address a81 at i0 501..532
+  drop a81 t7 at i0 501..532
+  address a82 at i0 501..532
+  drop a82 t7 at i0 501..532
+  drop a56 t7 at i0 501..532
+  propagate at i0 501..532
 b10:
   address a83 at i0 423..539
   drop a83 t9 at i0 423..539
@@ -1391,19 +1391,19 @@ b15:
   address a114 at i0 821..834
   store a114, v110 at i0 821..834
   v114: ptr = pointer a111 at i0 821..834
-  live s21 at i0 798..799
-  address a115 at i0 798..799
-  address a116 at i0 798..799
-  v115: u64 = held_size t0 at i0 798..799
-  copy a115, a116, v115 at i0 798..799
-  v116: ptr = pointer a115 at i0 798..799
-  step fail b16 at i0 784..835
-  live s22 at i0 784..835
-  address a117 at i0 784..835
-  address a118 at i0 784..835
-  address a119 at i0 784..835
-  call f2 g3 (&a117, &a118, &a119) fail b16 at i0 784..835
-  v117: ptr = pointer a117 at i0 784..835
+  live s21 at i0 818..819
+  address a115 at i0 818..819
+  address a116 at i0 818..819
+  v115: u64 = held_size t0 at i0 818..819
+  copy a115, a116, v115 at i0 818..819
+  v116: ptr = pointer a115 at i0 818..819
+  step fail b16 at i0 804..835
+  live s22 at i0 804..835
+  address a117 at i0 804..835
+  address a118 at i0 804..835
+  address a119 at i0 804..835
+  call f2 g3 (&a117, &a118, &a119) fail b16 at i0 804..835
+  v117: ptr = pointer a117 at i0 804..835
   live s23 at i0 837..874
   address a120 at i0 837..874
   address a121 at i0 842..873
@@ -1452,12 +1452,12 @@ b15:
   drop a105 t7 at i0 710..889
   jump b19 at i0 710..889
 b16:
-  address a139 at i0 784..835
-  drop a139 t7 at i0 784..835
-  address a140 at i0 784..835
-  drop a140 t7 at i0 784..835
-  drop a105 t7 at i0 784..835
-  propagate at i0 784..835
+  address a139 at i0 804..835
+  drop a139 t7 at i0 804..835
+  address a140 at i0 804..835
+  drop a140 t7 at i0 804..835
+  drop a105 t7 at i0 804..835
+  propagate at i0 804..835
 b17:
   address a141 at i0 842..873
   drop a141 t7 at i0 842..873
