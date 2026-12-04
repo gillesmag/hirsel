@@ -302,6 +302,65 @@ fn formatter_keeps_doc_gaps_and_line_suffixes() {
     );
 }
 
+/// One blank-boundary rule serves both consumers: a gap with a single line feed
+/// keeps a `///` run attached, a second line feed detaches it, and the formatter
+/// preserves exactly that boundary for declarations and schema fields.
+#[test]
+fn formatter_and_doc_extraction_agree_on_the_two_line_feed_boundary() {
+    let source = "\
+/// attached declaration
+fn attached() {}
+
+/// detached declaration
+
+fn detached() {}
+
+pub type Schema {
+    /// attached field
+    attached: u64,
+    /// detached field
+
+    detached: u64,
+}
+";
+    let output = formatted(source, ParseMode::Source);
+    for expected in [
+        "/// attached declaration\nfn attached() {}",
+        "/// detached declaration\n\nfn detached() {}",
+        "    /// attached field\n    attached: u64,",
+        "    /// detached field\n\n    detached: u64,",
+    ] {
+        assert!(output.contains(expected), "{output}");
+    }
+    let doc = |text: &str, needle: &str| {
+        let parsed = parse(text, ParseMode::Source);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{text}: {:?}",
+            parsed.diagnostics
+        );
+        let at = text.find(needle).unwrap() as u32;
+        parsed
+            .syntax
+            .items()
+            .find(|item| item.range.owned.start <= at && at < item.range.owned.end)
+            .unwrap()
+            .doc_before(at)
+    };
+    for text in [source, output.as_str()] {
+        assert_eq!(
+            doc(text, "fn attached() ").as_deref(),
+            Some("attached declaration")
+        );
+        assert_eq!(doc(text, "fn detached() "), None);
+        assert_eq!(
+            doc(text, "attached: u64").as_deref(),
+            Some("attached field")
+        );
+        assert_eq!(doc(text, "detached: u64"), None);
+    }
+}
+
 #[test]
 fn formatter_anchors_verbatim_bytes_around_generated_whitespace_and_commas() {
     let source = "// 🚲\r\nfn f(){f(\"{ 123 }\",\"🚲\",)}";

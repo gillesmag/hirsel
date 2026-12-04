@@ -9,12 +9,10 @@ pub(super) enum Gap {
     Items,
 }
 
+/// A gap separates its tokens by a blank line exactly when
+/// [`crate::blank_boundary`] says so, the same rule `///` attachment uses.
 pub(super) fn blank(source: &str, left: Token, right: Token) -> bool {
-    source.as_bytes()[left.span.end as usize..right.span.start as usize]
-        .iter()
-        .filter(|&&byte| byte == b'\n')
-        .nth(1)
-        .is_some()
+    crate::blank_boundary(source, left.span.end, right.span.start)
 }
 
 /// The caller supplies consecutive terminals of a syntax production (including

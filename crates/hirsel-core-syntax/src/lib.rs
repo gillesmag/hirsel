@@ -381,13 +381,21 @@ impl Item<'_> {
     }
 }
 
+/// The one blank-boundary rule: a gap holds a blank line as soon as it carries a
+/// second line feed. A `///` run and the formatter's gap lowering both classify
+/// a two-line-feed boundary as a break, so they cannot disagree.
+pub(crate) fn blank_boundary(text: &str, start: u32, end: u32) -> bool {
+    text.as_bytes()[start as usize..end as usize]
+        .iter()
+        .filter(|&&byte| byte == b'\n')
+        .nth(1)
+        .is_some()
+}
+
+/// A `///` token documents the declaration or field whose first significant
+/// token starts at `next_start` only when no blank line separates them.
 fn doc_attaches_to(token: &Token, text: &str, next_start: u32) -> bool {
-    token.kind == TokenKind::DocLine
-        && text.as_bytes()[token.span.end as usize..next_start as usize]
-            .iter()
-            .filter(|&&byte| byte == b'\n')
-            .nth(1)
-            .is_none()
+    token.kind == TokenKind::DocLine && !blank_boundary(text, token.span.end, next_start)
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
