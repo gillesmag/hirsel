@@ -1,6 +1,6 @@
 # Places in ten minutes
 
-A Place runs application code beside a Store. Store owns the durable rows and indexes. Runner handles authenticated calls and pushes updates to subscribers. Start with the notes Place on a toolchain that ships the standalone TypeScript SDK and dev sign-in. [Install a toolchain](FAQ.md#which-release-do-i-install).
+A Place runs application code beside a Store. Store owns the durable rows and indexes. Runner handles authenticated calls and pushes updates to subscribers. Start with the notes Place on `v0.4.4-pre` or later. [Install a toolchain](FAQ.md#which-release-do-i-install).
 
 ```sh
 hirsel new notes --place
@@ -9,7 +9,7 @@ hirsel test
 hirsel dev
 ```
 
-Open the sign-in link printed in your terminal and save a note. Open the link in a second tab. Edit the same numbered note in the first tab and watch it update in the second. Dev generates browser bindings in `web/dist/sdk/`.
+Open the sign-in link printed in your terminal and save a note. Open the link in a second tab. Edit the same numbered note in the first tab and watch it update in the second. Dev generates browser bindings in `web/dist/sdk/main/`.
 
 ## Follow a write into the live view
 

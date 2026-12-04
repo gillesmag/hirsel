@@ -4,13 +4,13 @@
 
 **Good fences make fast systems.**
 
-Hirsel unifies the language, database, actor runtime, deterministic simulator, and deployment fleet under one compiler and one capability model.
+Hirsel unifies the language, database, actor runtime, deterministic simulator and deployment fleet under one compiler and one capability model. It compiles fast, runs at Rust-class speed and frees memory without a garbage collector.
 
 [Install](#install) · [Primer](docs/PRIMER.md) · [Cookbook](docs/COOKBOOK.md) · [Docs](docs/index.md) · [Spec](docs/spec/index.md)
 
-- Rust-class runtime speed, fast Cranelift dev builds, and optimized LLVM releases. Checked Hirsel prevents undefined behavior and data races without a garbage collector or lifetime annotations. Compute code can target Wasm32. [Benchmarks](#benchmarks) · [Foreign code](docs/spec/foreign.md)
-- Small standalone binaries and Places. Explicit byte and step budgets bound runtime memory and work. Capabilities enter through parameters and grants, and `hirsel audit` shows which authority your dependencies can reach. [Budgets](docs/spec/budgets.md) · [Capabilities](docs/spec/capabilities.md) · [Audit](docs/spec/cli.md#auditing-dependencies)
-- A Place pairs an actor with an embedded B+tree database. Store has typed tables with secondary indexes, including spatial keys defined by the application. Search and Vector add BM25 and vector indexes. Store supports S3-backed archival and point-in-time restore. Runner serves live query diffs, Rooms and scheduled jobs. [Store](core/programs/store/STORE-SPEC.md) · [Search](https://github.com/hirsel-lang/search) · [Vector](https://github.com/hirsel-lang/vector) · [Runner](core/programs/runner/RUNNER-SPEC.md)
+- Rust-class runtime speed, fast compiles and low memory use. Development builds compile with Cranelift, and `hirsel check` reuses every body check whose inputs did not change. Release builds use LLVM, and compute entries also target Wasm32. Values are freed at a known point with no garbage collector or lifetime annotations. Checked Hirsel has no undefined behavior and no data races, provided native foreign code honors its contract. [Benchmarks](#benchmarks) · [Foreign code](docs/spec/foreign.md)
+- Capabilities enter through parameters and grants. Byte and step budgets bound execution. Run `hirsel audit` to see which authority your dependencies can reach. [Capabilities](docs/spec/capabilities.md) · [Budgets](docs/spec/budgets.md) · [Audit](docs/spec/cli.md#auditing-dependencies)
+- A Place pairs an actor with an embedded B+tree database. Store keeps typed tables with secondary indexes, including spatial keys the application defines, and supports S3-backed archival and point-in-time restore. Search and Vector add BM25 and vector indexes. Runner serves live query diffs, Rooms and scheduled jobs. [Store](core/programs/store/STORE-SPEC.md) · [Search](https://github.com/hirsel-lang/search) · [Vector](https://github.com/hirsel-lang/vector) · [Runner](core/programs/runner/RUNNER-SPEC.md)
 - Test under deterministic simulation and replay recorded runs. Lean 4 proves properties of the CoreIR ownership model. TLA+ models check Store, Runner and Fleet protocol invariants. [Replay](docs/recording.md) · [Proofs and models](proofs/)
 - Deploy Places across hosts and cut over to new builds with Fleet. Generate self-contained TypeScript and Swift SDKs for clients. Find versioned packages at [pkg.hirsel.ai](https://pkg.hirsel.ai). [Fleet](docs/spec/fleet.md) · [SDKs](docs/spec/sdk.md)
 - Hirsel is for humans and coding agents. Complete signatures let both read a function on its own. Run `hirsel explain primer` for the rules your installed compiler uses. [Signatures](docs/spec/language.md#lang-8-signatures) · [Agent tools](#for-agents)
@@ -59,31 +59,33 @@ fn saves_a_note() -> Result[(), store.Error] waits {
 
 ## Install
 
-Hirsel is in pre-release. It runs on Linux x86_64 and aarch64 with glibc 2.28+ and on Apple Silicon with macOS 26+. See [Building](docs/building.md) for toolchain details.
+Hirsel is in pre-release. `v0.4.4-pre` ships Linux x86-64 and ARM64 builds for glibc 2.28 or later. The Apple Silicon build of that release is still in qualification.
 
-For Windows 11, see the [Ubuntu WSL2 install steps](docs/FAQ.md#ubuntu-on-wsl2). WSL2 is pending a desktop smoke test.
+Install `v0.4.4-pre` on Linux.
 
 ```sh
-curl -fsSL https://hirsel.ai/install.sh | sh
+curl -fsSL https://github.com/hirsel-lang/hirsel/releases/download/v0.4.4-pre/install.sh | env HIRSEL_VERSION=v0.4.4-pre sh
 ```
 
-Re-run to upgrade, or set `HIRSEL_VERSION` to pin a release. Start a minimal project.
+On Apple Silicon with macOS 26 or later, use the [`v0.4.2-pre` installer](https://github.com/hirsel-lang/hirsel/releases/tag/v0.4.2-pre). For Windows 11, see the [Ubuntu WSL2 install steps](docs/FAQ.md#ubuntu-on-wsl2). WSL2 is pending a desktop smoke test.
+
+Open a new terminal and start a minimal project.
 
 ```sh
 hirsel new app && cd app
 hirsel check && hirsel test && hirsel run
 ```
 
-For the Place quickstart, use a release with standalone TypeScript SDK generation and local dev sign-in.
+The Place quickstart needs `v0.4.4-pre` or later. Dev generates the browser SDK and prints a local sign-in link.
 
 ```sh
 hirsel new app --place && cd app
 hirsel dev
 ```
 
-Open the loopback sign-in link printed by dev. The browser loads the generated SDK and you can add a note.
+Open the loopback sign-in link and save a note.
 
-`hirsel new mylib --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy .` ([CLI spec](docs/spec/cli.md)).
+`hirsel new mylib --lib` creates a library. The [first-day guide](docs/FIRST-DAY.md) walks through adding a library, developing a Place and deploying it. Deploy with `hirsel deploy .` ([CLI spec](docs/spec/cli.md)).
 
 ### Publish a library
 
@@ -113,7 +115,7 @@ Libraries at [github.com/hirsel-lang](https://github.com/hirsel-lang) include:
 - Data and storage. [PostgreSQL](https://github.com/hirsel-lang/postgres), [SQLite](https://github.com/hirsel-lang/sqlite), [formats](https://github.com/hirsel-lang/formats), [search](https://github.com/hirsel-lang/search), [vectors](https://github.com/hirsel-lang/vector), [documents](https://github.com/hirsel-lang/doc), [durable effects](https://github.com/hirsel-lang/durable) and [blob upload and download](https://github.com/hirsel-lang/blob).
 - Tools and text. [LLM clients](https://github.com/hirsel-lang/llm), [MCP clients and servers](https://github.com/hirsel-lang/mcp), [math](https://github.com/hirsel-lang/math), [regex](https://github.com/hirsel-lang/regex), [Markdown](https://github.com/hirsel-lang/markdown) and [CLI tools](https://github.com/hirsel-lang/cli).
 
-Apps written in Hirsel include [Lash](https://github.com/hirsel-lang/lash), the [JavaScript VM](https://github.com/hirsel-lang/js), [Fank](https://github.com/hirsel-lang/fank), [One Million Checkboxes](https://github.com/hirsel-lang/checkboxes) and [Brownout](https://github.com/hirsel-lang/brownout).
+Apps written in Hirsel include [Lash](https://github.com/hirsel-lang/lash), [Fank](https://github.com/hirsel-lang/fank), [One Million Checkboxes](https://github.com/hirsel-lang/checkboxes) and [Brownout](https://github.com/hirsel-lang/brownout).
 
 The toolchain ships a pinned Global route for the unwitnessed preview registry at [pkg.hirsel.ai](https://pkg.hirsel.ai). Run `hirsel add <scope>/<pkg>@1` to add a package, then `hirsel audit` to inspect its authority.
 
@@ -130,7 +132,9 @@ Always run `hirsel explain primer` from your installed binary as the authority f
 
 ## Benchmarks
 
-Across 30 matched Structures cases on Zen 5 at Hirsel revision `0716aa78`, the median Hirsel/Rust ratios were 0.954× for retired user instructions and 0.943× for operation time. Instruction counts cover gated operation loops at 100,000 inputs. Timings cover operation loops at full workload size. [Benchmark method](bench/structures/README.md) [AWFY](bench/awfy/README.md) compares compute workloads with Rust and Goose. [HTTP B1](bench/micro/http/README.md) measures serial keep-alive, and the [HTTP service suite](bench/http/README.md) measures throughput and latency under concurrent load.
+Across 30 matched [Structures](bench/structures/README.md) cases on Zen 5 at revision `0716aa78`, the median Hirsel/Rust ratio was 0.95× for retired user instructions and 0.94× for operation time. The instruction counts cover the gated operation loops at 100,000 inputs. The timings cover the operation loops at full workload size.
+
+[AWFY](bench/awfy/README.md) compares compute workloads, compile and check times, and peak memory with Rust and Goose. [HTTP B1](bench/micro/http/README.md) measures serial keep-alive, and the [HTTP service suite](bench/http/README.md) measures throughput and latency under concurrent load.
 
 ## License
 
