@@ -346,7 +346,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 
 ### `bin/ld.lld`
 
-llvm-23.lock `static_lld`: `ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x86_64`, 80753904 bytes, SHA-256 `b4b18b795ed21524950815860c7351ebbaf0ce4fd0ef4599d75b25ccc96904df`. Built from https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: glibc, gcc. A static PIE built in manylinux_2_28. It includes AlmaLinux's static glibc and GCC Toolset 14 libstdc++, libgcc and libgcc_eh.
+llvm-23.lock `static_lld`: `ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-x86_64`, 82716624 bytes, SHA-256 `9866951352cf7a1cf3d4690908e630f4aaa0afdef26bbbdbf9b0b717f8093090`. Built from https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz (SHA-256 `51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5`), whose notices follow. Runtimes linked statically: glibc, gcc. A static PIE built in manylinux_2_28. It includes AlmaLinux's static glibc and GCC Toolset 14 libstdc++, libgcc and libgcc_eh.
 
 | Source file | SHA-256 |
 |---|---|
@@ -3115,12 +3115,12 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
  },
  "native": [
   {
-   "asset": "ld.lld-23.1.5-elf-macho-static-pie-manylinux_2_28-x86_64",
+   "asset": "ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-x86_64",
    "lock": "static_lld",
    "note": "A static PIE built in manylinux_2_28. It includes AlmaLinux's static glibc and GCC Toolset 14 libstdc++, libgcc and libgcc_eh.",
    "path": "bin/ld.lld",
-   "sha256": "b4b18b795ed21524950815860c7351ebbaf0ce4fd0ef4599d75b25ccc96904df",
-   "size": 80753904,
+   "sha256": "9866951352cf7a1cf3d4690908e630f4aaa0afdef26bbbdbf9b0b717f8093090",
+   "size": 82716624,
    "source": {
     "sha256": "51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5",
     "url": "https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz"
