@@ -684,18 +684,19 @@ pub fn decode(wire: Bytes) -> store.AdmittedPublication {
             .aliases
             .insert(name.name.clone(), name);
     }
+    let mut packages = vec![
+        PackageProduct::bundled_manifest(&libraries.join("core")),
+        PackageProduct::bundled_std_manifest(&libraries.join("std")),
+    ];
+    packages.extend(store.dependencies);
+    packages.extend([store.package, app.package]);
     let checked = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             CheckRequest {
                 manifest: app.manifest,
                 inputs: CorpusManifest {
                     core: hirsel_core_driver::package("core"),
-                    packages: vec![
-                        PackageProduct::bundled_manifest(&libraries.join("core")),
-                        PackageProduct::bundled_std_manifest(&libraries.join("std")),
-                        store.package,
-                        app.package,
-                    ],
+                    packages,
                 },
                 store: work.join("opaque-checker"),
                 library: LibraryInput::Sources,

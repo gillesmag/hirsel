@@ -14,7 +14,8 @@ use hirsel_rt_host::entry::OsConfig;
 use hirsel_rt_host::entry::RANDOM;
 use hirsel_rt_host::entry::TASKS;
 use hirsel_rt_host::entry::hirsel_core_entry_grant;
-use hirsel_rt_host::entry::hirsel_core_os_run;
+use hirsel_rt_host::entry::hirsel_core_os_run_with_units;
+use hirsel_rt_host::os::hirsel_core_os_directory_ops;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::object_abi::hirsel_core_alloc;
 use hirsel_rt_kernel::object_abi::hirsel_core_free;
@@ -82,24 +83,25 @@ pub unsafe fn run(args: &[&str], adapter: Adapter, layout: &'static Layout) -> i
     let kinds = [DIR, CLOCK, RANDOM, TASKS];
     let requirements = kinds.map(|kind| Requirement { kind, index: 0 });
     let names = ["from", "clock", "random", "tasks"].map(view);
-    let mut config: OsConfig = unsafe {
-        // All members are integers, views or nullable raw pointers. Unused
-        // grants and their tables start empty.
-        std::mem::zeroed()
+    let config = OsConfig {
+        root_limit: layout.root_limit,
+        directories: directories.as_ptr(),
+        directories_len: directories.len(),
+        directory_ops: &hirsel_core_os_directory_ops,
+        grant_mask: (1 << CLOCK) | (1 << RANDOM) | (1 << TASKS),
+        stdout_fd: libc::STDOUT_FILENO,
+        stderr_fd: libc::STDERR_FILENO,
+        parameters: requirements.as_ptr(),
+        parameters_len: requirements.len(),
+        target: view(crate::host::HOST_TARGET.triple()),
+        ..OsConfig::default()
     };
-    config.root_limit = layout.root_limit;
-    config.directories = directories.as_ptr();
-    config.directories_len = directories.len();
-    config.grant_mask = (1 << CLOCK) | (1 << RANDOM) | (1 << TASKS);
-    config.stdout_fd = libc::STDOUT_FILENO;
-    config.stderr_fd = libc::STDERR_FILENO;
-    config.parameters = requirements.as_ptr();
-    config.parameters_len = requirements.len();
-    config.target = view(crate::host::HOST_TARGET.triple());
     RUN.store(&raw mut invocation, Ordering::Release);
-    // SAFETY: the process pins the grant declarations and invocation through
-    // the scheduler's root entry and task cleanup.
-    let status = unsafe { hirsel_core_os_run(&config, names.as_ptr(), enter) };
+    // SAFETY: the process pins the grant declarations and invocation until
+    // the pool joins the retain entry and its Store journal worker.
+    let status = unsafe {
+        hirsel_core_os_run_with_units(&config, names.as_ptr(), ptr::null(), enter, false)
+    };
     RUN.store(ptr::null_mut(), Ordering::Release);
     if status != 0 {
         return i32::from(status);
