@@ -171,7 +171,7 @@ def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
         packages.append({
             'package': {'name': name, 'version': '1'},
             'dependencies': [] if name == 'core' else [{'name': 'core', 'version': '1'}],
-            'sources': library_sources(root / 'core' / name, name == 'core')})
+            'sources': library_sources(root / 'core' / name, name == 'core', compiler=compiler)})
     placed = set()
     placed_roots = set()
 
