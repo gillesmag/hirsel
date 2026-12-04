@@ -1,0 +1,36 @@
+// G-33 (9311) class template binding admission laws (launch.md "The class line"). Each side
+// uses its real producer's spelling, so a law is red while admission compares the operator's
+// class line and the verified recipe summary as display text.
+
+// G-33 (9311): a fixed class whose template binds a sealed Secret is admitted Dedicated. The
+// lines are each producer's own spelling: the operator's class line names the parameter
+// (`operator_cli/config.rs` `grant`), the verified recipe summary does not
+// (`recipe_grants.rs` `grant_units`). Red while admission compares the two display strings.
+@test
+fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let secret_t = bytes_of(32u64, 26u8)
+    let mut line_grants: List[String] = list.new()
+    list.push(mut line_grants, "Clock")
+    list.push(mut line_grants, "Secret:pin=sealed:churn_pin mac")
+    let mut vault_line = repos_class()
+    vault_line.template = FixedTemplate(clone(secret_t))
+    vault_line.grants = take line_grants
+    let d = request_id(44u64)
+    let a = approve_class_hub(mut r, clone(d), "sealed", clone(secret_t), take vault_line)
+    let mut recipe_grants: List[String] = list.new()
+    list.push(mut recipe_grants, "Clock")
+    list.push(mut recipe_grants, "Secret=sealed:churn_pin mac")
+    template_grants(mut r, a, clone(secret_t), take recipe_grants)
+    let why = match status_of(mut r, d) {
+        Some(FailedPhase(_, text, _)) => text,
+        _ => string.new(),
+    }
+    expect(why == "" && asked_assemble(r, a),
+        "G-33: the template's verified Secret binding was refused against its class line: \(why)")
+    template_built(mut r, a, bytes_of(32u64, 27u8))
+    expect(class_image_is(r, "sealed", bytes_of(32u64, 27u8), "Secret"),
+        "G-33: a template binding a sealed Secret did not record a dedicated image")
+    unplug(mut r)
+    Ok(())
+}
