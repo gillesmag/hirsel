@@ -466,6 +466,8 @@ impl Decoder {
                             | op::PORT_FILL
                             | op::CLOCK_IDLE
                     ) || call_part(op)
+                        || (op == op::PORT_NEXT
+                            && !matches!(&args, Args::Literal(bytes) if bytes.is_empty() || bytes == &[1]))
                         || (op == op::CONN_SEND && args.recorded_spare().is_some())
                     {
                         return Err(Corrupt);

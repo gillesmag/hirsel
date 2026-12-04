@@ -24,6 +24,10 @@ pub(super) struct Takes {
     pub(super) count: u64,
     events: u64,
     pub(super) dir_mounts: u64,
+    pub(super) local_dirs: BTreeMap<dir_grants::Mount, dir_grants::mounts::LocalDir>,
+    pub(super) dir_bindings: BTreeMap<dir_grants::Mount, dir_grants::mounts::DirBinding>,
+    pub(super) dir_objects: std::collections::BTreeSet<usize>,
+    pub(super) dir_calls: dir_calls::DirCalls,
     pub(super) virtual_clocks: BTreeMap<clock_grants::Home, clock_grants::Binding>,
     pub(super) clock_hands: BTreeMap<(usize, u64), usize>,
     pub(super) local_clock_sources: BTreeMap<usize, Inner>,
@@ -649,13 +653,17 @@ pub(crate) fn send(
     outcome: Option<u64>,
     waiting: Option<u32>,
 ) {
+    let mut mounts = Vec::new();
     recording(group, |live| {
         let (object, value) = match item {
             Ok(item) => item,
             Err(why) => return live.cut(why),
         };
         let canonical = format::Value::decode(&value)
-            .map(|v| v.canonical())
+            .map(|v| {
+                mounts = v.dir_mounts();
+                v.canonical()
+            })
             .unwrap_or_default();
         let args = Args::of_parts(&[&canonical]);
         let task = group.map_or(0, |g| g.task);
@@ -676,20 +684,24 @@ pub(crate) fn send(
         let position = rec.encoder.position();
         live.takes.sends.insert(id, (position, value));
     });
+    dir_grants::mounts::crossed(group, &mounts);
 }
 
 /// `UNIT_SPAWN`: the helper handle's ordinal; the `OP` names its stream.
 pub(crate) fn spawn(group: Option<Group>, key: usize, helper_stream: u32, args: Option<&[u8]>) {
+    let mut mounts = Vec::new();
     recording(group, |live| {
         let Some(args) = args else {
             return live.cut("a spawn whose helper's entry is not recorded");
         };
+        mounts = super::helper::spawn_mounts(args);
         let args = Args::of_parts(&[args]);
         let ordinal = live.unit_object();
         live.takes.helpers.insert(key, ordinal);
         let task = group.map_or(0, |g| g.task);
         live.unit_op(task, op::UNIT_SPAWN, 0, args, u64::from(helper_stream));
     });
+    dir_grants::mounts::crossed(group, &mounts);
 }
 
 /// `UNIT_CANCEL` on a helper handle.

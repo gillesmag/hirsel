@@ -22,6 +22,11 @@ pub mod launch;
 pub mod media;
 mod payload;
 mod port;
+mod served_call;
+mod served_dir;
+pub use port::PortCall;
+pub use served_call::{CallAction, CallObservation, CallResult};
+pub use served_dir::{DirMount, SERVED_DIR_CAPABILITY, ServedDirGrant};
 #[cfg(test)]
 mod port_tests;
 mod units;
@@ -43,7 +48,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 27;
+pub const FORMAT: u16 = 28;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -424,6 +429,7 @@ impl Out {
         if let Some(total) = port_total
             && match (status, written) {
                 (OK | ABORTED, 0) => value != 0 || total != 0,
+                (ERROR, 0) => value != 0 || total != 0 || error != (255, 0),
                 (OK, 1) => total < PORT_CALL_WORDS,
                 _ => true,
             }

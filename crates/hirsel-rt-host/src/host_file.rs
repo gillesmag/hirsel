@@ -8,6 +8,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
+mod served;
 mod slots;
 use slots::Slots;
 
@@ -853,15 +854,7 @@ pub(crate) unsafe fn open_file(
     unsafe {
         let mut issued = None;
         let mode = (*request).mode;
-        // A port's file or listing is a handle its server issued: dropping it
-        // is a RELEASE the server learns of, never a Close it must answer.
-        let close_op = if hirsel_rt_kernel::cell::owns(&*provider) {
-            RELEASE
-        } else if (*request).operation == ENTRIES {
-            CLOSE_ENTRIES
-        } else {
-            CLOSE
-        };
+        let close_op = served::close_op(&*provider, &*request);
         let mut result = drive(context, provider, request, Some(&mut issued));
         let Some(issued) = issued else {
             return result;
@@ -931,6 +924,13 @@ pub unsafe extern "C" fn hirsel_core_host_file(
             return crate::host_ops::refused(context, (*request).site, libc::EINVAL);
         }
         (*request).handle = owned.handle;
+        #[cfg(feature = "record")]
+        if (*request).operation == CLOSE
+            && owned.close_op == RELEASE
+            && !hirsel_rt_kernel::cell::owns(&owned.provider)
+        {
+            (*request).mode = hirsel_core_ids::host_op::SERVED_DIR_CLOSE;
+        }
         if matches!((*request).operation, READ_AT | WRITE_AT | ZERO_AT)
             || ((*request).operation == READ && owned.mode == MODE_READ_DEVICE)
         {

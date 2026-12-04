@@ -1,24 +1,14 @@
 //! Names of the root directories constructed by `provide.dir`.
+use super::{Inner, Live, cell_of, dispatch, generation_of, ordinal_of};
 use super::{schedule::TapeState, tasks, units};
 use hirsel_core_ids::host_op::DIR_READ_ONLY;
 use hirsel_rt_kernel::provider::Provider;
 use std::num::NonZeroU64;
 
-/// One successful mount in its home Unit's construction order. The cell's
-/// slot and generation are used to look up this name and never enter it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Mount {
-    stream: u32,
-    ordinal: NonZeroU64,
-}
-
-/// A checked root grant. Its restriction belongs to the word, while both
-/// forms name the same mount.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Grant {
-    mount: Mount,
-    read_only: bool,
-}
+#[path = "dir_grants/mounts.rs"]
+pub(super) mod mounts;
+pub(crate) use hirsel_tape_format::DirMount as Mount;
+pub(super) use hirsel_tape_format::ServedDirGrant as Grant;
 
 pub(super) fn resolve(word: u64, provider: &Provider, root: u64) -> Option<Grant> {
     Some(Grant {
@@ -29,8 +19,8 @@ pub(super) fn resolve(word: u64, provider: &Provider, root: u64) -> Option<Grant
 
 /// Number a successful construction without allocating an object slot in
 /// the Unit's tape. Capture still refuses to export the mount.
-pub(crate) fn created() -> Option<Mount> {
-    tasks::current_group()?.with(|live| {
+pub(crate) fn created(provider: Provider, root: u64, word: u64, served: u64) -> Option<Mount> {
+    let mount = tasks::current_group()?.with(|live| {
         let ordinal = live
             .takes
             .dir_mounts
@@ -42,7 +32,34 @@ pub(crate) fn created() -> Option<Mount> {
             stream: units::stream(live),
             ordinal,
         }
-    })
+    })?;
+    mounts::created(
+        mount,
+        Inner {
+            provider,
+            handle: root,
+        },
+        word,
+        served,
+    );
+    Some(mount)
+}
+
+pub(crate) fn source(provider: &Provider, h: u64) -> Option<(Provider, u64)> {
+    if !dispatch::owns(provider) {
+        return None;
+    }
+    let state = cell_of(provider.state).lock();
+    if state.generation != generation_of(h) {
+        return None;
+    }
+    let live = state.live.as_ref()?;
+    let inner = live.objects.get(ordinal_of(h).checked_sub(1)?)?.inner?;
+    Some((inner.provider, inner.handle))
+}
+
+pub(super) fn derived(live: &mut Live, parent: usize, created: usize) {
+    mounts::derived(live, parent, created);
 }
 
 #[cfg(test)]
@@ -126,13 +143,19 @@ mod tests {
                         registry,
                         &[(CAPABILITY, a), (CAPABILITY, alias)],
                     );
-                    for word in [a, alias] {
+                    for (word, read_only) in [(a, false), (alias, true)] {
+                        let snapshot = item_grants::sent(&grants, CAPABILITY, word).unwrap();
+                        let mut cursor = crate::tape::format::Cursor::new(&snapshot);
+                        assert_eq!(cursor.u8(), Ok(crate::tape::format::SERVED_DIR_CAPABILITY));
+                        assert_eq!(cursor.varint(), Ok(0));
                         assert_eq!(
-                            item_grants::sent(&grants, CAPABILITY, word),
-                            Err(
-                                "a value holds a served Dir whose calls this build does not record"
-                            ),
+                            Grant::read(&mut cursor),
+                            Ok(Grant {
+                                mount: expected,
+                                read_only
+                            })
                         );
+                        assert!(cursor.done());
                     }
                     tape.end(&Ending::returned(&[])).unwrap();
                 }

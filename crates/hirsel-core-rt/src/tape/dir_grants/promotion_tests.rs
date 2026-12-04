@@ -1,7 +1,9 @@
 use super::{super::*, resolve};
+use crate::provide::payload::hirsel_core_call_payload_prefix;
 use crate::{
     provide::{
-        hirsel_core_port_next, hirsel_core_port_reply, hirsel_core_provide_dir, parked_dir_nexts,
+        hirsel_core_call_word, hirsel_core_port_fill, hirsel_core_port_next,
+        hirsel_core_port_reply, hirsel_core_provide_dir, parked_dir_nexts,
     },
     tape::tests::{REVISION, Store, expect, header, in_task, tape_frames},
 };
@@ -31,6 +33,21 @@ unsafe extern "C" fn next(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         let server = &mut *input.cast::<*mut Server>().read();
         server.outcome = hirsel_core_port_next(context, server.served, 41);
         if server.outcome.written == 1 {
+            let call = server.outcome.value;
+            assert_eq!(hirsel_core_call_word(context, call, 0, 42).value, 25);
+            let mut out = [0; 9];
+            let mut buffer = Buffer {
+                data: out.as_mut_ptr(),
+                len: 0,
+                capacity: out.len(),
+            };
+            let prefix = hirsel_core_call_payload_prefix(context, call, 1, 2, &mut buffer, 42);
+            assert_eq!((prefix.written, prefix.value, buffer.len), (2, 1, 2));
+            let tail = hirsel_core_call_payload_prefix(context, call, 2, u64::MAX, &mut buffer, 42);
+            assert_eq!((tail.written, tail.value, buffer.len), (7, 0, 9));
+            assert_eq!(&out[..buffer.len], b"olnew-dir");
+            let fill = hirsel_core_port_fill(context, server.served, call, &buffer, 42);
+            assert_eq!((fill.status, fill.error, fill.value), (0, IoError::OK, 0));
             let reply = hirsel_core_port_reply(
                 context,
                 server.served,
@@ -102,11 +119,17 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                 assert_eq!(tokens.len(), 2);
 
                 let home = tape.group();
-                // This fixture supplies the crossing position with the real
-                // unit send codec. The grant remains outside the wire value
-                // because format 27 cannot snapshot a served Dir.
+                assert!(!promote_port_nexts(
+                    source,
+                    other_root,
+                    &tokens,
+                    home.cell().provider,
+                    |_| { unreachable!("a different root cannot supply these waits") }
+                ));
                 let client = home.with(|live| live.unit_object()).unwrap();
-                let item = Ok((client, vec![0, 0]));
+                let mut value = vec![0, 1, 1, format::SERVED_DIR_CAPABILITY, 0];
+                grant.put(&mut value);
+                let item = Ok((client, value));
                 if mode == Mode::Record {
                     units::send(Some(home), CONN_TRY_SEND, item, Some(1), None);
                 } else {
@@ -115,63 +138,6 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                         Some(ReplayedSend::Immediate(1)),
                     ));
                 }
-                assert!(!promote_port_nexts(
-                    source,
-                    other_root,
-                    &tokens,
-                    home.cell().provider,
-                    |_| { unreachable!("a different root cannot supply these waits") }
-                ));
-                let mut issued = Vec::new();
-                assert!(promote_port_nexts(
-                    source,
-                    root,
-                    &tokens,
-                    home.cell().provider,
-                    |waits| {
-                        home.with(|live| {
-                            assert_eq!(units::stream(live), grant.mount.stream);
-                            let object = live.unit_object();
-                            let inner = Inner {
-                                provider: source,
-                                handle: root,
-                            };
-                            if mode == Mode::Record {
-                                live.objects[object as usize - 1].inner = Some(inner);
-                            }
-                            for wait in waits {
-                                let frame = Frame::Issue {
-                                    task: wait.task,
-                                    op: PORT_NEXT,
-                                    object,
-                                    args: Args::Literal(vec![]),
-                                };
-                                let position = live.schedule.events;
-                                live.schedule.last = position;
-                                live.schedule.events += 1;
-                                if mode == Mode::Record {
-                                    live.recorder.as_mut().unwrap().frame(&frame).unwrap();
-                                    live.pending.insert(
-                                        wait.request as usize,
-                                        Pending {
-                                            inner,
-                                            task: wait.task,
-                                            before: 0,
-                                        },
-                                    );
-                                } else {
-                                    assert_eq!(
-                                        live.replayer.as_mut().unwrap().next().unwrap(),
-                                        frame
-                                    );
-                                }
-                                issued.push(wait.task);
-                            }
-                            handle(home.generation, object as usize)
-                        })
-                    }
-                ));
-                assert_eq!(issued, [1, 2]);
                 hirsel_core_cancel(context, handles[0]);
                 let cancelled = hirsel_core_join(context, handles[0], ptr::null_mut(), 0);
                 assert_eq!((cancelled.kind, cancelled.status), (2, 0));
@@ -215,7 +181,7 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
 
 #[test]
 fn promoted_dir_next_records_both_rename_fields_after_a_cancelled_wait() {
-    let frames = promoted_waits(&[Mode::Record], true);
+    let frames = promoted_waits(&[Mode::Record, Mode::Replay], true);
     let deliveries: Vec<_> = frames
         .iter()
         .filter_map(|frame| match frame {

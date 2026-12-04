@@ -274,3 +274,6 @@ pub fn unix_operation(op: u8) -> bool {
 pub fn udp_operation(op: u8) -> bool {
     (UDP_OPEN..=UDP_LOCAL_ADDR).contains(&op) || op == UDP_TRY_RECV
 }
+
+/// An explicit close on a recorded served Dir file. The close can park.
+pub const SERVED_DIR_CLOSE: u8 = 0x70;

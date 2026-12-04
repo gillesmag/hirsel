@@ -10,6 +10,9 @@ unsafe fn operands(r: &Request) -> Args {
         ) {
             return exec::canonical(r);
         }
+        if super::close_replay::ordered_close(r) {
+            return Args::of(&[r.mode]);
+        }
         if r.operation == CLOSE && r.mode == hirsel_rt_host::exec_runtime::PROC_CLOSE {
             return Args::of(&[0]);
         }

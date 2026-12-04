@@ -15,6 +15,12 @@ pub(super) struct CloseKey {
     part: Option<u8>,
 }
 
+const SERVED_CLOSE_ARGS: &[u8] = &[hirsel_core_ids::host_op::SERVED_DIR_CLOSE];
+
+pub(super) fn ordered_close(request: &Request) -> bool {
+    request.operation == CLOSE && request.mode == hirsel_core_ids::host_op::SERVED_DIR_CLOSE
+}
+
 impl CloseKey {
     pub(super) fn new(op: u8, object: u64, args: &Args) -> Result<Self, Fault> {
         let Args::Literal(bytes) = args else {
@@ -33,6 +39,16 @@ impl CloseKey {
 
     pub(super) fn record(frame: &Frame) -> Result<Option<Self>, Fault> {
         match frame {
+            Frame::Op {
+                op: CLOSE,
+                args: Args::Literal(args),
+                ..
+            }
+            | Frame::Issue {
+                op: CLOSE,
+                args: Args::Literal(args),
+                ..
+            } if args.as_slice() == SERVED_CLOSE_ARGS => Ok(None),
             Frame::Op {
                 task,
                 op,

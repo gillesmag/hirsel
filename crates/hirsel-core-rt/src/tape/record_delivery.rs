@@ -84,6 +84,7 @@ pub(super) unsafe fn record_out(
         out.value = live.objects.len() as u64;
         answer.value = handle(generation, live.objects.len());
         created = Some(answer.value);
+        dir_grants::derived(live, ordinal, live.objects.len());
         super::units::item_grants::derived_dir(live, r.operation, ordinal, live.objects.len());
         if let Some(kind) = unix_kind {
             live.typed_resources
@@ -135,7 +136,10 @@ pub(super) unsafe fn record_out(
         }
         out.value = 0;
     }
-    if ok && matches!(r.operation, CLOSE | CLOSE_ENTRIES) {
+    if (ok && matches!(r.operation, CLOSE | CLOSE_ENTRIES))
+        || super::close_replay::ordered_close(r)
+        || r.operation == RELEASE
+    {
         live.objects[ordinal - 1].open_resource = false;
     }
     if clock(r.operation) {
@@ -296,7 +300,12 @@ pub(super) unsafe extern "C" fn deliver(
     };
     let Some(d) = pending else {
         // SAFETY: delivery runs in the task and pins the request.
-        if outcome.status == Outcome::CANCELLED.status && unsafe { (*r).operation } == PORT_NEXT {
+        if outcome.status == Outcome::CANCELLED.status
+            && unsafe {
+                (*r).operation == PORT_NEXT
+                    || dir_grants::mounts::recorded_dir(&cell.provider, (*r).handle)
+            }
+        {
             return unsafe { crate::provide::deliver_cancel(r, outcome) };
         }
         return outcome;

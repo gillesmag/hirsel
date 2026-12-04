@@ -3,8 +3,8 @@ use super::{
     Cell, Delivery, Inner, Live, Mode, Pending, REFUSED,
     arguments::{self, canonical},
     cell_of,
-    close_replay::{is_close, replay_close},
-    done, empty_buffer, generation_of, ordinal_of, pending,
+    close_replay::{is_close, ordered_close, replay_close},
+    dir_calls, done, empty_buffer, generation_of, ordinal_of, pending,
     record_delivery::{record_delivery, record_out},
     refuse,
     replay_delivery::{ReadSpace, replay_out},
@@ -102,8 +102,23 @@ pub(super) unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, tok
 }
 
 pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
+    if r.operation == CLOSE_CALL {
+        let Some(group) =
+            tasks::provider_group().filter(|group| schedule::member(cell, group.generation))
+        else {
+            return done(Outcome::default());
+        };
+        let mut state = cell.lock();
+        if state.generation == generation_of(r.handle)
+            && let Some(live) = state.live.as_mut()
+        {
+            return dir_calls::close(live, r.handle, group);
+        }
+        return done(Outcome::default());
+    }
     let h = r.handle;
     let close = is_close(r.operation)
+        && !ordered_close(r)
         && !(r.operation == CLOSE && r.mode == hirsel_rt_host::udp_net::record::CLOSE_MODE);
     if !close && schedule::member(cell, generation_of(h)) {
         tasks::before_commit();
@@ -111,7 +126,7 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
     let key = r as *mut Request as usize;
     let mut s = cell.lock();
     if s.generation != generation_of(h) || s.live.is_none() {
-        let orphan = matches!(r.operation, CLOSE | CLOSE_ENTRIES)
+        let orphan = matches!(r.operation, CLOSE | CLOSE_ENTRIES | RELEASE)
             .then(|| s.orphans.remove(&h))
             .flatten();
         drop(s);
@@ -165,14 +180,17 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
     drop(s);
     // SAFETY: address operations pin their permission result through delivery.
     let denied = unsafe { denial(r) };
-    let step = if let Some(tag) = denied {
-        done(hirsel_rt_host::os_net::signal(tag))
+    let (step, call_payload) = if let Some(tag) = denied {
+        (done(hirsel_rt_host::os_net::signal(tag)), None)
+    } else if r.operation == PORT_NEXT {
+        let (step, payload) = crate::provide::record_dir_next(&inner.provider, inner.handle, token);
+        (step, Some(payload))
     } else {
         r.handle = unsafe { source_handle(r, inner) };
         // SAFETY: source callback, in the task, with its own handle.
         let step = unsafe { hirsel_rt_host::provider::issue(&inner.provider, r, token) };
         r.handle = h;
-        step
+        (step, None)
     };
     let mut s = cell.lock();
     let live = s.live.as_mut().unwrap();
@@ -194,6 +212,7 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
                 inner,
                 task,
                 before,
+                port_next: (r.operation == PORT_NEXT).then_some(token),
             },
         );
         return step;
@@ -208,8 +227,24 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
         outcome.value = live.schedule.events + 1;
     }
     // SAFETY: the source completed this pinned request.
-    let (out, answer, delivery) =
+    let (mut out, answer, delivery) =
         unsafe { record_out(live, generation, r, before, inner, outcome) };
+    if let Some(payload) = call_payload {
+        out.payload = payload;
+        let object = ordinal as u64;
+        dir_calls::record_taken(live, object, inner, &out);
+        let frame = Frame::Issue {
+            task,
+            op: PORT_NEXT,
+            object,
+            args: Args::Literal(vec![1]),
+        };
+        let _ = live.recorder.as_mut().unwrap().frame(&frame);
+        live.write_input(Frame::Done { gap: 0, task, out });
+        live.delivery(task);
+        record_delivery(cell, &mut s, key, delivery);
+        return done(answer);
+    }
     let Frame::Issue {
         task,
         op,
@@ -259,6 +294,9 @@ unsafe fn replay(
         }
         fault
     })?;
+    let immediate_next = matches!(&frame,
+        Frame::Issue { op: PORT_NEXT, args: Args::Literal(mark), .. } if mark == &[1]
+    );
     let mismatch = match &frame {
         Frame::Op {
             task: t,
@@ -279,7 +317,7 @@ unsafe fn replay(
                 Some(Mismatch::Op)
             } else if *object != ordinal as u64 {
                 Some(Mismatch::Object)
-            } else if !arguments::match_issue(*op, stored, args) {
+            } else if !immediate_next && !arguments::match_issue(*op, stored, args) {
                 Some(Mismatch::Arg)
             } else {
                 None
@@ -306,6 +344,24 @@ unsafe fn replay(
         return Err(Fault::Corrupt);
     }
     let space = ReadSpace::for_issue(recorded, args.recorded_spare(), rep.taken)?;
+    if immediate_next {
+        let frame = rep.next()?;
+        let Frame::Done {
+            gap,
+            task: delivered,
+            out,
+        } = frame
+        else {
+            return Err(Fault::Corrupt);
+        };
+        if delivered != task || !live.schedule.at(gap) || out.status == ABORTED {
+            return Err(Fault::Corrupt);
+        }
+        live.schedule.last = live.schedule.events;
+        live.delivery(task);
+        // SAFETY: forwarded; the carrier is owned by replay.
+        return unsafe { replay_out(live, generation, op, object, r, out, space).map(done) };
+    }
     let Frame::Op { out, .. } = frame else {
         if let Some(space) = space {
             rep.pending_reads.insert(r as *mut Request as usize, space);
@@ -421,6 +477,16 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         return done(REFUSED);
     };
     if let Some(f) = live.fault {
+        let pending = live.pending.remove(&key);
+        drop(s);
+        if let Some(Pending {
+            inner,
+            port_next: Some(token),
+            ..
+        }) = pending
+        {
+            crate::provide::retire_dir_next(inner.provider, inner.handle, token);
+        }
         refuse(f);
         return done(REFUSED);
     }
@@ -511,8 +577,21 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
     };
     if let Some(payload) = call_payload {
         out.payload = payload;
+        dir_calls::record_taken(
+            live,
+            ordinal_of(unsafe { (*r).handle }) as u64,
+            pending.inner,
+            &out,
+        );
     }
-    if let Some(why) = why
+    let ordinal = ordinal_of(unsafe { (*r).handle });
+    if live.takes.dir_objects.contains(&ordinal) {
+        // A reply already committed wins an abort. A withdrawn local or
+        // cross-Unit Dir caller instead observes cancellation on delivery.
+        if step.outcome.status == Outcome::CANCELLED.status {
+            out.status = ABORTED;
+        }
+    } else if let Some(why) = why
         && !waiting_io(unsafe { (*r).operation })
     {
         out.status = if why == ABORT_CANCEL {

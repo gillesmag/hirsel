@@ -16,6 +16,7 @@
 mod arguments;
 pub(crate) mod clock_grants;
 mod close_replay;
+pub(crate) mod dir_calls;
 pub(crate) mod dir_grants;
 mod dispatch;
 mod error;
@@ -235,6 +236,7 @@ struct Pending {
     inner: Inner,
     task: u64,
     before: usize,
+    port_next: Option<u64>,
 }
 
 struct Delivery {

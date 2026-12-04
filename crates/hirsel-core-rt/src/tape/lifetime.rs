@@ -267,6 +267,11 @@ pub(super) fn finish(
         }
     }
     drop(s);
+    for pending in live.pending.values() {
+        if let Some(token) = pending.port_next {
+            crate::provide::retire_dir_next(pending.inner.provider, pending.inner.handle, token);
+        }
+    }
     let deadlock = matches!(seal, Seal::Deadlock).then(|| Ending::deadlock(live.schedule.events));
     let end = match seal {
         Seal::Unsealed => None,

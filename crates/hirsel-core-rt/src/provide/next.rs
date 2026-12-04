@@ -58,6 +58,7 @@ fn take_next(
                 let call = PortCall {
                     token: 0,
                     request: ptr::null_mut(),
+                    source_handle: 0,
                     words,
                     taken: true,
                     held: true,

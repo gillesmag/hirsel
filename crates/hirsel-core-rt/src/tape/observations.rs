@@ -163,6 +163,17 @@ impl Live {
 
 fn compare(recorded: &Observation, observed: &Observation) -> Option<Mismatch> {
     let (recorded_op, op, recorded_args, args) = match (recorded, observed) {
+        (Observation::DirCall(r), Observation::DirCall(a)) => {
+            return if r.action != a.action {
+                Some(Mismatch::Op)
+            } else if r.mount != a.mount || r.call != a.call {
+                Some(Mismatch::Object)
+            } else if r.args != a.args {
+                Some(Mismatch::Arg)
+            } else {
+                None
+            };
+        }
         (
             Observation::Handles {
                 op: r, count: n, ..

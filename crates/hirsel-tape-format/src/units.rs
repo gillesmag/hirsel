@@ -318,14 +318,24 @@ impl<'a> Value<'a> {
         self.0
     }
 
+    /// The served Dir mounts held by this value, in part order.
+    pub fn dir_mounts(&self) -> Vec<super::DirMount> {
+        dir_mounts(self.0, true)
+    }
+
     pub fn canonical(&self) -> Vec<u8> {
         let mut c = Cursor::new(self.0);
         let mut canonical = Vec::new();
         let mut start = 0;
-        scan_value(&mut c, true, |ordinal_start, ordinal_end| {
-            canonical.extend_from_slice(&self.0[start..ordinal_start]);
-            start = ordinal_end;
-        })
+        scan_value(
+            &mut c,
+            true,
+            |ordinal_start, ordinal_end| {
+                canonical.extend_from_slice(&self.0[start..ordinal_start]);
+                start = ordinal_end;
+            },
+            |_| {},
+        )
         .ok()
         .expect("a checked value");
         canonical.extend_from_slice(&self.0[start..]);
@@ -347,6 +357,7 @@ impl<'a> Value<'a> {
                 put_varint(&mut out, *next.next().expect("an ordinal per snapshot"));
                 start = ordinal_end;
             },
+            |_| {},
         )
         .ok()
         .expect("a checked value");
@@ -367,17 +378,33 @@ impl<'a> CanonicalValue<'a> {
     pub fn bytes(&self) -> &'a [u8] {
         self.0
     }
+
+    pub fn dir_mounts(&self) -> Vec<super::DirMount> {
+        dir_mounts(self.0, false)
+    }
+}
+
+fn dir_mounts(bytes: &[u8], with_ordinals: bool) -> Vec<super::DirMount> {
+    let mut mounts = Vec::new();
+    scan_value(
+        &mut Cursor::new(bytes),
+        with_ordinals,
+        |_, _| {},
+        |mount| mounts.push(mount),
+    )
+    .expect("a checked value");
+    mounts
 }
 
 fn read_canonical_value<'a>(c: &mut Cursor<'a>) -> Result<CanonicalValue<'a>, Corrupt> {
     let start = c.at;
-    scan_value(c, false, |_, _| {})?;
+    scan_value(c, false, |_, _| {}, |_| {})?;
     Ok(CanonicalValue(&c.bytes[start..c.at]))
 }
 
 fn read_value<'a>(c: &mut Cursor<'a>) -> Result<Value<'a>, Corrupt> {
     let start = c.at;
-    scan_value(c, true, |_, _| {})?;
+    scan_value(c, true, |_, _| {}, |_| {})?;
     Ok(Value(&c.bytes[start..c.at]))
 }
 
@@ -385,6 +412,7 @@ fn scan_value(
     c: &mut Cursor<'_>,
     with_ordinals: bool,
     mut skip_ordinal: impl FnMut(usize, usize),
+    mut mount: impl FnMut(super::DirMount),
 ) -> Result<(), Corrupt> {
     c.bytes()?;
     let mut left = c.varint()?;
@@ -413,6 +441,10 @@ fn scan_value(
                     let ordinal = c.at;
                     c.varint()?;
                     skip_ordinal(ordinal, c.at);
+                }
+                if kind == super::SERVED_DIR_CAPABILITY {
+                    mount(super::ServedDirGrant::read(c)?.mount);
+                    continue;
                 }
                 if snapshot(c, kind)? {
                     c.bytes()?;

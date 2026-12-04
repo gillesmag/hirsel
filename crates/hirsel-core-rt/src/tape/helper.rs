@@ -501,10 +501,21 @@ unsafe fn spawn(
 /// and `x` in canonical form.
 fn unit_spawn_args(entry: &Entry) -> Vec<u8> {
     let b = entry.body();
-    let mut args = b.descriptor.to_vec();
+    let mut args = Vec::new();
+    put_varint(&mut args, b.descriptor.len() as u64);
+    args.extend_from_slice(b.descriptor);
     args.extend_from_slice(&b.n.to_le_bytes());
     args.extend(b.value.canonical());
     args
+}
+
+pub(super) fn spawn_mounts(args: &[u8]) -> Vec<format::DirMount> {
+    let mut c = Cursor::new(args);
+    c.bytes().expect("checked spawn descriptor");
+    c.u64().expect("checked spawn size");
+    format::CanonicalValue::decode(&args[c.at..])
+        .expect("checked spawn value")
+        .dir_mounts()
 }
 
 /// A replayed spawn's `UNIT_SPAWN` arguments, as a recorded spawn writes

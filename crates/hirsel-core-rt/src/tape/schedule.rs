@@ -2,7 +2,7 @@
 //! Like rr's Frame ticks, gaps locate inputs; Hirsel counts CONC-10 events
 //! instead of instructions so both native engines use the same coordinates.
 use super::{
-    close_replay::is_close,
+    close_replay::{is_close, ordered_close},
     dispatch::{Hooks, issue_in},
     lifetime::{Seal, finish},
     *,
@@ -614,6 +614,9 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
     if s.generation != generation_of(h) {
         return Wait::default();
     }
+    if unsafe { (*r).operation } == CLOSE_CALL {
+        return Wait::default();
+    }
     let generation = s.generation;
     let Some(live) = s.live.as_mut() else {
         return Wait::default();
@@ -632,7 +635,7 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
     let live = s.live.as_mut().unwrap();
     let task = schedule::task(cell);
     if live.mode == Mode::Replay {
-        if is_close(unsafe { (*r).operation }) {
+        if unsafe { is_close((*r).operation) && !ordered_close(&*r) } {
             return Wait::default();
         }
         if live.waiting.contains_key(&key) {

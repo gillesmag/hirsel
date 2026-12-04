@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 pub(crate) struct Slot {
     generation: AtomicU64,
     pub(super) cell: Cell,
-    provider: Provider,
+    pub(super) provider: Provider,
     kind: usize,
 }
 
@@ -123,7 +123,7 @@ fn with_dir_mount<R>(
     Some(read(&port, port.mount?))
 }
 
-#[cfg(all(test, feature = "record"))]
+#[cfg(feature = "record")]
 pub(crate) fn parked_dir_nexts(
     provider: &Provider,
     generation: u64,
@@ -132,6 +132,14 @@ pub(crate) fn parked_dir_nexts(
     with_dir_mount(provider, generation, |port, found| {
         (found == mount).then(|| port.servers.iter().map(|&(token, _)| token).collect())
     })?
+}
+
+#[cfg(feature = "record")]
+pub(crate) fn dir_crossable(provider: &Provider, root: u64) -> bool {
+    with_dir_mount(provider, root, |port, _| {
+        port.handles.len() == 1 && port.calls.iter().next().is_none()
+    })
+    .unwrap_or(false)
 }
 
 impl Cells {
@@ -385,6 +393,19 @@ fn pinned(provider: &Provider) -> Option<*const Provider> {
     owns(provider).then(|| unsafe { &raw const slot(provider.state).provider })
 }
 
+#[cfg(feature = "record")]
+pub(crate) fn retire_dir_next(provider: Provider, root: u64, token: u64) {
+    // SAFETY: this is the parked wait's run-pinned port provider.
+    let Cell::Port(port) = (unsafe { cell(provider.state) }) else {
+        return;
+    };
+    let mut port = lock(port);
+    if port.root == root {
+        port.servers.retain(|&(registered, _)| registered != token);
+        lock(&SERVERS).remove(&token);
+    }
+}
+
 /// Reinitialize a withdrawn slot with a new cell of its kind.
 fn refill(slot: &Slot, cell: Cell, generation: u64) {
     match (&slot.cell, cell) {
@@ -523,16 +544,22 @@ pub(super) unsafe fn provide_port(
         Ok(provider) => provider,
         Err(refused) => return refused,
     };
+    let outcome = cells.designate_with_terminal(files, provider, Some(CLOSE_SERVED), terminal);
     #[cfg(feature = "record")]
     if vocab == Vocab::Dir {
-        let mount = crate::tape::dir_grants::created();
+        let mount = crate::tape::dir_grants::created(
+            provider.0,
+            provider.1,
+            outcome.value,
+            outcome.written,
+        );
         // SAFETY: the newly admitted port belongs to this task's limit.
         let Cell::Port(port) = (unsafe { cell(provider.0.state) }) else {
             unreachable!("provide_port allocated a port");
         };
         lock(port).mount = mount;
     }
-    cells.designate_with_terminal(files, provider, Some(CLOSE_SERVED), terminal)
+    outcome
 }
 
 fn install_hooks() {

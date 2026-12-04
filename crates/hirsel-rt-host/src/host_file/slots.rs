@@ -61,6 +61,12 @@ impl Slots {
         self.slots[self.slot(key)?].file
     }
 
+    #[cfg(feature = "record")]
+    pub(super) fn get_mut(&mut self, key: u64) -> Option<&mut File> {
+        let index = self.slot(key)?;
+        self.slots[index].file.as_mut()
+    }
+
     pub(super) fn take(&mut self, key: u64) -> Option<File> {
         let index = self.slot(key)?;
         let slot = &mut self.slots[index];

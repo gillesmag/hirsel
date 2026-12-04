@@ -1,5 +1,5 @@
 //! Recorded inputs consumed by a recomputed operation.
-use super::{Corrupt, Cursor, put_bytes, put_varint};
+use super::{CallObservation, Corrupt, Cursor, put_bytes, put_varint};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -75,6 +75,7 @@ pub enum Observation {
         entry: Vec<u8>,
         nanos: u64,
     },
+    DirCall(CallObservation),
     ClockArm {
         op: u8,
         clock: u64,
@@ -119,6 +120,10 @@ impl Observation {
                 out.push(3);
                 put_bytes(out, entry);
                 out.extend(nanos.to_le_bytes());
+            }
+            Self::DirCall(call) => {
+                out.push(5);
+                call.encode(out);
             }
             Self::ClockArm {
                 op,
@@ -170,6 +175,7 @@ impl Observation {
                 entry: c.bytes()?.to_vec(),
                 nanos: c.u64()?,
             },
+            5 if phase == Phase::Issue => Self::DirCall(CallObservation::decode(c)?),
             4 => Self::ClockArm {
                 op: c.u8()?,
                 clock: c.varint()?,

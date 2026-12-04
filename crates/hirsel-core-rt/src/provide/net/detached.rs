@@ -57,6 +57,7 @@ unsafe fn detach(
         PortCall {
             token,
             request,
+            source_handle: call.handle,
             words,
             taken: false,
             held: false,

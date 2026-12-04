@@ -91,6 +91,7 @@ fn capability(
         5 => {}
         6 => return Err(Unpacked::Unsupported(VIRTUAL)),
         format::HOMED_CAPABILITY => return virtual_clock(live, at, c),
+        format::SERVED_DIR_CAPABILITY => return served_dir(live, at, c),
         _ => return Err(Unpacked::Layout),
     }
     let ordinal = c.varint()?;
@@ -138,6 +139,33 @@ fn capability(
     } else {
         word
     })
+}
+
+fn served_dir(live: &mut Live, at: Receiver<'_>, c: &mut Cursor<'_>) -> Result<u64, Unpacked> {
+    let ordinal = c.varint()?;
+    let grant = format::ServedDirGrant::read(c)?;
+    let mount = grant.mount;
+    let word = if let Some(binding) = live.takes.dir_bindings.get(&mount) {
+        if ordinal != binding.ordinal as u64 {
+            return Err(Unpacked::Layout);
+        }
+        binding.word
+    } else {
+        if mount.stream == at.stream || ordinal != live.objects.len() as u64 + 1 {
+            return Err(Unpacked::Layout);
+        }
+        let registry = at.registry.ok_or(Unpacked::Unsupported(NO_FILES))?;
+        let ordinal = live.unit_object() as usize;
+        let word = registry.grant(at.provider, handle(at.generation, ordinal));
+        dir_grants::mounts::bind(
+            live,
+            mount,
+            dir_grants::mounts::DirBinding { ordinal, word },
+            None,
+        );
+        word
+    };
+    Ok(word | if grant.read_only { DIR_READ_ONLY } else { 0 })
 }
 
 fn virtual_clock(

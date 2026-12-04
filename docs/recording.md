@@ -1348,7 +1348,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 27 (`u16`, `0x001b`) and holds the
+root's header block payload starts with the format word 28 (`u16`, `0x001c`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1432,6 +1432,7 @@ receiving stream as a `varint`, then:
 | 11 `Opener` | media origin; profile; space `u8` |
 | 12 `HeaderMask` | media origin; profile; space `u8`; `local` `u8` |
 | 13 homed capability | grant kind `u8`, currently 2 (`Clock`); home stream `u32`; nonzero home object ordinal `varint` bounded by `u32` |
+| 14 served Dir | home stream `u32`; nonzero mount ordinal `varint`; access byte 0 for writable or 1 for read-only |
 
 A **profile** is two bytes: the family `u8` (`Quic` 0, `Dtls13` 1, `Tls13` 2,
 `QuicMultipath` 3, `dtls12` 4, SRTP 5, `quic_initial` 6, SFrame 7), then the suite `u8`, the case's
@@ -1599,7 +1600,7 @@ operation codes 164, 165, 166 and 167 of `ISSUE`, `DONE` and `OP`, in
 
 | code | operation | frame | object | args | `Out` value |
 |---|---|---|---|---|---|
-| 164 | `UNIT_SPAWN` | `OP` | 0 | `Args` over the descriptor `bytes`, `n` as a `u64` and `x` in canonical form | the helper's stream number |
+| 164 | `UNIT_SPAWN` | `OP` | 0 | `Args` over the length-prefixed descriptor `bytes`, `n` as a `u64` and `x` in canonical form | the helper's stream number |
 | 165 | `CONN_SEND` | `OP`, or `ISSUE` for a send that waits | client ordinal | `Args` over the item in canonical form | 0 `Accepted`, 1 `Closed` |
 | 166 | `CONN_TRY_SEND` | `OP` | client ordinal | as 165 | 0 `Accepted`, 1 `Full`, 2 `Closed` |
 | 167 | `UNIT_CANCEL` | `OP` | the helper handle's ordinal | the empty literal | 0 |
@@ -1608,17 +1609,35 @@ A virtual clock's `CLOCK_IDLE` follows a wait for quiescence. Its `OP` outcome
 stores `written` as a presence `varint`: 0 for `None` with `value` 0, or 1 for
 `Some(value)` with the next monotonic deadline. A failed operation has no deadline.
 
-A served port's `PORT_NEXT` is always an `ISSUE` and a `DONE`. A `DONE` at quiescence
-holds status `OK` and zero `value`, `written` and total payload length. A cancelled wait
-holds status `ABORTED` with the same three zeros. Delivery of a call or a released notice
-holds status `OK`, the call id as `value`, and `written` 1. Its payload starts with
-nine `u64` call words, followed by the call's whole payload. Other combinations are
-`Corrupt`. `CALL_WORD`, `CALL_PAYLOAD`
-and `CALL_PAYLOAD_PREFIX` are no frames and are answered from it. `PORT_REPLY` and a port
-fill are `OP`s whose `Args` cover the reply word and bytes. The `PORT_NEXT` payload is its
-total length `varint`, then the first `bytes` chunk, then `DATA` continuations as for a carrier.
-The first chunk is empty only when the total length is 0. A nonzero total length with an
-empty first chunk is `Corrupt` in its stream.
+A served Dir's `PORT_NEXT` is an `ISSUE` and a `DONE`. The issue's literal arguments
+are empty for a parked wait and hold byte 1 for a synchronous take whose `DONE`
+immediately follows. A `DONE` at quiescence holds status `OK` and zero `value`,
+`written` and total payload length. Cancellation uses `ABORTED` and the same three
+zeros. A withdrawn mount uses `ERROR` tag 255, code 0 and the same three zeros.
+Delivery of a call or a released notice holds status `OK`, the call id as `value`,
+and `written` 1. The carrier starts with nine little-endian `u64` call words.
+The operation determines the lengths of its two caller input fields. The fields
+follow the words in order. Rename's separator and uninitialized spare room are
+absent. The carrier stores a total length `varint`, the first `bytes` chunk, and any
+`DATA` continuations. The first chunk holds all nine words whenever a call is present.
+
+Replay keeps the words and input bytes in a private held call. `CALL_WORD` reads
+the words without a frame. A payload read, fill, reply or drop checks an `OBSERVE`
+at its operation point, phase `Issue`. Observation kind 5 holds the mount's home
+object ordinal and call id as varints, then an action byte (payload 0, fill 1,
+reply 2, drop 3), `Args`, and a result. The arguments cover the payload field,
+maximum and spare room, the fill input and port match, or the reply tag, six
+words and port match. A drop uses empty arguments. Result 0 means settled.
+Result 1 is success and carries one varint, nonzero only for the fill byte count.
+Result 2 is a Capacity refusal and carries the requested and available room as
+varints. Result 3 means the reply failed the server. An observation of settlement
+invalidates the call's input fields and keeps its operation words until reply or
+drop consumes the call.
+
+An explicit close of a recorded served File uses `CLOSE` with literal byte
+`0x70`. It stays in the sequential stream and may park. Dropping a served File
+or Entries issues `RELEASE`. The mount's stream delivers its Released notice
+through `PORT_NEXT` in port order.
 
 **`END`.** The root stream's `END` uses the root outcome layout. A helper stream's `END` (any stream number
 other than 0) uses kind 10, the gap `varint`, the status `u8` 0, the kind `u8`
@@ -1693,7 +1712,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-1b 00                      format version
+1c 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1704,7 +1723,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-82 8c a6 84 69 e5 c8 68    check
+8e ff c4 97 7a ae 06 b7    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:

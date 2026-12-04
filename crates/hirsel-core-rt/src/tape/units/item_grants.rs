@@ -34,6 +34,7 @@ struct Grant {
     exec: Option<Arc<ExecRules>>,
     /// On replay, a Net with no live source: its run-pinned rules.
     replay_net: Option<u64>,
+    dir_read_only: bool,
 }
 
 /// A capability's grant as a value that carries it to another unit
@@ -41,7 +42,10 @@ struct Grant {
 #[derive(Clone)]
 pub(in crate::tape) enum CrossGrant {
     /// Tag 5: the grant snapshot's kind and its stored bytes.
-    Granted { kind: u8, stored: Vec<u8> },
+    Granted {
+        kind: u8,
+        stored: Vec<u8>,
+    },
     /// Tag 5 for a `Cred`: its snapshot, and the record the receiving unit
     /// binds to its own ordinal.
     Cred {
@@ -51,9 +55,12 @@ pub(in crate::tape) enum CrossGrant {
     },
     /// Tag 6: a narrowed `Exec`, of virtual construction, whose profile no
     /// snapshot holds; it names the stream it was narrowed in.
-    Homed { stream: u32 },
+    Homed {
+        stream: u32,
+    },
     /// Tag 13: read-only access to the Clock created at the named home.
     VirtualClock(clock_grants::Home),
+    ServedDir(dir_grants::Mount),
 }
 
 impl CrossGrant {
@@ -195,13 +202,21 @@ unsafe fn grant(
         // SAFETY: a registry's grant provider is pinned for the run.
         let provider = unsafe { &*grant.provider };
         if !dispatch::owns(provider) {
-            return Err(
-                if dir_grants::resolve(restricted_word, provider, grant.handle).is_some() {
-                    SERVED_DIR
-                } else {
-                    VIRTUAL
-                },
-            );
+            let dir =
+                dir_grants::resolve(restricted_word, provider, grant.handle).ok_or(VIRTUAL)?;
+            if !crate::provide::dir_crossable(provider, grant.handle) {
+                return Err(SERVED_DIR);
+            }
+            return Ok(Grant {
+                grant: CrossGrant::ServedDir(dir.mount),
+                inner: Some(Inner {
+                    provider: *provider,
+                    handle: grant.handle,
+                }),
+                exec: None,
+                replay_net: None,
+                dir_read_only: dir.read_only,
+            });
         }
         if let Some(&kind) = registry.run_grants().host_grants.lock().unwrap().get(&word) {
             return host(provider, grant.handle, kind);
@@ -227,6 +242,16 @@ unsafe fn grant(
         .flatten();
     let grant = match live.grants.get(&o).cloned() {
         Some(grant @ CrossGrant::Homed { .. }) => grant,
+        Some(grant @ CrossGrant::ServedDir(mount)) => {
+            if live.mode == Mode::Record
+                && inner.is_none_or(|source| {
+                    crate::provide::dir_mount(&source.provider, source.handle) != Some(mount)
+                })
+            {
+                return Err(UNGRANTED);
+            }
+            grant
+        }
         Some(grant @ CrossGrant::VirtualClock(_)) => {
             if read_only
                 || (live.mode == Mode::Record
@@ -262,6 +287,7 @@ unsafe fn grant(
         inner,
         exec: live.exec_rules.get(&o).cloned(),
         replay_net,
+        dir_read_only: read_only,
     })
 }
 
@@ -299,6 +325,7 @@ fn host(provider: &Provider, h: u64, kind: u8) -> Result<Grant, &'static str> {
             inner: None,
             exec: None,
             replay_net: None,
+            dir_read_only: false,
         });
     }
     // SAFETY: a Cred word's handle is a `cred::Granted` the run pins.
@@ -318,6 +345,7 @@ fn host(provider: &Provider, h: u64, kind: u8) -> Result<Grant, &'static str> {
         inner: live.objects[ordinal_of(granted.handle) - 1].inner,
         exec: None,
         replay_net: None,
+        dir_read_only: false,
     })
 }
 
@@ -349,6 +377,15 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
                 out.push(format::HOMED_CAPABILITY);
                 put_varint(&mut out, ordinal);
                 home.put(&mut out);
+            }
+            CrossGrant::ServedDir(mount) => {
+                out.push(format::SERVED_DIR_CAPABILITY);
+                put_varint(&mut out, ordinal);
+                format::ServedDirGrant {
+                    mount: *mount,
+                    read_only: g.dir_read_only,
+                }
+                .put(&mut out);
             }
             CrossGrant::Granted { kind, stored } => granted(&mut out, ordinal, *kind, stored),
             CrossGrant::Cred { stored, .. } => {
@@ -414,6 +451,27 @@ pub(in crate::tape) fn arrived(
         let ordinal = live.unit_object();
         return Ok(snapshot(ordinal, held));
     };
+    if let CrossGrant::ServedDir(mount) = g.grant {
+        let ordinal = if let Some(binding) = live.takes.dir_bindings.get(&mount) {
+            binding.ordinal
+        } else {
+            let ordinal = live.unit_object() as usize;
+            let word = word & !DIR_READ_ONLY;
+            dir_grants::mounts::bind(
+                live,
+                mount,
+                dir_grants::mounts::DirBinding { ordinal, word },
+                g.inner,
+            );
+            designations.push(Designation {
+                word,
+                handle: handle(generation, ordinal),
+                cred: None,
+            });
+            ordinal
+        };
+        return Ok(snapshot(ordinal as u64, held));
+    }
     if let CrossGrant::VirtualClock(home) = g.grant {
         let ordinal = if let Some(binding) = live.takes.virtual_clocks.get(&home) {
             binding.ordinal

@@ -21,8 +21,8 @@ use cells::{Cells, cell, live, provide_port};
 #[cfg(feature = "record")]
 pub(crate) use cells::{dir_mount, live_clock};
 
-#[cfg(all(test, feature = "record"))]
-pub(crate) use cells::parked_dir_nexts;
+#[cfg(feature = "record")]
+pub(crate) use cells::{dir_crossable, parked_dir_nexts, retire_dir_next};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
 #[cfg(feature = "record")]
@@ -30,6 +30,8 @@ pub(crate) use wake::deliver_cancel;
 use wake::{deliver, ready_all, ready_servers};
 pub(crate) mod random;
 mod replies;
+mod transport;
+pub use transport::*;
 pub(crate) mod udp;
 mod wake;
 #[cfg(all(test, feature = "record"))]
@@ -278,7 +280,7 @@ impl Port {
             return;
         }
         let (taken, file) = (call.taken, call.words[1]);
-        let key = unsafe { (*call.request).handle };
+        let key = call.source_handle;
         self.keys.remove(&key);
         if taken {
             if self.handles.remove(&file).is_some() {
@@ -427,17 +429,21 @@ unsafe fn request_bytes<'a>(data: *const u8, len: usize) -> &'a [u8] {
 /// The spare capacity a call offers for reply bytes.
 fn call_room(vocab: Vocab, words: &[u64; 11]) -> u64 {
     if vocab == Vocab::Dir {
-        return match DirOp::from_word(words[0]) {
-            Some(DirOp::Read | DirOp::NextEntries) => words[2],
-            Some(DirOp::Mkdtemp | DirOp::ReadAt | DirOp::Mkstemp) => words[3],
-            _ => 0,
-        };
+        return dir_room(words);
     }
     match (vocab, words[0]) {
         (Vocab::Exec, exec::RECV) => words[2].min(words[3]),
         (Vocab::Net, NET_RECV | NET_RESOLVE | NET_HELLO | SERVED_DATAGRAM_RECV) => words[2],
         (Vocab::Net, udp::RECV | udp::TRY_RECV) => words[2],
         (Vocab::Net, NET_VERIFY) => words[5],
+        _ => 0,
+    }
+}
+
+pub(crate) fn dir_room(words: &[u64]) -> u64 {
+    match DirOp::from_word(words[0]) {
+        Some(DirOp::Read | DirOp::NextEntries) => words[2],
+        Some(DirOp::Mkdtemp | DirOp::ReadAt | DirOp::Mkstemp) => words[3],
         _ => 0,
     }
 }
@@ -689,6 +695,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                     PortCall {
                         token,
                         request: &raw mut *request,
+                        source_handle: handle,
                         words,
                         taken: false,
                         held: false,
@@ -718,8 +725,11 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             unsafe { retire_deadline(until, token) };
         }
         (Cell::Port(port), CLOSE_CALL) => {
-            let mut p = lock(port);
             let id = request.handle;
+            #[cfg(feature = "record")]
+            let recorded =
+                crate::tape::dir_calls::recorded(&unsafe { cells::slot(state) }.provider, id);
+            let mut p = lock(port);
             if let Some(call) = p.calls.get_mut(&id) {
                 call.held = false;
             }
@@ -727,6 +737,15 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             p.prune(id);
             drop(p);
             ready_all(token);
+            #[cfg(feature = "record")]
+            if let Some(call) = recorded {
+                use hirsel_tape_format::{Args, CallAction, CallResult};
+                call.observe(
+                    CallAction::Drop,
+                    Args::Literal(vec![]),
+                    CallResult::Success(0),
+                );
+            }
         }
         (Cell::Port(port), CLOSE_SERVED) => {
             let mut p = lock(port);
@@ -988,91 +1007,6 @@ pub unsafe extern "C" fn hirsel_core_provide_stderr(
     unsafe { provide_port(context, n, Vocab::Stream, host_file::Terminal::fixed(size)) }
 }
 
-/// `provide.next(mut s) -> Option[Call[Op]] waits`: `written` 1 and `value`
-/// the new `Call` key, or `written` 0 at quiescence.
-/// # Safety
-/// Context is running and `served` is a live `Served` key.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_port_next(
-    context: *mut Context,
-    served: u64,
-    site: u64,
-) -> Outcome {
-    // SAFETY: forwarded; the port is pinned for the run.
-    unsafe {
-        let registry = &files(context).registry;
-        let (provider, handle) = registry.resolve(served);
-        let mut request = empty_request(PORT_NEXT, handle, site);
-        let mut outcome = drive(context, &provider, &mut request, None);
-        if outcome.status == 0 && outcome.written == 1 {
-            outcome.value = registry.held(provider, outcome.value, CLOSE_CALL);
-        }
-        outcome
-    }
-}
-
-/// The port, call id and port provider state a live `Call` key designates.
-unsafe fn call_of<'a>(context: *mut Context, call: u64) -> (&'a Mutex<Port>, u64, *mut u8) {
-    // SAFETY: source typing supplies a live Call.
-    unsafe {
-        let (provider, id) = files(context).registry.resolve(call);
-        let Cell::Port(port) = cell(provider.state) else {
-            unreachable!("a Call designates a port")
-        };
-        (port, id, provider.state)
-    }
-}
-
-/// A private word of a taken call's `Op`: 0 is its tag, then its fields.
-/// # Safety
-/// Context is running and `call` is a live `Call` key.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_call_word(
-    context: *mut Context,
-    call: u64,
-    i: u64,
-    _site: u64,
-) -> Outcome {
-    // SAFETY: forwarded.
-    let (port, id, _) = unsafe { call_of(context, call) };
-    Outcome {
-        value: lock(port).calls[&id]
-            .words
-            .get(i as usize)
-            .copied()
-            .unwrap_or(0),
-        ..Outcome::default()
-    }
-}
-
-/// `provide.secret(c, i)`: a SendSecret call's Secret at index `i`, narrowed
-/// to the stream's name, as a new designation charged to the server's limit
-/// (error tag 2 and the room, from which it raises Capacity). Any other call,
-/// or an index past the call's secrets, fails the server.
-/// # Safety
-/// Context is running and `call` is a live `Call` key.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_call_secret(
-    context: *mut Context,
-    call: u64,
-    i: u64,
-    site: u64,
-) -> Outcome {
-    // SAFETY: forwarded.
-    unsafe {
-        let (port, id, _) = call_of(context, call);
-        let secret = lock(port).calls[&id]
-            .secret
-            .as_ref()
-            .and_then(|secrets| secrets.get(i as usize).cloned());
-        let Some(secret) = secret else {
-            causes::record(&mut *context, cause::Cause::fail(Default::default(), site));
-            return Outcome::CANCELLED;
-        };
-        hirsel_rt_host::secret::designate(context, secret)
-    }
-}
-
 /// A Capacity refusal of `requested` room bytes: error tag 1, `written` the
 /// bytes available, from which the server raises Capacity (MEM-21).
 fn refused(requested: u64, available: u64) -> Outcome {
@@ -1082,316 +1016,6 @@ fn refused(requested: u64, available: u64) -> Outcome {
         written: available,
         ..Outcome::default()
     }
-}
-
-/// `provide.fill(mut s, mut c, b)`: stage the first bytes of `b` in the room,
-/// at most what the call's `room` still offers; returns how many it took. A
-/// room too short for them raises Capacity in the server.
-/// # Safety
-/// Context is running, `served` a live `Served` key, `call` a live `Call` key
-/// and `b` a live Bytes carrier.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_port_fill(
-    context: *mut Context,
-    served: u64,
-    call: u64,
-    b: *const Buffer,
-    _site: u64,
-) -> Outcome {
-    // SAFETY: forwarded.
-    unsafe {
-        let (port, id, state) = call_of(context, call);
-        let (own, root) = files(context).registry.resolve(served);
-        let mut p = lock(port);
-        let vocab = p.vocab;
-        let c = &p.calls[&id];
-        if own.state != state || root != p.root || c.finished || c.answer.is_some() {
-            return Outcome::default();
-        }
-        let bytes = request_bytes((*b).data, (*b).len);
-        let offered = call_room(vocab, &c.words).saturating_sub(c.staged.len() as u64);
-        let take = offered.min(bytes.len() as u64);
-        let available = p.room - p.used;
-        if take > available {
-            return refused(take, available);
-        }
-        p.used += take;
-        let c = p.calls.get_mut(&id).expect("live call");
-        c.staged.extend_from_slice(&bytes[..take as usize]);
-        Outcome {
-            value: take,
-            ..Outcome::default()
-        }
-    }
-}
-
-/// `provide.reply`'s commit: settle the call with the reply's tag and words
-/// and ready its caller. `value` 1 is Withdrawn: the call was settled first,
-/// or its caller has a cancellation pending that it observes (NOTES 16). A
-/// `Call` of another port is consumed as a dropped one and withdrawn (NOTES
-/// 20). A reply that does not answer the call's operation, or names an id it
-/// may not issue, settles the caller as sealed and fails the server (`Fail`);
-/// a new handle the room cannot hold is a Capacity refusal.
-/// # Safety
-/// Context is running, `served` is a live `Served` key and `call` a live
-/// `Call` key, consumed here.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn hirsel_core_port_reply(
-    context: *mut Context,
-    served: u64,
-    call: u64,
-    tag: u64,
-    w0: u64,
-    w1: u64,
-    w2: u64,
-    w3: u64,
-    w4: u64,
-    w5: u64,
-    site: u64,
-) -> Outcome {
-    let w = [w0, w1, w2, w3, w4, w5];
-    // SAFETY: forwarded; the Call's carrier is consumed, never closed.
-    let (registry, (provider, id)) = unsafe {
-        let registry = &files(context).registry;
-        (registry, registry.take_held(call))
-    };
-    // SAFETY: the run pins the port.
-    let Cell::Port(port) = (unsafe { cell(provider.state) }) else {
-        unreachable!("a Call designates a port")
-    };
-    let withdrawn = Outcome {
-        value: 1,
-        ..Outcome::default()
-    };
-    let mut p = lock(port);
-    if let Some(call) = p.calls.get_mut(&id) {
-        call.held = false;
-    }
-    let (own, root) = registry.resolve(served);
-    let foreign =
-        own.state != provider.state || root != p.root || id < p.first_call || p.withdrawn.is_some();
-    let notice = !foreign && is_notice(p.vocab, p.calls[&id].words[0]);
-    if notice {
-        // A Released notice needs no reply; `Done` acknowledges it.
-        p.prune(id);
-        if tag == R_DONE {
-            return Outcome::default();
-        }
-        drop(p);
-        // SAFETY: the server's running context records its failure.
-        unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
-        return Outcome::CANCELLED;
-    }
-    let live = p
-        .calls
-        .get(&id)
-        .is_some_and(|call| !call.finished && call.answer.is_none());
-    if foreign || !live || tasks::call_cancelled(p.calls[&id].token) {
-        let token = if foreign { p.close_call(id) } else { None };
-        p.free_staged(id);
-        p.prune(id);
-        drop(p);
-        ready_all(token);
-        return withdrawn;
-    }
-    let unix = if p.vocab == Vocab::Net {
-        // SAFETY: a live call's request stays pinned until it settles.
-        UnixOperation::describe(unsafe { (*p.calls[&id].request).operation })
-            .map(|op| unix_reply(op.reply))
-    } else {
-        None
-    };
-    let Some(outcome) = answer(&p, &p.calls[&id], unix.map(|(reply, _)| reply), tag, w) else {
-        let token = p.close_call(id);
-        drop(p);
-        ready_all(token);
-        // SAFETY: the server's running context records its failure.
-        unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
-        return Outcome::CANCELLED;
-    };
-    let mut outcome = outcome;
-    let kind = match (p.vocab, tag) {
-        (Vocab::Dir, R_FILE) => Some(Kind::File),
-        (Vocab::Dir, R_DIR) => Some(Kind::Dir),
-        (Vocab::Dir, R_ENTRIES) => Some(Kind::Entries),
-        (Vocab::Net, R_SOCKET) => Some(Kind::Socket),
-        (Vocab::Net, R_LISTENER) => Some(Kind::Listener),
-        (Vocab::Net, tag) => unix
-            .filter(|&(reply, _)| tag == reply)
-            .and_then(|(_, kind)| kind),
-        _ => None,
-    };
-    let count = if kind.is_some() {
-        1
-    } else if (p.vocab, tag) == (Vocab::Exec, exec::STARTED) {
-        w[..4].iter().filter(|&&id| id != 0).count() as u64
-    } else if p.vocab == Vocab::Net && tag == udp::SOCKETS {
-        w[5]
-    } else {
-        0
-    };
-    let needed = count * HANDLE_ROOM;
-    let available = p.room - p.used;
-    if available < needed {
-        let token = p.close_call(id);
-        drop(p);
-        ready_all(token);
-        return refused(needed, available);
-    }
-    let mut sequence = 0..0;
-    if count != 0 {
-        let order = std::sync::atomic::Ordering::Relaxed;
-        let next_key = &registry.run_grants().next_port_key;
-        let reserved = next_key.fetch_update(order, order, |next| {
-            next.checked_add(count).filter(|end| *end <= PORT_KEYS >> 2)
-        });
-        let Ok(start) = reserved else {
-            drop(p);
-            run_stop::stop_static(b"HostHandles");
-        };
-        sequence = start..start + count;
-        p.used += needed;
-    }
-    if p.vocab == Vocab::Net && udp::operation(p.calls[&id].words[0]) {
-        return udp::reply(p, id, tag, w, outcome, sequence);
-    }
-    if let Some(kind) = kind {
-        p.handles.insert(w[0], Handle::new(kind));
-        outcome.value = p.issue_key(w[0], sequence.next().unwrap());
-    }
-    if p.vocab == Vocab::Net && matches!(tag, R_SOCKET | R_LISTENER | R_ADDRESS) {
-        // SAFETY: the unsettled IP operation pins its address output.
-        unsafe {
-            let n = (*p.calls[&id].request)
-                .path
-                .cast_mut()
-                .cast::<hirsel_rt_host::net::NetworkRequest>();
-            (*n).address = hirsel_rt_host::net::Address {
-                family: w[1] as u8,
-                hi: w[2],
-                lo: w[3],
-                port: w[4] as u16,
-            };
-        }
-    }
-    if (p.vocab, tag) == (Vocab::Exec, exec::STARTED) {
-        p.handles.insert(w[0], Handle::new(Kind::Proc));
-        outcome.value = p.issue_key(w[0], sequence.next().unwrap());
-        let mut pipes = [0; 3];
-        for (i, &pipe) in w[1..4].iter().enumerate().filter(|&(_, id)| *id != 0) {
-            let (kind, part) = if i == 0 {
-                (Kind::PipeWrite, 2)
-            } else {
-                (Kind::PipeRead, 1)
-            };
-            p.handles.insert(pipe, Handle::new(kind));
-            pipes[i] = p.issue_key(pipe, sequence.next().unwrap()) | part;
-        }
-        // SAFETY: the caller is unsettled and lends SpawnCall through delivery.
-        unsafe {
-            let request = &*p.calls[&id].request;
-            (*request.path.cast_mut().cast::<Call<SpawnCall>>())
-                .data
-                .pipes = pipes;
-        }
-    }
-    if (p.vocab, tag) == (Vocab::Net, R_SECURED) && p.calls[&id].words[0] == NET_VERIFY {
-        // The chosen protocol's index, the client's staged name and the
-        // peer digest go to the caller; the stream's write half is now live.
-        // SAFETY: the call is unsettled, so its caller's request is pinned.
-        unsafe {
-            let c = &p.calls[&id];
-            let accept = &*(*c.request)
-                .path
-                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
-            *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
-            let mut peer = [0; 32];
-            for (i, word) in w[2..6].iter().enumerate() {
-                peer[i * 8..i * 8 + 8].copy_from_slice(&word.to_be_bytes());
-            }
-            accept.deliver_client(&c.staged, &peer);
-            let key = (*c.request).handle;
-            if let Some(&h) = p.keys.get(&(key & !3)) {
-                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
-            }
-        }
-    } else if (p.vocab, tag) == (Vocab::Net, R_SECURED) {
-        // The chosen protocol and the peer digest (big-endian words) go to
-        // the caller's outputs; the stream's write half is now live.
-        // SAFETY: the call is unsettled, so its caller's request is pinned.
-        unsafe {
-            let c = &p.calls[&id];
-            let tls = &*(*c.request).path.cast::<hirsel_rt_host::tls::TlsRequest>();
-            let protocol = &mut *tls.protocol_out;
-            protocol.len = 0;
-            if w[0] == 1 {
-                let mut wire = hirsel_rt_host::tls::view_bytes(&tls.alpn);
-                for _ in 0..w[1] {
-                    wire = &wire[1 + usize::from(wire[0])..];
-                }
-                let chosen = &wire[1..1 + usize::from(wire[0])];
-                ptr::copy_nonoverlapping(chosen.as_ptr(), protocol.data, chosen.len());
-                protocol.len = chosen.len();
-            }
-            let peer = &mut *tls.peer_out;
-            for (i, word) in w[2..6].iter().enumerate() {
-                peer[i * 8..i * 8 + 8].copy_from_slice(&word.to_be_bytes());
-            }
-            let key = (*c.request).handle;
-            if let Some(&h) = p.keys.get(&(key & !3)) {
-                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
-            }
-        }
-    }
-    if (p.vocab, tag) == (Vocab::Net, R_ACCEPTED) {
-        // The chosen protocol's index goes to the caller; the stream's
-        // write half is now live.
-        // SAFETY: the call is unsettled, so its caller's request is pinned.
-        unsafe {
-            let c = &p.calls[&id];
-            let accept = &*(*c.request)
-                .path
-                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
-            *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
-            let key = (*c.request).handle;
-            if let Some(&h) = p.keys.get(&(key & !3)) {
-                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
-            }
-        }
-    }
-    let c = &p.calls[&id];
-    if !c.staged.is_empty()
-        && !((p.vocab == Vocab::Exec
-            || (p.vocab, c.words[0]) == (Vocab::Net, SERVED_DATAGRAM_RECV)
-            || (p.vocab, c.words[0]) == (Vocab::Dir, DirOp::Mkstemp.word()))
-            && outcome.error != IoError::OK)
-        && (p.vocab, c.words[0]) != (Vocab::Net, NET_VERIFY)
-    {
-        // The commit copies the staged bytes into the caller's spare
-        // capacity, which `fill` bounded by the call's room.
-        // SAFETY: the call is unsettled, so its caller's request is pinned.
-        unsafe {
-            let b = &mut (*c.request).buffer;
-            if (p.vocab, c.words[0]) == (Vocab::Net, NET_HELLO) {
-                let hello = &*(*c.request)
-                    .path
-                    .cast::<hirsel_rt_host::tls_server::HelloRequest>();
-                hello.deliver(&c.staged, outcome.value as usize);
-            } else if (p.vocab, c.words[0]) == (Vocab::Net, NET_RESOLVE) {
-                // Records become the caller's Ip elements; `answer` checked them.
-                let addresses = hirsel_core_net::ip_records(&c.staged).expect("checked records");
-                hirsel_rt_host::resolve::append(b, &addresses);
-            } else {
-                ptr::copy_nonoverlapping(c.staged.as_ptr(), b.data.add(b.len), c.staged.len());
-                b.len += c.staged.len();
-            }
-        }
-    }
-    let token = p.settle(id, outcome);
-    drop(p);
-    ready_all(token);
-    Outcome::default()
 }
 
 #[cfg(test)]

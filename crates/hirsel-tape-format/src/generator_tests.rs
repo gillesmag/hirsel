@@ -235,6 +235,9 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
 }
 
 fn args_for(opcode: u8, size: usize, entropy: &[u8]) -> Args {
+    if opcode == op::PORT_NEXT {
+        return Args::Literal(if size % 2 == 0 { vec![] } else { vec![1] });
+    }
     if opcode == op::UNIT_CANCEL {
         return Args::Literal(Vec::new());
     }

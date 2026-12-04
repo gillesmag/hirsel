@@ -9,6 +9,9 @@ pub(super) struct PortCall {
     /// The caller's request, pinned until the caller collects the outcome
     /// or its abort settles the call; read only while the call is unsettled.
     pub(super) request: *mut Request,
+    /// A tape adapter restores its own handle after issue. Settlement keeps
+    /// the provider-local handle even with the caller parked on the tape.
+    pub(super) source_handle: u64,
     /// The call's `Op` as scalars, copied at issue: tag, then fields.
     pub(super) words: [u64; 11],
     pub(super) taken: bool,

@@ -36,15 +36,65 @@ pub unsafe extern "C" fn hirsel_core_call_payload_prefix(
     // SAFETY: forwarded; an unsettled call's caller is parked, so its request
     // and the bytes it borrows are pinned.
     unsafe {
-        let (port, id, _) = call_of(context, call);
+        #[cfg(feature = "record")]
+        let recorded = {
+            use crate::tape::dir_calls;
+            let (provider, id) = files(context).registry.resolve(call);
+            let mut args = Vec::new();
+            hirsel_tape_format::put_varint(&mut args, field);
+            hirsel_tape_format::put_varint(&mut args, max);
+            hirsel_tape_format::put_varint(
+                &mut args,
+                (*out).capacity.saturating_sub((*out).len) as u64,
+            );
+            let args = hirsel_tape_format::Args::of(&args);
+            if let Some(outcome) = dir_calls::payload(&provider, id, args.clone(), field, |from| {
+                append(context, site, max, &mut *out, from)
+            }) {
+                return outcome;
+            }
+            dir_calls::recorded(&provider, id).map(|call| (call, args))
+        };
+        let (port, id, _) = transport::call_of(context, call);
         let port = lock(port);
         let c = &port.calls[&id];
-        if c.finished || c.answer.is_some() {
-            return Outcome::default();
+        let settled = c.finished || c.answer.is_some();
+        let outcome = if settled {
+            Outcome::default()
+        } else {
+            append(
+                context,
+                site,
+                max,
+                &mut *out,
+                field_bytes(port.vocab, c, field),
+            )
+        };
+        drop(port);
+        #[cfg(feature = "record")]
+        if let Some((call, args)) = recorded {
+            use hirsel_tape_format::{CallAction, CallResult};
+            let result = if settled {
+                CallResult::Settled
+            } else {
+                CallResult::Success(0)
+            };
+            call.observe(CallAction::Payload, args, result);
         }
-        let from = field_bytes(port.vocab, c, field);
-        let count = (from.len() as u64).min(max) as usize;
-        let out = &mut *out;
+        outcome
+    }
+}
+
+unsafe fn append(
+    context: *mut Context,
+    site: u64,
+    max: u64,
+    out: &mut Buffer,
+    from: &[u8],
+) -> Outcome {
+    let count = (from.len() as u64).min(max) as usize;
+    // SAFETY: the input is pinned and disjoint from the caller's writable spare.
+    unsafe {
         if out.capacity.saturating_sub(out.len) < count {
             causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
             return Outcome::CANCELLED;
