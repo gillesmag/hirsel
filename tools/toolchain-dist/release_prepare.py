@@ -30,7 +30,8 @@ def run_in(checkout, lock, *args, **kwargs):
     # A surviving command still owns the warm worktree after an interrupted coordinator.
     inherited = kwargs.pop("env", os.environ)
     env = {name: value for name, value in inherited.items()
-           if not name.startswith(("AWS_", "CLOUDFLARE_")) and name not in ("GH_TOKEN", "GITHUB_TOKEN")}
+           if not name.startswith(("AWS_", "CLOUDFLARE_", "HIRSEL_CONFIG_"))
+           and name not in ("GH_TOKEN", "GITHUB_TOKEN")}
     return subprocess.run(args, cwd=checkout, pass_fds=(lock,), check=True, env=env, **kwargs)
 
 
@@ -157,6 +158,10 @@ def build_candidate(queue, directory, request, lock):
     started = time.monotonic()
     proven = gates(directory, request, x86, lock)
     cache = queue.directory / "archives"
+    if (directory / X86).is_dir():
+        # A resumed generation may have retained outputs while its checkout
+        # moved on. The sealer still needs projections for this exact source.
+        run_in(x86, lock, sys.executable, "tools/buck2/prepare.py")
     with ThreadPoolExecutor(max_workers=2) as pool:
         x86_build = pool.submit(build_one, directory, request, x86, X86, lock, cache)
         arm_build = pool.submit(build_one, directory, request, arm, ARM, lock, cache)

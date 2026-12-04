@@ -6,8 +6,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
-from product import installer, load
 from release_record import check, sha
 
 TARGETS = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu')
@@ -64,6 +64,7 @@ def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, a
 
 def qualify(checkout, targets, tag, commit, work, release, *, rolling, invoke=None, asset_digests=None):
     """Qualify the same sealed inventory for every host in its candidate record."""
+    invoke = invoke or partial(run_at, checkout)
     assets = {path.name for path in release.iterdir()}
     if asset_digests is None:
         asset_digests = {name: sha(release / name) for name in assets}
@@ -71,15 +72,14 @@ def qualify(checkout, targets, tag, commit, work, release, *, rolling, invoke=No
         check(asset_digests.keys() == assets, "completed host outputs differ from their build inventories")
         asset_digests = dict(asset_digests)
     if not rolling:
-        workers = {target: load()['hosts'][target] for target in targets}
         script = release / 'install.sh'
-        script.write_text(installer(workers, tag, release))
+        with script.open('wb') as stream:
+            invoke(sys.executable, TOOLS / 'product.py', 'installer', tag, release, '--linux', stdout=stream)
         asset_digests[script.name] = sha(script)
     (release / 'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n'
                                              for name, digest in sorted(asset_digests.items())))
     candidate = work / 'candidate'
     first = work / targets[0] / 'fault-worker'
-    invoke = invoke or partial(run_at, checkout)
     invoke(TOOLS / 'candidate', 'build', tag, commit, release, first, candidate,
            *[arg for target in targets for arg in ('--host', target)])
     sealed = (candidate / 'candidate.json').read_bytes()
