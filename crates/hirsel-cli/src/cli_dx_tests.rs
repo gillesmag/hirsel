@@ -219,6 +219,49 @@ fn inspect_reads_a_local_toolchain_package_archive() {
 }
 
 #[test]
+fn type_repairs_are_suggested_for_the_matching_refusals() {
+    use hirsel_native_fixtures::PackageLaw;
+
+    let law = PackageLaw::new();
+    let check = |source: &str| {
+        law.library(".", "example.com/repair", "1.0.0", source, "");
+        let (status, stdout, stderr) = law.run(&["check", "."]);
+        (status, format!("{stdout}\n{stderr}"))
+    };
+    let (status, output) = check("pub type SplitError = SplitOverflow");
+    assert_ne!(status, Some(0), "{output}");
+    assert!(
+        output.contains("If you meant a single variant, write `SplitOverflow()`."),
+        "{output}"
+    );
+    for source in [
+        "pub type SplitError = (SplitOverflow)",
+        "pub fn split(value: SplitOverflow) { }",
+    ] {
+        let (status, output) = check(source);
+        assert_ne!(status, Some(0), "{output}");
+        assert!(
+            !output.contains("If you meant a single variant"),
+            "{output}"
+        );
+    }
+    for source in [
+        "pub type SplitError = SplitOverflow()",
+        "pub type SplitOverflow = u64\npub type SplitError = SplitOverflow",
+        "pub fn add(left: u64, right: u32) -> u64 { left + int.widen(right) }",
+    ] {
+        let (status, output) = check(source);
+        assert_eq!(status, Some(0), "{output}");
+    }
+    let (status, output) = check("pub fn add(left: u64, right: u32) -> u64 { left + right }");
+    assert_ne!(status, Some(0), "{output}");
+    assert!(output.contains("Use `int.widen(...)`"), "{output}");
+    let (status, output) = check("pub fn add(left: u32, right: u64) -> u32 { left + right }");
+    assert_ne!(status, Some(0), "{output}");
+    assert!(!output.contains("Use `int.widen(...)`"), "{output}");
+}
+
+#[test]
 fn manifest_test_startup_guides_grant_configuration() {
     use hirsel_native_fixtures::PackageLaw;
 

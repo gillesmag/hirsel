@@ -542,11 +542,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (rt, rv) = self.operand(r, (t != ERROR).then(|| expect(t)).flatten());
         if rt != t && ![NEVER, ERROR].contains(&rt) && t != ERROR {
             let (op, a, b) = (self.token_text(n), self.shown(t), self.shown(rt));
-            let message = if matches!(op, "<<" | ">>" | "<<=" | ">>=") {
-                format!("`{a}` {op} `{b}`; a shift count has the shifted value's type")
-            } else {
-                format!("`{a}` {op} `{b}`")
-            };
+            let mut message = format!("`{a}` {op} `{b}`");
+            if matches!(op, "<<" | ">>" | "<<=" | ">>=") {
+                message.push_str("; a shift count has the shifted value's type");
+            }
+            if rt == scalar(Scalar::U32) && t == scalar(Scalar::U64) {
+                message.push_str(". Use `int.widen(...)` to convert the right operand to `u64`");
+            }
             self.refuse_compared_at("LANG-21", self.op_span(n), b, a, message);
             return None;
         }

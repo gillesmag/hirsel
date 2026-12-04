@@ -153,10 +153,9 @@ fn pair(take p: Piece) -> (Rc[Piece], Rc[Piece]) {
 fn f(take s: String) -> String { let t = s; s }           // refused: OWN-5, s was moved
 ```
 
-A counted payload is immutable except through `rc.with_unique` and `arc.with_unique`, so
-sharing is safe. A scoped value cannot sit in an own type's field, enter a collection, or
-return past what it reads. That makes an opaque scoped type a permission that lasts one call:
-see [Authorization with proofs](https://github.com/hirsel-lang/hirsel/blob/main/docs/COOKBOOK.md#8-authorization-with-proofs).
+A counted payload is immutable except through `rc.with_unique` and `arc.with_unique`.
+Scoped values cannot enter owned fields or collections, or outlive what they borrow.
+Opaque scoped types can grant [permission for one call](https://github.com/hirsel-lang/hirsel/blob/main/docs/COOKBOOK.md#8-authorization-with-proofs).
 
 ## 5. Views, `mut` and `take`
 
@@ -170,13 +169,14 @@ fn use_all(take xs: List[u64]) { let n = len(xs); add(mut xs, n); eat(take xs) }
 ```
 ```hirsel
 fn eat(take xs: List[u64]) {}
-fn f(take xs: List[u64]) { eat(xs) }                      // refused: OWN-7, moving place needs take xs
+fn f(take xs: List[u64]) { eat(xs) } // refused: OWN-7, needs take xs
+fn add(mut xs: List[u64]) {}
+fn g(mut xs: List[u64]) { add(xs) } // refused: OWN-7, needs mut xs
 ```
 
-Write `take` when moving from a place of a moving type; pass a fresh value bare. A view is
-read-only and lasts for a lexical extent: to the end of its block when bound by `let`, of
-its arm or loop body when bound by a pattern, and of its statement as a temporary. While it
-lives, nothing may write the place it views:
+Use `take` to move from a place. Pass fresh values bare. A read-only view lasts to the end
+of its `let` block, pattern arm or loop body, or its statement if temporary. It prevents
+writes to the place while it lives.
 
 ```hirsel
 type Inbox { items: List[String] }

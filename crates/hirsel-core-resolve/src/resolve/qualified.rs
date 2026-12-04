@@ -203,6 +203,16 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
             self.site(n),
             format!("name `{path}` was not found"),
         );
+        let root = self.item.root;
+        if self.item.tree.node(root).kind == NodeKind::TypeDecl
+            && self.item.tree.node(n).kind == NodeKind::TypePath
+            && self.children(root).contains(&n)
+            && path_tokens(self.item, n).count() == 1
+        {
+            refusal.message.push_str(&format!(
+                ". If you meant a single variant, write `{path}()`."
+            ));
+        }
         if let Some((token, scope)) = lookup {
             if matches!(
                 scope,
