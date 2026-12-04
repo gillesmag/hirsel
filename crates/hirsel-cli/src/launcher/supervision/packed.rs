@@ -416,14 +416,6 @@ impl ChildSupervisor {
             .ok()
     }
 
-    pub(in crate::launcher) fn packed_publication_pending(&self, child: &Child) -> bool {
-        self.pack.as_ref().is_some_and(|pack| {
-            pack.relays
-                .iter()
-                .any(|relay| &relay.child == child && relay.command == HostCommand::Published)
-        })
-    }
-
     /// Order the step `command` names from the pack host: for Stage, the
     /// registration of `image` on the child's Execution; for Published, its
     /// publication. The command reaches the child when the host reports the step.

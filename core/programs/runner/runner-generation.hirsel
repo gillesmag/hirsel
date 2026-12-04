@@ -14,6 +14,7 @@ type SessionGeneration[G: send]: send {
     pool: SessionPool[WireSession[G]],
     allocate: own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
+    site_lookup: Option[AssetLookup],
 }
 
 type StagedGeneration[G: send, H: shareable + inert + send]: send {
@@ -32,7 +33,7 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
     deadline: u64,
     answer: Sender[Result[u64, GenerationRefusal]],
     // The host sends here once it published the checkout and routes.
-    published: Receiver[()],
+    published: Receiver[Sender[()]],
 }
 
 // The head's ends: candidates arrive on `staged`, and the activated generation's
@@ -49,6 +50,7 @@ type Generations[G: send, H: shareable + inert + send]: send {
 type GenerationRetire[G: send]: send {
     handle: u64,
     sessions: Option[SessionGeneration[G]],
+    applied: Option[Sender[()]],
 }
 
 // What the publisher takes at a switch: the activated generation's Registry, and the
@@ -64,10 +66,11 @@ type PublisherGenerations[G: send, H: shareable + inert + send] = Receiver[Box[P
 // Closes the replaced generation's sessions, which release it after the last one
 // ends; with no session pool it is released now.
 fn retire_generation[G: send](take retire: GenerationRetire[G]) waits {
-    let GenerationRetire(handle: handle, sessions: take serving) = take retire
+    let GenerationRetire(handle, sessions: take serving, applied: take applied) = take retire
     match take serving {
-        Some(SessionGeneration(pool: take pool, allocate: take allocate, generation: generation)) =>
-            regenerate_sessions(pool, take allocate, generation, handle),
+        Some(SessionGeneration(pool: take pool, allocate: take allocate, generation,
+            site_lookup)) => regenerate_sessions(pool, take allocate, generation, handle,
+            site_lookup, take applied),
         None => release_bindings(handle),
     }
 }
@@ -191,7 +194,7 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             let _ = channel.try_send(answer, Ok(version))
             // The host's dispatch finds this generation only after it published the
             // checkout and routes. No Registry moves and no write resumes before that.
-            if let Error(_) = channel.receive(published) {
+            let Ok(take applied) = channel.receive(published) else {
                 return Error(Lost)
             }
             head.r = take next
@@ -200,7 +203,7 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             // takes the Registry before the wake that follows it, then the sessions
             // retire the replaced generation.
             let retired = GenerationRetire(handle: replace(mut state.serving, handle),
-                sessions: take serving)
+                sessions: take serving, applied: Some(take applied))
             match channel.send(ports.publisher,
                 box.new(PublisherGeneration(registry: take queries, retire: take retired))) {
                 Ok(()) => {
@@ -237,7 +240,7 @@ type StageRequest: send {
     activation: u64,
     predecessor: Bytes,
     pause_ms: u64,
-    published: Receiver[()],
+    published: Receiver[Sender[()]],
     answer: Sender[HostReply],
 }
 
@@ -279,7 +282,8 @@ fn install_refusal(problem: OpenError) -> InstallRefusal {
 // waits for the host's publication; it carries the candidate's Describe.
 fn stage_candidate[G: send, H: shareable + inert + send](take activation: ServingActivation[G, H],
     take image: ReleaseImage, expected: (u64, u64), version: u64, take predecessor: Bytes,
-    pause_ms: u64, take published: Receiver[()], take ports: StagePorts[G, H]) -> HostReply waits {
+    pause_ms: u64, take published: Receiver[Sender[()]], take ports: StagePorts[G, H]) ->
+    HostReply waits {
     let ServingActivation(n_place: registered_under, handle: handle, registries: take registries,
         ..) = take activation
     let StagePorts(staged: take staged, head: take head, pool: take serving_pool, schema: schema,
@@ -306,9 +310,10 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
         return PlaceRefused("StageBusy")
     }
     // Activation versions only grow, so each switched generation gets its own stamp.
+    let site_lookup = serving.site_lookup
     let sessions = SessionGeneration(pool: take pool,
         allocate: wire_allocator_at(take serving, n_place, version + 1u64, Some(take launch)),
-        generation: version + 1u64)
+        generation: version + 1u64, site_lookup)
     let (answer, verdict): (Sender[Result[u64, GenerationRefusal]], Receiver[Result[u64,
         GenerationRefusal]]) = channel.new(1u64)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), pause_ms)

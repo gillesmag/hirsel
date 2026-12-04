@@ -86,6 +86,7 @@ fn parse_decimal(take input: String) -> Result[Result[u64, numbers.numbers.Decim
 }
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
+    runner.site_assets(mut registry, asset)
     runner.transact_emitting_recovered(mut registry, code.describe(toggle),
         runner.EventLimits(count: 1u32, byte_count: 4096u64), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut registry, board_feed(), query_slots()?, 1048576u64, runner.DEFAULT_STEPS)?
@@ -208,7 +209,8 @@ fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
 fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
     take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session.site = Some(std.wsock.Site(dir: web, path: "dist", find: asset, sdk: true))
+    session.site = Some(
+        runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
     runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
         n_place: N_PLACE, schema: code.describe(schema), session: session,

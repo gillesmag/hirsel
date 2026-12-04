@@ -437,7 +437,7 @@ fn host_reader(take reader: HostReader) -> () waits {
     let mut exported: Option[store.Exported] = None
     let mut approval: Option[(Bytes, Settlement)] = None
     // Held from a stage's durable answer until the host reports its publication.
-    let mut publishing: Option[Sender[()]] = None
+    let mut publishing: Option[Sender[Sender[()]]] = None
     let mut accepted = false
     let mut replace_front = false
     while let Some(take delivery) = read_next(mut input, maximum, replace_front) {
@@ -543,10 +543,17 @@ fn host_reader(take reader: HostReader) -> () waits {
                 None => return,
             },
             HostPublished => {
-                if let Some(take publish_to) = replace(mut publishing, None) {
-                    let _ = channel.send(publish_to, ())
+                let Some(take publish_to) = replace(mut publishing, None) else {
+                    continue
                 }
-                continue
+                let (done, applied): (Sender[()], Receiver[()]) = channel.new(1u64)
+                if let Error(_) = channel.send(publish_to, take done) {
+                    return
+                }
+                if let Error(_) = channel.receive(applied) {
+                    return
+                }
+                PlacePublished
             },
             HostAbort(attempt, retry_of) => {
                 let releasing = match exported {
@@ -813,8 +820,8 @@ fn decode_row_command(body: Bytes) -> Option[RowCommand] {
 
 fn host_stage_command(life: Sender[LifeEvent], revision: Bytes, digest: Bytes, target: String,
     store_hi: u64, store_lo: u64, activation: u64, predecessor: Bytes, pause_ms: u64,
-    mut publishing: Option[Sender[()]]) -> Option[HostReply] waits {
-    let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)
+    mut publishing: Option[Sender[Sender[()]]]) -> Option[HostReply] waits {
+    let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
     let (reply_to, replied): (Sender[HostReply], Receiver[HostReply]) = channel.new(1u64)
     let asked = StageRequest(image: ReleaseImage(revision: clone(revision), digest: clone(digest),
         target: string.from(target)), store: (store_hi, store_lo), activation: activation,
@@ -879,3 +886,4 @@ pub type HostReply: codec + send =
     | PlaceCutover(Bytes, CutoverAnswer)
     | PlaceDrained
     | PlaceArchivePolicy(Result[store.ArchivePolicyReceipt, String])
+    | PlacePublished

@@ -13,6 +13,18 @@ pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
 // pool's small inbox.
 const CREDIT_RETURN_BATCH: u64 = 64u64
 
+pub type AssetLookup = fn(Bytes) -> Option[std.wsock.Asset]
+
+pub type SiteLookup: send = FixedLookup(AssetLookup) | RegisteredLookup
+
+/// The serving factory grants the directory. A registered lookup follows the active Registry.
+pub type SiteMount: send {
+    dir: Dir,
+    path: String,
+    sdk: bool,
+    lookup: SiteLookup,
+}
+
 pub type WireConfig: send {
     /// Shared backing for admitted grants and pooled session work. The session task checks Place and session room before raising a grant.
     n_pool: u64,
@@ -26,7 +38,7 @@ pub type WireConfig: send {
     n_service: u64,
     n_relay: u64,
     room_policy: RoomPolicy,
-    site: Option[std.wsock.Site],
+    site: Option[SiteMount],
     /// Room handles the Place grants its own tasks (RUNNER-SPEC §4 "In-process members").
     local_members: u64
 }
@@ -430,6 +442,7 @@ type SessionAllocator[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
     retired: u64,
+    site_lookup: Option[AssetLookup],
 }
 
 // Where the head leaves an activated generation's allocator for the Place's session
@@ -448,10 +461,11 @@ fn copy_session_pool[C: send](pool: SessionPool[C]) -> SessionPool[C] {
 // has ended; a session task that is gone holds none, so the generation is released
 // here.
 fn regenerate_sessions[C: send](pool: SessionPool[C], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16], generation: u64, retired: u64) waits {
+    take ServiceAllocation) -> Result[ServicePlan, u16], generation: u64, retired: u64,
+    site_lookup: Option[AssetLookup], take applied: Option[Sender[()]]) waits {
     if let Ok(()) = channel.send(pool.to,
-        SessionAllocator(allocate: take allocate, generation: generation, retired: retired)) {
-        if let Ok(()) = channel.send(pool.wake, Regenerated) {
+        SessionAllocator(allocate: take allocate, generation, retired, site_lookup)) {
+        if let Ok(()) = channel.send(pool.wake, Regenerated(take applied)) {
             return
         }
     }
@@ -461,13 +475,13 @@ fn regenerate_sessions[C: send](pool: SessionPool[C], take allocate: own[send] f
 // Takes the activated generation's allocator. Returns its stamp and the handle of
 // the generation it replaced.
 fn shared_regenerate[C: send](mut shared: WireShared[C], from: Receiver[SessionAllocator[C]]) ->
-    Option[(u64, u64)] {
-    let Ok(SessionAllocator(allocate: take next, generation: generation, retired: retired)) =
+    Option[(u64, u64, Option[AssetLookup])] {
+    let Ok(SessionAllocator(allocate: take next, generation, retired, site_lookup)) =
         channel.try_receive(from) else {
         return None
     }
     shared.allocate = take next
-    Some((generation, retired))
+    Some((generation, retired, site_lookup))
 }
 
 resource type CreditEpoch: send {

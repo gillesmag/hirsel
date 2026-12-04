@@ -186,6 +186,7 @@ pub(crate) enum HostReply {
     Cutover(Vec<u8>, CutoverAnswer),
     Drained,
     ArchivePolicy(Result<crate::operator::ArchivePolicyReceipt, String>),
+    Published,
 }
 
 pub(crate) use super::places::InstallRefusal;

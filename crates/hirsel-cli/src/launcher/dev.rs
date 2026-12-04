@@ -969,6 +969,10 @@ impl Packed {
         loop {
             for event in self.events() {
                 match event {
+                    Event::Placed(c, HostReply::Published) if c == child => {
+                        self.images.retain(digest);
+                        return Ok(());
+                    }
                     Event::Placed(c, HostReply::Refused(why)) if c == child => {
                         return Err(io::Error::other(why));
                     }
@@ -979,13 +983,11 @@ impl Packed {
                     _ => {}
                 }
             }
-            if !self.launcher.supervisor.packed_publication_pending(&child) {
-                self.images.retain(digest);
-                return Ok(());
-            }
             let left = deadline.saturating_duration_since(Instant::now());
             if stopped() || left.is_zero() {
-                return Err(io::Error::other("the pack host did not publish the stage"));
+                return Err(io::Error::other(
+                    "the Place did not acknowledge publication",
+                ));
             }
             self.launcher.wait_turn(Some(self.timing.poll.min(left)))?;
         }

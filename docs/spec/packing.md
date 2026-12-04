@@ -1325,7 +1325,9 @@ nothing gets `PlaceInstallRefused(InstallPlace)`.
 After `PlaceStaged` the head keeps the fence and keeps dispatching to the
 predecessor until the host sends `HostPublished`. The host sends it after it
 published the checkout and routes. Only then does the head move its Registry, the
-publisher and the session pool to the candidate and resume writes. A host that is
+publisher and the session pool to the candidate and resume writes. Runner replies
+`PlacePublished` once the session task has taken the new allocator and site lookup.
+Dev uses that reply to report activation. A host that is
 lost between the answer and `HostPublished` ends the head; the next open reads the
 durable activation. `HostPublished` with no installed candidate is ignored.
 
@@ -1345,7 +1347,10 @@ Runner retires the predecessor once nothing can call it. The head and the publis
 have moved to the candidate, and every session bound to the predecessor has ended: a
 switch lets each such session finish its granted jobs and send their replies, then
 closes it with 1012, and its client says Hello again to the candidate. A granted job
-that outlives its deadline ends by that deadline. The session task then calls
+that outlives its deadline ends by that deadline. A site mount can take its asset
+lookup from the active registration. The serving factory owns the directory grant,
+and each admitted static exchange keeps the lookup it started with until its task
+ends. The session task then calls
 `release_bindings` with the predecessor's handle. The Execution stops listing the
 draining generation and marks its lease retired, and the host drops that lease and
 frees the predecessor's table and image at its next order. Until then the head holds

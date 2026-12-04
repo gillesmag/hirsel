@@ -336,6 +336,7 @@ impl Wire for HostReply {
                 answer.put(w);
             }
             Self::Drained => w.u32(21),
+            Self::Published => w.u32(23),
             Self::ArchivePolicy(result) => {
                 w.u32(22);
                 match result {
@@ -420,6 +421,7 @@ impl Wire for HostReply {
                 1 => Err(r.string()?),
                 _ => return Err(malformed("archive policy result tag")),
             }),
+            23 => Self::Published,
             _ => return Err(malformed("host reply tag")),
         })
     }

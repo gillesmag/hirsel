@@ -323,6 +323,7 @@ fn switch(install: &Path, work: &Path) {
                 };
                 assert!(!retired(held));
                 send(&mut head, HostCommand::Published);
+                assert_eq!(reply(&mut head), HostReply::Published);
                 let deadline = Instant::now() + wait;
                 while !retired(&host.places[&child]) {
                     assert!(

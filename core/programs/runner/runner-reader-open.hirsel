@@ -43,9 +43,10 @@ pub fn serve_reader_wire[G: send, H: shareable + inert + send](take listener: Pl
         clock: time, limit: sessions, room_owner_bytes: 0u64,
         bind_owner_bytes: bind_owner_bytes(binding), proxies: list.new(),
         publisher: share_post(publisher_to), inbox: take inbox, to: take to, only: None)
-    serve_rows(take transport, None, make, wire_allocator(take entries, n_place), None, None, fn(
-        mut _row: WireRow[WireSession[G]]) -> () {}, fn(mut _row: WireRow[WireSession[G]],
-        take _stored: ()) {}, true)
+    let site_lookup = entries.site_lookup
+    serve_rows(take transport, None, make, wire_allocator(take entries, n_place), None, None,
+        site_lookup, fn(mut _row: WireRow[WireSession[G]]) -> () {}, fn(mut _row: WireRow[
+        WireSession[G]], take _stored: ()) {}, true)
 }
 
 fn reader_relay_funding(frame: u64) -> u64 noalloc {

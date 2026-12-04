@@ -120,7 +120,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let current = answer == Current || answer == FutureBookmark
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     if routed {
-        config.site = Some(std.wsock.Site(dir: d, path: "site", find: protocol_asset, sdk: false))
+        config.site = Some(
+            SiteMount(dir: d, path: "site", sdk: false, lookup: FixedLookup(protocol_asset)))
     }
     // One session's work fits a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, 3145728u64)

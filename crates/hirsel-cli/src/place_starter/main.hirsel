@@ -67,6 +67,7 @@ fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, tak
 
 fn register(mut entries: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(),
     runner.RegisterError] {
+    runner.site_assets(mut entries, asset)
     runner.allow_bucket_cutover(mut entries)
     runner.transact_emitting_recovered(mut entries, code.describe(write_note),
         runner.EventLimits(count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
@@ -182,7 +183,7 @@ fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Rando
     runner.MainError] {
     let selected = runner.launch_selection(args) ?=> Usage
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session.site = Some(std.wsock.Site(dir: web, path: "dist", find: asset, sdk: true))
+    session.site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
     Ok(runner.PlaceSetup(startup: None,
         backing: runner.managed_backing(directory, runner.managed_seat_defaults()),
         sizes: store.default_settings(), selection: take selected, place: code.describe(register),

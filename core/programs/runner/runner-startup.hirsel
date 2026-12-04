@@ -440,6 +440,7 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
     let plan = fold_rooms(head)
     let mut publisher_owner = task_projection(head, plan)
     let mut sessions = task_projection(head, plan)
+    sessions.site_lookup = replace(mut head.site_lookup, None)
     let CapturedRows(take rows) = replace(mut head.slots, TaskRows(plan, list.new())) else {
         fail("runner: registration already transferred")
     }

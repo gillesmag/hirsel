@@ -310,6 +310,99 @@ fn address<'a>(output: &'a str, prefix: &str) -> &'a str {
         .0
 }
 
+#[test]
+fn dev_serves_new_mapped_asset_after_edit() {
+    let law = PackageLaw::new();
+    let cli = starter(&law);
+    let dev = start_dev(&law, cli("dev"), false);
+    let output = fs::read_to_string(&dev.output).unwrap();
+    let public = address(&output, PUBLIC);
+    let status = |verb: &str, args: &[&str]| {
+        let output = cli(verb).args(args).arg("--json").output().unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", dev.log());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let initial = status("status", &["--context", "dev", "--ready"]);
+    let mut generation = initial["result"]["active"]["generation"].clone();
+    assert!(generation.is_string(), "{initial}");
+
+    let bytes = b"new file from this dev session\n\x00\xff";
+    let replacement = b"replacement file\n\xff\x00";
+    fs::write(law.path("app/web/dist/mapped.txt"), bytes).unwrap();
+    fs::write(law.path("app/web/dist/replacement.txt"), replacement).unwrap();
+    fs::write(law.path("app/web/dist/unmapped.txt"), b"private sibling\n").unwrap();
+
+    let source = law.path("app/main.hirsel");
+    let text = fs::read_to_string(&source).unwrap();
+    let routes = "    let assets =";
+    assert_eq!(text.matches(routes).count(), 1);
+    let request = |path: &str, code: &str, expected: Option<&[u8]>| {
+        let mut client = TcpStream::connect(public).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            client,
+            "GET {path} HTTP/1.1\r\nHost: {public}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).unwrap();
+        let separator = response.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+        let (head, body) = response.split_at(separator.expect("HTTP response headers") + 4);
+        let head = std::str::from_utf8(head).unwrap();
+        assert!(
+            head.starts_with(&format!("HTTP/1.1 {code} ")),
+            "{path}: {head}"
+        );
+        if let Some(expected) = expected {
+            assert_eq!(body, expected, "{path}");
+        }
+    };
+
+    for (file, expected) in [
+        (Some("mapped.txt"), Some(bytes.as_slice())),
+        (Some("replacement.txt"), Some(replacement.as_slice())),
+        (None, None),
+    ] {
+        let edited = match file {
+            Some(file) => text.replace(
+                routes,
+                &format!(
+                    concat!(
+                        "    if path == b\"/mapped.txt\" {{\n",
+                        "        return Some(std.wsock.Asset(name: \"{}\", content_type: \"text/plain\"))\n",
+                        "    }}\n{}",
+                    ),
+                    file, routes,
+                ),
+            ),
+            None => text.clone(),
+        };
+        let mut save = tempfile::NamedTempFile::new_in(law.path("app")).unwrap();
+        save.write_all(edited.as_bytes()).unwrap();
+        save.persist(&source).unwrap();
+
+        // `dev wait` selects the saved source edit and returns its terminal receipt.
+        let updated = status("dev", &["wait"]);
+        assert_eq!(updated["result"]["state"], "Activated", "{updated}");
+        assert!(updated["result"]["attempted"]["edit"].is_string());
+        let next = &updated["result"]["active"]["generation"];
+        assert!(next.is_string(), "{updated}");
+        assert_ne!(*next, generation);
+        generation = next.clone();
+
+        request(
+            "/mapped.txt",
+            if expected.is_some() { "200" } else { "404" },
+            expected,
+        );
+        request("/unmapped.txt", "404", None);
+        request("/replacement.txt", "404", None);
+    }
+    dev.stop();
+}
+
 pub(super) fn fixture_command(fixture: &super::Fixture, verb: &str) -> Command {
     let mut command = Command::new(&fixture.compiler);
     command

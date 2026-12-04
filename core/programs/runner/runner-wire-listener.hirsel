@@ -17,7 +17,7 @@ type ServeInput: send =
     | CreditsBack(List[CreditRelease])
     | ServeStart
     | ServeWake
-    | Regenerated
+    | Regenerated(Option[Sender[()]])
     | RowRenewed(u64)
     | ServeRetire
     | OpeningWorkers(Sender[u64])
@@ -497,10 +497,11 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
         Some(sink) => Some(ServeWakePhase(sink, note: note_wake_phase)),
         None => None,
     }
+    let site_lookup = registered.site_lookup
     let served = serve_rows(take transport, Some(ServeDrain(events: take events,
         head: channel.sender(head_to), replace_front, window: take drain, status: take status,
         idle: idle, first_write: take first_write, report: report, wake_phase, measure_charge)),
-        make, wire_allocator(take registered, n_place), take sessions, take announce,
+        make, wire_allocator(take registered, n_place), take sessions, take announce, site_lookup,
         wire_park_service, resume, false)
     if let Some(take driver) = take limiter {
         let _ = task.join(take driver)
@@ -541,8 +542,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     make: scoped[view] fn(bool) -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
     take announce: Option[Sender[SessionPool[C]]]) -> Result[u64, std.wsock.Error] waits {
-    serve_rows(take seed, take lifecycle, make, take allocate, take sessions, take announce, fn(
-        mut _row: WireRow[C]) -> () {}, fn(mut _row: WireRow[C], take _stored: ()) {}, false)
+    serve_rows(take seed, take lifecycle, make, take allocate, take sessions, take announce, None,
+        fn(mut _row: WireRow[C]) -> () {}, fn(mut _row: WireRow[C], take _stored: ()) {}, false)
 }
 
 type ServeRowOp =
@@ -580,7 +581,7 @@ type ServeRowReply =
     | RowMeasured(u64, bool)
     | RowIds(List[u64])
     | RowRemoved(Option[(u64, Option[WireRetirement])])
-    | RowRegenerated(Option[(u64, Map[u64, ()])])
+    | RowRegenerated(Option[(u64, Map[u64, ()], Option[AssetLookup])])
 
 fn serve_row_count(take reply: ServeRowReply) -> u64 {
     let RowCount(count) = take reply else {
@@ -617,7 +618,8 @@ fn serve_row_removed(take reply: ServeRowReply) -> Option[(u64, Option[WireRetir
     take removed
 }
 
-fn serve_row_regenerated(take reply: ServeRowReply) -> Option[(u64, Map[u64, ()])] {
+fn serve_row_regenerated(take reply: ServeRowReply) -> Option[(u64, Map[u64, ()], Option[
+    AssetLookup])] {
     let RowRegenerated(take switched) = take reply else {
         fail("runner: unexpected row op reply")
     }
@@ -884,9 +886,9 @@ fn serve_rows_front_traffic(take frame: Box[FrontIn], front_taken: Sender[()],
 }
 
 fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], take sessions: Option[
-    SessionOwners], step_ops: scoped fn(FrontFence, take ServeRowOp, mut ServeDeadlines,
-    mut ServeDeadlines, mut Deque[ServeInput], mut Deque[u64]) -> Result[ServeRowReply,
-    std.wsock.Error] waits) -> Result[u64, std.wsock.Error] waits {
+    SessionOwners], initial_lookup: Option[AssetLookup], step_ops: scoped fn(FrontFence,
+    take ServeRowOp, mut ServeDeadlines, mut ServeDeadlines, mut Deque[ServeInput], mut Deque[
+    u64]) -> Result[ServeRowReply, std.wsock.Error] waits) -> Result[u64, std.wsock.Error] waits {
     let mut session_owners = take sessions
     let ServeTransport(listener: take listener, config: config, tasks: tasks, clock: time,
         limit: limit, inbox: take inbox, to: take to, only: only, ..) = take seed
@@ -1002,6 +1004,7 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
         after_rows - after_seats, after_seats - after_due, after_due - after_tables]
     let mut wall_alarm: Option[(u64, Task[()])] = None
     let mut site_workers: Map[u64, Task[()]] = map.new()
+    let mut site_lookup = initial_lookup
     let mut refusing: Map[u64, Task[()]] = map.new()
     let mut serial = 0u64
     let mut abandoned = 0u64
@@ -1141,10 +1144,23 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
                 let _ = channel.try_send(reply, (place_charge_free(), table_charge, owner_count,
                     quiet))
             },
-            Regenerated => if let Some((retired, take holding)) = serve_row_regenerated(step_ops(
-                front_fence, RegenerateRows, mut due, mut wall_due, mut effects, mut ready)?) {
-                renewing = Some((retired, take holding))
+            Regenerated(take applied) => if let Some((retired, take holding,
+                lookup)) = serve_row_regenerated(step_ops(front_fence, RegenerateRows, mut due,
+                mut wall_due, mut effects, mut ready)?) {
+                let mut holders = take holding
+                if let Some(SiteMount(lookup: RegisteredLookup, ..)) = view config.site {
+                    // This task admits exchanges and switches their lookup in the same loop.
+                    // Every existing site task still owns the replaced generation's code.
+                    for (id, _) in site_workers {
+                        map.insert(mut holders, id, ())
+                    }
+                }
+                site_lookup = lookup
+                renewing = Some((retired, take holders))
                 renew_settle(mut renewing, None)
+                if let Some(take done) = take applied {
+                    let _ = channel.try_send(done, ())
+                }
             },
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             CheckServeIdle => if let Some(control) = lifecycle {
@@ -1292,7 +1308,6 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
             },
             RowEnded(id, count) => {
                 abandoned += count
-                renew_settle(mut renewing, Some(id))
                 if let Some((front, take retirement)) = serve_row_removed(step_ops(front_fence,
                     RemoveOwner(id), mut due, mut wall_due, mut effects, mut ready)?) {
                     let _ = map.remove(mut seats, front)
@@ -1331,6 +1346,7 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
                 if let Some(take handle) = map.remove(mut refusing, id) {
                     let _ = task.join(take handle)
                 }
+                renew_settle(mut renewing, Some(id))
             },
             Arrived(take envelope, at, acknowledge) => {
                 if let Some(ServeWakePhase(sink, note)) = first_dispatch {
@@ -1414,8 +1430,9 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
                                 continue
                             }
                             let job = SiteExchange(exchange: take exchange, pending: take wire_slot,
-                                config: clone(config.socket), site: clone(files), clock: time,
-                                control: owner_control(lifecycle, id, to), report: match lifecycle {
+                                config: clone(config.socket), site: mounted_site(files,
+                                site_lookup), clock: time, control: owner_control(lifecycle, id,
+                                to), report: match lifecycle {
                                 Some(life) => life.report,
                                 None => None
                             }, completion: take completion)
@@ -1457,9 +1474,9 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
 fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
     make: scoped[view] fn(bool) -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
-    take announce: Option[Sender[SessionPool[C]]], park_service: scoped[view] fn(mut WireRow[C]) ->
-    S, resume_service: scoped[view] fn(mut WireRow[C], take S), one_read: bool) -> Result[u64,
-    std.wsock.Error] waits {
+    take announce: Option[Sender[SessionPool[C]]], site_lookup: Option[AssetLookup],
+    park_service: scoped[view] fn(mut WireRow[C]) -> S, resume_service: scoped[view] fn(mut WireRow[
+    C], take S), one_read: bool) -> Result[u64, std.wsock.Error] waits {
     let hooked = option.is_some(sessions)
     let config: WireConfig = clone(seed.config)
     let window = seed.window
@@ -1535,8 +1552,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 }
                 Ok(RowMeasured(list.len(owners.rows), quiet))
             },
-            RegenerateRows => if let Some((generation, retired)) = shared_regenerate(mut shared,
-                regenerated) {
+            RegenerateRows => if let Some((generation, retired, lookup)) = shared_regenerate(
+                mut shared, regenerated) {
                 let mut holding: Map[u64, ()] = map.new()
                 seat_walk(owners, scoped fn(id: u64, owner_task: SessionTask[C, S]) {
                     if owner_task.seated {
@@ -1544,7 +1561,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                         deque.push_back(mut effects, RowNudge(id, Renew(generation)))
                     }
                 })
-                Ok(RowRegenerated(Some((retired, take holding))))
+                Ok(RowRegenerated(Some((retired, take holding, lookup))))
             } else {
                 Ok(RowRegenerated(None))
             },
@@ -1704,7 +1721,22 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             },
         }
     }
-    serve_rows_loop(take seed, lifecycle, take sessions, step_ops)
+    serve_rows_loop(take seed, lifecycle, take sessions, site_lookup, step_ops)
+}
+
+fn no_site_asset(_path: Bytes) -> Option[std.wsock.Asset] {
+    None
+}
+
+fn mounted_site(mount: SiteMount, registered: Option[AssetLookup]) -> std.wsock.Site {
+    let find = match mount.lookup {
+        FixedLookup(find) => find,
+        RegisteredLookup => match registered {
+            Some(find) => find,
+            None => no_site_asset,
+        },
+    }
+    std.wsock.Site(dir: mount.dir, path: string.from(mount.path), find, sdk: mount.sdk)
 }
 
 fn owner_control(lifecycle: Option[ServeDrain], id: u64, to: Sender[ServeInput]) -> Option[

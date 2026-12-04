@@ -71,7 +71,7 @@ fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext
     TriggerLawTables]]], head_to: Sender[HeadInput], store_id: (u64, u64), activation: u64,
     take predecessor: Bytes, revision: u8, take pool: Option[SessionPool[WireSession[
     TriggerContext]]], place: StaticFn[fn(mut Registry[TriggerContext, TriggerLawTables]) -> Result[
-    (), RegisterError]]) -> (HostReply, Bytes, Sender[()]) waits {
+    (), RegisterError]]) -> (HostReply, Bytes, Sender[Sender[()]]) waits {
     let n_place = 1048576u64
     let image = ReleaseImage(revision: trigger_scan_law_bytes(32u64, revision),
         digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())
@@ -85,7 +85,7 @@ fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext
         template: take template, rooms: rooms, registries: ServingRegistries(head: take head,
         publisher: result.unwrap(placed(place, n_place)),
         sessions: result.unwrap(placed(place, n_place)), handle: 0u64))
-    let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
     let reply = stage_candidate(take candidate, take image, store_id, activation, take predecessor,
         5000u64, take published, StagePorts(staged: channel.sender(to),
         head: channel.sender(head_to), pool: take pool, schema: code.describe(trigger_law_schema),
@@ -316,7 +316,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     // This write of the replaced generation arrives after the durable activation
     // and before the publication.
     let crossing = generation_law_send(head_to, birth, 7u64, clone(old_key), 17u64)
-    result.unwrap(channel.send(publish_to, ()))
+    let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
+    result.unwrap(channel.send(publish_to, take applied))
     if option.is_some(generation_law_returned(generation_law_outcome(take crossing))) {
         fail("the replaced generation ran a write that arrived during the cut")
     }
@@ -331,12 +332,16 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     // The head wakes the session task once the allocator is in its slot.
     loop {
         match channel.receive(serve_inbox) {
-            Ok(Regenerated) => break,
+            Ok(Regenerated(Some(take done))) => {
+                let _ = shared_regenerate(mut shared, regenerated)
+                result.unwrap(channel.send(done, ()))
+                break
+            },
             Ok(_) => (),
             Error(_) => fail("the head did not hand the sessions the activated generation"),
         }
     }
-    let _ = shared_regenerate(mut shared, regenerated)
+    result.unwrap(channel.receive(did_apply))
     let (take replaced, closed) = generation_law_request(shared, take waiting)
     if closed != Some(1012u16) {
         fail("a session of the replaced generation stayed open")
@@ -451,7 +456,8 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let PlaceStaged(_, _) = switched else {
         fail("the head refused the staged generation")
     }
-    result.unwrap(channel.send(publish_to, ()))
+    let (applied, _did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
+    result.unwrap(channel.send(publish_to, take applied))
     result.unwrap(channel.send(head_to, HeadClose))
     loop {
         match next_life_event(events) {
@@ -560,7 +566,7 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     let mut next = result.unwrap(placed(code.describe(generation_law_queries), 1048576u64))
     result.unwrap(bind_query_slots(mut next, h))
     result.unwrap(channel.send(next_to, box.new(PublisherGeneration(registry: take next,
-        retire: GenerationRetire(handle: 0u64, sessions: None)))))
+        retire: GenerationRetire(handle: 0u64, sessions: None, applied: None)))))
     result.unwrap(send_input(to, Regenerate))
     result.unwrap(send_input(to, Subscribed(l, 2u32, law_caller(l),
         query_key(code.describe(generation_law_second_row)), no_arg())))
@@ -694,8 +700,8 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     let _ = clock.idle(mut timer)
     let next = wire_allocator_at(result.unwrap(placed(code.describe(regen_law_place), 1048576u64)),
         1048576u64, 1u64, None)
-    retire_generation(GenerationRetire(handle: handle,
-        sessions: Some(SessionGeneration(pool: take pool, allocate: take next, generation: 1u64))))
+    retire_generation(GenerationRetire(handle: handle, sessions: Some(SessionGeneration(
+        pool: take pool, allocate: take next, generation: 1u64, site_lookup: None)), applied: None))
     let _ = clock.idle(mut timer)
     if adopted_law_reply(handle, 0u64) != 14u64 {
         fail("the pool released the replaced generation while its granted job ran")
