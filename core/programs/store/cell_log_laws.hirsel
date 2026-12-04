@@ -43,23 +43,23 @@ fn malformed_descriptor(wire: Bytes) -> bool {
 fn cell_descriptor_cases() -> bool {
     let empty = page_layout.empty(0, 0, Collection)
     let empty_wire = descriptor_fixture(3, 2, 0, 0, 0)
-    if !valid_descriptor(empty_wire) || result.unwrap(failure_result_from_rep(pages.cell_record(
-        empty, None))) != empty_wire {
+    if !valid_descriptor(empty_wire) || result.unwrap(
+        failure_result_from_rep(pages.cell_record(empty, None))) != empty_wire {
         return false
     }
     let spilled = descriptor_fixture(3, 2, 9, 1, 334)
     if !valid_descriptor(spilled) || !malformed_descriptor(descriptor_fixture(3, 2, 9, 2, 334)) {
         return false
     }
-    let sizes: Inline[(u64, u64), 3] =[(2, 78), (255, 326), (256, 326)]
+    let sizes: Inline[(u64, u64), 3] = [(2, 78), (255, 326), (256, 326)]
     for (width, charge) in sizes {
         let mut wire = descriptor_fixture(3, 2 + width, 0, 1, charge)
         let ilen: u16 = int.truncate(width)
         list.set_word_le(mut wire, 56, ilen)
         {
             let value = list.slice(wire, 58, 58 + width)
-            if !valid_descriptor(wire) || result.unwrap(failure_result_from_rep(pages.cell_record(
-                empty, Some(value)))) != wire {
+            if !valid_descriptor(wire) || result.unwrap(
+                failure_result_from_rep(pages.cell_record(empty, Some(value)))) != wire {
                 return false
             }
         }
@@ -86,13 +86,13 @@ fn log_descriptor_cases() -> bool {
     let mut wire = descriptor_fixture(4, 16, 0, 0, 0)
     list.set_word_le(mut wire, 56, 257u64)
     list.set_word_le(mut wire, 64, 257u64)
-    if !valid_descriptor(wire) || result.unwrap(failure_result_from_rep(pages.log_record(empty, 257,
-        257, ResidentMemory))) != wire {
+    if !valid_descriptor(wire) || result.unwrap(
+        failure_result_from_rep(pages.log_record(empty, 257, 257, ResidentMemory))) != wire {
         return false
     }
     wire[53] = 1
-    if !valid_descriptor(wire) || result.unwrap(failure_result_from_rep(pages.log_record(empty, 257,
-        257, ResidentTiered))) != wire {
+    if !valid_descriptor(wire) || result.unwrap(
+        failure_result_from_rep(pages.log_record(empty, 257, 257, ResidentTiered))) != wire {
         return false
     }
     list.set_word_le(mut wire, 64, 258u64)
@@ -153,7 +153,7 @@ fn collection_catalog_cases() -> bool {
 }
 
 fn cell_log_frame_case() -> bool {
-    let trim_array: Inline[u8, 42] =[
+    let trim_array: Inline[u8, 42] = [
         3,
         0,
         0,
@@ -211,20 +211,23 @@ fn cell_log_frame_case() -> bool {
     }
     let mut payload: Bytes = list.new()
     list.fill(mut payload, 20, 0u8)
-    let sections: Inline[u8, 6] =[2, 0, 2, 0, 0, 0]
+    let sections: Inline[u8, 6] = [2, 0, 2, 0, 0, 0]
     for byte in sections {
         list.push(mut payload, byte)
     }
     list.append(mut payload, trims)
     // Section 1.8: issuer, subject length and subject, then two BE u64s.
-    let reply_header: Inline[u8, 13] =[1, 1, 0, 0, 0, 1, 19, 0, 0, 0, 0, 1, b's']
+    let reply_header: Inline[u8, 13] = [1, 1, 0, 0, 0, 1, 19, 0, 0, 0, 0, 1, b's']
     for byte in reply_header {
         list.push(mut payload, byte)
     }
     list.put_word_be(mut payload, 1u64)
     list.put_word_be(mut payload, 2u64)
-    list.put_word_le(mut payload, 41u32)
+    // AH3: position, digest, one byte of reply allowance, and an empty entry key.
+    list.put_word_le(mut payload, 53u32)
     list.fill(mut payload, 40, 0u8)
+    list.put_word_le(mut payload, 1u64)
+    list.put_word_le(mut payload, 0u32)
     list.push(mut payload, 2u8)
     let frame_ops = result.unwrap(journal_decode_commit("frame", payload))
     let stream = StreamKey(caller: Caller(issuer: 0, subject: clone(string.as_bytes("s"))),
@@ -289,9 +292,10 @@ fn cell_law_commit[V: inert](mut db: Db, c: Cell[V], value: V) -> Result[Ticket,
 
 fn cell_law_nested(mut db: Db, target: Cell[Bytes], head_value: Bytes, outer_value: Bytes,
     expect_overrun: bool) -> Result[Ticket, Error] waits {
-    let outcome = run(mut db, None, (copy_env(target), failure_result_from_rep(types.copied(
-        head_value))?, failure_result_from_rep(types.copied(outer_value))?, expect_overrun), fn(
-        mut tx: Tx, env: (Cell[Bytes], Bytes, Bytes, bool)) -> Result[(), Error] {
+    let outcome = run(mut db, None, (copy_env(target), failure_result_from_rep(
+        types.copied(head_value))?, failure_result_from_rep(types.copied(outer_value))?,
+        expect_overrun), fn(mut tx: Tx, env: (Cell[Bytes], Bytes, Bytes, bool)) -> Result[(),
+        Error] {
         let c = view env.0
         let a = view env.1
         let b = view env.2
@@ -303,8 +307,9 @@ fn cell_law_nested(mut db: Db, target: Cell[Bytes], head_value: Bytes, outer_val
                 rollback_writes_on_error(mut middle, scoped fn(mut inner: Tx) -> Result[(), Error] {
                     cell_set(mut inner, c, a)
                 })?
-                cell_law_require(cell_fetch(middle, c)? == Some(failure_result_from_rep(
-                    types.copied(a))?), "reverted middle value")?
+                cell_law_require(
+                    cell_fetch(middle, c)? == Some(failure_result_from_rep(types.copied(a))?),
+                    "reverted middle value")?
                 // Unbounded: runs until the step bound stops it.
                 loop forever {}
             })
@@ -319,8 +324,9 @@ fn cell_law_nested(mut db: Db, target: Cell[Bytes], head_value: Bytes, outer_val
                 rollback_writes_on_error(mut middle, scoped fn(mut inner: Tx) -> Result[(), Error] {
                     cell_set(mut inner, c, a)
                 })?
-                cell_law_require(cell_fetch(middle, c)? == Some(failure_result_from_rep(
-                    types.copied(a))?), "reverted middle value")
+                cell_law_require(
+                    cell_fetch(middle, c)? == Some(failure_result_from_rep(types.copied(a))?),
+                    "reverted middle value")
             })?
             cell_law_require(cell_fetch(tx, c)? == Some(failure_result_from_rep(types.copied(a))?),
                 "folded outer value")
@@ -352,8 +358,9 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let size = file_end(db)
     let _ = cell_law_nested(mut db, cell, a, b, false)?
     cell_law_require(file_end(db) == size, "net-zero cell has no op")?
-    cell_law_require(pages.tree_stamp(snapshot(db).roots.collections) == pages.tree_stamp(
-        from.roots.collections), "net-zero cell stamp")?
+    cell_law_require(
+        pages.tree_stamp(snapshot(db).roots.collections) == pages.tree_stamp(from.roots.collections),
+        "net-zero cell stamp")?
     cell_law_require(list.len((changes(cell_reader, from, snapshot(db))?).rows) == 0,
         "net-zero cell diff")?
     let held_a = snapshot(db)
@@ -369,7 +376,7 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let _ = checkpoint(mut db)?
     cell_law_require(db.accounting.resident == baseline + 270, "same pinned cell version")?
     let key = failure_result_from_rep(catalog.prefix(cell.binding.id))?
-    let sizes: Inline[u64, 6] =[255, 257, 256, 1025, 256, 255]
+    let sizes: Inline[u64, 6] = [255, 257, 256, 1025, 256, 255]
     for width in sizes {
         let value = cell_law_value(width - 6, 9)
         let old = snapshot(db)
@@ -406,8 +413,9 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     close(take db)?
     let reopened = open_funded(tasks, dir, c, r, options)?
     let reopened_reader = reader(reopened, 0)?
-    cell_law_require(cell_get(reopened_reader, snapshot(reopened), cell)? == Some(cell_law_value(
-        249, 9)), "inline cell replay")?
+    cell_law_require(
+        cell_get(reopened_reader, snapshot(reopened), cell)? == Some(cell_law_value(249, 9)),
+        "inline cell replay")?
     let Some(held) = pinned(reopened, "same-a") else {
         return Error(Missing("cell pin after replay"))
     }
@@ -494,8 +502,8 @@ fn append_fill_law(s: Snapshot, id: u32) -> Result[(), Error] {
     let root_image = page_layout.image_of(root)
     // Stored 30-byte values, 4 bytes of slots and suffix length, 3 bytes of
     // value tag and length, and (8 - prefix) bytes of sequence suffix.
-    let counts: Inline[u64, 4] =[106, 106, 104, 1]
-    let starts: Inline[u64, 4] =[0, 106, 212, 316]
+    let counts: Inline[u64, 4] = [106, 106, 104, 1]
+    let starts: Inline[u64, 4] = [0, 106, 212, 316]
     cell_law_require(page_layout.level(root_image) == 1 && page_layout.count(root_image) == 4,
         "append branch shape")?
     for slot in 0u64 .. 4 {
@@ -700,22 +708,24 @@ fn log_diff_pages(r: Reader, a: Snapshot, b: Snapshot, id: u32) -> Result[(), Er
     let high = publish_law_key(id, 5)
     let limit = Limits(rows: 2, byte_limit: 24)
     let page = changes_page(r, Some(clone(a)), b, low, high, limit)?
-    cell_law_require(list.len(page.trimmed) == 1 && list.len(page.changes) == 0 && list.len(
-        page.bounds) == 0, "clipped span page")?
+    cell_law_require(
+        list.len(page.trimmed) == 1 && list.len(page.changes) == 0 && list.len(page.bounds) == 0,
+        "clipped span page")?
     cell_law_require(page.trimmed[0].lo == low && page.trimmed[0].hi == publish_law_key(id, 3),
         "clipped span endpoints")?
     cell_law_require(page.next == Some(publish_law_key(id, 4)), "resume at insertion")?
     let rest = changes_page(r, Some(clone(a)), b, option.unwrap(clone(page.next)), high, limit)?
     cell_law_require(list.len(rest.changes) == 1 && list.len(rest.trimmed) == 0 && rest.next ==
         None, "resume excludes returned span")?
-    let inside = changes_page(r, Some(clone(a)), b, low, publish_law_key(id, 2), Limits(rows: 1,
-        byte_limit: 1))?
+    let inside = changes_page(r, Some(clone(a)), b, low, publish_law_key(id, 2),
+        Limits(rows: 1, byte_limit: 1))?
     cell_law_require(list.len(inside.trimmed) == 1 && inside.trimmed[0].hi == publish_law_key(id,
         2) && inside.next == None, "oversize first span inside range")?
-    let bounds_page = changes_page(r, Some(clone(a)), b, failure_result_from_rep(catalog.prefix(
-        id))?, high, Limits(rows: 1, byte_limit: 4))?
-    cell_law_require(list.len(bounds_page.bounds) == 1 && bounds_page.next == Some(publish_law_key(
-        id, 0)), "bounds precedes span")?
+    let bounds_page = changes_page(r, Some(clone(a)), b,
+        failure_result_from_rep(catalog.prefix(id))?, high, Limits(rows: 1, byte_limit: 4))?
+    cell_law_require(
+        list.len(bounds_page.bounds) == 1 && bounds_page.next == Some(publish_law_key(id, 0)),
+        "bounds precedes span")?
     Ok(())
 }
 
@@ -751,8 +761,8 @@ fn log_changes_and_tail_window(c: Clock) -> Result[(), Error] waits {
     if let Some(_) = next_span_change(reading, mut span_reader)? {
         return Error(Missing("duplicate streamed cell"))
     }
-    let mut backwards = failure_result_from_rep(read.reverse_byte_cursor(snapshot(
-        db).roots.collections, cell_low, cell_high))?
+    let mut backwards = failure_result_from_rep(
+        read.reverse_byte_cursor(snapshot(db).roots.collections, cell_low, cell_high))?
     let Some((reverse_key, _)) = failure_result_from_rep(catalog.next_bytes(mut backwards))? else {
         return Error(Missing("inline cell on reverse lower bound"))
     }
@@ -886,8 +896,8 @@ fn log_retain_sweep(c: Clock) -> Result[(), Error] waits {
 fn collection_descriptor_invalid_residency() -> Result[(), Error] {
     let mut wire = descriptor_fixture(1, 0, 0, 0, 0)
     wire[53] = 2
-    match failure_result_from_rep(pages.page_result(page_layout.decode(descriptor_page(wire),
-        CollectionMap))) {
+    match failure_result_from_rep(
+        pages.page_result(page_layout.decode(descriptor_page(wire), CollectionMap))) {
         Error(Corrupt(Fault(why: Malformed, ..))) => Ok(()),
         _ => Error(Missing("collection descriptor residency refusal")),
     }
@@ -919,8 +929,8 @@ fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) 
 
 fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V], mode: page_descriptor.Residency,
     next_id: u64) -> Result[(), Error] waits {
-    let Some(rows) = pages.collection_by_key(s.roots.collections, failure_result_from_rep(
-        catalog.prefix(seq.rows.id))?) else {
+    let Some(rows) = pages.collection_by_key(s.roots.collections,
+        failure_result_from_rep(catalog.prefix(seq.rows.id))?) else {
         fail("sequence Snapshot lost its row descriptor")
     }
     if rows.residency != mode {
@@ -1003,8 +1013,8 @@ fn seq_bad_counter_cases(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] wa
         let malformed = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
             Error] {
             let bad = failure_result_from_rep(types.copied(b"\x00\x00\x01"))?
-            failure_result_from_rep(txn.stage_cell(mut draft.inner, handle.counter.id, Some(
-                take bad)))?
+            failure_result_from_rep(
+                txn.stage_cell(mut draft.inner, handle.counter.id, Some(take bad)))?
             if let Error(Corrupt(Fault(why: Malformed, ..))) = put_next(mut draft, handle,
                 50) {} else {
                 fail("malformed counter reached allocation")
