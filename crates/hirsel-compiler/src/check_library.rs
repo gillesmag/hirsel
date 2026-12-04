@@ -4,7 +4,7 @@
 //! descriptors, bounded binary length-delimited stdin request, bounded RFC 8785
 //! JSON stdout reply, and bounded stderr diagnostics.
 
-use crate::{Caps, Limit, Refusal, Service, host, unavailable, worker};
+use crate::{Caps, Limit, Refusal, Service, host, supervise, worker};
 use hirsel_core_ids::{ContentHash, PackageId};
 use serde::de::{self, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 
 /// Internal worker entry recognized by the driver and its contract evaluator.
 pub const WORKER_ARG: &str = "__check-library";
+pub(crate) mod staged;
 pub mod wire;
 use sha2::{Digest, Sha256};
 pub use wire::canonical_json;
@@ -326,27 +327,26 @@ pub fn parse_digest(text: &str) -> Option<ContentHash> {
 }
 
 fn validate_input_limits(
-    request: &CheckLibraryRequest<'_>,
+    head_len: u64,
+    closure: impl ExactSizeIterator<Item = u64>,
+    history: &[HistoryRow],
     caps: CheckLibraryCaps,
 ) -> Result<(), Refusal> {
-    let head_len = request.content.len() as u64;
     if caps.max_raw_content_bytes > caps.max_total_content_bytes
         || head_len > caps.max_raw_content_bytes
         || caps.max_history_metadata_bytes < 4
     {
         return Err(Refusal::Limit(Limit::Input));
     }
-    let packages = request
-        .closure
+    let packages = closure
         .len()
         .checked_add(1)
         .ok_or(Refusal::Limit(Limit::Input))?;
-    if packages > caps.max_packages || request.closure.len() > u32::MAX as usize {
+    if packages > caps.max_packages || closure.len() > u32::MAX as usize {
         return Err(Refusal::Limit(Limit::Input));
     }
     let mut total_content = head_len;
-    for entry in request.closure {
-        let len = entry.content.len() as u64;
+    for len in closure {
         if len > caps.max_raw_content_bytes {
             return Err(Refusal::Limit(Limit::Input));
         }
@@ -357,11 +357,11 @@ fn validate_input_limits(
             return Err(Refusal::Limit(Limit::Input));
         }
     }
-    if request.history.len() > u32::MAX as usize {
+    if history.len() > u32::MAX as usize {
         return Err(Refusal::Limit(Limit::Input));
     }
     let mut history_bytes = 4u64;
-    for row in request.history {
+    for row in history {
         if row.origin.len() > u32::MAX as usize
             || row.identity.len() > u32::MAX as usize
             || row.version.len() > u32::MAX as usize
@@ -400,7 +400,27 @@ pub(super) fn run_cancellable(
     cancelled: &AtomicBool,
 ) -> Result<CheckedLibrary, Refusal> {
     // 1. Validate all input caps before taking a seat, allocating, or spawning.
-    validate_input_limits(request, caps)?;
+    validate_input_limits(
+        request.content.len() as u64,
+        request
+            .closure
+            .iter()
+            .map(|entry| entry.content.len() as u64),
+        request.history,
+        caps,
+    )?;
+    run_wire(service, request.root, caps, cancelled, |writer| {
+        write_wire_request(writer, request, caps)
+    })
+}
+
+fn run_wire(
+    service: &Service,
+    root: ContentHash,
+    caps: CheckLibraryCaps,
+    cancelled: &AtomicBool,
+    write: impl FnOnce(&mut supervise::Input<'_>) -> std::io::Result<()> + Send,
+) -> Result<CheckedLibrary, Refusal> {
     let id_line_len = wire::ID_PREFIX.len() + 65;
     let tag_len = [
         UNSUPPORTED_PREFIX,
@@ -430,7 +450,7 @@ pub(super) fn run_cancellable(
         caps.diagnostics_bytes.saturating_add(id_line_len + tag_len),
         cancelled,
         true,
-        |writer| write_wire_request(writer, request, caps),
+        write,
     )?;
 
     let compiler_id = stderr_bytes
@@ -489,7 +509,7 @@ pub(super) fn run_cancellable(
         .map_err(|error| Refusal::Internal(format!("worker reply is not UTF-8: {error}")))?;
     let mut checked: CheckedLibrary = serde_json::from_str(text)
         .map_err(|error| Refusal::Internal(format!("malformed worker reply: {error}")))?;
-    let expected_root = request.root.to_string();
+    let expected_root = root.to_string();
     if checked.root != expected_root {
         return Err(Refusal::Internal(format!(
             "worker reply root {} does not match requested root {expected_root}",

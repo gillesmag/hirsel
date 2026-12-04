@@ -47,13 +47,14 @@ fn hcl2_sources_frame_exact_package_lengths_and_history() {
         (b"abcde".as_slice(), b"XYZ".as_slice(), None),
     ] {
         let mut wire = Vec::new();
-        let result = write_wire_sources(
+        let result = write_wire_packages(
             &mut wire,
             make(head_root, 5, head),
             [make(child_root, 3, child)].into_iter(),
-            &history,
             caps,
-        );
+            |writer, package| package.write(writer, false),
+        )
+        .and_then(|()| write_wire_history(&mut wire, &history));
         if let Some(kind) = expected {
             assert_eq!(result.unwrap_err().kind(), kind);
             assert!(matches!(

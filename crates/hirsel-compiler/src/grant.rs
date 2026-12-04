@@ -7,8 +7,10 @@ use crate::{
 };
 use hirsel_core_ids::ContentHash;
 
+use crate::check_library::staged;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
@@ -101,7 +103,40 @@ impl Designation {
             }
             return Ok(());
         }
-        admit(Input(input), self.bounds).map_err(refusal)
+        admit(Input(input), self.bounds, false)
+            .map(|_| ())
+            .map_err(refusal)
+    }
+
+    /// Validate and price the queued metadata, its decoded form, and one receive block.
+    pub fn admit_library_input(&self, input: &[u8]) -> Result<u64, (u64, Vec<u8>)> {
+        let decoded = admit(Input(input), self.bounds, true).map_err(refusal)?;
+        (input.len() as u64)
+            .checked_add(decoded)
+            .and_then(|bytes| bytes.checked_add(staged::CHUNK_BYTES as u64))
+            .ok_or_else(|| refusal(Refusal::Limit(Limit::Input)))
+    }
+
+    /// Drive an admitted manifest and the queue-owned receive socket to the worker.
+    pub fn run_library_input_admitted(
+        &self,
+        input: &[u8],
+        socket: UnixStream,
+        cancelled: &AtomicBool,
+    ) -> (u64, Vec<u8>) {
+        if let Err(answer) = self.admit_library_input(input) {
+            return answer;
+        }
+        let Some(manifest) = Input(input).manifest() else {
+            return refusal(invalid_library_request());
+        };
+        let checked = self
+            .service()
+            .map_err(crate::unavailable)
+            .and_then(|bound| {
+                staged::run(&bound.service, self.bounds, manifest, socket, cancelled)
+            });
+        check_reply(checked, self.bounds)
     }
 
     /// Dispatch the private, length-delimited core.compiler row.
@@ -176,10 +211,14 @@ impl Designation {
 struct Input<'a>(&'a [u8]);
 
 impl<'a> Input<'a> {
-    fn count(&mut self) -> Option<usize> {
+    fn word(&mut self) -> Option<u64> {
         let (bytes, rest) = self.0.split_first_chunk::<8>()?;
         self.0 = rest;
-        usize::try_from(u64::from_le_bytes(*bytes)).ok()
+        Some(u64::from_le_bytes(*bytes))
+    }
+
+    fn count(&mut self) -> Option<usize> {
+        usize::try_from(self.word()?).ok()
     }
 
     fn bytes(&mut self) -> Option<&'a [u8]> {
@@ -212,20 +251,51 @@ impl<'a> Input<'a> {
             root: self.digest()?,
         })
     }
+
+    fn extent(&mut self) -> Option<staged::Extent> {
+        Some(staged::Extent {
+            root: self.digest()?,
+            length: self.word()?,
+        })
+    }
+
+    fn manifest(mut self) -> Option<staged::Manifest> {
+        let head = self.extent()?;
+        let packages = self.count()?;
+        let mut closure = Vec::with_capacity(packages);
+        for _ in 0..packages {
+            closure.push(self.extent()?);
+        }
+        let rows = self.count()?;
+        let mut history = Vec::with_capacity(rows);
+        for _ in 0..rows {
+            history.push(self.history()?);
+        }
+        Some(staged::Manifest {
+            head,
+            closure,
+            history,
+        })
+    }
+}
+
+fn invalid_library_request() -> Refusal {
+    Refusal::Rejected("invalid library request or digest".into())
 }
 
 // Guest framing uses u64 lengths and textual digests. Charge the history in
 // the worker's representation (u32 lengths, binary digest) before owning text.
-fn admit(mut input: Input<'_>, caps: CheckLibraryCaps) -> Result<(), Refusal> {
-    let invalid = || Refusal::Rejected("invalid library request or digest".into());
+fn admit(mut input: Input<'_>, caps: CheckLibraryCaps, staged: bool) -> Result<u64, Refusal> {
+    let invalid = invalid_library_request;
     let limit = || Refusal::Limit(Limit::Input);
     let mut remaining = caps.max_total_content_bytes;
     let mut charge_entry = |input: &mut Input<'_>| -> Result<(), Refusal> {
-        let root = input.bytes().ok_or_else(invalid)?;
-        if root.len() != 64 {
-            return Err(invalid());
-        }
-        let bytes = input.bytes().ok_or_else(invalid)?.len() as u64;
+        admit_root(input, staged)?;
+        let bytes = if staged {
+            input.word().ok_or_else(invalid)?
+        } else {
+            input.bytes().ok_or_else(invalid)?.len() as u64
+        };
         if bytes > caps.max_raw_content_bytes {
             return Err(limit());
         }
@@ -248,23 +318,44 @@ fn admit(mut input: Input<'_>, caps: CheckLibraryCaps) -> Result<(), Refusal> {
     if rows as u64 > metadata / 44 {
         return Err(limit());
     }
+    let text_room = metadata - rows as u64 * 44;
     for _ in 0..rows {
         metadata = metadata.checked_sub(44).ok_or_else(limit)?;
         for _ in 0..3 {
-            let n = input.bytes().ok_or_else(invalid)?.len();
+            let bytes = input.bytes().ok_or_else(invalid)?;
+            let n = bytes.len();
             if n > u32::MAX as usize {
                 return Err(limit());
             }
             metadata = metadata.checked_sub(n as u64).ok_or_else(limit)?;
+            if staged && std::str::from_utf8(bytes).is_err() {
+                return Err(invalid());
+            }
         }
-        if input.bytes().ok_or_else(invalid)?.len() != 64 {
-            return Err(invalid());
-        }
+        admit_root(&mut input, staged)?;
     }
     if !input.0.is_empty() {
         return Err(invalid());
     }
-    Ok(())
+    if !staged {
+        return Ok(0);
+    }
+    (count as u64)
+        .checked_mul(size_of::<staged::Extent>() as u64)
+        .and_then(|extent_bytes| {
+            extent_bytes.checked_add((rows as u64).checked_mul(size_of::<HistoryRow>() as u64)?)
+        })
+        .and_then(|rows| rows.checked_add(text_room - metadata))
+        .ok_or_else(limit)
+}
+
+fn admit_root(input: &mut Input<'_>, staged: bool) -> Result<(), Refusal> {
+    let valid = if staged {
+        input.digest().is_some()
+    } else {
+        input.bytes().is_some_and(|root| root.len() == 64)
+    };
+    valid.then_some(()).ok_or_else(invalid_library_request)
 }
 
 fn run(
@@ -308,11 +399,13 @@ fn check(
     input: &[u8],
     cancelled: &AtomicBool,
 ) -> (u64, Vec<u8>) {
-    match run(service, caps, Input(input), cancelled).unwrap_or_else(|| {
-        Err(Refusal::Rejected(
-            "invalid library request or digest".into(),
-        ))
-    }) {
+    let checked = run(service, caps, Input(input), cancelled)
+        .unwrap_or_else(|| Err(invalid_library_request()));
+    check_reply(checked, caps)
+}
+
+fn check_reply(checked: Result<CheckedLibrary, Refusal>, caps: CheckLibraryCaps) -> (u64, Vec<u8>) {
+    match checked {
         Ok(checked) => {
             let mut reply = Reply {
                 bytes: Vec::new(),

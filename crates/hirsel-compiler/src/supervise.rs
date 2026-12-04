@@ -1,7 +1,7 @@
 //! Own the worker and its pipes until the reply is complete or its budget ends.
 use crate::{Limit, Refusal, admission::Seat, unavailable};
 use std::io::{self, BufWriter, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -10,7 +10,68 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) type Input<'a> = BufWriter<&'a mut dyn Write>;
+pub(crate) struct Input<'a> {
+    buffer: BufWriter<&'a mut dyn Write>,
+    control: InputControl<'a>,
+}
+
+impl Write for Input<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.buffer.write(bytes)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.buffer.write_all(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.buffer.flush()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct InputControl<'a> {
+    worker_stdin: RawFd,
+    deadline: Instant,
+    abort: &'a AtomicBool,
+}
+
+impl<'a> Input<'a> {
+    pub(crate) fn control(&self) -> InputControl<'a> {
+        self.control
+    }
+}
+
+impl InputControl<'_> {
+    /// Only the input producer uses this control, while its stdin is open.
+    /// A closed worker pipe interrupts a source that has no data ready.
+    pub(crate) fn wait(&self, source: RawFd, events: libc::c_short) -> io::Result<()> {
+        let mut fds = [
+            libc::pollfd {
+                fd: self.worker_stdin,
+                events: 0,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: source,
+                events,
+                revents: 0,
+            },
+        ];
+        loop {
+            if self.abort.load(Ordering::Acquire) || Instant::now() >= self.deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            poll(&mut fds, self.deadline);
+            if fds[0].revents != 0 {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if fds[1].revents != 0 {
+                return Ok(());
+            }
+        }
+    }
+}
 
 pub(crate) struct Reply {
     pub(crate) status: ExitStatus,
@@ -210,12 +271,19 @@ pub(crate) fn run(
                         deadline,
                         abort,
                     };
-                    let mut buffered =
-                        BufWriter::with_capacity(64 << 10, &mut pipe as &mut dyn Write);
-                    let result = write(&mut buffered).and_then(|()| buffered.flush());
+                    let control = InputControl {
+                        worker_stdin: pipe.pipe.as_raw_fd(),
+                        deadline,
+                        abort,
+                    };
+                    let mut input = Input {
+                        buffer: BufWriter::with_capacity(64 << 10, &mut pipe as &mut dyn Write),
+                        control,
+                    };
+                    let result = write(&mut input).and_then(|()| input.flush());
                     // Dropping BufWriter would retry sending pending bytes after
                     // an input error, even if those bytes failed verification.
-                    let _ = buffered.into_parts();
+                    let _ = input.buffer.into_parts();
                     result
                 })
             })

@@ -973,3 +973,4 @@ mod check_library_reply;
 mod worker_result_tests;
 
 mod pipe_lifecycle;
+mod staged_input;

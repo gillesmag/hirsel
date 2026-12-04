@@ -231,23 +231,24 @@ pub fn write_wire_request(
     request: &CheckLibraryRequest<'_>,
     caps: CheckLibraryCaps,
 ) -> io::Result<()> {
-    write_wire_sources(
+    write_wire_packages(
         writer,
         PackageInput::bytes(request.root, request.content),
         request
             .closure
             .iter()
             .map(|entry| PackageInput::bytes(entry.root, entry.content)),
-        request.history,
         caps,
-    )
+        |writer, package| package.write(writer, false),
+    )?;
+    write_wire_history(writer, request.history)
 }
 
 // The reader supplies the expanded bytes for one advertised extent.
-struct PackageInput<R> {
-    root: ContentHash,
-    len: u64,
-    source: R,
+pub(super) struct PackageInput<R> {
+    pub(super) root: ContentHash,
+    pub(super) len: u64,
+    pub(super) source: R,
 }
 
 impl<'a> PackageInput<&'a [u8]> {
@@ -261,7 +262,7 @@ impl<'a> PackageInput<&'a [u8]> {
 }
 
 impl<R: BufRead> PackageInput<R> {
-    fn write(mut self, writer: &mut impl Write) -> io::Result<()> {
+    pub(super) fn write(mut self, writer: &mut impl Write, flush_chunks: bool) -> io::Result<()> {
         writer.write_all(&self.root.0)?;
         writer.write_all(&self.len.to_le_bytes())?;
         let mut left = self.len;
@@ -288,18 +289,21 @@ impl<R: BufRead> PackageInput<R> {
                 };
             }
             writer.write_all(bytes)?;
+            if flush_chunks {
+                writer.flush()?;
+            }
             self.source.consume(count);
             left -= count as u64;
         }
     }
 }
 
-fn write_wire_sources<R: BufRead>(
-    writer: &mut impl Write,
-    head: PackageInput<R>,
-    closure: impl ExactSizeIterator<Item = PackageInput<R>>,
-    history: &[HistoryRow],
+pub(super) fn write_wire_packages<W: Write, P>(
+    writer: &mut W,
+    head: P,
+    closure: impl ExactSizeIterator<Item = P>,
     caps: CheckLibraryCaps,
+    mut write: impl FnMut(&mut W, P) -> io::Result<()>,
 ) -> io::Result<()> {
     writer.write_all(WIRE_MAGIC)?;
     for value in [
@@ -311,11 +315,18 @@ fn write_wire_sources<R: BufRead>(
     ] {
         writer.write_all(&value.to_le_bytes())?;
     }
-    head.write(writer)?;
+    write(writer, head)?;
     writer.write_all(&(closure.len() as u32).to_le_bytes())?;
     for package in closure {
-        package.write(writer)?;
+        write(writer, package)?;
     }
+    Ok(())
+}
+
+pub(super) fn write_wire_history(
+    writer: &mut impl Write,
+    history: &[HistoryRow],
+) -> io::Result<()> {
     writer.write_all(&(history.len() as u32).to_le_bytes())?;
     for row in history {
         writer.write_all(&(row.origin.len() as u32).to_le_bytes())?;
