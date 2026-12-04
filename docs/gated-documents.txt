@@ -13,6 +13,10 @@
 README.md fences
 docs/PRIMER.md fences-std commands max-bytes=26000
 docs/FIRST-DAY.md commands
+docs/WHY.md fences-std
+docs/PLACES.md fences-std commands
+docs/DEPLOY.md commands
+docs/FAQ.md commands
 docs/COOKBOOK.md fences-std
 docs/examples.md fences
 docs/coverage.md fences

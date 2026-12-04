@@ -61,16 +61,20 @@ fn saves_a_note() -> Result[(), store.Error] waits {
 
 Hirsel is in pre-release. It runs on Linux x86_64 and aarch64 with glibc 2.28+ and on Apple Silicon with macOS 26+. See [Building](docs/building.md) for toolchain details.
 
+For Windows 11, see the [Ubuntu WSL2 install steps](docs/FAQ.md#ubuntu-on-wsl2). WSL2 is pending a desktop smoke test.
+
 ```sh
 curl -fsSL https://hirsel.ai/install.sh | sh
 ```
 
-Re-run to upgrade, or set `HIRSEL_VERSION` to pin a release. Start a minimal project or a full-stack Place (durable table, live UI, local JWT):
+Re-run to upgrade, or set `HIRSEL_VERSION` to pin a release. Start a minimal project.
 
 ```sh
 hirsel new app && cd app
 hirsel check && hirsel test && hirsel run
 ```
+
+For the Place quickstart, use a release with standalone TypeScript SDK generation and local dev sign-in.
 
 ```sh
 hirsel new app --place && cd app

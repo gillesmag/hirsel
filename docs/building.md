@@ -105,6 +105,13 @@ runtime archive identities by target.
 request would use; `--json` prints the same as JSON and `--target` selects another
 target's runtime.
 
+### Windows 11 with Ubuntu on WSL2
+
+WSL2 is pending a Windows desktop smoke test. Install Ubuntu from PowerShell,
+then run the Linux installer inside Ubuntu with a tag that publishes an asset
+for the guest architecture. Keep your project and writable Store under `~/src`.
+Follow the [PowerShell and Ubuntu steps](FAQ.md#ubuntu-on-wsl2).
+
 ### Build a local toolchain with Cargo
 
 Run the installer from a source checkout on Linux x86_64 or macOS 26+ on Apple Silicon.

@@ -8,6 +8,8 @@ Run the [installer](https://hirsel.ai/install.sh) with `curl -fsSL https://hirse
 hirsel version
 ```
 
+On Windows 11, follow the [Ubuntu WSL2 setup](FAQ.md#ubuntu-on-wsl2). WSL2 is pending a desktop smoke test. Use the first-day instructions that match the release you install.
+
 ## Run an application
 
 ```sh
@@ -47,7 +49,7 @@ an edit fails. Press Ctrl-C in the dev terminal to stop it.
 
 ## Deploy a Place
 
-Use a [running host](spec/launch.md#starting-the-host) and a [pinned operator context](spec/cli.md#operator-reads). In `notes`, edit `deploy` in `hirsel.hcfg` to name the hostnames to serve. Copy `web/`, including the generated SDK, into the group's working directory on the host. Keep the starter issuer private. Set `HIRSEL_CONTEXT` to the context name or absolute pin file.
+Follow [Deploy a Place](DEPLOY.md) to package the web assets and set the HTTPS route. Use a running host and set `HIRSEL_CONTEXT` to the context name or absolute pin file.
 
 ```sh
 hirsel data check hirsel.hcfg --json
@@ -56,7 +58,7 @@ hirsel op inspect @deploy-plan.json
 hirsel op decide @deploy-plan.json --context "$HIRSEL_CONTEXT" --wait
 ```
 
-Approve only after checking the plan. Review any later held stage before deciding it.
+Review the plan before approving it. Review each later held stage before deciding it.
 
 Run `hirsel explain first-day` or `hirsel explain cookbook` to read either guide offline.
 
