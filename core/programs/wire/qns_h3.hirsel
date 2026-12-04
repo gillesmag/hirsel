@@ -174,7 +174,7 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
         return Error(())
     }
     let mut h3_limits = runner.edge_h3_limits()
-    h3_limits.connections_max = 64u32
+    h3_limits.connections_max = 32u32
     h3_limits.unvalidated_max = 32u32
     h3_limits.max_streams_bidi = 100u64
     h3_limits.initial_max_data = 4194304u64
