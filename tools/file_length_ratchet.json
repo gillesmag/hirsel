@@ -79,7 +79,7 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2642,
+    "lines": 2510,
     "raise_revision": 15,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },

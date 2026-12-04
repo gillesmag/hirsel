@@ -454,7 +454,7 @@ fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
 
 const CODEC_TYPES: &str = "type Rec { a: u64, b: List[u8] }\n\
 type In { a: u64 }\n\
-type Out { i: In, b: u64 }\n";
+type Out { i: In, b: u64 }\ntype Tree[T] { children: List[Tree[T]], value: T }\n";
 const CODEC_BODIES: [&str; 8] = [
     "fn one(x: List[Rec]) -> u64 { 1u64 }\n",
     "fn two(m: Option[u8], x: List[Rec]) -> u64 { 2u64 }\n",
@@ -466,22 +466,20 @@ const CODEC_BODIES: [&str; 8] = [
     "fn eight(m: Option[u8], x: List[u8]) -> u64 { let _: std.codec.Codec[Option[u8]] = std.codec.of(); let _: std.codec.Codec[List[u8]] = std.codec.of(); let _: std.codec.Codec[(u8, u64)] = std.codec.of(); 8u64 }\n",
 ];
 
-/// A row closure is built once per program and copied into later bodies
-/// (body/row_closures.rs). Law: every body's module, structural codec hooks
-/// included, is the module the body lowers to where nothing is copied. Oracle: the
-/// fresh build, first of a program holding the body alone, then of the whole program
-/// with every row built in each body that names it. Bodies name `List[Rec]` after
-/// other rows, so a copy lands at an offset, and `seven` names hook-free `Out` after
-/// the `In` it holds, so only `Out` is copied, naming the body's `In`. std's bodies
-/// name codec-hooked closures over rows they already hold, whose makers, instances and
-/// signatures the copy finds in the body's module; red on a copy numbered or hooked
-/// apart from the build it stands for.
+/// A shared physical row must keep its shape, hooks and local operands when the
+/// function is checked among other users of the row. Each function checked
+/// alone supplies the reference, including its body-local template.
 #[test]
-fn a_copied_row_closure_is_the_fresh_build() {
-    let open = "fn first[T](xs: List[T]) -> u64 { 1u64 }\n\
-        fn second[T](x: T, xs: List[T]) -> u64 { 2u64 }\n\
-        fn third[T: codec](xs: List[T]) -> u64 { let _: std.codec.Codec[List[T]] = std.codec.of(); 3u64 }\n";
-    let all = format!("{CODEC_TYPES}{}{open}", CODEC_BODIES.concat());
+fn shared_row_recipes_keep_the_body_local_shape() {
+    let open = [
+        "fn first[T](xs: List[T]) -> u64 { 1u64 }\n",
+        "fn second[T](x: T, xs: List[T]) -> u64 { 2u64 }\n",
+        "fn third[T: codec](xs: List[T]) -> u64 { let _: std.codec.Codec[List[T]] = std.codec.of(); 3u64 }\n",
+        "fn fourth[U: codec, V](x: V, xs: List[U]) -> u64 { let _: std.codec.Codec[List[U]] = std.codec.of(); 4u64 }\n",
+        "fn tree_a[T](tree: Tree[T]) -> u64 { 1u64 }\n",
+        "fn tree_b[T](trees: List[Tree[T]], tree: Tree[T]) -> u64 { 2u64 }\n",
+    ];
+    let all = format!("{CODEC_TYPES}{}{}", CODEC_BODIES.concat(), open.concat());
     let dir = tempfile::tempdir().unwrap();
     let together = check(
         &all,
@@ -489,8 +487,8 @@ fn a_copied_row_closure_is_the_fresh_build() {
         &mut Driver::new(hirsel_compiler_id::IDENTITY),
     );
     let mut hooked = false;
-    for body in CODEC_BODIES {
-        let name = body[3..body.find('(').unwrap()].to_owned();
+    for body in CODEC_BODIES.into_iter().chain(open) {
+        let name = body[3..].split(['[', '(']).next().unwrap();
         let path = DefPath::from_full(&format!("local/app@1/main/{name}")).unwrap();
         let alone_dir = tempfile::tempdir().unwrap();
         let alone = check(
@@ -498,33 +496,17 @@ fn a_copied_row_closure_is_the_fresh_build() {
             alone_dir.path(),
             &mut Driver::new(hirsel_compiler_id::IDENTITY),
         );
-        let fresh = alone.definitions[&path].ir().unwrap();
-        hooked |= fresh.types.iter().any(|s| s.codec.is_some());
-        assert_eq!(together.definitions[&path].ir().unwrap(), fresh, "{name}");
-    }
-    assert!(hooked, "no body names a codec hook");
-    let fresh_dir = tempfile::tempdir().unwrap();
-    let mut fresh_driver = Driver {
-        fresh_rows: true,
-        ..Driver::new(hirsel_compiler_id::IDENTITY)
-    };
-    let fresh = check(&all, fresh_dir.path(), &mut fresh_driver);
-    assert_eq!(
-        together.definitions.keys().collect::<Vec<_>>(),
-        fresh.definitions.keys().collect::<Vec<_>>()
-    );
-    for (path, definition) in &together.definitions {
+        let fresh = &alone.definitions[&path];
+        let shared = &together.definitions[&path];
+        hooked |= fresh.ir().unwrap().types.iter().any(|s| s.codec.is_some());
+        assert_eq!(shared.ir().unwrap(), fresh.ir().unwrap(), "{name}");
         assert_eq!(
-            encode(&definition.check.template).unwrap(),
-            encode(&fresh.definitions[path].check.template).unwrap(),
-            "template {path}"
-        );
-        assert_eq!(
-            definition.ir().ok(),
-            fresh.definitions[path].ir().ok(),
-            "{path}"
+            encode(&shared.check.template).unwrap(),
+            encode(&fresh.check.template).unwrap(),
+            "template {name}"
         );
     }
+    assert!(hooked, "fixture did not reach a codec hook");
 }
 
 /// One instance, two callers. Law: an instance's module is a function of its

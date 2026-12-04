@@ -590,10 +590,6 @@ impl Driver {
                 result.authority_cards =
                     reachability::authority::carried(&p, &resolution_inputs, &test_sources);
             }
-            #[cfg(test)]
-            if self.fresh_rows {
-                p.build_rows_fresh();
-            }
             result.collect_foreign_headers(&p);
             #[cfg(test)]
             if self.layers.law {

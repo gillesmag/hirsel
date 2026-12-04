@@ -596,9 +596,6 @@ pub struct Driver {
     pub verify_body_ir: bool,
     #[cfg(test)]
     pub(crate) layers: crate::layers::Probe,
-    /// Each body builds every row it names, as `closure_laws` compares copies with.
-    #[cfg(test)]
-    pub(crate) fresh_rows: bool,
 }
 
 impl Driver {
@@ -623,8 +620,6 @@ impl Driver {
             verify_body_ir: false,
             #[cfg(test)]
             layers: Default::default(),
-            #[cfg(test)]
-            fresh_rows: false,
         }
     }
 }

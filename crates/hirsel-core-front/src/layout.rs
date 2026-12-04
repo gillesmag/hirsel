@@ -5,7 +5,9 @@
 //! ordinary variant rows, one per instantiation).
 
 mod presentation;
+mod row_recipes;
 mod views;
+pub(crate) use row_recipes::RowRecipes;
 pub(crate) use views::{view_field, view_row, view_target};
 
 use crate::Program;
@@ -106,6 +108,8 @@ pub(crate) struct Shapes<'p, T: TyRead> {
     /// `.3` (its instance when the type is generic), for the caller to name.
     pub hooks: Vec<(TypeRef, Hook, u32, Vec<TyId>)>,
     pub kinds: LayoutKinds,
+    pub recipes: Option<(&'p RowRecipes, usize)>,
+    pub demands: Option<Vec<row_recipes::Demand>>,
 }
 
 /// A row's declared function: its finalizer (`Shape::finalizer`) or its clone body
@@ -145,6 +149,10 @@ impl<T: TyRead> Shapes<'_, T> {
     /// The shape of a closed type held inline, or None when the layout crate has no
     /// field type for some part of it (recorded as a gap by the caller).
     pub fn shape(&mut self, ty: TyId) -> Option<TypeRef> {
+        self.demand(row_recipes::RowRequest::Shape(ty))
+    }
+
+    fn shape_row(&mut self, ty: TyId) -> Option<TypeRef> {
         crate::cost_scope!("query", "shape lookup");
         // An anchor restricts lifetime without changing the type's storage.
         if let TyKind::Anchored(x, _) = *self.types.kind(ty) {
@@ -163,8 +171,23 @@ impl<T: TyRead> Shapes<'_, T> {
             Ok(row) => return Some(row),
             Err(name) => name,
         };
-        // Reserve the index first: a field reaching this type through an indirection
-        // (`List[Tree]` in `Tree`) names it before its body is known.
+        // The reservation is visible to an indirect recursive demand before its
+        // fields are filled.
+        let recipe = self.recipe_slot(row_recipes::RowKey::Shape(ty));
+        let cached = recipe.and_then(std::sync::OnceLock::get);
+        if let Some(recipe) = cached
+            && recipe.ready_to_share()
+        {
+            return Some(
+                hirsel_core_layout::intern_shape(
+                    self.shapes,
+                    self.of,
+                    name,
+                    Row::clone(&recipe.shape),
+                )
+                .0,
+            );
+        }
         let (r, _) = intern_shape(
             self.shapes,
             self.of,
@@ -172,18 +195,24 @@ impl<T: TyRead> Shapes<'_, T> {
                 presentation: Default::default(),
                 name,
                 repr: LRepr::Own,
-                carried: carried(self.decls, &*self.types, ty).unwrap_or(Carried::Address),
+                carried: cached.map_or_else(
+                    || carried(self.decls, &*self.types, ty).unwrap_or(Carried::Address),
+                    |recipe| recipe.carried,
+                ),
                 body: Body::Record(vec![]),
                 finalizer: None,
                 clone: None,
                 codec: None,
                 key_codec: None,
                 grant: 0,
-                send: false,
+                send: cached.map_or_else(|| self.declares_send(ty), |plan| plan.shape.send),
                 held: None,
             },
         );
-        Row::make_mut(&mut self.shapes[r.index()]).send = self.declares_send(ty);
+        self.fill_from_recipe(r, recipe, |s| s.build_shape(r, ty))
+    }
+
+    fn build_shape(&mut self, r: TypeRef, ty: TyId) -> Option<TypeRef> {
         let (repr, body, finalizer, held) = match self.types.kind(ty).clone() {
             TyKind::Scalar(s) => (
                 LRepr::Own,
@@ -266,7 +295,7 @@ impl<T: TyRead> Shapes<'_, T> {
                 // below is supplied by the form rather than source fields.
                 Row::make_mut(&mut self.shapes[r.index()]).clone = match decl.clone_body {
                     Some(f) if self.module => {
-                        self.hooks.push((r, Hook::Clone, f, args.clone()));
+                        self.push_hook(r, Hook::Clone, f, &args);
                         Some(FuncRef(u32::MAX))
                     }
                     Some(_) => Some(FuncRef(d.0)),
@@ -429,7 +458,7 @@ impl<T: TyRead> Shapes<'_, T> {
                 // A body module names the function row once the emitter has one.
                 let mut hook = |kind, f: Option<u32>| match f {
                     Some(f) if self.module => {
-                        self.hooks.push((r, kind, f, args.clone()));
+                        self.push_hook(r, kind, f, &args);
                         Some(FuncRef(u32::MAX))
                     }
                     Some(_) => Some(FuncRef(d.0)),
@@ -446,11 +475,15 @@ impl<T: TyRead> Shapes<'_, T> {
     /// The compact row of the compact type `ty` (FORM #65), named
     /// `compact <canonical>`: its fields encoded in the blob (MEM-9).
     fn compact(&mut self, ty: TyId) -> Option<TypeRef> {
+        self.demand(row_recipes::RowRequest::Compact(ty))
+    }
+
+    fn compact_row(&mut self, ty: TyId) -> Option<TypeRef> {
         let name = self.with_name(ty, |name| format!("compact {name}"));
         if let Some(&r) = self.of.get(&name) {
             return Some(r);
         }
-        let TyKind::Adt(d, args) = self.types.kind(ty).clone() else {
+        let TyKind::Adt(d, _) = *self.types.kind(ty) else {
             return None;
         };
         let decls = self.decls;
@@ -481,9 +514,15 @@ impl<T: TyRead> Shapes<'_, T> {
             },
         );
         Row::make_mut(&mut self.shapes[r.index()]).send = self.declares_send(ty);
-        let body = self.body(decl, &args, true)?;
-        Row::make_mut(&mut self.shapes[r.index()]).body = body;
-        Some(r)
+        let recipe = self.recipe_slot(row_recipes::RowKey::Compact(ty));
+        self.fill_from_recipe(r, recipe, |s| {
+            let TyKind::Adt(_, args) = s.types.kind(ty).clone() else {
+                unreachable!("only declared types have compact rows")
+            };
+            let body = s.body(decl, &args, true)?;
+            Row::make_mut(&mut s.shapes[r.index()]).body = body;
+            Some(r)
+        })
     }
     /// The row a compact context names for `ty`: a compact type's compact row.
     fn compact_or_shape(&mut self, ty: TyId) -> Option<TypeRef> {
@@ -544,6 +583,10 @@ impl<T: TyRead> Shapes<'_, T> {
     /// which is charged round8(24 + 8 count)). Hash, equality and order read the
     /// row: the located sequence, and the count it determines.
     fn seq_index_block(&mut self, ty: TyId, elem: TyId) -> Option<TypeRef> {
+        self.demand(row_recipes::RowRequest::Index(ty, elem))
+    }
+
+    fn index_row(&mut self, ty: TyId, elem: TyId) -> Option<TypeRef> {
         let name = if self.module {
             format!(
                 "{} block",
@@ -819,6 +862,8 @@ fn temporary_shapes<'a, T: TyRead>(
         module: false,
         hooks: vec![],
         kinds: LayoutKinds::default(),
+        recipes: None,
+        demands: None,
     }
 }
 

@@ -66,14 +66,6 @@ impl SourceSignatures {
             })
             .map(|&(_, id)| id)
     }
-    pub(super) fn insert_existing(
-        &mut self,
-        id: SigId,
-        sig: &Signature,
-        abi: scalar_abi::SignatureAbi,
-    ) {
-        self.insert_hashed(id, hash_sig_key(sig, &abi), abi);
-    }
     fn insert_hashed(&mut self, id: SigId, hash: u64, abi: scalar_abi::SignatureAbi) {
         if self.conventions.len() < id.index() {
             self.conventions
@@ -131,7 +123,6 @@ impl Emitter {
         self.statics.clear();
         self.constant_statics.clear();
         self.computed_statics.clear();
-        self.refused = false;
     }
 
     /// Take the emitted module and reset all per-body tables while retaining

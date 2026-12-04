@@ -179,8 +179,8 @@ pub struct Program<'a> {
     /// Published type spellings shared by body arenas; local types stay local.
     layout_type_names: std::sync::OnceLock<Vec<std::sync::OnceLock<String>>>,
     recipe_layouts: std::sync::Mutex<layout::RecipeLayouts>,
-    /// Closed rows' closures as a fresh body builds them (body/row_closures.rs).
-    row_closures: body::RowClosures,
+    layout_rows: layout::RowRecipes,
+    signature_rows: body::SignatureRecipes,
     flow_holds: std::sync::OnceLock<Vec<std::sync::OnceLock<(u8, ParamSet)>>>,
     closed_type_facts: std::sync::OnceLock<Vec<body::ClosedTypeFacts>>,
     fn_flags: std::sync::OnceLock<Vec<std::sync::atomic::AtomicU32>>,
@@ -828,7 +828,8 @@ impl<'a> Program<'a> {
             ordered_codec_protocol: std::sync::OnceLock::new(),
             layout_type_names: std::sync::OnceLock::new(),
             recipe_layouts: Default::default(),
-            row_closures: Default::default(),
+            layout_rows: Default::default(),
+            signature_rows: Default::default(),
             flow_holds: std::sync::OnceLock::new(),
             closed_type_facts: std::sync::OnceLock::new(),
             fn_flags: std::sync::OnceLock::new(),

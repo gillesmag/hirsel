@@ -80,8 +80,6 @@ pub(crate) mod ordered_codec;
 mod patterns;
 mod places;
 mod prefetch;
-mod row_closures;
-pub(crate) use row_closures::RowClosures;
 mod scalar_abi;
 mod sequence_forms;
 mod simd;
@@ -103,6 +101,9 @@ use types::*;
 pub(crate) use types::{
     float_binary_bits, float_negate_bits, float_suffix, int_magnitude, int_suffix, parse_float_bits,
 };
+
+mod signature_recipes;
+pub(crate) use signature_recipes::SignatureRecipes;
 
 mod source_signatures;
 use source_signatures::SourceSignatures;
@@ -151,8 +152,6 @@ pub struct Emitter {
     constant_statics: HashMap<crate::ConstValue, hirsel_core_ir::StaticId>,
     /// A computed constant's slot (PROG-10), by constant.
     computed_statics: HashMap<u32, hirsel_core_ir::StaticId>,
-    /// Some layout or recipe was refused and its rows taken back.
-    refused: bool,
 }
 
 /// How a value of a type is carried in a body (crate docs, "Values, slots and
@@ -465,7 +464,7 @@ impl Emitter {
         if program_type && let Some(&row) = self.program_type_rows.get(&ty) {
             return Some(row);
         }
-        let row = TypeId(self.closed_row(p, t, ty)?.0);
+        let row = TypeId(self.shaped(p, t, |s| s.shape(ty))?.0);
         if has_param(t, ty) {
             self.remember_generic_types(p, t, ty);
         }
@@ -513,10 +512,11 @@ impl Emitter {
             module: true,
             hooks: vec![],
             kinds: Default::default(),
+            recipes: Some((&p.layout_rows, p.types.len())),
+            demands: None,
         };
         let r = f(&mut s);
         if r.is_none() {
-            self.refused = true;
             s.truncate(mark);
             self.program_type_rows.retain(|_, row| row.index() < mark);
         }
@@ -573,7 +573,6 @@ impl Emitter {
                 Ok(()) => {}
                 Err(error) => {
                     self.layout_error = Some(error);
-                    self.refused = true;
                     self.module.types.truncate(mark);
                     self.types.retain(|_, r| (r.0 as usize) < mark);
                     self.program_type_rows.retain(|_, row| row.index() < mark);
@@ -609,12 +608,21 @@ impl Emitter {
             Some(Carried::Address) => {}
             None => return Err("values of this type are not built"),
         }
+        self.fixed_row(p, t, ty).map(Rep::Place)
+    }
+
+    fn fixed_row(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        ty: TyId,
+    ) -> Result<TypeId, &'static str> {
         let mark = self.module.types.len();
         let id = self
             .type_row(p, t, ty)
             .ok_or("values of this type are not built")?;
         match self.recipe(p, id, mark) {
-            Some(r) if matches!(r.layout, Layout::Fixed(_)) => Ok(Rep::Place(id)),
+            Some(r) if matches!(r.layout, Layout::Fixed(_)) => Ok(id),
             _ => Err("values of this type are not built"),
         }
     }
@@ -703,96 +711,6 @@ impl Emitter {
             Layout::Fixed(f) => (f.size, f.align),
             Layout::Compact(_) => unreachable!("only fixed layouts are carried"),
         }
-    }
-    /// The CoreIR signature of the program's function `f`, or the gap that keeps it from having
-    /// one: scalars by value, declared types by address, a declared result through `dest`.
-    pub fn signature(&mut self, p: &Program, f: usize) -> Result<Signature, &'static str> {
-        let mut t = Local::with_program(p);
-        self.signature_inst(p, &mut t, f, &[]).map(|(sig, _)| sig)
-    }
-    fn signature_inst(
-        &mut self,
-        p: &Program,
-        t: &mut impl TyRead,
-        f: usize,
-        arguments: &[TyId],
-    ) -> Result<(Signature, scalar_abi::SignatureAbi), &'static str> {
-        crate::cost_scope!("phase", "layout/drop recipes");
-        let fd = &p.fns[f];
-        if fd.drop_of.is_some() {
-            return Ok((finalizer_signature(), scalar_abi::SignatureAbi::default()));
-        }
-        if fd.clone_of.is_some() {
-            return Ok((clone_body_signature(), scalar_abi::SignatureAbi::default()));
-        }
-        let mut params = vec![];
-        let mut abi = scalar_abi::SignatureAbi {
-            params: vec![],
-            result: true,
-            indirect: false,
-        };
-        // Each source parameter's index in `params`, when it is passed by address.
-        let mut at = Vec::with_capacity(fd.anchors.len());
-        for q in &fd.params {
-            let ty = subst(t, q.ty, arguments);
-            let rep = self.rep(p, t, ty)?;
-            if !fd.anchors.is_empty() {
-                at.push(match (q.mode, rep) {
-                    (Mode::Mut, _) | (_, Rep::Place(_)) => Some(params.len() as u32),
-                    _ => None,
-                });
-            }
-            if q.mode == Mode::Mut {
-                let place = self
-                    .mut_place(p, t, ty, rep)
-                    .ok_or("values of this type are not built")?;
-                params.push(Param::Address {
-                    place,
-                    loan: Loan::Mut,
-                });
-                abi.params.push(false);
-                continue;
-            }
-            match rep {
-                Rep::None => {}
-                Rep::Scalar(s) => {
-                    params.push(Param::Value(s));
-                    abi.params.push(false);
-                }
-                Rep::Place(id) => {
-                    params.push(Param::Address {
-                        place: PlaceTy::Declared(id),
-                        loan: loan(q.mode),
-                    });
-                    abi.params.push(true);
-                }
-            }
-        }
-        let result = subst(t, fd.result, arguments);
-        let never = matches!(t.kind(result), TyKind::Never);
-        let result_rep = self.rep(p, t, result)?;
-        let (results, dest) = match result_rep {
-            Rep::None => (vec![], None),
-            Rep::Scalar(s) => (vec![s], None),
-            Rep::Place(id) => (vec![], Some(id)),
-        };
-        // A result through `dest` anchored on parameters (OWN-20) borrows their places.
-        let mut anchors: Vec<u32> = match dest {
-            Some(_) => fd.anchors.iter().filter_map(|&k| at[k as usize]).collect(),
-            None => vec![],
-        };
-        anchors.sort_unstable();
-        anchors.dedup();
-        Ok((
-            Signature {
-                params,
-                results,
-                dest,
-                anchors,
-                never,
-            },
-            abi,
-        ))
     }
 }
 
