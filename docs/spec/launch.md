@@ -2599,10 +2599,11 @@ approval with the executor note, the nesting refusal and the describe check, the
 class child is granted at each start, the Front's Place route of a class child, fixed
 class template rollout, and the open line of a deploy (its allow list, its preview line, its
 hold on change and the refusal of a change between a recipe and `Open`). Open classes support
-`publish`, `on` and live-child `upgrade` over the `places` stream. Class lines support
+`publish`, `on` and `upgrade` over the `places` stream, including upgrades of parked
+children with an initialized Directory Store. Class lines support
 `retire: Delete`. The harness answers as for a fixed class.
 `hirsel.ai/tenants@1` records each directory row's template (TEN-2) and rolls out template changes
-(TEN-8). See "Open classes" for the cold-child wake still to build.*
+(TEN-8).*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2863,10 +2864,12 @@ and the template can change in one submission under one decision.
 *Built: the open line of a deploy and `publish`, including bounded source admission, the
 per-class template cache, tenant byte charges and collection roots. `on` selects a held
 template for `ensure` and `list`. Live-child upgrades use the deploy settler below.
-A child without a ready serving head currently answers `Busy`. An upgrade whose OLD
-template was revoked answers `Denied` and does not start OLD. The cold wake below
-uses the launcher and Runner Store-control mode described in "Child modes".
-The platform's cold-child upgrade dispatch is still pending.*
+A non-ready active generation can answer `Busy`. A parked child with a recorded
+Directory StoreId uses the launcher and Runner Store-control mode described in
+"Child modes", even when OLD's template has been revoked. Before genesis the child
+answers `Busy` while the class holds OLD and `Denied` after revocation. A parked
+child with a Fleet seat or Store claim is refused with
+`Denied("Store control requires a Directory Store")`.*
 
 A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
 templates from source and chooses one for each child. The operator approves what any
