@@ -583,6 +583,12 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             mut cache, no_finish, state, notify, None)
     }
     let index = entry.index
+    if let Some(max) = entry.admission.requests_max {
+        if !claim_route(b.read_control, index, max) {
+            return reject(mut b, 503)
+        }
+        b.route_claimed = true
+    }
     let (requests, commands): (Sender[Demand], Receiver[Demand]) = channel.new(1)
     let (answers, replies): (Sender[Pull], Receiver[Pull]) = channel.new(1)
     let invocation = Invocation(input: arc.share(b.input), head, meta, frame,

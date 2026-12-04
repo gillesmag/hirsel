@@ -1320,13 +1320,13 @@ fn http_first_phase_refund(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn http_trusted_source_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
     cfg.ip_sockets_max = 1
-    let source = arc.new(http.SourcePolicy(prefixes: list.new(), resolve: fn(_input: Bytes,
-        _head: http1.Head, _peer: Ip, _prefixes: List[net.Prefix]) -> Result[Ip, u16] noalloc {
+    let source = arc.new(http.SourcePolicy(prefixes: list.new(), trusted_pre_head_max: None,
+        resolve: fn(_input: Bytes, _head: http1.Head, _peer: Ip, _prefixes: List[net.Prefix]) ->
+        Result[Ip, u16] noalloc {
         Ok(V4(192, 0, 2, 1))
     }))
     let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 262144, Some(take source))
-    let left = result.unwrap(host.connect(n, addr, Never))
-    let (r, w) = net.split(take left)
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut left_in = take r
     let mut left_out = take w
     let until = after_ms(host.mono_ns(c), 80)
@@ -1334,8 +1334,7 @@ fn http_trusted_source_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     if empty_get(mut left_out, mut left_in, raw, c, until) != 200 {
         return false
     }
-    let right = result.unwrap(host.connect(n, addr, Never))
-    let (r2, w2) = net.split(take right)
+    let (r2, w2) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut right_in = take r2
     let mut right_out = take w2
     if empty_get(mut right_out, mut right_in, raw, c, until) != 503 {

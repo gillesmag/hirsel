@@ -50,9 +50,12 @@ bounds or policies.
 | Setting or bound | Runner or owning profile | std default | Meaning |
 |---|---:|---:|---|
 | `SourcePolicy` | optional resolver | transport peer | Selects the source IP to charge for each request head |
+| `SourcePolicy.trusted_pre_head_max` | optional | none | Bounds sockets from trusted immediate peers while their first source head is unresolved |
 | `sockets_max` | 4096 | 512 | Admitted sockets across all phases |
 | `http_max` | 1024 | 512 | Connection tasks, including keep-alive |
 | `upgrades_max` | 3072 | 0 | Upgraded protocols |
+| `router.RouteAdmission.requests_max` | per route | none | Requests through response and drain, including sockets promoted on that route |
+| `router.RouteAdmission.upgrades_max` | per route | none | Upgraded sockets on that route until completion |
 | `conns_max` | 1024 | 512 | First-phase sockets (runner `pending_max`) |
 | `ip_sockets_max` | 32 | 512 | Live sockets per source |
 | `refuse_max`, `refuse_ms` | 16, 1000 | = | Refusal slots and time from accept |

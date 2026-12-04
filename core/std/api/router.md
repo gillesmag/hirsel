@@ -12,6 +12,13 @@ reservation on the route. `raw(handler)` creates an ordinary response route.
 Set `steps` to bound the handler's source steps. Exhaustion closes that
 connection and releases the request region and responder.
 
+`set_admission(mut builder, method, pattern, admission)` sets limits on an
+existing registration and returns false if the method and pattern are absent.
+`RouteAdmission.requests_max` counts handlers through reply and drain, including
+connections promoted from the route until they close. `upgrades_max` counts
+successfully promoted upgrades until they close. `None` uses the server-wide
+limits. `Some(0)` refuses the corresponding work on this route.
+
 `request_segments(mut out, raw_path)` splits a raw request path at slashes,
 percent-decodes each segment and appends the segments to `out`. An error
 leaves `out` at its entry length. `allow(router, mut out, path, all)` appends

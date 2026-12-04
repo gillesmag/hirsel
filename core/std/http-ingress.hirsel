@@ -3,6 +3,8 @@ type ConnectionSignal: send =
     | ReadDone(u64)
     | FirstResponse(u64)
     | Source(u64, Ip, Sender[bool])
+    | ClaimRoute(u64, u64, u64, Sender[bool])
+    | ReleaseRoute(u64)
     | EndNotice
     | Refused(u64)
     | Accepted(Socket, Ip, u64, Option[ExchangeTarget])
@@ -251,6 +253,7 @@ type ConnectionStart[S: send]: send {
     cfg: Arc[Config],
     source: Option[Arc[SourcePolicy]],
     peer: Ip,
+    charged: Option[Ip],
     at: u64,
     target: Option[ExchangeTarget],
     routes: Arc[router.Router[S]],
@@ -264,6 +267,17 @@ type ConnectionStart[S: send]: send {
 fn commit_phase(inbox: Sender[ConnectionSignal], slot: u64, active: bool) -> bool waits {
     let (tx, rx): (Sender[bool], Receiver[bool]) = channel.new(1)
     if let Error(_) = channel.send(inbox, Phase(slot, active, take tx)) {
+        return false
+    }
+    match channel.receive(rx) {
+        Ok(allowed) => allowed,
+        Error(_) => false,
+    }
+}
+
+fn claim_route(control: ReadControl, index: u64, max: u64) -> bool waits {
+    let (tx, rx): (Sender[bool], Receiver[bool]) = channel.new(1)
+    if let Error(_) = channel.send(control.inbox, ClaimRoute(control.slot, index, max, take tx)) {
         return false
     }
     match channel.receive(rx) {
@@ -313,9 +327,9 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
     take Invocation[S], E) -> Result[Answer, HandlerError] waits, notify: fn(fn(S,
     RequestEnd) waits, E, RequestEnd) waits, finish_route: fn(fn(S), E)) waits {
     let ConnectionStart(tasks, reports: take reports, socket: take socket, tls: take tls, c,
-        cfg: take cfg, source: take source, peer, at: accepted, target: take exchange_target,
-        routes: take routes, inbox: take inbox, slot, stop: take signal, completion: take notice,
-        request_done) = take opening
+        cfg: take cfg, source: take source, peer, charged, at: accepted,
+        target: take exchange_target, routes: take routes, inbox: take inbox, slot,
+        stop: take signal, completion: take notice, request_done) = take opening
     let mut completion = take notice
     completion.armed = true
     let (take r, take w) = match take tls {
@@ -326,9 +340,9 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
         },
         None => net.split(take socket),
     }
-    let _ = run_connection(take r, take w, c, cfg, source, peer, accepted, routes, take state,
-        inbox, slot, signal, request_done, take exchange_target, tasks, reports, run, notify,
-        finish_route)
+    let _ = run_connection(take r, take w, c, cfg, source, peer, charged, accepted, routes,
+        take state, inbox, slot, signal, request_done, take exchange_target, tasks, reports, run,
+        notify, finish_route)
 }
 
 fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64, signal: Option[
@@ -340,12 +354,13 @@ fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64,
 }
 
 fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Arc[Config],
-    source: Option[Arc[SourcePolicy]], peer: Ip, accepted: u64, routes: Arc[router.Router[S]],
-    take initial_state: E, inbox: Sender[ConnectionSignal], slot: u64, signal: Option[DrainSignal],
-    request_done: Option[fn(S, RequestEnd) waits], take exchange_target: Option[ExchangeTarget],
-    tasks: Tasks, reports: Sender[http_diagnostics.Note], invoke: fn(take Invocation[S], E) ->
-    Result[Answer, HandlerError] waits, notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
-    finish_route: fn(fn(S), E)) -> u64 waits {
+    source: Option[Arc[SourcePolicy]], peer: Ip, charged: Option[Ip], accepted: u64, routes: Arc[
+    router.Router[S]], take initial_state: E, inbox: Sender[ConnectionSignal], slot: u64,
+    signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits],
+    take exchange_target: Option[ExchangeTarget], tasks: Tasks, reports: Sender[
+    http_diagnostics.Note], invoke: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
+    notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits, finish_route: fn(fn(S), E)) ->
+    u64 waits {
     let mut state = Some(take initial_state)
     let mut note: Option[http_diagnostics.Note] = None
     let mut reader = take r
@@ -354,7 +369,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
     let mut out: Bytes = list.with_capacity(cfg.out_cap)
     let mut scratch: Bytes = list.new()
     let mut first = true
-    let mut current_source = net.unmap_v4(peer)
+    let mut current_source = charged
     let mut start = accepted
     let mut batch: u64 = 0
     let mut completed_replies: u64 = 0
@@ -391,7 +406,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
                     break
                 },
             }
-            let next_source = net.unmap_v4(attributed)
+            let next_source = Some(net.unmap_v4(attributed))
             if next_source != current_source {
                 if !change_source(inbox, slot, attributed) {
                     reply_head_error(mut writer, 503, c, cfg.write_ms, signal, inbox, slot, first)
@@ -438,7 +453,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
             scratch = list.with_capacity(8192)
         }
         list.clear(mut scratch)
-        let (reuse, input_at, scratch_at, offer) = {
+        let (reuse, input_at, scratch_at, route_claimed, offer) = {
             let mut body = WireBody(input: arc.new(take input), input_at: head.end,
                 reader: take reader, writer: take writer, scratch: take scratch, scratch_at: 0,
                 decoder: decoder(frame, head, cfg.body_max, cfg.head_max),
@@ -448,7 +463,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
                 write_ms: cfg.write_ms, pipeline_max: cfg.pipeline_max,
                 expect_continue: policy.expect_continue,
                 read_control: ReadControl(inbox: channel.sender(inbox), slot: slot), fault: None,
-                committed: false, output_failed: false)
+                committed: false, route_claimed: false, output_failed: false)
             let decision = handle(mut body, head, policy, frame, peer, mut out, cfg, routes,
                 mut state, mut date, tasks, invoke, finish_route, mut note)
             let step = match take decision {
@@ -499,12 +514,12 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
                 MoveSocket(index, take offer) => (false, Some((index, take offer))),
             }
             let WireBody(input: take backing, writer: take next_writer, reader: take next_reader,
-                scratch: take s, input_at, scratch_at, ..) = take body
+                scratch: take s, input_at, scratch_at, route_claimed, ..) = take body
             input = result.unwrap(arc.try_unwrap(take backing))
             writer = take next_writer
             reader = take next_reader
             scratch = take s
-            (reuse, input_at, scratch_at, take offer)
+            (reuse, input_at, scratch_at, route_claimed, take offer)
         }
         if let Some((index, take accepted_offer)) = take offer {
             match take accepted_offer {
@@ -539,6 +554,9 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
         if !reuse {
             break
         }
+        if route_claimed {
+            let _ = channel.send(inbox, ReleaseRoute(slot))
+        }
         if let Some(reusable_exchange) = exchange_target {
             // Both the response and the drained request have reached their HTTP boundary.
             let _ = exchange_decided(reusable_exchange.notice, Reuse)
@@ -572,7 +590,24 @@ pub type ServeError: send = Configuration | Capacity(Capacity) | Network(NetErro
 /// Resolves the source to charge for each parsed head. An error is an HTTP status.
 pub type SourcePolicy: shareable + send {
     prefixes: List[net.Prefix],
+    /// Pending first heads from trusted immediate peers share this bound.
+    /// None charges each transport peer immediately as for direct connections.
+    trusted_pre_head_max: Option[u64],
     resolve: fn(Bytes, http1.Head, Ip, List[net.Prefix]) -> Result[Ip, u16] noalloc,
+}
+
+fn trusted_pending(policy: Option[Arc[SourcePolicy]], peer: Ip, canonical: Ip) -> Option[
+    u64] noalloc {
+    let Some(source) = policy else {
+        return None
+    }
+    let max = source.trusted_pre_head_max?
+    for prefix in source.prefixes {
+        if net.contains(prefix, peer) || net.contains(prefix, canonical) {
+            return Some(max)
+        }
+    }
+    None
 }
 
 /// Completion reported to the producer of a single-exchange stream.
@@ -693,13 +728,15 @@ type HttpSlot {
     promoted: bool,
     reading: bool,
     active: bool,
-    ip: Ip
+    ip: Option[Ip],
+    route: Option[u64]
 }
 
 type PromotedSlot {
     child: Task[()],
     first: bool,
-    ip: Ip,
+    ip: Option[Ip],
+    route: u64,
     generation: u64,
     stop: Option[stream.StopHandle],
     managed: bool
@@ -824,6 +861,37 @@ fn valid_config(cfg: Config) -> bool noalloc {
         18446744073709551608
 }
 
+fn route_requests(group: ServerTasks, index: u64) -> u64 noalloc {
+    let mut count = 0u64
+    for current in group.connections {
+        if let Some(slot) = current {
+            if slot.route == Some(index) {
+                count += 1
+            }
+        }
+    }
+    for current in group.promoted {
+        if let Some(slot) = current {
+            if slot.route == index {
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+fn route_upgrades(slots: List[Option[PromotedSlot]], index: u64, end: u64) -> u64 noalloc {
+    let mut count = 0u64
+    for i in 0u64 .. end {
+        if let Some(slot) = slots[i] {
+            if slot.route == index {
+                count += 1
+            }
+        }
+    }
+    count
+}
+
 fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u64 noalloc {
     for i in start .. end {
         if let None = slots[i] {
@@ -889,8 +957,9 @@ fn promote_upgrade[U: send, R: send](mut group: ServerTasks, tasks: Tasks, repor
     match task.try_spawn(tasks, bytes upgrade.owner_bytes(reserve), take job, start) {
         Ok(take child) => {
             group.promoted[vacant] = Some(PromotedSlot(child: take child, first: source.first,
-                ip: source.ip, generation, stop: None, managed: false))
+                ip: source.ip, route: index, generation, stop: None, managed: false))
             source.first = false
+            source.route = None
             source.promoted = true
             generation = int.wrapping_add(generation, 1)
             let _ = channel.try_send(reply, None)
@@ -963,12 +1032,13 @@ fn promote_stream[Q: send, R: send](mut group: ServerTasks, tasks: Tasks, report
     match task.try_spawn(tasks, bytes reserve, take job, run) {
         Ok(take child) => {
             group.promoted[vacant] = Some(PromotedSlot(child: take child, first: false,
-                ip: source.ip, generation, stop: None, managed: needs_context))
+                ip: source.ip, route: index, generation, stop: None, managed: needs_context))
             generation = int.wrapping_add(generation, 1)
             if source.first {
                 in_first_phase -= 1
                 source.first = false
             }
+            source.route = None
             source.promoted = true
             let _ = channel.try_send(reply, None)
         },
@@ -1380,6 +1450,13 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
         match take event {
             Accepted(take socket, peer, at, take exchange_target) => {
                 let ip = net.unmap_v4(peer)
+                let pre_head_max = trusted_pending(source, peer, ip)
+                let charged = if pre_head_max == None {
+                    Some(ip)
+                } else {
+                    None
+                }
+                let mut pending: u64 = 0
                 let mut from_ip: u64 = 0
                 let mut admitted: u64 = 0
                 let mut vacant = http_slots
@@ -1388,8 +1465,11 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                         Some(s) => {
                             if !s.promoted {
                                 admitted += 1
-                                if s.ip == ip {
+                                if s.ip == Some(ip) {
                                     from_ip += 1
+                                }
+                                if s.ip == None && !s.retiring {
+                                    pending += 1
                                 }
                             }
                         },
@@ -1403,15 +1483,19 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                 for active in group.promoted {
                     if let Some(s) = active {
                         admitted += 1
-                        if s.ip == ip {
+                        if s.ip == Some(ip) {
                             from_ip += 1
                         }
                     }
                 }
+                let full_source = match pre_head_max {
+                    Some(max) => pending >= max,
+                    None => from_ip >= settings.ip_sockets_max,
+                }
                 if stopping {
                     discard_socket(take socket)
-                } else if vacant == http_slots || admitted >= settings.sockets_max || from_ip >=
-                    settings.ip_sockets_max || in_first_phase >= settings.conns_max {
+                } else if vacant == http_slots || admitted >= settings.sockets_max || full_source ||
+                    in_first_phase >= settings.conns_max {
                     refuse(mut group.refusals, take socket, at)
                 } else {
                     let owned_state = match make_state() {
@@ -1441,9 +1525,10 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                     }
                     let opening = ConnectionStart(tasks, reports: channel.sender(reports),
                         socket: take socket, tls: take secure, c, cfg: arc.share(settings),
-                        source: take connection_source, peer, at, target: take exchange_target,
-                        routes: arc.share(routing), inbox: channel.sender(tx), slot: vacant,
-                        stop: share_signal(signal), completion: take completion, request_done)
+                        source: take connection_source, peer, charged, at,
+                        target: take exchange_target, routes: arc.share(routing),
+                        inbox: channel.sender(tx), slot: vacant, stop: share_signal(signal),
+                        completion: take completion, request_done)
                     let job = ConnectionJob(opening: take opening, state: take connection_state,
                         run)
                     let run_child: fn(take ConnectionJob[S, E]) waits = connection
@@ -1454,7 +1539,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                             }
                             group.connections[vacant] = Some(HttpSlot(child: take child,
                                 retiring: false, first: true, promoted: false, reading: false,
-                                active: false, ip))
+                                active: false, ip: charged, route: None))
                             in_first_phase += 1
                         },
                         Error((_, take refused)) => {
@@ -1553,14 +1638,14 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                 let mut from_ip: u64 = 0
                 for i in 0u64 .. http_slots {
                     if let Some(s) = group.connections[i] {
-                        if !s.promoted && s.ip == ip {
+                        if i != slot && !s.promoted && s.ip == Some(ip) {
                             from_ip += 1
                         }
                     }
                 }
                 for active in group.promoted {
                     if let Some(s) = active {
-                        if s.ip == ip {
+                        if s.ip == Some(ip) {
                             from_ip += 1
                         }
                     }
@@ -1570,7 +1655,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                     let current = replace(mut group.connections[slot], None)
                     if let Some(take session) = take current {
                         let mut s = take session
-                        s.ip = ip
+                        s.ip = Some(ip)
                         group.connections[slot] = Some(take s)
                     }
                 }
@@ -1590,8 +1675,35 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                     None => {},
                 }
             },
+            ClaimRoute(slot, index, max, take reply) => {
+                let mut allowed = false
+                if !stopping && route_requests(group, index) < max {
+                    if let Some(take held) = replace(mut group.connections[slot], None) {
+                        let mut current = take held
+                        if !current.retiring && !current.promoted && current.route == None {
+                            current.route = Some(index)
+                            allowed = true
+                        }
+                        group.connections[slot] = Some(take current)
+                    }
+                }
+                let _ = channel.try_send(reply, allowed)
+            },
+            ReleaseRoute(slot) => if let Some(take held) = replace(mut group.connections[slot],
+                None) {
+                let mut current = take held
+                current.route = None
+                group.connections[slot] = Some(take current)
+            },
             PromoteUpgrade(take request) => {
-                if stopping || http_diagnostics.refuse_upgrade(settings.upgrades_max, reports) {
+                let index = request.index
+                let route = router.registered_entry(routing, index)
+                let full_route = match route.admission.upgrades_max {
+                    Some(max) => route_upgrades(group.promoted, index, upgrade_slots) >= max,
+                    None => false,
+                }
+                if stopping || full_route || http_diagnostics.refuse_upgrade(settings.upgrades_max,
+                    reports) {
                     let UpgradeRequest(index: _, source_slot: _, transfer: take transfer,
                         reserve: _, run: _, reply: take reply) = take request
                     let _ = channel.try_send(reply, Some(take transfer))
@@ -1661,7 +1773,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                                 retire_child)
                             group.connections[i] = Some(HttpSlot(child: take retired_child,
                                 retiring: true, first: false, promoted: false, reading: false,
-                                active: true, ip))
+                                active: true, ip, route: None))
                         }
                     }
                 },

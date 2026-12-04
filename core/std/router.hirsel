@@ -19,6 +19,11 @@ pub opaque type Pattern: shareable + send {
     tail: Option[String]
 }
 
+pub type RouteAdmission: shareable + send {
+    requests_max: Option[u64],
+    upgrades_max: Option[u64]
+}
+
 pub type Entry[S: send]: shareable + send {
     method: String,
     registered: String,
@@ -26,6 +31,7 @@ pub type Entry[S: send]: shareable + send {
     pattern: Pattern,
     route: Route[S],
     tag: u64,
+    admission: RouteAdmission,
     finished: Option[fn(S)],
 }
 
@@ -233,9 +239,23 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
     }
     let entry = Entry(method: string.from(method), registered: string.from(pattern),
         index: list.len(b.entries), pattern: method_pattern(method, pattern)?, route: take route,
-        tag: tag, finished: finished)
+        tag: tag, admission: RouteAdmission(requests_max: None, upgrades_max: None),
+        finished: finished)
     list.push(mut b.entries, take entry)
     Ok(())
+}
+
+/// Sets admission limits on an existing registration. None uses the server-wide
+/// limit alone; Some(0) refuses the corresponding work on this route.
+pub fn set_admission[S: send](mut b: Builder[S], method: String, pattern: String,
+    admission: RouteAdmission) -> bool noalloc {
+    for i in 0u64 .. list.len(b.entries) {
+        if b.entries[i].method == method && b.entries[i].registered == pattern {
+            b.entries[i].admission = admission
+            return true
+        }
+    }
+    false
 }
 
 fn capture_index_in(pieces: List[Segment], name: String) -> Option[u64] noalloc {

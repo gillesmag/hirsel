@@ -16,8 +16,11 @@ producer supplies the expected method and target and a completion callback.
 
 Set `source` to `None` to charge the transport peer or provide a shared
 `SourcePolicy` to classify each parsed head. An error from the policy is the
-HTTP refusal status. `serve_ingress` accepts the same `PromotionConfig` as
-`serve_with_promotion_context`.
+HTTP refusal status. Set `trusted_pre_head_max` to reserve a shared pool of
+pending first heads from peers in the policy's trusted prefixes. The server
+counts those sockets against its global limits and moves each reservation to
+the resolved IP before dispatch. `serve_ingress` accepts the same
+`PromotionConfig` as `serve_with_promotion_context`.
 
 Pass a `Stderr` grant after `Tasks` at each serving entry. The connection closes after a failed handler. If the final head has yet to start, the client receives an empty 500. Admission refusal before route selection gets an empty 503. The server reports the registered method and pattern, ordered cause kinds and sites, and budget counts on the diagnostic stream after closing the socket.
 
@@ -29,8 +32,8 @@ serves HTTP/1.1 and HTTP/1.0 on an `Ingress`, usually `Listeners(take listeners,
 `Tasks` capability owns the acceptors, connection tasks and refusal
 workers. The supervisor reserves the refusal workers at startup, admits
 each connection at spawn, and keeps its reservation through the last
-request and linger. It counts accepted peers before reading a head and
-moves the per-IP count before running a handler when the policy changes the source.
+request and linger. It admits the socket before reading a head and
+updates the per-IP count before running a handler when the policy changes the source.
 
 `serve_with_stop` also takes a receiver for one absolute monotonic
 deadline. The supervisor commits the stop in the same inbox that commits

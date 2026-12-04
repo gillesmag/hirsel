@@ -12,7 +12,8 @@ pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader) -> Opti
         ForwardedFor => forwarded_for_head,
         FlyClientIp => fly_client_head,
     }
-    Some(arc.new(std.http.SourcePolicy(prefixes: take prefixes, resolve)))
+    Some(arc.new(
+        std.http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: None, resolve)))
 }
 
 fn forwarded_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) ->

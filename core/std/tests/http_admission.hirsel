@@ -1,0 +1,130 @@
+type AdmissionServer: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    config: http.Config,
+    routes: router.Router[()],
+    source: Option[Arc[http.SourcePolicy]]
+}
+
+fn start(take server: AdmissionServer) waits {
+    let AdmissionServer(listener: take listener, clock, tasks, config: take config,
+        routes: take routes, source: take source) = take server
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let (log, _) = provide.stderr(bytes 0, None)
+    result.unwrap(http.serve(Listeners(take listeners, take source), clock, tasks, log, take config,
+        take routes, ()))
+}
+
+fn reply(_req: http.Request, _region: Region, mut _out: http.Responder, _state: ()) -> Result[
+    http.Outcome, http.ResponseError] {
+    Ok(Reply(http.response(204, list.new(), false)?))
+}
+
+fn send_request(mut w: WriteHalf, data: Bytes, until: Until) waits {
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
+        assert(n > 0)
+        at += n
+    }
+}
+
+fn status(mut input: ReadHalf, until: Until) -> u16 waits {
+    let mut received: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    loop {
+        match http1.response(received, mut head) {
+            Complete => return head.status,
+            Partial => {},
+            _ => return 0u16,
+        }
+        match host.recv_bounded(mut input, mut received, 512, until) {
+            Ok(0) => return 0u16,
+            Ok(_) => {},
+            Error(_) => return 0u16,
+        }
+    }
+}
+
+fn listen(n: Net, c: Clock, tasks: Tasks, take config: http.Config, take routes: router.Router[()],
+    take source: Option[Arc[http.SourcePolicy]]) -> (Task[()], Addr) waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let server = task.spawn(tasks, bytes 1048576u64, AdmissionServer(listener: take listener,
+        clock: c, tasks, config: take config, routes: take routes, source: take source), start)
+    (take server, addr)
+}
+
+fn admission_config() -> http.Config {
+    let mut config = http.defaults()
+    config.sockets_max = 4
+    config.http_max = 4
+    config.conns_max = 4
+    config.ip_sockets_max = 1
+    config.refuse_max = 1
+    config
+}
+
+fn trust(_bytes: Bytes, _head: http1.Head, peer: Ip, _prefixes: List[net.Prefix]) -> Result[Ip,
+    u16] noalloc {
+    Ok(peer)
+}
+
+// expect: run trusted_pending_heads_have_a_bound_and_claim_the_first_source(network) = true
+fn trusted_pending_heads_have_a_bound_and_claim_the_first_source(n: Net, c: Clock, tasks: Tasks) ->
+    bool waits {
+    let mut builder: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/", router.raw(reply)))
+    let mut prefixes: List[net.Prefix] = list.new()
+    list.push(mut prefixes, option.unwrap(net.parse_prefix("127.0.0.1/32")))
+    let source = arc.new(
+        http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: Some(2), resolve: trust))
+    let (take server, addr) = listen(n, c, tasks, admission_config(),
+        result.unwrap(router.build(take builder)), Some(take source))
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
+    let (take r0, take w0) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let (take r1, take w1) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let (take refused, take _refused_tx) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut excess = take refused
+    assert(status(mut excess, until) == 503)
+    let mut request0 = take w0
+    let mut request1 = take w1
+    let mut response0 = take r0
+    let mut response1 = take r1
+    let raw = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    send_request(mut request0, raw, until)
+    assert(status(mut response0, until) == 204)
+    // The parsed source is the same address as the peer. The first claim must
+    // still take the source slot, and another head at that address is refused.
+    send_request(mut request1, raw, until)
+    assert(status(mut response1, until) == 503)
+    send_request(mut request0, raw, until)
+    assert(status(mut response0, until) == 204)
+    let _ = task.cancel_join(take server)
+    true
+}
+
+// expect: run a_route_limit_applies_to_the_matched_route(network) = true
+fn a_route_limit_applies_to_the_matched_route(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut builder: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/full", router.raw(reply)))
+    result.unwrap(router.add(mut builder, "GET", "/open", router.raw(reply)))
+    assert(router.set_admission(mut builder, "GET", "/full",
+        router.RouteAdmission(requests_max: Some(0), upgrades_max: None)))
+    assert(!router.set_admission(mut builder, "GET", "/missing",
+        router.RouteAdmission(requests_max: Some(0), upgrades_max: None)))
+    let (take server, addr) = listen(n, c, tasks, admission_config(),
+        result.unwrap(router.build(take builder)), None)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
+    let (take rd, take wr) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut r = take rd
+    let mut w = take wr
+    send_request(mut w, b"GET /open HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    assert(status(mut r, until) == 204)
+    send_request(mut w, b"GET /full HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    assert(status(mut r, until) == 503)
+    let _ = task.cancel_join(take server)
+    true
+}

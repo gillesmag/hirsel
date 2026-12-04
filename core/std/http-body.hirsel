@@ -37,6 +37,7 @@ type WireBody {
     read_control: ReadControl,
     fault: Option[BodyError],
     committed: bool,
+    route_claimed: bool,
     output_failed: bool
 }
 
