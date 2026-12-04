@@ -57,6 +57,7 @@ operations! {
     ("host", "sleep_until_wall", Lane::Runtime(Kernel::Host(HostOp::SleepUntilWall)), "B", "clock-fixture-1738", false),
     ("host", "sync", Lane::Runtime(Kernel::Host(HostOp::Sync)), "B", "core-ops-914", false),
     ("host", "sync_dir", Lane::Runtime(Kernel::Host(HostOp::SyncDir)), "B", "core-ops-914", false),
+    ("host", "dir_windows_backed", Lane::Runtime(Kernel::Host(HostOp::DirWindowsBacked)), "B", "wsl2-store-admission", false),
     ("host", "zero_extension", Lane::Runtime(Kernel::Host(HostOp::ZeroExtension)), "B", "journal-prealloc-impl-2177", false),
     ("host", "random", Lane::Runtime(Kernel::Host(HostOp::Random)), "B", "core-ops-914", false),
     ("list", "fill", Lane::PendingCode, "A", "core-check-calls-910", false),

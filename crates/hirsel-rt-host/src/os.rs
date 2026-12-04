@@ -400,6 +400,12 @@ impl OsProvider {
                     BorrowedFd::borrow_raw(fd)
                 })?);
             }
+            DIR_WINDOWS_BACKED => {
+                let fd = self.directory(request.handle);
+                // SAFETY: directory descriptors stay open until the run ends.
+                let directory = unsafe { BorrowedFd::borrow_raw(fd) };
+                out.value = u64::from(host::dir_windows_backed(directory)?);
+            }
             SYNC_DIR => {
                 // The host's directory sync persists its entry updates.
                 sync(self.directory(request.handle), true)?;

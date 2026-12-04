@@ -204,7 +204,7 @@ unsafe fn host_op(
             READ | WRITE | CLOSE | TRY_LOCK | TRY_LOCK_SHARED | UNLOCK | SYNC | NEXT_ENTRIES
             | STAT_FILE => hirsel_core_host_file(context, handle, &mut request),
             OPEN | RENAME | RENAME_DIR | MKDIR | MKDTEMP | MKSTEMP | REMOVE | REMOVE_TREE
-            | SYNC_DIR | ZERO_EXTENSION | OPEN_DIR | ENTRIES | STAT => {
+            | SYNC_DIR | ZERO_EXTENSION | DIR_WINDOWS_BACKED | OPEN_DIR | ENTRIES | STAT => {
                 let rights = handle & DIR_READ_ONLY;
                 let handle = handle & !DIR_READ_ONLY;
                 let provider = hirsel_core_capability_provider(context, handle);

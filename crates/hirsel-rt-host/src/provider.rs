@@ -129,8 +129,8 @@ unsafe fn sweep_issue(provider: &Provider, request: &Request) -> Option<Step> {
     let error = match operation {
         OPEN | READ | WRITE | TRY_LOCK | TRY_LOCK_SHARED | UNLOCK | MKDIR | MKDTEMP | MKSTEMP
         | REMOVE | REMOVE_TREE | STDOUT | STDERR | RENAME | RENAME_DIR | SYNC | SYNC_DIR
-        | READ_AT | WRITE_AT | ZERO_AT | ZERO_EXTENSION | OPEN_DIR | ENTRIES | NEXT_ENTRIES
-        | STAT | STAT_FILE => {
+        | READ_AT | WRITE_AT | ZERO_AT | ZERO_EXTENSION | DIR_WINDOWS_BACKED | OPEN_DIR
+        | ENTRIES | NEXT_ENTRIES | STAT | STAT_FILE => {
             // SAFETY: the provider issue contract pins the OS file request.
             if crate::os::owns(provider)
                 && !unsafe { crate::os::path::request_path_allowed(request) }

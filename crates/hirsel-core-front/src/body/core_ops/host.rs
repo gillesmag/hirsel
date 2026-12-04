@@ -212,7 +212,10 @@ impl Cx<'_, '_, '_> {
                         cx.runtime_stat(ty, at, metadata.unwrap(), n);
                     }
                 }
-                HostOp::TryLock | HostOp::TryLockShared | HostOp::ZeroExtension => {
+                HostOp::TryLock
+                | HostOp::TryLockShared
+                | HostOp::ZeroExtension
+                | HostOp::DirWindowsBacked => {
                     if let Some(boolean) = cx.runtime_nonzero(u64t, value, n) {
                         cx.runtime_case_payload(to, 0, ty, Some(boolean), n);
                     }

@@ -155,6 +155,7 @@ static HirselCoreHostOutcome legacy_issue(void *state,HirselCoreHostRequest *r) 
         s.sync_dirs++;
         return out;
     case 124: /* ZeroExtension */
+    case 215: /* DirWindowsBacked */
         CHECK(r->handle==7);
         return out;
     case 18:

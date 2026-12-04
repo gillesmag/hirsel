@@ -161,6 +161,25 @@ unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainRe
 }
 
 #[test]
+fn dir_windows_backed_classifies_removed_open_directory() {
+    use crate::provider_tests::Fixture;
+
+    crate::openat2_required::require();
+    let mut f = Fixture::new();
+    let root = f.dir;
+    let path = f.root.path().join("classify");
+    std::fs::create_dir(&path).unwrap();
+    let opened = f.simple(OPEN_DIR, root, b"classify", 0);
+    assert_eq!(opened.error, IoError::OK);
+    std::fs::remove_dir(&path).unwrap();
+    let missing = f.simple(OPEN_DIR, root, b"classify", 0);
+    assert_eq!(missing.error, IoError::from_errno(libc::ENOENT));
+    let classified = f.simple(DIR_WINDOWS_BACKED, opened.value, b"", 0);
+    assert_eq!(classified.error, IoError::OK);
+    assert_eq!(classified.value, 0);
+}
+
+#[test]
 #[ignore = "isolated descriptor-ownership fixture, invoked by parent tests"]
 fn native_host_file_child() {
     crate::openat2_required::require();

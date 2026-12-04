@@ -64,6 +64,9 @@ pub fn sync_dir(d: Dir) -> Result[(), IoError] waits
 /// Whether a crashed extension can expose only zeros or bytes written there.
 pub fn zero_extension(d: Dir) -> Result[bool, IoError] waits
 
+// Classify the filesystem backing the opened directory grant.
+pub fn dir_windows_backed(d: Dir) -> Result[bool, IoError] waits
+
 /// Fills the entire writable capacity and sets the length to capacity. Zero capacity raises Bounds.
 pub fn random(r: Random, mut b: Bytes) noalloc
 

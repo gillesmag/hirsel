@@ -245,7 +245,9 @@ impl Machine<'_> {
                 }
                 ([w[0], 0, 0, 0, 0], None)
             }
-            4 | 9 => ([u64::from(w[0] != 0), 0, 0, 0, 0], None),
+            reply::LOCKED | reply::ZERO_EXTENSION | reply::WINDOWS_BACKED => {
+                ([u64::from(w[0] != 0), 0, 0, 0, 0], None)
+            }
             5 => ([w[1], 0, 0, w[2], w[0].min(3)], None),
             _ => {
                 if w[0] == 0 || handles.contains_key(&w[0]) {

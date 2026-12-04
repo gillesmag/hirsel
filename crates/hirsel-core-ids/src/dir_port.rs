@@ -18,6 +18,7 @@ pub mod reply {
     pub const DIR: u64 = 7;
     pub const ENTRIES: u64 = 8;
     pub const ZERO_EXTENSION: u64 = 9;
+    pub const WINDOWS_BACKED: u64 = 10;
 }
 
 macro_rules! dir_ops {
@@ -93,6 +94,7 @@ dir_ops! {
     TryLockShared = 23 from TRY_LOCK_SHARED => [LOCKED],
     ZeroAt = 24 from ZERO_AT => [DONE],
     RenameDir = 25 from RENAME_DIR => [DONE],
+    DirWindowsBacked = 26 from DIR_WINDOWS_BACKED => [WINDOWS_BACKED],
 }
 
 impl DirOp {

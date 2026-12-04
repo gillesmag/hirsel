@@ -56,6 +56,7 @@ impl HostOp {
             HostOp::Sync => "host_sync",
             HostOp::SyncDir => "host_sync_dir",
             HostOp::ZeroExtension => "host_zero_extension",
+            HostOp::DirWindowsBacked => "host_dir_windows_backed",
             HostOp::TryLockShared => "host_try_lock_shared",
             HostOp::ZeroAt => "host_zero_at",
             HostOp::Random => "host_random",

@@ -123,7 +123,10 @@ pub(super) fn answer(
             }
             out.value = w[0];
         }
-        hirsel_core_ids::dir_port::reply::ZERO_EXTENSION if p.vocab == Vocab::Dir => {
+        hirsel_core_ids::dir_port::reply::ZERO_EXTENSION
+        | hirsel_core_ids::dir_port::reply::WINDOWS_BACKED
+            if p.vocab == Vocab::Dir =>
+        {
             out.value = u64::from(w[0] != 0)
         }
         R_SOCKET | R_LISTENER | R_ADDRESS => {

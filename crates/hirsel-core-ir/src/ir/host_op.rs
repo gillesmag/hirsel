@@ -238,6 +238,7 @@ pub enum HostOp {
     /// CAP-4: one part of a class child's `Seed`.
     SeedRead = hirsel_core_ids::host_op::SEED_READ as isize,
     RenameDir = hirsel_core_ids::host_op::RENAME_DIR as isize,
+    DirWindowsBacked = hirsel_core_ids::host_op::DIR_WINDOWS_BACKED as isize,
 }
 
 mod authority;
@@ -327,6 +328,7 @@ impl HostOp {
         HostOp::Sync,
         HostOp::SyncDir,
         HostOp::ZeroExtension,
+        HostOp::DirWindowsBacked,
         HostOp::TryLockShared,
         HostOp::ZeroAt,
         HostOp::Random,
@@ -910,7 +912,8 @@ impl HostOp {
             | HostOp::Unlock
             | HostOp::Sync
             | HostOp::SyncDir
-            | HostOp::ZeroExtension => (vec![V(u64_)], outcome),
+            | HostOp::ZeroExtension
+            | HostOp::DirWindowsBacked => (vec![V(u64_)], outcome),
             HostOp::ZeroAt => (vec![V(u64_), V(u64_), V(u64_)], outcome),
             HostOp::Random => (vec![V(u64_), V(p)], vec![]),
             HostOp::Stopped => (vec![V(u64_)], vec![]),

@@ -7,7 +7,8 @@
    Connect 19, Listen 20, Accept 21, SendPair 26, RecvBounded 27, Stopped 28.
    ReadAt 37, WriteAt 38, Resolve 40, OpenDir 43, Entries 44, NextEntries 45,
    Stat 46, StatFile 47, CloseEntries 48, SleepUntilWall 77, RecvReady 78, Mkstemp 119, ZeroExtension 124,
-   RenameDir 214.
+   RenameDir 214, DirWindowsBacked 215.
+   DirWindowsBacked takes a granted Dir and returns its Boolean in value.
    BootNs 184 returns suspend-inclusive elapsed nanoseconds under Clock.
    Entries takes an optional path (path_len 0 means the grant root).
    Positioned requests carry an eight-byte little-endian

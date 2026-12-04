@@ -38,6 +38,7 @@ impl HostOp {
             | Self::ProvideDir
             | Self::Mkstemp
             | Self::ZeroExtension
+            | Self::DirWindowsBacked
             | Self::TryLockShared
             | Self::ZeroAt => &[GrantKind::Dir],
             Self::WallMs

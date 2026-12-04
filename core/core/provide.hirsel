@@ -149,6 +149,8 @@ pub fn dir_op(c: Call[DirOp]) -> DirOp noalloc {
         ZeroAt(file: a, at: b, len: d)
     } else if t == 25 {
         RenameDir(dir: a, from: b, to: d)
+    } else if t == 26 {
+        DirWindowsBacked(dir: a)
     } else {
         Released(id: a)
     }
@@ -370,6 +372,11 @@ pub fn dir_reply(r: DirReply) -> Reply[DirOp] noalloc {
         Dir(id) => words(7, id, 0, 0),
         Entries(id) => words(8, id, 0, 0),
         ZeroExtensionSupported(supported) => words(9, if supported {
+            1
+        } else {
+            0
+        }, 0, 0),
+        WindowsBacked(backed) => words(10, if backed {
             1
         } else {
             0

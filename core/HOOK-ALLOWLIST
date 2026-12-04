@@ -524,6 +524,8 @@ core@1/host/connect
 core@1/host/listen
 # DECISIONS.md 2026-11-25 (driver-unit-reds-2600, store core reach).
 core@1/host/zero_extension
+# G-37: writable Store admission uses the granted directory handle.
+core@1/host/dir_windows_backed
 # mc-units-lang, units and connections in the language (CONC-15, CONC-17).
 core@1/core/Client
 core@1/core/Inbox

@@ -174,6 +174,11 @@ fn every_op(d: Dir) -> u64 waits {
     if !done(host.remove_tree(d, "a")) {
         return 29
     }
+    // Classification still uses the open directory after its name is gone.
+    match host.dir_windows_backed(host.read_only(sub)) {
+        Ok(false) => (),
+        _ => return 33
+    }
     0
 }
 
@@ -189,6 +194,46 @@ fn sim_served_dir_every_op(tasks: Tasks) -> u64 waits {
     match task.join(take server) {
         Ok(_) => first,
         Error(_) => 100
+    }
+}
+
+fn classify_mount(take port: Served[DirOp]) waits {
+    let mut served = take port
+    while let Some(take call) = provide.next(mut served) {
+        let reply: DirReply = match provide.dir_op(call) {
+            OpenDir(dir: 0, path: 5) => Dir(17),
+            DirWindowsBacked(dir: 17) => WindowsBacked(true),
+            DirWindowsBacked(dir: 0) => Failed(Other(5)),
+            _ => Failed(Denied)
+        }
+        assert(match provide.reply(mut served, take call, provide.dir_reply(reply)) {
+            Ok(()) => true,
+            Error(_) => false
+        })
+    }
+}
+
+// expect: run dir_windows_backed_replies(tasks) = true
+fn dir_windows_backed_replies(tasks: Tasks) -> bool waits {
+    let (root, port) = provide.dir(bytes 4096)
+    let server = task.spawn(tasks, bytes 65536, take port, classify_mount)
+    let child = match host.open_dir(root, "child") {
+        Ok(d) => d,
+        Error(_) => return false
+    }
+    let backed = host.dir_windows_backed(host.read_only(child))
+    let failed = host.dir_windows_backed(root)
+    match (backed, failed, task.join(take server)) {
+        (Ok(true), Error(Other(5)), Ok(())) => true,
+        _ => false
+    }
+}
+
+// expect: run dir_windows_backed_local(dir) = true
+fn dir_windows_backed_local(dir: Dir) -> bool waits {
+    match host.dir_windows_backed(dir) {
+        Ok(false) => true,
+        _ => false
     }
 }
 

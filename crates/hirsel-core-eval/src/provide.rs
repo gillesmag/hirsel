@@ -270,7 +270,9 @@ impl Machine<'_> {
                     None,
                 )
             }
-            DirOp::SyncDir | DirOp::ZeroExtension => (0, [h, 0, 0], vec![], None),
+            DirOp::SyncDir | DirOp::ZeroExtension | DirOp::DirWindowsBacked => {
+                (0, [h, 0, 0], vec![], None)
+            }
             DirOp::Entries => {
                 let p = if a[1] == 0 { vec![] } else { path(self, 1) };
                 (0, [h, p.len() as u64, 0], vec![vec![], p], None)
@@ -741,6 +743,7 @@ impl Machine<'_> {
             | HostOp::RenameDir
             | HostOp::SyncDir
             | HostOp::ZeroExtension
+            | HostOp::DirWindowsBacked
             | HostOp::Entries
             | HostOp::Read
             | HostOp::ReadAt

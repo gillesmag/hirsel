@@ -54,6 +54,16 @@ pub use linux::file::register_file_buffers;
 
 pub(crate) const TIED_FILE_WRITES: bool = cfg!(target_os = "linux");
 
+pub(crate) fn dir_windows_backed(directory: std::os::fd::BorrowedFd<'_>) -> std::io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    return linux::wsl_mount::windows_backed(directory).map(|kind| kind.is_some());
+    #[cfg(target_vendor = "apple")]
+    {
+        let _ = directory;
+        Ok(false)
+    }
+}
+
 pub(crate) fn write_ring() -> std::io::Result<bool> {
     #[cfg(target_os = "linux")]
     return linux::file::write_ring();

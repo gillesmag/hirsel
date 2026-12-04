@@ -194,6 +194,7 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
             ("connect", 1),
             ("connect_datagram", 1),
             ("connect_unix", 1),
+            ("dir_windows_backed", 1),
             ("entries", 1),
             ("listen", 1),
             ("listen_unix", 1),

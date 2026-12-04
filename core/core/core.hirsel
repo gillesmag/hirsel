@@ -405,6 +405,7 @@ pub type DirOp =
     | TryLockShared(file: u64)
     | ZeroAt(file: u64, at: u64, len: u64)
     | RenameDir(dir: u64, from: u64, to: u64)
+    | DirWindowsBacked(dir: u64)
 
 pub type DirReply =
     Done
@@ -417,6 +418,7 @@ pub type DirReply =
     | Dir(u64)
     | Entries(u64)
     | ZeroExtensionSupported(bool)
+    | WindowsBacked(bool)
 
 // A socket's part a dropped handle releases: the whole socket, or one half
 // of a split one (core.md, Provide).

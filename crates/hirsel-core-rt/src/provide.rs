@@ -375,37 +375,28 @@ impl Port {
         let spare = (b.capacity.saturating_sub(b.len)) as u64;
         let path = request.path_len as u64;
         let op = DirOp::from_host(request.operation)?;
+        use DirOp::*;
         let (kind, fields) = match op {
-            DirOp::Open => (Kind::Dir, [h, path, request.mode as u64]),
-            DirOp::OpenDir
-            | DirOp::Stat
-            | DirOp::Mkdir
-            | DirOp::Remove
-            | DirOp::RemoveTree
-            | DirOp::Entries => (Kind::Dir, [h, path, 0]),
-            DirOp::Mkdtemp | DirOp::Mkstemp => (Kind::Dir, [h, b.len as u64, spare]),
-            DirOp::Rename | DirOp::RenameDir => {
+            Open => (Kind::Dir, [h, path, request.mode as u64]),
+            OpenDir | Stat | Mkdir | Remove | RemoveTree | Entries => (Kind::Dir, [h, path, 0]),
+            Mkdtemp | Mkstemp => (Kind::Dir, [h, b.len as u64, spare]),
+            Rename | RenameDir => {
                 let split = rename_split(request) as u64;
                 (Kind::Dir, [h, split, path.saturating_sub(split + 1)])
             }
-            DirOp::SyncDir | DirOp::ZeroExtension => (Kind::Dir, [h, 0, 0]),
-            DirOp::Read => (Kind::File, [h, spare, 0]),
-            DirOp::ReadAt => (Kind::File, [h, unsafe { request.offset() }, spare]),
-            DirOp::Write => (Kind::File, [h, b.len as u64, 0]),
-            DirOp::WriteAt => (Kind::File, [h, unsafe { request.offset() }, b.len as u64]),
+            SyncDir | ZeroExtension | DirWindowsBacked => (Kind::Dir, [h, 0, 0]),
+            Read => (Kind::File, [h, spare, 0]),
+            ReadAt => (Kind::File, [h, unsafe { request.offset() }, spare]),
+            Write => (Kind::File, [h, b.len as u64, 0]),
+            WriteAt => (Kind::File, [h, unsafe { request.offset() }, b.len as u64]),
             // SAFETY: ZERO_AT pins both words for the lifetime of the call.
-            DirOp::ZeroAt => (Kind::File, unsafe {
+            ZeroAt => (Kind::File, unsafe {
                 [h, request.offset(), request.zero_len()]
             }),
-            DirOp::StatFile
-            | DirOp::Sync
-            | DirOp::TryLock
-            | DirOp::TryLockShared
-            | DirOp::Unlock
-            | DirOp::Close => (Kind::File, [h, 0, 0]),
-            DirOp::NextEntries => (Kind::Entries, [h, spare, 0]),
+            StatFile | Sync | TryLock | TryLockShared | Unlock | Close => (Kind::File, [h, 0, 0]),
+            NextEntries => (Kind::Entries, [h, spare, 0]),
             // A notice is queued at a drop, never issued by a caller.
-            DirOp::Released => return None,
+            Released => return None,
         };
         let [f1, f2, f3] = fields;
         self.live(h, kind)

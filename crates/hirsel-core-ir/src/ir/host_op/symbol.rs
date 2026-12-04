@@ -226,6 +226,7 @@ impl HostOp {
             | Self::Sync
             | Self::SyncDir
             | Self::ZeroExtension
+            | Self::DirWindowsBacked
             | Self::Random
             | Self::Stopped
             | Self::OpenDir

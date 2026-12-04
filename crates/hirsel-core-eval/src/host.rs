@@ -967,7 +967,9 @@ impl Machine<'_> {
                 }
                 resolve((OTHER, 11)) // EAGAIN
             }
-            HostOp::Sync | HostOp::SyncDir | HostOp::ZeroExtension => ok(0, 0),
+            HostOp::Sync | HostOp::SyncDir | HostOp::ZeroExtension | HostOp::DirWindowsBacked => {
+                ok(0, 0)
+            }
         })
     }
 }

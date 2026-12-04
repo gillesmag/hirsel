@@ -1250,6 +1250,9 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
         ZeroExtension(..) => {
             let _ = answer(mut s, take c, ZeroExtensionSupported(true))
         },
+        DirWindowsBacked(..) => {
+            let _ = answer(mut s, take c, WindowsBacked(false))
+        },
         SyncDir(dir: dir) => {
             let advanced = sync_commits(mut plan, fault)
             sync(mut fs, mut session, dir_handle(session, dir), "sync_dir", fault, advanced, mut s,
