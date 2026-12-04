@@ -575,9 +575,17 @@ def law_queue():
     import law_board
 
     workspace = law_board.hcfg.projected(law_board.WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace")["value"]
+    separately_tested = {
+        "lease_directory",  # Fleet directory laws
+        "replay",  # replay_receive_laws
+        "runner/fixtures",  # core-runner-r0-crash-order-cranelift
+        "store-archive-tool",  # store-archive-recovery
+        "store-crash",  # core-runner-r0-crash-order-cranelift
+        "wasm_numbers",  # Installed Compute release gate
+        "wire",  # Wire process fixtures
+    }
     return {
-        # Fleet owns the directory laws. Wire's process fixtures have dedicated gates.
-        "laws": [f"package/{name}" for name in workspace["members"] if name not in ("lease_directory", "wire")] +
+        "laws": [f"package/{name}" for name in workspace["members"] if name not in separately_tested] +
                 [f"pins/{name}" for name in sorted(law_board.external_pins.COHORTS)],
     }
 

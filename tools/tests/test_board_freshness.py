@@ -518,7 +518,9 @@ class PerfScheduleLaw(unittest.TestCase):
         sys.path.insert(0, str(TOOLS))
         from perf_board.check_jobs import law_queue
 
-        members = ["fleet", "jwtbind", "lease_directory", "runner", "new_package", "wire"]
+        members = ["fleet", "jwtbind", "lease_directory", "replay", "replay_receive_laws",
+                   "runner", "runner/fixtures", "runner/fixtures/sized_room",
+                   "store", "store-archive-tool", "store-crash", "wasm_numbers", "wire", "new_package"]
         law_board = SimpleNamespace(
             WORKSPACE=Path("core/programs"),
             hcfg=SimpleNamespace(projected=lambda *_: {"value": {"members": members}}),
@@ -526,7 +528,8 @@ class PerfScheduleLaw(unittest.TestCase):
         )
         with patch.dict(sys.modules, {"law_board": law_board}):
             self.assertEqual(law_queue()["laws"],
-                             ["package/fleet", "package/jwtbind", "package/runner",
+                             ["package/fleet", "package/jwtbind", "package/replay_receive_laws",
+                              "package/runner", "package/runner/fixtures/sized_room", "package/store",
                               "package/new_package", "pins/realtime"])
 
     def test_law_shards_pack_sixty_one_subjects_into_five_boat_batches(self):
