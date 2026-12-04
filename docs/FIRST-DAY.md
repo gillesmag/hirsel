@@ -27,7 +27,7 @@ You should see `Hello, Hirsel!`. Edit `main.hirsel` and run the same checks to t
 From `hello`, add the decimal library and review the resulting authority.
 
 ```sh
-hirsel add hirsel.ai/decimal@1
+hirsel add hirsel.ai/decimal@1.0.0
 hirsel audit
 hirsel test
 ```
