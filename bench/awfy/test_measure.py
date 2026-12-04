@@ -84,7 +84,12 @@ class WorkloadMatching(unittest.TestCase):
             rap.parent.mkdir(parents=True)
             rap.write_text('const RAP_BENCHMARK_MINIFIED = "{}";\n')
 
+            real_run = subprocess.run
+
             def compile_image(command, **kwargs):
+                exporter = os.environ.get("HIRSEL_CONFIG_EXPORTER")
+                if exporter and command[0] == Path(exporter).resolve():
+                    return real_run(command, **kwargs)
                 Path(command[command.index("-o") + 1]).write_bytes(b"image")
                 return subprocess.CompletedProcess(command, 0, stdout=json.dumps({"result": {"accepted": True}}).encode())
 

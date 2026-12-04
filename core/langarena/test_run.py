@@ -1,7 +1,9 @@
 """Source-line bookkeeping must also correct reused body-edit samples."""
 import argparse
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -9,6 +11,16 @@ import unittest
 from unittest.mock import patch
 
 import run
+
+
+REAL_RUN = subprocess.run
+
+
+def fixture_version(command, **kwargs):
+    exporter = os.environ.get('HIRSEL_CONFIG_EXPORTER')
+    if exporter and command[0] == Path(exporter).resolve():
+        return REAL_RUN(command, stdout=subprocess.PIPE, check=True, **kwargs).stdout
+    return 'fixture'
 
 
 class BuildDenominatorTests(unittest.TestCase):
@@ -37,7 +49,7 @@ class BuildDenominatorTests(unittest.TestCase):
                 (directory / 'stdout').write_text('{"result":{"accepted":true}}')
                 return dict(sample, directory=directory)
 
-            with patch.object(run.subprocess, 'check_output', return_value='fixture'), patch.object(
+            with patch.object(run.subprocess, 'check_output', side_effect=fixture_version), patch.object(
                     run._measure, 'sample', side_effect=measure), patch.object(run, 'wait_load'), patch('builtins.print'):
                 result = run.build_samples(args)
             self.assertEqual([Path(command[0]).name for command in commands], ['rustc', 'rustc'])
@@ -62,7 +74,7 @@ class BuildDenominatorTests(unittest.TestCase):
                                       matched_source=run.ROOT / 'core/langarena/rust-matched/base64.rs',
                                       matched_author='langs-numeric-920', compiler=root / 'unused', runtime=root / 'unused',
                                       resume=resume, diagnostic=False, toolchain=tools, limit=64 << 20)
-            with patch.object(run.subprocess, 'check_output', return_value='fixture'), patch.object(
+            with patch.object(run.subprocess, 'check_output', side_effect=fixture_version), patch.object(
                     run._measure, 'sample', side_effect=AssertionError('completed sample repeated')):
                 self.assertEqual(run.build_samples(args), 0)
             result = json.loads((args.out / 'build-report.json').read_text())
@@ -122,7 +134,7 @@ class ProfileResumeTests(unittest.TestCase):
 
             with patch.object(run, 'vendor_check'), patch.object(
                     run, 'toolchain_identity', side_effect=lambda *args: dict(tools)), patch.object(
-                    run.subprocess, 'check_output', return_value='fixture'), patch.object(
+                    run.subprocess, 'check_output', side_effect=fixture_version), patch.object(
                     run.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=b'', stderr=b'')), patch.object(
                     run, 'observe', side_effect=measure), patch.object(
                     run.os, 'sched_getaffinity', return_value={16}), patch.object(
@@ -170,7 +182,7 @@ class ProfileResumeTests(unittest.TestCase):
 
                 with patch.object(run, 'vendor_check'), patch.object(
                         run, 'toolchain_identity', return_value=tools), patch.object(
-                        run.subprocess, 'check_output', return_value='fixture'), patch.object(
+                        run.subprocess, 'check_output', side_effect=fixture_version), patch.object(
                         run.subprocess, 'run', side_effect=execute), patch.object(run, 'observe',
                         side_effect=[dict(sample) for _ in range(3)]) as observe, patch.object(
                         run.os, 'sched_getaffinity', return_value={16}), patch.object(

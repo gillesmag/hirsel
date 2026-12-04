@@ -3,7 +3,7 @@
 import ast
 import tomllib
 
-from starlark_emit import Raw, call
+from starlark_emit import Raw, call, starlark
 
 
 def python_gates(out, reads, root):
@@ -379,32 +379,59 @@ def python_gates(out, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-perf-board-ranking",
                            script="tools/tests/test_board_history.py", args=["PerfBoardRankingTest"],
                            data=perf_page, needs_llvm=False))
-    # These suites use a local checkout, Git, host paths or host CPU affinity.
-    for target, script in [
-        ("test-capped", "tools/tests/capped.py"),
-        ("test-event-logs", "tools/tests/event_logs.py"),
-        ("test-fmt-checkers", "tools/tests/fmt_checkers.py"),
-        ("test-check-file-lengths", "tools/test_check_file_lengths.py"),
-        ("test-check-boundaries", "tools/test_check_boundaries.py"),
-        ("test-pkg-nginx", "tools/tests/pkg_nginx.py"),
-        ("test-pkg-qualify", "deploy/pkg/test_qualify.py"),
-        ("test-ignored-tests", "tools/tests/ignored_tests.py"),
-        ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py"),
-        ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py"),
-        ("test-place-density-dispatch", "tools/tests/test_place_density_dispatch.py"),
-        ("test-store-cross-build", "core/tools/test_store_cross_build.py"),
-        ("test-store-ace", "core/tools/test_store_ace.py"),
-        ("test-board-bisect", "tools/tests/test_board_bisect.py"),
-        ("test-hot-files", "tools/tests/hot_files.py"),
-        ("bench-awfy-measure", "bench/awfy/test_measure.py"),
-        ("bench-awfy-receipt", "bench/awfy/test_receipt.py"),
-        ("bench-awfy-weekly", "bench/awfy/test_weekly.py"),
-        ("bench-store-transfer-producer", "bench/store-transfer/test_producer.py"),
-        ("test-langarena", "core/langarena/test_run.py"),
-        ("test-langarena-peak", "core/langarena/layout/test_peak.py"),
-        ("test-langarena-service-build", "core/langarena/layout/test_service_build.py"),
+    # These tests still use host services or a host checkout. List their
+    # source and fixture inputs independently of the host launcher's bind.
+    event_log_source = "//tools/buck2:event_logs.py"
+    source_checks = ["tools/check_file_lengths.py", "tools/file_length_ratchet.json"]
+    pkg = Raw('glob(["deploy/pkg/*.py", "deploy/pkg/*.conf", "deploy/pkg/*.json", "deploy/pkg/*.hcfg"])')
+    vopr = Raw('glob(["core/tools/*.py", "core/tools/*.json", "core/programs/**/*.hirsel", '
+               '"core/programs/**/*.hcfg", "core/programs/**/*.lock", "core/core/**", "core/std/**", "core/vendor/**", '
+               '"tools/perf_board/*.py"]) + ["tools/nightly-vopr.sh", "tools/sim-campaign", '
+               '"tools/loopback_peer.py", "tools/boat-dispatch", "//tools/toolchain-dist:hcfg.py", "core/tools/sim_campaign.py"]')
+    arena = Raw('glob(["core/langarena/**/*.py", "core/langarena/**/*.rs", "core/langarena/**/*.hirsel", '
+                '"core/langarena/**/*.toml", "core/langarena/**/*.lock", "core/tools/*.py", "core/tools/*.json", '
+                '"core/core/**", "core/std/**"]) + ["tools/capped", "//tools/toolchain-dist:hcfg.py"]')
+    awfy_fixtures = Raw('glob(["bench/**/*.py", "bench/**/*.json", "bench/**/*.toml", "bench/**/*.hirsel", '
+                        '"bench/**/*.hcfg", "bench/**/*.goose", "bench/**/*.rs", "core/tools/*.py", '
+                        '"core/tools/*.json", "core/core/**", "core/std/**", "core/programs/**/*.hcfg", '
+                        '"tools/perf_board/*.py", "tools/perf_schedule*.py", "tools/perf_canary*.py"])'
+                        ' + ["tools/perf-schedule", "tools/capped", "tools/boat-dispatch", '
+                        '"tools/perf_core_lease.py", "tools/perf_board_transport.py", "tools/perf_board_guest.py", '
+                        '"tools/perf_producer.py", "tools/perf-board", "//tools/toolchain-dist:hcfg.py", "core/std/hirsel.hcfg"]')
+    store_transfer = Raw('glob(["bench/store-transfer/*.py", "bench/store-transfer/*.hirsel", "bench/store-transfer/*.c", '
+                         '"bench/store-transfer/*.hcfg", "bench/store-transfer/*.ts", "core/core/**", "core/std/**", '
+                         '"core/tools/*.py", "core/programs/**/*.hirsel", "core/programs/**/*.hcfg"]) '
+                         '+ ["core/tools/law_board.py", "tools/loopback_peer.py"]')
+    for target, script, data in [
+        ("test-capped", "tools/tests/capped.py",
+         ["tools/capped", "core/tools/timing_shield.py", "core/tools/bench_cpus.py", "bench/wire/Cargo.toml"]),
+        ("test-event-logs", "tools/tests/event_logs.py", [event_log_source]),
+        ("test-fmt-checkers", "tools/tests/fmt_checkers.py",
+         ["tools/check_doc_refs.py", "tools/check_repo_hygiene.py", "tools/check_spec_narration.py",
+          "tools/check_workflows.py", "tools/doc_gate.py", "tools/doc_constants.py", "tools/sanitizers/run.py"]),
+        ("test-check-file-lengths", "tools/test_check_file_lengths.py", source_checks),
+        ("test-check-boundaries", "tools/test_check_boundaries.py", ["tools/check_boundaries.py", *source_checks]),
+        ("test-pkg-nginx", "tools/tests/pkg_nginx.py", pkg),
+        ("test-pkg-qualify", "deploy/pkg/test_qualify.py", pkg),
+        ("test-ignored-tests", "tools/tests/ignored_tests.py", ["tools/check_test_runners.py", event_log_source]),
+        ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py", vopr),
+        ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py", vopr),
+        ("test-place-density-dispatch", "tools/tests/test_place_density_dispatch.py",
+         Raw('glob(["tools/perf_board/*.py", "bench/place-density/**", "core/tools/*.py"]) + ' +
+             starlark(list(dict.fromkeys(perf_page + perf_scheduler))))),
+        ("test-store-cross-build", "core/tools/test_store_cross_build.py", vopr),
+        ("test-store-ace", "core/tools/test_store_ace.py", vopr),
+        ("test-board-bisect", "tools/tests/test_board_bisect.py", awfy_fixtures),
+        ("test-hot-files", "tools/tests/hot_files.py",
+         [".gitattributes", "tools/check-hot-files", "//tools/buck2:merging.py", "//tools/buck2:fmt.py"]),
+        ("bench-awfy-measure", "bench/awfy/test_measure.py", awfy_fixtures),
+        ("bench-awfy-receipt", "bench/awfy/test_receipt.py", awfy_fixtures),
+        ("bench-awfy-weekly", "bench/awfy/test_weekly.py", awfy_fixtures),
+        ("bench-store-transfer-producer", "bench/store-transfer/test_producer.py", store_transfer),
+        ("test-langarena", "core/langarena/test_run.py", arena),
+        ("test-langarena-peak", "core/langarena/layout/test_peak.py", ["core/langarena/layout/peak.py"]),
+        ("test-langarena-service-build", "core/langarena/layout/test_service_build.py", arena),
     ]:
-        out.append("\n" + call("hirsel_script_test", name=target, script=script, host=True, data=[],
-                                **({"files_env": exporter} if target == "test-vopr-failure-groups" else {})))
+        out.append("\n" + call("hirsel_script_test", name=target, script=script, host=True, data=data))
     out.append("\n" + call("hirsel_script_test", name="bench-micro-http-instructions", script="bench/micro/http/test_instructions.py",
                             data=Raw('glob(["bench/micro/http/**"])')))
