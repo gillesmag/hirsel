@@ -1550,8 +1550,8 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
   jobs for ordinals of one test instance at a time.
 - **`--fail-fast`** starts no test after the first unsuccessful run. Tests already
   running finish. Each test left unstarted prints `not run DEFINITION: --fail-fast after
-  an earlier failure` and, under `--json`, is a row `{"definition", "passed": false,
-  "not_run": true[, "seed"]}`. It cannot be combined with `--explain`.
+  an earlier failure` and, under `--json`, is a row `{"definition", "engine",
+  "passed": false, "not_run": true[, "seed"]}`. It cannot be combined with `--explain`.
 
 ### Test engines
 

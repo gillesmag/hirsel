@@ -427,6 +427,7 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
         fast[2],
         serde_json::json!({
             "definition": "local/app@1/main/z_slow",
+            "engine": "cranelift",
             "passed": false,
             "not_run": true,
             "seed": 1
