@@ -5,6 +5,7 @@
     "_NSClassFromString": {"kind":"function"},
     "_OBJC_CLASS_$_NSAutoreleasePool": {"kind":"object"},
     "_OBJC_CLASS_$_NSError": {"kind":"object"},
+    "_OBJC_CLASS_$_NSMutableData": {"kind":"object"},
     "_OBJC_CLASS_$_NSNotificationCenter": {"kind":"object"},
     "_OBJC_CLASS_$_NSNumber": {"kind":"object"},
     "_OBJC_CLASS_$_NSProcessInfo": {"kind":"object"},
