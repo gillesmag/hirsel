@@ -272,6 +272,23 @@ class RunnerPartitionTest(unittest.TestCase):
         for backend in ("cranelift", "llvm", "llvm-release"):
             for part in store_journal_tests.S3_NATIVE_PARTS:
                 self.assertIn(f'name = "core-store-s3-{backend}-{part}"', text)
+            prefix = f"core-store-s3-{backend}"
+            artifact = f"//:core-store-journal-crash-{backend}"
+            self.assertNotIn(f'name = "{prefix}-late"', text)
+            journal, = [rule for rule in emitted if f'name = "{artifact.removeprefix("//:")}"' in rule]
+            self.assertIn('entry = "store@1/store/journal_crash_main"', journal)
+            self.assertIn('corpus = "journal"', journal)
+            late_leaves = [rule for rule in emitted if f'name = "{prefix}-late-' in rule]
+            selected = []
+            for rule in late_leaves:
+                scenario = re.search(r'"--late-scenario",\n\s+"([^"]+)"', rule)[1]
+                selected.append(scenario)
+                self.assertIn(f'name = "{prefix}-{scenario}"', rule)
+            self.assertEqual(Counter(selected), Counter(store_crash_tests.LATE_SCENARIOS))
+            cuts, = [rule for rule in emitted if f'name = "{prefix}-cuts"' in rule]
+            for rule in [cuts, *late_leaves]:
+                self.assertIn(f'"HIRSEL_STORE_CRASH_EXECUTABLE": "{artifact}"', rule)
+                self.assertIn('"HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"', rule)
         self.assertNotIn('name = "core-store-s3"', text)
         for shard in range(1, len(starlark_emit.OBSERVE_DRIVE_GROUPS) + 1):
             self.assertIn(f'name = "core-observe-drive-{shard}"', text)

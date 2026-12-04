@@ -12,9 +12,8 @@ from pathlib import Path
 import re
 import tempfile
 
-from std_native import ROOT, Evaluator
-from store_tests import crash_inputs
-from store_crash_tests import JOURNAL_SCENARIOS as SCENARIOS, build_crash, checked, late_writes, run_crashes, sector_images, tail_subsets
+from store_crash_tests import (JOURNAL_SCENARIOS as SCENARIOS, LATE_SCENARIOS, bridge_env, build_crash,
+                               checked, late_writes, replay_crashes, run_crashes, sector_images, tail_subsets)
 
 # Evaluator instructions measured on the unchanged stress law, plus 25% rounded up.
 INSTRUCTION_ALLOWANCES = {'frame_size_boundary': 1_892_798_149}  # measured 1_514_238_519
@@ -42,7 +41,7 @@ S3_EVAL_PARTS = {
     'eval-frame': (('store', S3_EVAL_FRAME),),
     'eval-runner': (('triggers', LAW_GROUPS['triggers']), ('runner', LAW_GROUPS['runner']), ('steps', LAW_GROUPS['steps'])),
 }
-S3_NATIVE_PARTS = ('cuts', 'late', 'steps')
+S3_NATIVE_PARTS = ('cuts', 'steps')
 FORK_IMAGES = ('journal-fork-ack-cut', 'journal-fork-complete', 'journal-fork-torn', 'journal-fork-bad-end',
                'journal-fork-child-unwritten')
 FAILURES = ('poison-segment', 'poison-end', 'poison-pack', 'poison-write', 'poison-cut',
@@ -107,20 +106,51 @@ def provider_checks(executable, engine, env):
     return rows
 
 
+def journal_cuts(executable, engine, env):
+    cuts = replay_crashes(executable, engine, env, (*SCENARIOS, 'journal-keyed', *CADENCE_CUTS),
+                          count_only=('orphan-end', *FORK_IMAGES))
+    return [dict(engine=engine, passed=True, crashes=cuts),
+            dict(engine=engine, passed=True, providers=provider_checks(executable, engine, env))]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=ROOT)
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--compiler', type=Path)
     parser.add_argument('--evaluator', type=Path)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--bridge', type=Path, default=os.environ.get('HIRSEL_STORE_CRASH_BRIDGE'))
     parser.add_argument('--cc', type=Path)
     parser.add_argument('--backend', action='append', choices=['evaluator', 'cranelift', 'llvm', 'llvm-release'])
-    parser.add_argument('--part', choices=(*S3_EVAL_PARTS, *S3_NATIVE_PARTS),
-                        help='balanced evaluator or native journal test partition')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--part', choices=(*S3_EVAL_PARTS, *S3_NATIVE_PARTS),
+                           help='balanced evaluator or native journal test partition')
+    selection.add_argument('--late-scenario', choices=LATE_SCENARIOS)
+    parser.add_argument('--executable', type=Path, default=os.environ.get('HIRSEL_STORE_CRASH_EXECUTABLE'))
     parser.add_argument('--report', type=Path)
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
+    if args.executable:
+        if not (args.bridge and args.backend and len(args.backend) == 1 and args.backend[0] != 'evaluator'
+                and (args.part == 'cuts' or args.late_scenario)):
+            parser.error('an executable requires one native backend, a bridge, and cuts or one late scenario')
+        engine, = args.backend
+        executable = args.executable.resolve()
+        env = bridge_env(args.bridge)
+        if args.late_scenario:
+            late = late_writes(executable, engine, env, (args.late_scenario,))
+            rows = [dict(engine=engine, passed=True, late_writes=late)]
+        else:
+            rows = journal_cuts(executable, engine, env)
+        if args.report:
+            args.report.write_text(json.dumps(rows, indent=2) + '\n')
+        return 0
+    if args.late_scenario:
+        parser.error('a late scenario requires a declared executable')
+
+    from std_native import Evaluator
+    from store_tests import crash_inputs
+
     root = args.root.resolve()
     rows = []
     with tempfile.TemporaryDirectory(prefix='hirsel-store-journal-') as tmp, contextlib.ExitStack() as resources:
@@ -157,20 +187,11 @@ def main():
                 parser.error('native backends require compiler, runtime and bridge')
             try:
                 if args.part in (None, 'cuts'):
-                    # run_crashes builds with the same native toolchain, then executes
-                    # the immutable binary once at every W2 mutation cut.
-                    cuts = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc,
-                                       manifest, work, engine, entry='store@1/store/journal_crash_main',
-                                       scenarios=(*SCENARIOS, 'journal-keyed', *CADENCE_CUTS), environment=env,
-                                       count_only=('orphan-end', *FORK_IMAGES))
-                    rows.append(dict(engine=engine, passed=True, crashes=cuts))
-                    checks = provider_checks(work / (engine + '-crash') / 'store', engine, env)
-                    rows.append(dict(engine=engine, passed=True, providers=checks))
-                if args.part in (None, 'late'):
-                    executable = (work / (engine + '-crash') / 'store' if args.part is None
-                                  else build_crash(root, args.compiler, args.runtime, args.bridge, args.cc,
-                                                   manifest, work, engine, 'store@1/store/journal_crash_main',
-                                                   env, 'store_crash.c'))
+                    executable = build_crash(root, args.compiler, args.runtime, args.bridge, args.cc,
+                                             manifest, work, engine, 'store@1/store/journal_crash_main',
+                                             env, 'store_crash.c')
+                    rows.extend(journal_cuts(executable, engine, env))
+                if args.part is None:
                     late = late_writes(executable, engine, env)
                     rows.append(dict(engine=engine, passed=True, late_writes=late))
                 if args.part in (None, 'steps'):

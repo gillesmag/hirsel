@@ -376,15 +376,28 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
              args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval", "--backend", "evaluator", "--part", part],
              bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
              data=Raw(store_crash_data))
+    journal_sources = Raw('glob(' + starlark([
+        f"core/programs/{package}/{pattern}"
+        for package in ("store", "store-crash", "runner", "platform", "jwtbind")
+        for pattern in ("**/*.hirsel", "**/hirsel.hcfg")
+    ]) + ')')
+    late_scenarios = ("late-group", "late-group-failed", "late-follow", "late-follow-failed", "late-cut", "late-genesis")
+    late_parts = [(scenario, ["--late-scenario", scenario]) for scenario in late_scenarios]
     for backend in ("cranelift", "llvm", "llvm-release"):
-        for part in ("cuts", "late", "steps"):
-            target = f"core-store-s3-{backend}-{part}"
-            emit(out, "hirsel_script_test", name=target, script="core/tools/store_journal_tests.py",
-                 args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--part", part],
-                 bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic",
-                            "HIRSEL_STORE_CRASH_BRIDGE": "//:core-store-crash-provider[shared]"},
-                 data=Raw(store_crash_data))
+        artifact = f"core-store-journal-crash-{backend}"
+        emit(out, "hirsel_store_crash", name=artifact, backend=backend, entry="store@1/store/journal_crash_main",
+             corpus="journal", limit=64 * 1024 * 1024, data=journal_sources)
+        files = bridge | {"HIRSEL_STORE_CRASH_EXECUTABLE": "//:" + artifact}
+        for suffix, selection in [("cuts", ["--part", "cuts"]), *late_parts]:
+            emit(out, "hirsel_script_test", name=f"core-store-s3-{backend}-{suffix}",
+                 script="core/tools/store_journal_tests.py", args=["--backend", backend, *selection],
+                 files_env=files, data=["core/tools/store_crash_tests.py", "core/tools/case_progress.py"])
+        target = f"core-store-s3-{backend}-steps"
+        emit(out, "hirsel_script_test", name=target, script="core/tools/store_journal_tests.py",
+             args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--part", "steps"],
+             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+             files_env=bridge | {"HIRSEL_CORE_RT_ARCHIVE": "//:core-scripted-runtime-pic"},
+             data=Raw(store_crash_data))
     emit_runner_gates()
     observe_eval_data = (
         'glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", '

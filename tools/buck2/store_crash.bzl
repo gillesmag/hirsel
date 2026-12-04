@@ -25,7 +25,7 @@ def _impl(ctx):
     executable = ctx.actions.declare_output("store-crash")
     _action(ctx, "store_crash_build", executable, [
         "build", "--compiler", ctx.attrs.compiler, "--runtime", ctx.attrs.runtime,
-        "--entry", ctx.attrs.entry, "--limit", str(ctx.attrs.limit),
+        "--entry", ctx.attrs.entry, "--corpus", ctx.attrs.corpus, "--limit", str(ctx.attrs.limit),
     ], ctx.attrs.data, {"HIRSEL_CONFIG_EXPORTER": cmd_args(ctx.attrs.exporter)})
     subtargets = {}
     if ctx.attrs.trace_scenarios:
@@ -40,6 +40,7 @@ _store_crash = rule(impl = _impl, attrs = {
     "bridge": attrs.source(),
     "case_progress": attrs.source(),
     "compiler": attrs.source(),
+    "corpus": attrs.string(),
     "crash_tests": attrs.source(),
     "data": attrs.list(attrs.source()),
     "entry": attrs.string(),
@@ -53,12 +54,13 @@ _store_crash = rule(impl = _impl, attrs = {
     "trace_scenarios": attrs.list(attrs.string()),
 })
 
-def hirsel_store_crash(name, backend, entry, limit, data, trace_scenarios = []):
+def hirsel_store_crash(name, backend, entry, limit, data, corpus = "disk", trace_scenarios = []):
     crash_tests = "core/tools/store_crash_tests.py"
     case_progress = "core/tools/case_progress.py"
     _store_crash(
         name = name,
         backend = backend,
+        corpus = corpus,
         entry = entry,
         limit = limit,
         trace_scenarios = trace_scenarios,

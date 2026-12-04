@@ -122,14 +122,14 @@ LATE_SCENARIOS = ('late-group', 'late-group-failed', 'late-follow', 'late-follow
 NO_CUT = 2**64 - 1
 
 
-def late_writes(executable, engine, env):
+def late_writes(executable, engine, env, scenarios=LATE_SCENARIOS):
     """BL12/BL13, BL14 and G1: the dead writer's held group write (a creation
     block for late-cut and late-genesis) becomes readable at
     r and complete (or failed) at c, over the P schedule points of the new
     owner's open and first commit, or of a follower's capture. Sweep r with c just after it or after the run, and
     a power cut at r (before the bytes are readable) and every later point."""
     rows = []
-    for scenario in LATE_SCENARIOS:
+    for scenario in scenarios:
         result = checked([str(executable), scenario, 'count'], env, engine=engine)
         match = re.fullmatch(r'points ([0-9]+)\n', result.stdout)
         if match is None or int(match[1]) < 2:
@@ -191,11 +191,10 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
         cc = prefix / 'bin/hirsel-clang'
     wrapper = build / 'cc'
     bridge = bridge.resolve()
-    # A reusable executable names its companion by basename in DT_NEEDED.
-    # The runner supplies the corresponding declared artifact's loader path.
+    # The wrapper adds the provider after the recipe supplies its inputs. A
+    # reusable executable needs a basename in DT_NEEDED so the replay's
+    # declared provider library can live in another sandbox.
     bridge_link = ([f'-L{bridge.parent}', f'-l:{bridge.name}'] if output is not None else [str(bridge)])
-    # Name files directly: a -L/rpath directory becomes an unsupported directory
-    # input to the native link recipe.
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.quote(str(cc.resolve())) + ' "$@" '
                        + shlex.quote(str(root / 'core/tools' / adapter)) + ' '
                        + shlex.join(bridge_link) + ' -I'
