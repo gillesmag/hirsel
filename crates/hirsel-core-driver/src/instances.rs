@@ -291,9 +291,11 @@ impl Expand<'_> {
         Some(entry)
     }
 }
+#[derive(Serialize, Deserialize)]
 pub(crate) struct InstanceBody {
     pub(crate) pass: Arc<crate::test_inputs::PassFacts>,
     /// The published definition; None for a glue instance.
+    #[serde(skip)]
     pub product: Option<Arc<DefinitionProduct>>,
     module: Option<Arc<MaterializedModule>>,
     pub function: hirsel_core_ir::FuncId,
@@ -311,6 +313,37 @@ pub(crate) struct InstanceBody {
     externals: Vec<(hirsel_core_ir::FuncId, Identity)>,
     /// The values its constant slots bind, for each decoding of `code`.
     pub values: Bindings,
+}
+/// The part of a completed, records-free walk consumed by LLVM object emission.
+/// Its bodies already own their compact IR and source anchors.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct EmissionRows {
+    rows: BTreeMap<Identity, usize>,
+    bodies: Vec<InstanceBody>,
+    imports: BTreeMap<Identity, hirsel_core_ir::extent::ViewImports>,
+}
+
+impl InstanceSet {
+    pub(crate) fn into_emission_rows(self) -> EmissionRows {
+        debug_assert!(
+            self.bodies
+                .iter()
+                .all(|body| body.product.is_none() && body.module.is_some())
+        );
+        EmissionRows {
+            rows: self.rows,
+            bodies: self.bodies,
+            imports: self.view_imports,
+        }
+    }
+    pub(crate) fn from_emission_rows(saved: EmissionRows) -> Self {
+        Self {
+            rows: saved.rows,
+            bodies: saved.bodies,
+            view_imports: saved.imports,
+            ..Self::default()
+        }
+    }
 }
 impl InstanceBody {
     pub fn ir(&self) -> io::Result<&Module> {

@@ -306,8 +306,13 @@ pub fn affinity_jobs() -> io::Result<NonZeroUsize> {
 
 /// A published release recipe and what its assembly takes, apart from the
 /// checked product.
+enum Published {
+    Ready(hirsel_core_driver::native::recipe_build::Publication),
+    Stored(hirsel_core_ids::ContentHash),
+}
+
 struct ReleaseLaunch {
-    publication: hirsel_core_driver::native::recipe_build::Publication,
+    publication: Published,
     options: NativeOptions,
     counters: hirsel_core_driver::reach::ReachCounters,
     library: Option<PathBuf>,
@@ -326,11 +331,21 @@ impl ReleaseLaunch {
     fn assemble_with_options(
         self,
     ) -> Result<(hirsel_core_driver::BuildProduct, NativeOptions), NativeStop> {
-        let built = self.publication.assemble_image(
-            &self.options,
-            self.counters,
-            self.library.as_deref(),
-        )?;
+        let publication = match self.publication {
+            Published::Ready(publication) => publication,
+            Published::Stored(root) => {
+                let store = hirsel_core_driver::code_store::CodeStore::cache(&self.options.cas)?;
+                hirsel_core_driver::native::recipe_build::Publication::open(
+                    self.options.compiler,
+                    &store,
+                    root,
+                    &hirsel_core_driver::code_admission::limits::local_admission_limits(),
+                )
+                .map_err(|error| NativeStop::Link(error.to_string()))?
+            }
+        };
+        let built =
+            publication.assemble_image(&self.options, self.counters, self.library.as_deref())?;
         for line in self.grant_lines {
             eprintln!("{line}");
         }
@@ -346,6 +361,21 @@ enum StagedBuild {
 }
 
 impl StagedBuild {
+    fn defer(self) -> Result<Self, NativeStop> {
+        match self {
+            Self::Release(mut release) => {
+                // Optimised LLVM publishes its entire closure and uses no unit memo index.
+                if release.options.llvm_release()
+                    && let Published::Ready(publication) = &release.publication
+                {
+                    release.publication = Published::Stored(publication.root());
+                }
+                Ok(Self::Release(release))
+            }
+            Self::Objects(objects) => objects.defer().map(Self::Objects),
+        }
+    }
+
     fn assemble_with_options(
         self,
     ) -> Result<(hirsel_core_driver::BuildProduct, NativeOptions), NativeStop> {
@@ -375,6 +405,11 @@ struct StagedLaunch {
 }
 
 impl StagedLaunch {
+    fn defer(mut self: Box<Self>) -> Result<Box<Self>, NativeStop> {
+        self.build = self.build.defer()?;
+        Ok(self)
+    }
+
     fn assemble(self, runner: &Runner) -> Result<TestLaunch, NativeStop> {
         let (built, options) = self.build.assemble_with_options()?;
         finish_test_launch(
@@ -807,7 +842,7 @@ impl<'product> TestProduct<'product> {
         let counters = reached.counters;
         drop(reached);
         Ok(ReleaseLaunch {
-            publication,
+            publication: Published::Ready(publication),
             options,
             counters,
             library: self.0.image.as_ref().map(|image| image.store_root()),

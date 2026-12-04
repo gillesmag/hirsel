@@ -20,10 +20,12 @@ pub(crate) fn bind_values(module: &mut Module, values: &[(DefPath, hirsel_core_i
         .unwrap_or_else(|path| panic!("constant {path} has no value bound"));
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum MaterializedModule {
     Decoded(Module),
     Recipe {
         sites: Arc<hirsel_core_ir::normal::RetainedSites>,
+        #[serde(skip)]
         decoded: std::sync::OnceLock<Module>,
     },
 }

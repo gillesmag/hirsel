@@ -46,6 +46,8 @@ fn llvm_dev_test_session_drops_check_product_before_assembly() {
     const SOURCE: &str = r#"
 fn id[T](take x: T) -> T { x }
 @test
+fn other() -> Result[(), ()] { if id(7u64) == 7u64 { Ok(()) } else { Error(()) } }
+@test
 fn adds() -> Result[(), ()] {
     if id(2u64) + id(3u64) == 5u64 { Ok(()) } else { Error(()) }
 }
@@ -114,12 +116,16 @@ fn adds() -> Result[(), ()] {
     let weak = Arc::downgrade(&product);
     let mut llvm_opts = native_options(Backend::Llvm, dir.path());
     llvm_opts.optimize = false;
-    let session = TestSession::prepare(make_prepare(
+    let mut batch = make_prepare(
         product,
         llvm_opts.clone(),
         vec![Engine::Native(Backend::Llvm)],
         true,
-    ));
+    );
+    let other = DefPath::from_full("app@1/main/other").unwrap();
+    batch.tests.push(other.clone());
+    batch.instances.push((other, None));
+    let session = TestSession::prepare(batch);
     assert!(
         !session.holds_product(),
         "LLVM dev TestSession must hand off and drop CheckProduct"
@@ -130,9 +136,12 @@ fn adds() -> Result[(), ()] {
     );
     assert_eq!(session.conclude().unwrap(), 0);
     let rows = REPORTER.0.lock().unwrap().clone();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["passed"], true, "{rows:?}");
-    assert_eq!(rows[0]["source"], "executed", "{rows:?}");
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row["passed"] == true && row["source"] == "executed"),
+        "{rows:?}"
+    );
 
     // 2. Warm LLVM dev session via the CLI (clean env) hits the pass cache.
     let law = PackageLaw::new();

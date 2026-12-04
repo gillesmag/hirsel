@@ -7,32 +7,67 @@ use hirsel_core_ir::extent::ViewImports;
 use hirsel_core_ir::source::SourceMap;
 use std::borrow::Cow;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DeferredRows {
+    materialized: crate::instances::EmissionRows,
+    instances: Vec<Identity>,
+    library_instances: Vec<bool>,
+    body_keys: Vec<Option<DefinitionKey>>,
+    revisions: BTreeMap<Identity, ContentHash>,
+    sources: Arc<SourceMap>,
+}
+
+enum ObjectRows {
+    Resident(DeferredRows),
+    Stored(crate::store::Scratch),
+}
+
+impl ObjectRows {
+    fn open(self) -> io::Result<DeferredRows> {
+        match self {
+            Self::Resident(rows) => Ok(rows),
+            Self::Stored(scratch) => {
+                let bytes = std::fs::read(scratch.path().join("llvm-inputs"))?;
+                hirsel_core_ids::encoding::read_compact(&bytes)
+            }
+        }
+    }
+}
+
 /// A development object build staged from its compact reach so the caller can
 /// drop `CheckProduct` before lowering and linking with LLVM.
 pub struct StagedObjectBuild {
+    rows: ObjectRows,
     entry: DefPath,
     options: NativeOptions,
     inputs: NativeInputs,
-    instances: Vec<Identity>,
-    /// Parallel to `instances`: true when the instance lives in the library image store.
-    library_instances: Vec<bool>,
-    /// Parallel to `instances`: the checked definition key, if any (`None` for glue).
-    body_keys: Vec<Option<DefinitionKey>>,
-    materialized: crate::instances::InstanceSet,
     link_archives: crate::foreign_archive::LinkArchives,
     foreign_modules: BTreeMap<String, hirsel_core_ir::release_recipe::ForeignLeaf>,
     address: ContentHash,
-    revisions: BTreeMap<Identity, ContentHash>,
     place: (bool, Option<crate::native_entry::Activation>),
     reach: Option<Arc<hirsel_core_ir::law::Tripwires>>,
     sources_digest: ContentHash,
-    sources: Arc<SourceMap>,
     entry_abi: EntryAbi,
     entry_cleanup: Option<Module>,
     counters: crate::reach::ReachCounters,
 }
 
 impl StagedObjectBuild {
+    /// Keep a batch's inactive compact reaches in the request store's locked
+    /// scratch space. Only a scheduled assembly restores its emission inputs.
+    pub fn defer(mut self) -> Result<Self, NativeStop> {
+        use std::io::Write;
+        if let ObjectRows::Resident(rows) = self.rows {
+            let scratch = Store::cas(&self.options.cas)?.scratch()?;
+            let file = std::fs::File::create(scratch.path().join("llvm-inputs"))?;
+            let mut writer = std::io::BufWriter::new(file);
+            hirsel_core_ids::encoding::write_compact(&mut writer, &rows)?;
+            writer.flush()?;
+            self.rows = ObjectRows::Stored(scratch);
+        }
+        Ok(self)
+    }
+
     pub fn build(self) -> Result<BuildProduct, NativeStop> {
         self.build_with_options().map(|(built, _)| built)
     }
@@ -51,25 +86,31 @@ impl StagedObjectBuild {
         }
         let store = Store::cas(&self.options.cas)?;
         let env = environment(&self.options, self.inputs.toolchain.runtime)?;
-        let names = self.materialized.symbol_names();
+        let DeferredRows {
+            materialized,
+            instances,
+            library_instances,
+            body_keys,
+            sources,
+            revisions,
+        } = self.rows.open()?;
+        let materialized = crate::instances::InstanceSet::from_emission_rows(materialized);
+        let names = materialized.symbol_names();
         let empty = ViewImports::new();
         let mut objects = emit_v4_instances(
-            &self.instances,
-            &self.materialized,
+            &instances,
+            &materialized,
             &self.inputs,
             &store,
             &env,
             &names,
             &self.options,
             self.reach.as_ref(),
-            |idx, _| self.library_instances[idx],
-            Some(&self.body_keys),
+            |idx, _| library_instances[idx],
+            Some(&body_keys),
             |instance, _, _| {
                 Ok(Cow::Borrowed(
-                    self.materialized
-                        .view_imports
-                        .get(instance)
-                        .unwrap_or(&empty),
+                    materialized.view_imports.get(instance).unwrap_or(&empty),
                 ))
             },
         )?;
@@ -84,9 +125,9 @@ impl StagedObjectBuild {
         };
         // Release compact instance recipes and staging tables before linking
         // loads verified object bytes from the content store.
-        self.materialized = crate::instances::InstanceSet::default();
-        self.library_instances.clear();
-        self.body_keys.clear();
+        drop(materialized);
+        drop(library_instances);
+        drop(body_keys);
         let _ = crate::store::commit_all();
         crate::working_sets::release_unused_pages();
 
@@ -105,12 +146,10 @@ impl StagedObjectBuild {
             &self.options,
         )?
         .with_place(self.place, &self.options)?
-        .with_store_teardown(self.options.store_teardown, self.instances.iter())
+        .with_store_teardown(self.options.store_teardown, instances.iter())
         .with_reach(self.reach.as_deref())
         .with_foreign(self.foreign_modules.values(), Some(&self.link_archives));
         let link = source_link(&self.link_archives, &self.inputs, &self.options)?;
-        let sources = self.sources;
-        let revisions = self.revisions;
         let linked = link_objects(
             &entry_plan,
             &[],
@@ -232,21 +271,23 @@ impl CheckProduct {
         drop(reached);
 
         Ok(StagedObjectBuild {
+            rows: ObjectRows::Resident(DeferredRows {
+                materialized: materialized.into_emission_rows(),
+                instances,
+                library_instances,
+                body_keys,
+                revisions,
+                sources,
+            }),
             entry: entry.clone(),
             options,
             inputs,
-            instances,
-            library_instances,
-            body_keys,
-            materialized,
             link_archives,
             foreign_modules,
             address,
-            revisions,
             place,
             reach,
             sources_digest,
-            sources,
             entry_abi,
             entry_cleanup,
             counters,
