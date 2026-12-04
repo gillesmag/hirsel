@@ -14,3 +14,9 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
 - `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
 - `store-apfs.yml`: 75 minutes on Mondays at 05:15Z. Scoped Darwin provider and runtime changes on pull requests or direct pushes to `main`, and macOS releases, run three 180-minute shards. Manual dispatch defaults to one complete cycle. The job uses standard arm64 `macos-26` runners in the public repository.
 - `rust-advisories.yml`: weekly on Mondays at 05:17Z.
+
+Secret scanning runs on pull requests and pushes to `main`. On Linux x86-64,
+install the CI scanner with `tools/install-gitleaks ~/.local/bin`. With
+`git config core.hooksPath .githooks`, Git scans outgoing commits before pushing.
+Run `.githooks/scan-secrets --staged` to check the index before committing.
+Add exceptions to `.gitleaks.toml` only after verifying the exact fixture.

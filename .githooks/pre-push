@@ -1,10 +1,65 @@
 #!/bin/sh
-# The land script holds the lock for pushes to main.
-[ "$HIRSEL_LAND" = 1 ] && exit 0
+set -eu
+export GIT_NO_REPLACE_OBJECTS=1
+
+# Only the land script holds the lock for pushes to main. Check every ref
+# before contacting the remote again or scanning.
+updates=$(cat)
 while read -r _local _sha remote _old; do
-  if [ "$remote" = refs/heads/main ]; then
-    echo "pre-push: push main with the land script (land-main.sh), not git push" >&2
-    exit 1
-  fi
-done
-exit 0
+    if [ "$remote" = refs/heads/main ] && [ "${HIRSEL_LAND:-}" != 1 ]; then
+        echo 'pre-push: push main with the land script (land-main.sh), not git push' >&2
+        exit 1
+    fi
+done <<UPDATES
+$updates
+UPDATES
+
+remote_refs_loaded=false
+while read -r _local sha _remote old; do
+    # A deletion publishes no commits.
+    case $sha in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+
+    if ! tip=$(git rev-parse --verify "$sha^{commit}" 2>/dev/null); then
+        echo 'pre-push: cannot scan a ref that does not resolve to a commit' >&2
+        exit 1
+    fi
+
+    case $old in
+        *[!0]*)
+            if ! base=$(git rev-parse --verify "$old^{commit}" 2>/dev/null); then
+                echo 'pre-push: fetch the remote ref before pushing its replacement' >&2
+                exit 1
+            fi
+            .githooks/scan-secrets "$tip" "^$base"
+            ;;
+        *)
+            # Determine what the destination already has for new branches and tags.
+            # An unknown advertised object is omitted from the exclusions, so it
+            # can only increase the scan. Stale local tracking refs cannot hide commits.
+            if [ "$remote_refs_loaded" = false ]; then
+                if ! refs=$(git ls-remote --refs -- "$2" 2>/dev/null); then
+                    echo 'pre-push: cannot read destination refs for secret scanning' >&2
+                    exit 1
+                fi
+                exclusions=
+                while read -r object _ref; do
+                    [ -n "$object" ] || continue
+                    if commit=$(git rev-parse --verify "$object^{commit}" 2>/dev/null); then
+                        exclusions="$exclusions ^$commit"
+                    fi
+                done <<REFS
+$refs
+REFS
+                remote_refs_loaded=true
+            fi
+            # Exclusions consist only of Git-generated object IDs.
+            # shellcheck disable=SC2086
+            .githooks/scan-secrets "$tip" $exclusions
+            ;;
+    esac
+done <<UPDATES
+$updates
+UPDATES

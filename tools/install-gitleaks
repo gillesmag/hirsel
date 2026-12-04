@@ -1,0 +1,35 @@
+#!/bin/sh
+# Install the signed Linux x86-64 Homebrew bottle in the requested bin directory.
+set -eu
+
+if [ "$#" -ne 1 ] || [ "$(uname -sm)" != 'Linux x86_64' ]; then
+    echo 'Usage on Linux x86-64: tools/install-gitleaks BIN_DIRECTORY' >&2
+    exit 2
+fi
+
+version=8.30.1
+digest=78b43afdf14a05c5df07b73aeaf63ae56b784c905f057411a43ee8fde40fe5d1
+destination=$1
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+token=$(curl --fail --silent --show-error \
+    'https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/gitleaks:pull' |
+    jq -er .token)
+curl --fail --silent --show-error --location \
+    -H "Authorization: Bearer $token" \
+    "https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:$digest" \
+    -o "$scratch/bottle.tar.gz"
+printf '%s  %s\n' "$digest" "$scratch/bottle.tar.gz" | sha256sum --check --status
+tar -xzf "$scratch/bottle.tar.gz" -C "$scratch" "gitleaks/$version/bin/gitleaks"
+binary="$scratch/gitleaks/$version/bin/gitleaks"
+
+# The bottle's ELF interpreter still contains Homebrew's relocation placeholder.
+test "$(/lib64/ld-linux-x86-64.so.2 "$binary" version)" = "$version"
+cat > "$scratch/wrapper" <<'WRAPPER'
+#!/bin/sh
+exec /lib64/ld-linux-x86-64.so.2 "$(dirname -- "$0")/.gitleaks-8.30.1" "$@"
+WRAPPER
+mkdir -p -- "$destination"
+install -m 755 -- "$binary" "$destination/.gitleaks-$version"
+install -m 755 -- "$scratch/wrapper" "$destination/gitleaks"
