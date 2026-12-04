@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+from archive_members import pack
 from fixture_dist import ROOT, sha256, stage
 from product import (ASSET, FIXTURE_ASSET, HOST_INVENTORY, bundled_runtimes, host_target,
                      inventory_at, load, runtime_slots)
@@ -20,6 +21,7 @@ def main():
     parser.add_argument('--release', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--without-fixtures', action='store_true', help='omit the rolling fixture companion')
+    parser.add_argument('--archive-cache', type=Path, help='reuse exact deterministic tool archive members')
     args = parser.parse_args()
     prefix = args.prefix.resolve()
     output = args.output.resolve()
@@ -56,7 +58,11 @@ def main():
             assets.append((companion, FIXTURE_ASSET))
         for directory, pattern in assets:
             path = work / pattern.format(tag=args.release, target=target)
-            subprocess.run(['tar', '-czf', path, '-C', directory, '.'], check=True)
+            if pattern == ASSET and args.archive_cache is not None:
+                stats = pack(directory, path, args.archive_cache.resolve(), target)
+                print(f'pack-release: {target}: {json.dumps(stats, sort_keys=True)}', flush=True)
+            else:
+                subprocess.run(['tar', '-czf', path, '-C', directory, '.'], check=True)
         for _, pattern in assets:
             name = pattern.format(tag=args.release, target=target)
             (work / name).replace(output / name)

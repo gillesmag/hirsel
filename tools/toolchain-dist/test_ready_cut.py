@@ -1,0 +1,217 @@
+"""Exercise the ready-candidate controller with Git and scripted release services."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+
+from archive_members import pack
+from pre_evidence import verify_selected_tests
+import release_prepare
+import release_publish
+from release_queue import CANARY_EVIDENCE, Queue, read_json, write_json
+from release_record import sha
+
+HERE = Path(__file__).resolve().parent
+
+
+class ReadyCutTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.origin = self.root / "origin"
+        self.origin.mkdir()
+        self.git("init", "--quiet", "-b", "main")
+        self.git("remote", "add", "origin", str(self.origin))
+        self.commit("docs/spec/package-minimum-base", "0.4.4\n")
+        self.commit(CANARY_EVIDENCE, "schema 3")
+        self.first = self.commit("tools/toolchain-dist/archive_members.py", "packager")
+        self.git("tag", "v0.4.4-pre")
+        self.queue = Queue(self.root / "state", self.origin)
+        self.controller = runpy.run_path(str(HERE / "cut"))
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                   GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+        return subprocess.check_output(["git", "-C", self.origin, *args], env=env, text=True).strip()
+
+    def commit(self, path, text):
+        file = self.origin / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        self.git("add", path)
+        self.git("commit", "--quiet", "-m", path)
+        return self.git("rev-parse", "HEAD")
+
+    def main(self, *args):
+        with patch.dict(self.controller["main"].__globals__, ROOT=self.origin), \
+             patch.object(sys, "argv", ["cut", "--state-dir", str(self.queue.directory), *args]), \
+             patch.dict(os.environ, HIRSEL_RELEASE_TMPDIR=str(self.root / "tmp")):
+            return self.controller["main"]()
+
+    def tag(self, commit):
+        return self.queue.rolling_tag(commit, int(time.time()))
+
+    def ready(self):
+        tag = self.tag(self.first)
+        directory, request = self.queue.request("canary", self.first, tag, (self.first,))
+        release = directory / "release"
+        release.mkdir()
+        sums = release / "SHA256SUMS"
+        sums.write_bytes(b"fixture")
+        candidate = directory / "candidate"
+        candidate.mkdir()
+        record = {"tag": tag, "commit": self.first, "class": "canary", "sums_sha256": sha(sums)}
+        write_json(candidate / "candidate.json", record)
+        write_json(directory / "ready.json", {"candidate": record, "gates": {"release_gates": "passed"}})
+        return directory, request
+
+    def test_exact_request_survives_interruption_and_rejects_bad_identity(self):
+        tag = self.tag(self.first)
+        calls = []
+
+        def interrupt(queue, directory, request, lock):
+            calls.append(request)
+            self.assertEqual(read_json(directory / "request.json"), request)
+            raise KeyboardInterrupt
+
+        with patch.object(release_prepare, "prepare", interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.main("prepare", "canary", self.first, tag)
+            with self.assertRaises(KeyboardInterrupt):
+                self.main("prepare", "canary", self.first, tag)
+            with self.assertRaisesRegex(ValueError, "full source commit"):
+                self.main("prepare", "canary", self.first[:10], tag)
+            self.git("checkout", "--quiet", "-b", "outside")
+            outside = self.commit("outside", "only on branch")
+            with self.assertRaisesRegex(ValueError, "origin ancestry"):
+                self.main("prepare", "canary", outside, self.tag(outside))
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(*calls)
+        self.assertFalse((self.queue.candidates / tag / "ready.json").exists())
+
+    def test_warm_resumes_active_commit_then_coalesces_new_heads(self):
+        def interrupt(*args):
+            raise KeyboardInterrupt
+
+        with patch.object(release_prepare, "prepare", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.main("warm")
+        skipped = self.commit("pending", "obsolete")
+        later = self.commit("pending", "current")
+        builds = []
+
+        def finish(queue, directory, request, lock):
+            builds.append(request["commit"])
+            write_json(directory / "ready.json", {"candidate": request})
+            return {"candidate": request}
+
+        with patch.object(release_prepare, "prepare", finish):
+            self.main("warm")
+        self.assertEqual(builds, [self.first, later])
+        self.assertFalse(any(skipped == read_json(path / "request.json")["commit"]
+                             for path in self.queue.candidates.iterdir()))
+        self.assertEqual(self.queue.ready_canary(later, time.time())[1]["commit"], later)
+        self.assertEqual(self.queue.ready_canary(later, time.time(), self.first)[1]["commit"], self.first)
+
+    def test_interrupted_public_install_resumes_once_with_original_clock(self):
+        directory, request = self.ready()
+        promote = self.controller["promote"]
+        calls = []
+        start = time.time() - 3
+
+        def publish(queue, directory, request, ready, key):
+            calls.append(request["tag"])
+
+        def install(*args, **kwargs):
+            installs.append(kwargs["public"])
+            if len(installs) == 1:
+                raise RuntimeError("interrupted install")
+            return {"x86": {"finished_at": start + 5}, "arm": {"finished_at": start + 10}}
+
+        installs = []
+        with patch.object(release_publish, "publish", publish), patch.object(release_publish, "measure_hosts", install):
+            with self.assertRaisesRegex(RuntimeError, "interrupted install"):
+                promote(self.queue, directory, request, self.root / "key", start)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                retries = [pool.submit(promote, self.queue, directory, request, self.root / "key", start + 4)
+                           for _ in range(2)]
+                for retry in retries:
+                    retry.result()
+        self.assertEqual(calls, [request["tag"]])
+        self.assertEqual(installs, [True, True])
+        progress = read_json(directory / "promotion.json")
+        self.assertEqual(progress["received_at"], start)
+        self.assertEqual(progress["request_to_install_seconds"], 10)
+
+    def test_changed_inventory_blocks_promotion_before_signing(self):
+        directory, request = self.ready()
+        (directory / "release/SHA256SUMS").write_bytes(b"changed")
+        with patch.object(release_publish, "publish") as signing:
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
+                self.controller["promote"](self.queue, directory, request, self.root / "key", time.time())
+        signing.assert_not_called()
+
+
+class EvidenceTest(unittest.TestCase):
+    def test_prerelease_requires_actual_unsharded_fresh_passes(self):
+        result = dict(universe=["a", "b"], total_targets=2, selected_targets=2, shard=None,
+                      buck_exit_code=0, errors=[], verdicts={"a": "pass", "b": "pass"},
+                      executions={"a": "fresh", "b": "fresh"})
+        verify_selected_tests(json.dumps(result))
+        for change in ({"executions": {"a": "fresh"}}, {"executions": {"a": "fresh", "b": "remote_cache"}},
+                       {"verdicts": {"a": "pass"}}, {"shard": "1/2"}, {"errors": ["missing producer"]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_selected_tests(json.dumps(dict(result, **change)))
+
+    def test_streaming_and_system_tar_see_every_fragment_and_reuse_only_identical_inputs(self):
+        with TemporaryDirectory() as raw:
+            root = Path(raw)
+            prefix = root / "prefix"
+            (prefix / "bin").mkdir(parents=True)
+            (prefix / "bin/ld.lld").write_bytes(b"tool" * 10000)
+            (prefix / "bin/ld.lld").chmod(0o755)
+            (prefix / "bin/ld").symlink_to("ld.lld")
+            (prefix / "hirsel-build.json").write_text("first")
+            one, two, three = (root / f"{n}.tar.gz" for n in range(3))
+            cache = root / "cache"
+
+            first = pack(prefix, one, cache, "x86")
+            again = pack(prefix, two, cache, "x86")
+            self.assertGreater(first["compressed_bytes"], 0)
+            self.assertEqual(again, {"compressed_bytes": 0, "reused_bytes": first["compressed_bytes"]})
+            self.assertEqual(sha(one), sha(two))
+            (prefix / "hirsel-build.json").write_text("second")
+            next_version = pack(prefix, three, cache, "x86")
+            self.assertEqual(again, next_version)
+            self.assertNotEqual(sha(one), sha(three))
+            with tarfile.open(three, "r|gz") as archive:
+                files = {}
+                for entry in archive:
+                    self.assertNotIn(entry.name, files)
+                    files[entry.name] = archive.extractfile(entry).read() if entry.isfile() else entry.linkname
+                self.assertEqual(files, {".": "", "./bin": "", "./bin/ld": "ld.lld",
+                                         "./bin/ld.lld": b"tool" * 10000, "./hirsel-build.json": b"second"})
+            unsealed = root / "unsealed"
+            unsealed.mkdir()
+            subprocess.run(["tar", "-xzf", three, "-C", unsealed], check=True)
+            self.assertEqual((unsealed / "bin/ld").read_bytes(), b"tool" * 10000)
+            self.assertEqual((unsealed / "bin/ld.lld").stat().st_mode & 0o777, 0o755)
+            self.assertEqual((unsealed / "hirsel-build.json").read_text(), "second")
+
+            (part,) = cache.glob("*.deflate")
+            part.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "fragment .* has changed"):
+                pack(prefix, three, cache, "x86")
+
+
+if __name__ == "__main__":
+    unittest.main()

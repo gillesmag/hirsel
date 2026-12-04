@@ -382,31 +382,28 @@ pointer, verifies it, and signs the next sequence. It writes the object only if 
 one is still the one it read. An absent object, including a withdrawn release, is an ordinary
 absent release for the reader.
 
-On the signing host, run `tools/toolchain-dist/canary install --live` from the canary
-checkout, then start a cut with `systemctl --user start hirsel-canary.service`. Installation
-leaves `hirsel-canary.timer` disabled. For a manual CLI run, use
-`tools/toolchain-dist/canary tick --publish`<!-- doc-ref: external -->.
-Omit `--publish`<!-- doc-ref: external --> to qualify without uploading.
-An explicit `--commit`<!-- doc-ref: external --> selects a commit of main that supports the canary
-evidence schema. The host lock admits one cut at a time.
+The signing host prepares a canary by its exact class, main commit and version.
+The host can prepare new main ancestors in the background. A new head replaces
+pending background work after the active build finishes. Explicit commit
+requests retain their identity. The version core is the larger of the package
+minimum on that commit and the next patch after the highest stable or
+prerelease tag by SemVer precedence.
 
-1. Skip the build when the host is short of memory or main is unchanged since the last green
-   attempt. When a check records a source failure, skip subsequent heads until a commit
-   touches an input to that check or the main sentinel records a newer green within main's
-   history. Infrastructure failures remain retryable.
-2. Qualify the current commit of main under the canary contract above.
-   For the canary version core, increment the patch of the highest stable or prerelease Git
-   tag by SemVer precedence, including releases cut outside main. Use the higher of that
-   core and `docs/spec/package-minimum-base` in the qualified commit.
-3. For each new canary, upload its assets, then write the record at both addresses, then its
-   commit pointer, then its channel pointer. A reader that sees a pointer can fetch
-   everything it names.
-4. Re-sign the `canary` pointer near expiry with a later expiry. Readers refuse expired
-   rolling pointers.
-5. Withdraw canaries past their retention. Delete the commit pointer, then both
-   record addresses, then the assets. The records the `canary` and `nightly` pointers select
-   are never withdrawn. A commit pointer to a rolling record expires no later than that
-   record's withdrawal. A pinned rolling release fails as absent once withdrawn.
+An operator promotes a prepared candidate with `tools/toolchain-dist/cut`.
+When selecting a ready canary, the controller considers unexpired candidates
+in main's ancestry. A manual exact request refuses a different source.
+The host uploads the assets, writes the record at both addresses, and advances
+the commit pointer before the channel pointer. A reader that sees a pointer
+can fetch everything it names. Promotion of a canary must advance or retain
+the record's source ancestry. The controller measures the completion of both
+public Linux installs against the original request and commit times.
+
+Renew the `canary` pointer near expiry. Readers refuse expired rolling
+pointers. To withdraw a canary past retention, delete the commit pointer,
+then both record addresses, then the assets. The records the `canary` and
+`nightly` pointers select remain available. A commit pointer to a rolling
+record expires by withdrawal. A withdrawn rolling record is absent for an
+exact pin.
 
 Use the Nightly evidence checks above to publish a finished Nightly run. Retention, skip
 thresholds and pointer lifetimes are operator settings. A tagged release is promoted

@@ -1,5 +1,6 @@
 """Build and smoke the Linux distributions from the release host."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 import json
 import os
@@ -21,16 +22,16 @@ HELPERS = {
 SMOKE_IMAGE = 'ubuntu:24.04'
 
 
-def build_host(checkout, target, tag, work, release, *, invoke, rolling=False):
+def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, archive_cache=None):
     arch = target.split('-')[0]
     environment = dict(os.environ, RELEASE_TAG=tag)
     work.mkdir(parents=True)
     prefix = work / 'prefix'
     if target == TARGETS[1]:
-        sysroot = subprocess.check_output(
-            [BUCK, 'build', '--show-full-json-output', '//tools/buck2/native-toolchain:dist-run-sysroot-arm64'],
-            cwd=checkout, text=True)
-        path, = json.loads(sysroot).values()
+        sysroot = invoke(BUCK, 'build', '--show-full-json-output',
+                         '//tools/buck2/native-toolchain:dist-run-sysroot-arm64',
+                         stdout=subprocess.PIPE, text=True)
+        path, = json.loads(sysroot.stdout).values()
         environment['QEMU_LD_PREFIX'] = str((checkout / path).resolve())
         environment['QEMU_SET_ENV'] = f'LD_LIBRARY_PATH={environment["QEMU_LD_PREFIX"]}/usr/lib/aarch64-linux-gnu'
     invoke(TOOLS / 'build', '--linux-target', target, '--linux-only', '--thin-lto', '--output', prefix,
@@ -41,26 +42,27 @@ def build_host(checkout, target, tag, work, release, *, invoke, rolling=False):
                    stdout=subprocess.PIPE, text=True)
     outputs = json.loads(built.stdout)
     for label, name in HELPERS.items():
-        helper = Path(outputs['root' + label])
+        helper = checkout / outputs['root' + label]
         if name in ('hirsel-install', 'hirsel-launcher'):
             asset = release / f'{name}-{target}'
             shutil.copyfile(helper, asset)
             asset.chmod(0o755)
-            subprocess.run([checkout / 'tools/buck2/toolchains/llvm-files/bin/llvm-strip', asset], check=True)
-            subprocess.run([TOOLS / 'build', '--linux-target', target,
-                            '--check-glibc', prefix, '--check-worker', asset],
-                           cwd=checkout, check=True)
+            invoke(checkout / 'tools/buck2/toolchains/llvm-files/bin/llvm-strip', asset)
+            invoke(TOOLS / 'build', '--linux-target', target, '--check-glibc', prefix, '--check-worker', asset)
         else:
             tool = work / name
             shutil.copyfile(helper, tool)
             tool.chmod(0o755)
-    subprocess.run([TOOLS / 'pack-release', '--linux-target', target, '--prefix', prefix,
-                    '--release', tag, '--output', release, *(['--without-fixtures'] if rolling else [])],
-                   cwd=checkout, env=environment, check=True)
+    options = ['--without-fixtures'] if rolling else []
+    if archive_cache is not None:
+        options.extend(['--archive-cache', archive_cache])
+    invoke(TOOLS / 'pack-release', '--linux-target', target, '--prefix', prefix,
+           '--release', tag, '--output', release, *options, env=environment)
     shutil.rmtree(prefix)
+    shutil.rmtree(work / 'prefix-work', ignore_errors=True)
 
 
-def qualify(checkout, targets, tag, commit, work, release, *, rolling):
+def qualify(checkout, targets, tag, commit, work, release, *, rolling, invoke=None):
     """Qualify the same sealed inventory for every host in its candidate record."""
     if not rolling:
         workers = {target: load()['hosts'][target] for target in targets}
@@ -69,13 +71,13 @@ def qualify(checkout, targets, tag, commit, work, release, *, rolling):
     (release / 'SHA256SUMS').write_text(''.join(f'{sha(release / name)}  {name}\n' for name in names))
     candidate = work / 'candidate'
     first = work / targets[0] / 'fault-worker'
-    subprocess.run([TOOLS / 'candidate', 'build', tag, commit, release, first, candidate,
-                    *[arg for target in targets for arg in ('--host', target)]],
-                   cwd=checkout, check=True)
+    invoke = invoke or partial(run_at, checkout)
+    invoke(TOOLS / 'candidate', 'build', tag, commit, release, first, candidate,
+           *[arg for target in targets for arg in ('--host', target)])
     sealed = (candidate / 'candidate.json').read_bytes()
     archives = {entry['host']: entry['sha256'] for entry in json.loads(sealed)['hosts']}
     with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-        smokes = [pool.submit(qualify_host, checkout, target, tag, work, release, candidate, archives[target])
+        smokes = [pool.submit(qualify_host, checkout, target, tag, work, release, candidate, archives[target], invoke)
                   for target in targets]
         for smoke in smokes:
             smoke.result()
@@ -84,28 +86,43 @@ def qualify(checkout, targets, tag, commit, work, release, *, rolling):
     return candidate
 
 
-def qualify_host(checkout, target, tag, work, release, candidate, archive_sha256):
+def run_at(checkout, *command, **kwargs):
+    return subprocess.run(command, cwd=checkout, check=True, **kwargs)
+
+
+def qualify_host(checkout, target, tag, work, release, candidate, archive_sha256, invoke):
     stage = work / target / 'candidate'
     shutil.copytree(candidate, stage)
-    subprocess.run([TOOLS / 'candidate', 'stage', target, release,
-                    work / target / 'fault-worker', stage], cwd=checkout, check=True)
+    invoke(TOOLS / 'candidate', 'stage', target, release, work / target / 'fault-worker', stage)
+    smoke(checkout, target, tag, archive_sha256, invoke,
+          [f'--volume={stage}:/candidate:ro',
+           '--env=HIRSEL_CANDIDATE=/candidate', '--env=HIRSEL_DOWNLOAD_BASE=file:///candidate/release'],
+          'dash /candidate/release/install.sh --no-modify-path')
+    shutil.rmtree(stage)
+
+
+def public_smoke(checkout, target, tag, archive_sha256, worker, *, rolling):
+    select = '--channel canary' if rolling else '--version "$HIRSEL_VERSION"'
+    smoke(checkout, target, tag, archive_sha256, partial(run_at, checkout),
+          [f'--volume={worker}:/worker:ro'], f'/worker install --no-modify-path {select}')
+
+
+def smoke(checkout, target, tag, archive_sha256, invoke, options, install):
     platform = 'linux/arm64' if target.startswith('aarch64-') else 'linux/amd64'
     script = """
         packages=$(dpkg-query -W -f='${Package} ${Status}\n')
         if printf '%s\\n' "$packages" | grep -Eq '^(libc6-dev|libgcc-[0-9]+-dev) install ok installed$'; then
             exit 1
         fi
-        dash /candidate/release/install.sh --no-modify-path
+    """ + install + """
         test -x "$HOME/.hirsel/toolchains/v$HIRSEL_VERSION/$SMOKE_TARGET/$SMOKE_ARCHIVE/hirsel"
         cd /tmp
         dash /smoke "$HIRSEL_VERSION"
     """
-    subprocess.run(['docker', 'run', '--rm', '--platform', platform, '--cpus=4', '--memory=8g',
+    invoke('docker', 'run', '--rm', '--platform', platform, '--cpus=4', '--memory=8g',
                     '--memory-swap=8g', '--security-opt', 'seccomp=unconfined',
-                    f'--volume={stage}:/candidate:ro',
                     f'--volume={checkout / TOOLS / "smoke"}:/smoke:ro',
-                    '--env=HIRSEL_CANDIDATE=/candidate', '--env=HIRSEL_DOWNLOAD_BASE=file:///candidate/release',
+                    *options,
                     f'--env=SMOKE_TARGET={target}', f'--env=SMOKE_ARCHIVE={archive_sha256}',
                     f'--env=HIRSEL_VERSION={tag.removeprefix("v")}',
-                    SMOKE_IMAGE, 'dash', '-ec', script], check=True)
-    shutil.rmtree(stage)
+                    SMOKE_IMAGE, 'dash', '-ec', script)

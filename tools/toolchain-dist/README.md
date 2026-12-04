@@ -154,6 +154,34 @@ The signing host uses AArch64 binfmt for actions that run the target compiler.
 The host checks the glibc floor and smokes a clean container for each
 architecture before it publishes. Signing keys remain on that host.
 
+The ready-candidate controller runs on the signing host. Start with a
+prepared controller checkout and state owned by the signing user. The
+`cut prepare canary COMMIT TAG` and `cut prepare pre COMMIT TAG` commands
+persist the exact request before building. Run the same command after an
+interruption. It keeps two builder worktrees, retains completed host stages,
+and marks the candidate ready only after both exact installer smokes pass.
+Use `cut status TAG` for the stored result. The prerelease path requires the
+complete fresh selected-test report and a successful workspace law board.
+
+`cut warm` refreshes canary candidates from origin/main. It resumes the
+active generation and coalesces main updates that arrived while it ran.
+Install the separate `hirsel-release-prepare` user service and timer from
+`deploy/toolchain-canary` with the controller at
+`~/.local/share/hirsel-release-controller`. A main-push notifier may start
+the same service. The preparation service has no signing operation.
+
+Use `cut canary --key KEY` to promote the newest unexpired ready
+ancestor of main. It requests the current head if none is ready.
+`--commit SHA` requires that exact source and retains its real wait time.
+`cut pre TAG --key KEY` requires the existing annotated origin tag
+and can continue an exact preparation. `cut promote TAG --key KEY`
+resumes one exact ready candidate, including a partially uploaded GitHub
+draft whose inventory matches. Use `cut stage-assets TAG` to pre-upload
+ready canary assets. After promotion the controller runs a public install
+on both Linux hosts and records request-to-install and commit-to-install
+elapsed time. `cut probe TAG` measures the local sealed candidate through
+the same clean installer, without publication.
+
 Dispatch `release-macos.yml` for an existing tag to build and qualify a
 macOS attachment on a clean Apple Silicon runner. The signing host attaches
 the qualified assets and updates the signed record. The original Linux

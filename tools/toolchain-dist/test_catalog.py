@@ -29,7 +29,7 @@ class Store:
         return self.objects.get(key)
 
     def list(self, prefix):
-        return ((key, obj.etag) for key, obj in self.objects.items() if key.startswith(prefix))
+        return [(key, obj.etag) for key, obj in self.objects.items() if key.startswith(prefix)]
 
     def put(self, key, body, *, previous=None, cache=None, size=None, content_type=None):
         current = self.get(key)

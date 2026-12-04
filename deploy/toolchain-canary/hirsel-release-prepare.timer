@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the prepared Hirsel canary from main
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Unit=hirsel-release-prepare.service
+
+[Install]
+WantedBy=timers.target

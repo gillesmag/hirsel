@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Prepare exact Linux candidates and promote them manually from the signing host."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+
+import release_prepare
+import release_publish
+from release_queue import Queue, RETENTION, read_json, write_json
+from release_record import check, rolling_instant
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE = Path.home() / ".local/share/hirsel-canary"
+
+
+def display(value):
+    print(json.dumps(value, sort_keys=True), flush=True)
+
+
+def prepare(queue, directory, request):
+    with queue.lock("build") as lock:
+        return release_prepare.prepare(queue, directory, request, lock)
+
+
+def request_exact(queue, kind, commit, tag):
+    with queue.lock("queue"):
+        heads = queue.fetch(kind, tag)
+        return queue.request(kind, commit, tag, heads)
+
+
+def warm(queue):
+    """Resume the active generation and sample main again before taking another."""
+    background = queue.directory / "background.json"
+    while True:
+        with queue.lock("build") as lock:
+            with queue.lock("queue"):
+                heads = queue.fetch("canary")
+                main, = heads
+                now = int(time.time())
+                entry = read_json(background)
+                if entry and entry["result"] == "running" and queue.ancestor(entry["commit"], main):
+                    directory, request = queue.get(entry["tag"])
+                else:
+                    if queue.ready_canary(main, now, main):
+                        return
+                    found = queue.pending_canary(main, now)
+                    if found:
+                        directory, request = found
+                    else:
+                        directory, request = queue.request("canary", main, queue.rolling_tag(main, now), heads)
+                active = dict(commit=request["commit"], tag=request["tag"], result="running")
+                write_json(background, active)
+            try:
+                ready = release_prepare.prepare(queue, directory, request, lock)
+                display(dict(candidate=request, evidence=ready))
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                write_json(background, dict(active, result="failed", reason=str(error)))
+                raise
+            write_json(background, dict(active, result="ready"))
+
+
+def select(queue, kind, commit, tag):
+    with queue.lock("queue"):
+        heads = queue.fetch(kind, tag)
+        if kind == "pre":
+            tagged = release_publish.tag_on_origin(queue, tag)
+            check(commit is None or commit == tagged, f"origin tag {tag} points to a different commit")
+            return queue.request(kind, tagged, tag, heads)
+        check(tag is None, "pass an exact version to prepare or promote")
+        main, = heads
+        now = int(time.time())
+        if found := queue.ready_canary(main, now, commit):
+            return found
+        commit = commit or main
+        if found := queue.pending_canary(commit, now):
+            return found
+        return queue.request(kind, commit, queue.rolling_tag(commit, now), heads)
+
+
+def begin_promotion(directory, received_at):
+    path = directory / "promotion.json"
+    if progress := read_json(path):
+        return progress
+    progress = {"received_at": received_at}
+    write_json(path, progress)
+    return progress
+
+
+def promote(queue, directory, request, key, received_at, *, prepare_missing=False):
+    if not prepare_missing:
+        release_prepare.evidence(directory, request)
+    with queue.lock("queue"):
+        begin_promotion(directory, received_at)
+    if prepare_missing:
+        prepare(queue, directory, request)
+    with queue.lock("promote"):
+        path = directory / "promotion.json"
+        progress = read_json(path)
+        ready = release_prepare.evidence(directory, request)
+        with queue.lock("queue"):
+            heads = queue.fetch(request["kind"], request["tag"])
+            queue.validate(request["kind"], request["commit"], request["tag"], heads)
+            if request["kind"] == "pre":
+                check(release_publish.tag_on_origin(queue, request["tag"]) == request["commit"],
+                      "prerelease tag no longer points to the exact candidate")
+            elif "published_at" not in progress:
+                check(time.time() < rolling_instant(request["tag"]) + RETENTION, "rolling candidate expired")
+        if "request_to_install_seconds" not in progress:
+            if "published_at" not in progress:
+                release_publish.publish(queue, directory, request, ready, key)
+                progress["published_at"] = time.time()
+                write_json(path, progress)
+            hosts = release_publish.measure_hosts(directory, request, ready, public=True)
+            progress.update(release_publish.result(request, progress["received_at"], hosts))
+            write_json(path, progress)
+        display(dict(candidate=request, publication=progress))
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", type=Path, default=STATE, help="private state and retained builder worktrees")
+    commands = parser.add_subparsers(dest="command", required=True)
+    exact = commands.add_parser("prepare", help="prepare and retain one exact candidate")
+    exact.add_argument("kind", choices=("canary", "pre"))
+    exact.add_argument("commit", help="full source commit")
+    exact.add_argument("tag", help="exact version, including rolling timestamp and short commit")
+    commands.add_parser("warm", help="coalesce main updates into a warm canary builder pass")
+    promotion = commands.add_parser("promote", help="publish a ready candidate and verify public installs")
+    promotion.add_argument("tag")
+    promotion.add_argument("--key", type=Path, required=True)
+    for kind in ("canary", "pre"):
+        cut = commands.add_parser(kind, help=f"select and manually publish a {kind} candidate")
+        if kind == "pre":
+            cut.add_argument("tag")
+        else:
+            cut.set_defaults(tag=None)
+        cut.add_argument("--commit", help="require this exact source commit")
+        cut.add_argument("--key", type=Path, required=True)
+    probe = commands.add_parser("probe", help="time fresh installs from a local ready candidate")
+    probe.add_argument("tag")
+    staging = commands.add_parser("stage-assets", help="pre-upload ready canary assets without changing pointers")
+    staging.add_argument("tag")
+    status = commands.add_parser("status", help="show exact request, qualification and promotion state")
+    status.add_argument("tag")
+    return parser.parse_args()
+
+
+def main():
+    received_at = time.time()
+    args = parse_args()
+    state = args.state_dir.resolve()
+    check(not state.is_relative_to(ROOT), "candidate state must be outside the controller checkout")
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    queue = Queue(state, ROOT)
+    tmp = Path(os.environ.get("HIRSEL_RELEASE_TMPDIR") or "/dev/shm/hirsel-release-prepare")
+    tmp.mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str(tmp)
+    if args.command == "warm":
+        warm(queue)
+        return
+    if args.command == "prepare":
+        directory, request = request_exact(queue, args.kind, args.commit, args.tag)
+        ready = prepare(queue, directory, request)
+        display(dict(candidate=request, evidence=ready))
+        return
+    if args.command in ("canary", "pre"):
+        key = args.key.resolve(strict=True)
+        directory, request = select(queue, args.command, args.commit, args.tag)
+        promote(queue, directory, request, key, received_at, prepare_missing=True)
+        return
+    directory, request = queue.get(args.tag)
+    if args.command == "promote":
+        promote(queue, directory, request, args.key.resolve(strict=True), received_at)
+    elif args.command == "stage-assets":
+        check(request["kind"] == "canary", "asset staging requires a rolling canary")
+        release_prepare.evidence(directory, request)
+        release_publish.catalog(directory, "upload", args.tag, directory / "release")
+    elif args.command == "probe":
+        ready = release_prepare.evidence(directory, request)
+        hosts = release_publish.measure_hosts(directory, request, ready, public=False)
+        timing = release_publish.result(request, received_at, hosts)
+        write_json(directory / "local-install.json", timing)
+        display(dict(candidate=request, local_install=timing))
+    else:
+        display(dict(candidate=request, evidence=read_json(directory / "ready.json"),
+                     local_install=read_json(directory / "local-install.json"),
+                     publication=read_json(directory / "promotion.json")))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f"cut: {error}")

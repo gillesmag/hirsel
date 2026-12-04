@@ -1,0 +1,167 @@
+"""Build and qualify exact release candidates in retained Linux worktrees."""
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+import linux_cut
+from pre_evidence import verify_selected_tests
+from release_queue import read_json, sync_directory, sync_files, write_bytes, write_json
+from release_record import check, decode, sha
+
+DIST = Path("tools/toolchain-dist")
+X86, ARM = linux_cut.TARGETS
+MEMORY_FLOOR = 25 * 10**9
+
+
+def available_memory():
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024
+    raise ValueError("no MemAvailable in /proc/meminfo")
+
+
+def run_in(checkout, lock, *args, **kwargs):
+    # A surviving command still owns the warm worktree after an interrupted coordinator.
+    inherited = kwargs.pop("env", os.environ)
+    env = {name: value for name, value in inherited.items()
+           if not name.startswith(("AWS_", "CLOUDFLARE_")) and name not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    return subprocess.run(args, cwd=checkout, pass_fds=(lock,), check=True, env=env, **kwargs)
+
+
+def checkout_at(queue, name, commit):
+    path = queue.directory / name
+    if not (path / ".git").exists():
+        queue.git("worktree", "add", "--detach", str(path), commit)
+    status = queue.git("-C", str(path), "status", "--porcelain", "--untracked-files=all")
+    check(not status, f"retained builder has local inputs: {path}")
+    if queue.git("-C", str(path), "rev-parse", "HEAD") != commit:
+        queue.git("-C", str(path), "checkout", "--quiet", "--detach", commit)
+    return path
+
+
+def gates(directory, request, checkout, lock):
+    gate_path = directory / "gates.json"
+    if result := read_json(gate_path):
+        return result
+    started = time.monotonic()
+    run = partial(run_in, checkout, lock)
+    run(DIST / "release-gates", "--tag", request["tag"], "--work", directory,
+        "--failure", directory / "gate-failure.json")
+    result = {"release_gates": "passed"}
+    if request["kind"] == "pre":
+        verdict = directory / "selected-tests.json"
+        verdict.unlink(missing_ok=True)
+        run(DIST / "full-tests", "--fresh", "--verdict-report", verdict)
+        data = verdict.read_bytes()
+        verify_selected_tests(data)
+        write_bytes(verdict, data)
+        result.update(selected_tests="passed", workspace_laws="passed", verdict_sha256=sha(verdict))
+    result["seconds"] = round(time.monotonic() - started, 3)
+    write_json(gate_path, result)
+    return result
+
+
+def build_one(directory, request, checkout, target, lock, cache):
+    finished = directory / target
+    if finished.is_dir():
+        return read_json(finished / "build.json")
+    start = time.monotonic()
+    run = partial(run_in, checkout, lock)
+    if target == ARM:
+        # The ARM sysroot is needed before the distribution build starts.
+        run(sys.executable, "tools/buck2/prepare.py")
+    with TemporaryDirectory(prefix=f".{target}-", dir=directory) as raw:
+        scratch = Path(raw)
+        destination = scratch / target
+        assets = destination / "assets"
+        assets.mkdir(parents=True)
+        linux_cut.build_host(checkout, target, request["tag"], destination / "build", assets,
+                             invoke=run, rolling=request["kind"] == "canary", archive_cache=cache)
+        result = dict(seconds=round(time.monotonic() - start, 3),
+                      assets={path.name: sha(path) for path in assets.iterdir()})
+        write_json(destination / "build.json", result)
+        sync_files(assets)
+        sync_files(destination / "build")
+        sync_directory(destination)
+        destination.replace(finished)
+        sync_directory(directory)
+        return result
+
+
+def seal(directory, request, checkout, lock, timed):
+    with TemporaryDirectory(prefix=".qualify-", dir=directory) as raw:
+        work = Path(raw)
+        release = work / "release"
+        release.mkdir()
+        for target in linux_cut.TARGETS:
+            host = directory / target
+            (work / target).mkdir()
+            (work / target / "fault-worker").hardlink_to(host / "build/fault-worker")
+            for asset in (host / "assets").iterdir():
+                (release / asset.name).hardlink_to(asset)
+        start = time.monotonic()
+        candidate = linux_cut.qualify(checkout, linux_cut.TARGETS, request["tag"], request["commit"],
+                                      work, release, rolling=request["kind"] == "canary",
+                                      invoke=partial(run_in, checkout, lock))
+        candidate_body = (candidate / "candidate.json").read_bytes()
+        sealed = decode(candidate_body)
+        sync_files(release)
+        sync_files(candidate)
+        release.replace(directory / "release")
+        candidate.replace(directory / "candidate")
+        if request["kind"] == "canary":
+            write_bytes(directory / "qualified.json", candidate_body)
+        sync_directory(directory)
+        return dict(candidate=sealed, install_run_at=time.time(),
+                    install_run_seconds=round(time.monotonic() - start, 3), **timed)
+
+
+def prepare(queue, directory, request, lock):
+    if ready := read_json(directory / "ready.json"):
+        return ready
+    check(available_memory() >= MEMORY_FLOOR, "release builder is short of memory")
+    check(shutil.disk_usage(directory).free >= 12 * 1024**3, "release builder needs 12 GiB free")
+    for scratch in directory.iterdir():
+        if scratch.is_dir() and scratch.name.startswith("."):
+            shutil.rmtree(scratch)
+    for name in ("candidate", "release"):
+        shutil.rmtree(directory / name, ignore_errors=True)
+    source = request["commit"]
+    x86 = checkout_at(queue, "checkout", source)
+    arm = checkout_at(queue, "checkout-arm64", source)
+    started = time.monotonic()
+    proven = gates(directory, request, x86, lock)
+    cache = queue.directory / "archives"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        x86_build = pool.submit(build_one, directory, request, x86, X86, lock, cache)
+        arm_build = pool.submit(build_one, directory, request, arm, ARM, lock, cache)
+        builds = {X86: x86_build.result(), ARM: arm_build.result()}
+    ready = seal(directory, request, x86, lock, {"gates": proven, "builds": builds})
+    ready["attempt_seconds"] = round(time.monotonic() - started, 3)
+    write_json(directory / "ready.json", ready)
+    return ready
+
+
+def evidence(directory, request):
+    ready = read_json(directory / "ready.json")
+    check(ready is not None, f"{request['tag']} is still awaiting qualification")
+    record = (directory / "candidate/candidate.json").read_bytes()
+    checksums = directory / "release/SHA256SUMS"
+    check(decode(record) == ready["candidate"] and ready["candidate"]["sums_sha256"] == sha(checksums),
+          "sealed candidate metadata or inventory changed")
+    check(all(ready["candidate"][key] == request[key] for key in ("tag", "commit"))
+          and ready["candidate"]["class"] == request["kind"], "ready evidence names another candidate")
+    proof = ready["gates"]
+    check(proof["release_gates"] == "passed", "release gates did not pass")
+    if request["kind"] == "pre":
+        check(all(proof.get(key) == "passed" for key in ("selected_tests", "workspace_laws"))
+              and proof["verdict_sha256"] == sha(directory / "selected-tests.json"),
+              "prerelease requires complete selected tests and workspace laws")
+        verify_selected_tests((directory / "selected-tests.json").read_bytes())
+    return ready

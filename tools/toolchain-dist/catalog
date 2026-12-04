@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -317,12 +318,15 @@ class Catalog:
             return candidate.digest != current.digest and self.appends(candidate, current)
         return json.loads(self.run("compare-tags", candidate.tag, current.tag)) > 0
 
-    def plan(self, selectors, record, expiry, commit_expiry, key):
+    def plan(self, selectors, record, expiry, commit_expiry, key, *, ancestry=None):
         pending = {}
         for selector in selectors:
             path = pointer_path(selector)
             before, body = pending.get(path) or self.snapshot(path)
             current = self.current(selector, body[selector] if path == CHANNELS else body)
+            if ancestry and current and selector == record.kind:
+                require(ancestry(current[1].fields["commit"], record.fields["commit"]),
+                        f"{record.tag} would move {selector} to an older or divergent commit")
             deadline = expiry
             if selector.startswith("commit:"):
                 if current:
@@ -360,18 +364,22 @@ class Catalog:
         commit = self.plan([f"commit:{record.fields['commit']}"], record, deadline, deadline, key)
         self.apply(commit | pending)
 
-    def publish(self, record, key, lifetime, retention, *, upload_from=None):
+    def publish(self, record, key, lifetime, retention, *, upload_from=None, ancestry=None):
         require(record.kind in ("canary", "nightly"), "publish requires a rolling record")
-        if upload_from is not None:
-            for name, digest in upload_inventory(record.tag, upload_from).items():
-                upload_asset(self.store, record.tag, upload_from, name, digest)
-        check_assets(record, rolling=True)
         cutoff = record.fields["published_at"] + retention
         deadline = self.now + lifetime
         pending = self.plan([f"commit:{record.fields['commit']}", record.kind], record, deadline,
-                            min(deadline, cutoff), key)
+                            min(deadline, cutoff), key, ancestry=ancestry)
         require(pointer_path(record.kind) in pending or self.selected(record.kind, record.tag),
                 f"older than the selected {record.kind} record")
+        if upload_from is not None:
+            inventory = upload_inventory(record.tag, upload_from)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                transfers = [pool.submit(upload_asset, self.store, record.tag, upload_from, name, digest)
+                             for name, digest in inventory.items()]
+                for transfer in transfers:
+                    transfer.result()
+        check_assets(record, rolling=True)
         self.write_record(record)
         self.check_exact(record)
         self.apply(pending)
@@ -602,13 +610,17 @@ def check_assets(record, *, rolling, verify_served_bytes=False):
         require(all(len(host["assets"]) == 2 for host in record.fields["hosts"]),
                 "signed tagged inventory omits a host worker or launcher")
     full_read = rolling or verify_served_bytes
-    for name, asset in assets.items():
+    def verify(name, asset):
         require(rows.get(name) == asset["sha256"], f"{name} disagrees with SHA256SUMS")
         with public(base + quote(name, safe=""), method="GET" if full_read else "HEAD") as response:
             if full_read:
                 require(hash_stream(response, asset.get("size")) == asset["sha256"], f"wrong digest for {name}")
             elif "size" in asset:
                 require(response.headers.get("Content-Length") == str(asset["size"]), f"wrong length for {name}")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        verifying = [pool.submit(verify, name, asset) for name, asset in assets.items()]
+        for task in verifying:
+            task.result()
     if verify_served_bytes:
         for name in sorted(rows.keys() - assets.keys()):
             with public(base + quote(name, safe="")) as response:
@@ -668,6 +680,10 @@ def main():
         if name == "publish":
             command.add_argument("--upload-from", type=Path, metavar="DIRECTORY",
                                  help="upload rolling assets before verifying them against the signed record")
+            command.add_argument("--source-repo", type=Path,
+                                 help="require the selected rolling source to be an ancestor")
+        if name == "promote":
+            command.add_argument("--verify-served-bytes", action="store_true")
         if name in ("publish", "promote", "renew"):
             command.add_argument("--key", type=Path, required=True)
             command.add_argument("--lifetime", type=int, help="pointer lifetime in seconds")
@@ -724,7 +740,8 @@ def main():
         elif args.command == "renew":
             catalog.renew(args.selector, args.key, lifetime, retention, args.after)
         elif args.command == "promote":
-            catalog.promote(catalog.tag_record(args.tag), args.key, lifetime)
+            catalog.promote(catalog.tag_record(args.tag), args.key, lifetime,
+                            verify_served_bytes=args.verify_served_bytes)
         else:
             with args.envelope.open("rb") as stream:
                 record = catalog.record(args.tag, bounded(stream, LIMIT))
@@ -737,7 +754,13 @@ def main():
                 linux_sums = check_assets(record, rolling=False)
                 catalog.write_record(record, linux_sums=linux_sums)
             else:
-                catalog.publish(record, args.key, lifetime, retention, upload_from=args.upload_from)
+                ancestry = None
+                if args.source_repo:
+                    def ancestry(older, newer):
+                        return subprocess.run(["git", "-C", args.source_repo, "merge-base", "--is-ancestor",
+                                               older, newer]).returncode == 0
+                catalog.publish(record, args.key, lifetime, retention, upload_from=args.upload_from,
+                                ancestry=ancestry)
 
 
 if __name__ == "__main__":

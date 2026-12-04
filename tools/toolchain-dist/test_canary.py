@@ -235,7 +235,7 @@ class LinuxQualificationTest(unittest.TestCase):
                     "hosts": [{"host": host, "sha256": digest} for host, digest in archives.items()]
                 }))
 
-            def smoke(checkout, target, tag, scratch, assets, candidate, digest):
+            def smoke(checkout, target, tag, scratch, assets, candidate, digest, invoke):
                 self.assertEqual(digest, archives[target])
                 self.assertFalse((work / "qualified.json").exists())
                 barrier.wait()

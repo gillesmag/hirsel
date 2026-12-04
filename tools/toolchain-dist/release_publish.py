@@ -1,0 +1,195 @@
+"""Publish a prepared exact inventory and time public installer verification."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from urllib.request import Request, urlopen
+
+import linux_cut
+from release_queue import write_bytes
+from release_record import check, checksums, encode, sha
+
+TOOLS = Path(__file__).resolve().parent
+TRUST = TOOLS / "release-trust"
+REPOSITORY = "hirsel-lang/hirsel"
+
+
+def invoke(*args, **kwargs):
+    return subprocess.run(args, cwd=TOOLS.parents[1], check=True, **kwargs)
+
+
+def output(*args):
+    return invoke(*args, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def tag_on_origin(queue, tag):
+    ref = f"refs/tags/{tag}^{{}}"
+    rows = queue.git("ls-remote", "--tags", "origin", ref).splitlines()
+    check(len(rows) == 1 and rows[0].endswith("\t" + ref), f"origin lacks annotated tag {tag}")
+    return rows[0].split("\t", 1)[0]
+
+
+def catalog_env():
+    if "AWS_ACCESS_KEY_ID" in os.environ:
+        return os.environ.copy()
+    path = Path.home() / ".config/hirsel/cloudflare.env"
+    values = {}
+    for line in path.read_text().splitlines():
+        name, sep, value = line.partition("=")
+        if sep and not name.startswith("#"):
+            values[name.strip().removeprefix("export ")] = value.strip().strip("'\"")
+    token = values["CLOUDFLARE_API_TOKEN"]
+    account = values["CLOUDFLARE_ACCOUNT_ID"]
+    request = Request(f"https://api.cloudflare.com/client/v4/accounts/{account}/tokens/verify",
+                      headers={"Authorization": f"Bearer {token}", "User-Agent": "Hirsel-Release/1"})
+    with urlopen(request, timeout=60) as response:
+        access = json.load(response)["result"]["id"]
+    return dict(os.environ, CLOUDFLARE_ACCOUNT_ID=account, AWS_ACCESS_KEY_ID=access,
+                AWS_SECRET_ACCESS_KEY=hashlib.sha256(token.encode()).hexdigest())
+
+
+def github_metadata(tag):
+    endpoint = f"repos/{REPOSITORY}/releases"
+    pages = json.loads(output("gh", "api", "--paginate", "--slurp", endpoint))
+    matches = [row for page in pages for row in page if row["tag_name"] == tag]
+    check(len(matches) <= 1, f"multiple GitHub releases for {tag}")
+    return next(iter(matches), None)
+
+
+def github_inventory(metadata, expected):
+    check(metadata["prerelease"], "GitHub release is not a prerelease")
+    uploaded = set()
+    for asset in metadata["assets"]:
+        name = asset["name"]
+        check(name in expected and name not in uploaded, f"unexpected GitHub release asset {name}")
+        check(asset["state"] == "uploaded" and asset["size"] == expected[name][0]
+              and asset["digest"] == "sha256:" + expected[name][1],
+              f"GitHub asset {name} differs from the sealed candidate")
+        uploaded.add(name)
+    return uploaded
+
+
+def github_publish(queue, directory, request, ready):
+    tag, commit = request["tag"], request["commit"]
+    check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} points to a different commit")
+    release = directory / "release"
+    sums_path = release / "SHA256SUMS"
+    sums = checksums(sums_path.read_bytes()) | {"SHA256SUMS": ready["candidate"]["sums_sha256"]}
+    check({path.name for path in release.iterdir()} == sums.keys(), "release differs from its sealed inventory")
+    expected = {}
+    for name, digest in sums.items():
+        path = release / name
+        check(not path.is_symlink() and path.is_file() and sha(path) == digest, f"changed release asset {name}")
+        expected[name] = path.stat().st_size, digest
+    marker = f"<!-- hirsel-candidate-sha256 {sums['SHA256SUMS']} -->"
+    metadata = github_metadata(tag)
+    if metadata is None:
+        notes = queue.git("show", f"{commit}:docs/releases/{tag}.md")
+        check(notes.strip(), f"missing release notes for {tag}")
+        notes_path = directory / "github-notes.md"
+        write_bytes(notes_path, (notes + "\n\n" + marker + "\n").encode())
+        invoke("gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag", "--target", commit,
+               "--draft", "--prerelease", "--latest=false", "--notes-file", notes_path)
+        metadata = github_metadata(tag)
+        check(metadata is not None, f"GitHub draft for {tag} is missing")
+    if metadata["draft"] and marker in (metadata["body"] or "").splitlines():
+        # GitHub can leave a zero-byte starter row after an interrupted transfer.
+        for asset in metadata["assets"]:
+            if (asset["name"] in expected and asset["state"] == "starter" and asset["size"] == 0
+                    and asset["digest"] is None):
+                invoke("gh", "api", "--method", "DELETE", f"repos/{REPOSITORY}/releases/assets/{asset['id']}")
+        metadata = github_metadata(tag)
+        missing = expected.keys() - github_inventory(metadata, expected)
+        if missing:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                transfers = [pool.submit(invoke, "gh", "release", "upload", tag, "--repo", REPOSITORY,
+                                         "--", release / name) for name in sorted(missing)]
+                for transfer in transfers:
+                    transfer.result()
+        check(github_inventory(github_metadata(tag), expected) == expected.keys(),
+              "GitHub draft lacks qualified assets")
+        check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} changed before publication")
+        invoke("gh", "release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest=false")
+        metadata = github_metadata(tag)
+    check(not metadata["draft"] and github_inventory(metadata, expected) == expected.keys(),
+          "published GitHub prerelease lacks the exact qualified inventory")
+    check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} changed during publication")
+    return int(datetime.fromisoformat(metadata["published_at"]).timestamp())
+
+
+def signer(directory):
+    return directory / linux_cut.TARGETS[0] / "build/hirsel-release"
+
+
+def catalog(directory, *args):
+    invoke(TOOLS / "catalog", "--tool", signer(directory), *args, env=catalog_env())
+
+
+def publish(queue, directory, request, ready, key):
+    tag = request["tag"]
+    envelope = directory / "record.json"
+    if not envelope.is_file():
+        with TemporaryDirectory(prefix="record-", dir=directory) as raw:
+            pending = Path(raw) / "record.json"
+            if request["kind"] == "canary":
+                invoke(TOOLS / "sign-release", "canary", "--evidence", directory, "--tool", signer(directory),
+                       "--key", key, "--output", pending)
+            else:
+                published = github_publish(queue, directory, request, ready)
+                fields = dict(ready["candidate"], published_at=published)
+                payload = Path(raw) / "payload.json"
+                payload.write_bytes(encode(fields))
+                with pending.open("wb") as stream:
+                    invoke(signer(directory), "sign-record", TRUST / "root.pub", TRUST / "keys.json",
+                           key, tag, payload, stdout=stream)
+            write_bytes(envelope, pending.read_bytes())
+    # Retry uses the exact verified envelope. Catalog CAS preserves a newer selection.
+    verified = json.loads(output(signer(directory), "inspect-record", TRUST / "root.pub", TRUST / "keys.json",
+                                 tag, envelope))
+    expected = ready["candidate"]
+    check(dict(verified["record"], published_at=expected["published_at"]) == expected,
+          "signed envelope differs from the prepared candidate")
+    if request["kind"] == "canary":
+        check(verified["record"] == expected, "rolling envelope changed the frozen instant")
+        catalog(directory, "publish", tag, envelope, "--upload-from", directory / "release", "--key", key,
+                "--source-repo", queue.repository)
+    else:
+        catalog(directory, "stage", tag, envelope)
+        catalog(directory, "promote", tag, "--key", key, "--verify-served-bytes")
+
+
+def measure_hosts(directory, request, ready, *, public):
+    """Run both target installers and return their actual completion times."""
+    def install(entry):
+        start = time.monotonic()
+        target, digest = entry["host"], entry["sha256"]
+        if public:
+            worker = next(asset for asset in entry["assets"] if asset["role"] == "worker")
+            asset = directory / "release" / worker["name"]
+            check(sha(asset) == worker["sha256"], f"{target} bootstrap worker differs from the record")
+            linux_cut.public_smoke(TOOLS.parents[1], target, request["tag"], digest, asset,
+                                   rolling=request["kind"] == "canary")
+        else:
+            with TemporaryDirectory(prefix="probe-", dir=directory) as raw:
+                path = Path(raw)
+                (path / target).mkdir()
+                (path / target / "fault-worker").hardlink_to(directory / target / "build/fault-worker")
+                checkout = TOOLS.parents[1]
+                linux_cut.qualify_host(checkout, target, request["tag"], path, directory / "release",
+                                       directory / "candidate", digest, invoke)
+        return target, dict(finished_at=time.time(), seconds=round(time.monotonic() - start, 3))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return dict(pool.map(install, ready["candidate"]["hosts"]))
+
+
+def result(request, received_at, hosts):
+    finished = max(host["finished_at"] for host in hosts.values())
+    return dict(received_at=received_at, installed_at=finished, hosts=hosts,
+                request_to_install_seconds=round(finished - received_at, 3),
+                commit_to_install_seconds=round(finished - request["commit_at"], 3))
