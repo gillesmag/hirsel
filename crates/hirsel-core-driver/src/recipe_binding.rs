@@ -120,35 +120,45 @@ pub(in crate::native) fn bind_annexes(
             key("hirsel.recipe-source-map.v1", &(std, prepared, remembered))
         })
         .transpose()?;
-    let contributions: Vec<_> = bound
-        .iter()
-        .map(|(identity, bound)| (identity, None, &bound.points, &bound.anchored))
-        .chain(memos.iter().map(|(identity, (_, memo))| {
-            let of = Some((memo.body.0, memo.annex.0));
-            (identity, of, &memo.points, &memo.anchored)
-        }))
-        .map(
-            |(identity, of, points, anchored)| crate::source_delta::Contribution {
-                symbol: hirsel_core_ir::symbol(identity.digest()),
-                of,
-                points,
-                anchored,
-            },
+    let prepare = || {
+        source_plan(
+            units
+                .values()
+                .flat_map(|unit| unit.annex.sites())
+                .map(|s| (s.file.as_ref(), s.line, s.column, s.digest)),
+            &bound,
+            memos,
+            extra,
         )
-        .collect();
-    let (sources, made) =
-        crate::source_delta::map(key, remember.flatten(), extra, &contributions, || {
-            source_map(
-                units
-                    .values()
-                    .flat_map(|unit| unit.annex.sites())
-                    .map(|s| (s.file.as_ref(), s.line, s.column, s.digest)),
-                &bound,
-                memos,
-                extra,
-                |_| true,
+    };
+    let (sources, made) = if key.is_some() && crate::working_sets::serving() {
+        let contributions: Vec<_> = bound
+            .iter()
+            .map(|(identity, bound)| (identity, None, &bound.points, &bound.anchored))
+            .chain(memos.iter().map(|(identity, (_, memo))| {
+                let of = Some((memo.body.0, memo.annex.0));
+                (identity, of, &memo.points, &memo.anchored)
+            }))
+            .map(
+                |(identity, of, points, anchored)| crate::source_delta::Contribution {
+                    symbol: hirsel_core_ir::symbol(identity.digest()),
+                    of,
+                    points,
+                    anchored,
+                },
             )
-        })?;
+            .collect();
+        let (sources, made) =
+            crate::source_delta::map(key, remember.flatten(), extra, &contributions, || {
+                Ok::<_, NativeStop>(prepare()?.finish(|_| true))
+            })?;
+        (Sources::Ready(sources), made)
+    } else {
+        (
+            Sources::Pending(prepare()?),
+            crate::source_delta::Made::Full,
+        )
+    };
     Ok(Bindings {
         sources,
         key,
@@ -159,7 +169,7 @@ pub(in crate::native) fn bind_annexes(
 
 /// Source bindings of the unrelocated std, in unit order.
 pub(in crate::native) fn std_sources(annexes: &[Arc<Annex>]) -> Result<SourceMap, NativeStop> {
-    source_map(
+    Ok(source_plan(
         annexes
             .iter()
             .flat_map(|annex| annex.sites())
@@ -167,8 +177,8 @@ pub(in crate::native) fn std_sources(annexes: &[Arc<Annex>]) -> Result<SourceMap
         &BTreeMap::<Identity, Bound>::new(),
         &BTreeMap::new(),
         &FilePoints::new(),
-        |_| true,
-    )
+    )?
+    .finish(|_| true))
 }
 
 /// Assemble the source map after emitting and releasing the projected bodies.
@@ -180,29 +190,42 @@ pub(super) fn projected_sources(
         .values()
         .flat_map(|row| row.points.iter())
         .map(|(file, line, column, digest)| (file.as_str(), *line, *column, *digest));
-    source_map(points, bound, &BTreeMap::new(), &BTreeMap::new(), keep)
+    Ok(source_plan(points, bound, &BTreeMap::new(), &BTreeMap::new())?.finish(keep))
 }
 
 /// A program's bound source map, and its key when it is remembered
 /// ([`bind_annexes`]); and each relocated unit's binding.
 pub(in crate::native) struct Bindings {
-    pub(in crate::native) sources: Arc<SourceMap>,
+    pub(in crate::native) sources: Sources,
     pub(super) key: Option<ContentHash>,
     /// Whether a resident compiler rebased its last map to make `sources`.
     pub(super) rebased: bool,
     pub(super) bound: BTreeMap<Identity, Bound>,
 }
 
+pub(in crate::native) enum Sources {
+    Ready(Arc<SourceMap>),
+    Pending(crate::source_delta::SourcePlan),
+}
+
+impl Sources {
+    pub(in crate::native) fn finish(self) -> Arc<SourceMap> {
+        match self {
+            Self::Ready(sources) => sources,
+            Self::Pending(plan) => Arc::new(plan.finish(|_| true)),
+        }
+    }
+}
+
 /// The source map of every site `units`, `memos` and `extra` name, with the
 /// items of each unit's binding in `bound` and of each memo bound as their
 /// sites.
-fn source_map<'a>(
+fn source_plan<'a>(
     sites: impl Iterator<Item = (&'a str, u32, u32, ContentHash)>,
     bound: &BTreeMap<Identity, impl Borrow<Bound>>,
     memos: &Hits,
     extra: &FilePoints,
-    keep: impl Fn(&DefPath) -> bool,
-) -> Result<SourceMap, NativeStop> {
+) -> Result<crate::source_delta::SourcePlan, NativeStop> {
     let mut points = BTreeMap::new();
     for (file, (digest, at)) in extra {
         points.insert(
@@ -248,7 +271,7 @@ fn source_map<'a>(
         .map(|(identity, points, anchored)| {
             (hirsel_core_ir::symbol(identity.digest()), points, anchored)
         });
-    crate::source_delta::assemble(points, bindings, keep).map_err(NativeStop::Entry)
+    crate::source_delta::prepare(points, bindings).map_err(NativeStop::Entry)
 }
 
 /// The source item of a relocated unit's item `index`, named by the unit's

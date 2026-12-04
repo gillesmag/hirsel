@@ -33,7 +33,7 @@ pub(crate) use data::encode_module_sources;
 pub use data::source_site;
 pub(crate) use sites::{
     Referenced, RuntimeUses, check_linked_sites, live_site_words, place_site_symbols,
-    runtime_sources,
+    runtime_sources, runtime_sources_planned,
 };
 type Result<T> = std::result::Result<T, String>;
 /// The link's members and their keys (`runtime_sources`).

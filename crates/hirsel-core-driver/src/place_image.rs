@@ -565,8 +565,14 @@ fn assemble_place_closure(
             keys.push((object.identity, object.check));
             raw_members.push(bytes);
         }
-        let (sources, _) =
-            crate::native_entry::runtime_sources(&sources, sources_key, &raw_members, &keys)?;
+        let (sources, _) = match sources {
+            super::recipe_build::Sources::Ready(map) => {
+                crate::native_entry::runtime_sources(&map, sources_key, &raw_members, &keys)
+            }
+            super::recipe_build::Sources::Pending(plan) => {
+                crate::native_entry::runtime_sources_planned(plan, sources_key, &raw_members, &keys)
+            }
+        }?;
         drop(phase);
         let phase = crate::meter::trace::span("Place carriers and sites");
         let sites = crate::native_entry::encode_module_sources(&sources)

@@ -5,7 +5,7 @@ use object::{Object as _, ObjectSymbol as _};
 
 use hirsel_core_ir::source::{site_item_symbol, site_symbol};
 use object::ObjectSection as _;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Whether `section` is loaded with the image: every Mach-O section but the
 /// debug ones is.
@@ -43,13 +43,7 @@ pub(crate) fn runtime_sources(
     members: &[std::sync::Arc<[u8]>],
     keys: &[(hirsel_core_ids::ContentHash, u64)],
 ) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
-    let scans = keys
-        .iter()
-        .enumerate()
-        .map(|(n, key)| {
-            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(&members[n]))
-        })
-        .collect::<std::io::Result<Vec<_>>>()?;
+    let scans = scan_inputs(members, keys)?;
     let digests: Vec<_> = scans.iter().map(|scan| scan.digest).collect();
     let key = map.map(|map| (map, digests.clone()));
     crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
@@ -64,6 +58,45 @@ pub(crate) fn runtime_sources(
             });
         Ok(rebased.unwrap_or_else(|| filter(sources, &scans)))
     })
+}
+
+/// Bind only the planned source items used by the cold link.
+pub(crate) fn runtime_sources_planned(
+    plan: crate::source_delta::SourcePlan,
+    map: Option<hirsel_core_ids::ContentHash>,
+    members: &[std::sync::Arc<[u8]>],
+    keys: &[(hirsel_core_ids::ContentHash, u64)],
+) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
+    let scans = scan_inputs(members, keys)?;
+    let key = map.map(|map| (map, scans.iter().map(|scan| scan.digest).collect()));
+    crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
+        let uses = runtime_uses(&scans);
+        let has_items = plan.has_items();
+        let names = names(&scans);
+        let mut sources = plan.finish(|item| {
+            names.contains(site_symbol(item).as_bytes())
+                || hirsel_core_ir::source::numbers_unit_sites(item)
+                    && names.contains(
+                        site_symbol(&hirsel_core_ir::source::release_site_owner(item)).as_bytes(),
+                    )
+        });
+        if has_items {
+            keep_used_files(&mut sources);
+        }
+        Ok((std::sync::Arc::new(sources), uses))
+    })
+}
+
+fn scan_inputs(
+    members: &[std::sync::Arc<[u8]>],
+    keys: &[(hirsel_core_ids::ContentHash, u64)],
+) -> std::io::Result<Vec<Referenced>> {
+    keys.iter()
+        .enumerate()
+        .map(|(index, key)| {
+            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(&members[index]))
+        })
+        .collect()
 }
 
 /// The link names of every code descriptor the inputs define, sorted: the
@@ -167,11 +200,7 @@ fn names(scans: &[Referenced]) -> HashSet<&[u8]> {
 
 /// The part of `sources` the inputs reference and their optional runtime uses.
 fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMap>, RuntimeUses) {
-    let uses = RuntimeUses {
-        spawns_units: scans.iter().any(|scan| scan.uses.spawns_units),
-        reads_secret: scans.iter().any(|scan| scan.uses.reads_secret),
-        reads_seat: scans.iter().any(|scan| scan.uses.reads_seat),
-    };
+    let uses = runtime_uses(scans);
     if sources.items.is_empty() {
         return (std::sync::Arc::new(sources.clone()), uses);
     }
@@ -205,29 +234,43 @@ fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMa
             used
         });
     let retained = retained.map(|(item, _)| item);
-    let mut items: BTreeMap<_, _> = retained.map(|(item, at)| (item.clone(), *at)).collect();
+    let mut filtered = SourceMap {
+        files: sources.files.clone(),
+        items: retained.map(|(item, at)| (item.clone(), *at)).collect(),
+        points: sources.points.clone(),
+    };
+    keep_used_files(&mut filtered);
+    (std::sync::Arc::new(filtered), uses)
+}
+
+fn runtime_uses(scans: &[Referenced]) -> RuntimeUses {
+    RuntimeUses {
+        spawns_units: scans.iter().any(|scan| scan.uses.spawns_units),
+        reads_secret: scans.iter().any(|scan| scan.uses.reads_secret),
+        reads_seat: scans.iter().any(|scan| scan.uses.reads_seat),
+    }
+}
+
+fn keep_used_files(sources: &mut SourceMap) {
     let mut file_numbers = vec![None; sources.files.len()];
-    for item in items.values() {
+    for item in sources.items.values() {
         file_numbers[item.file as usize] = Some(0);
     }
-    let mut files = Vec::new();
-    for (file, mapped) in sources.files.iter().zip(&mut file_numbers) {
-        if mapped.is_some() {
-            *mapped = Some(files.len() as u32);
-            files.push(file.clone());
+    let mut next = 0;
+    let mut numbers = file_numbers.iter_mut();
+    sources.files.retain(|_| {
+        let file = numbers.next().expect("a number for each original file");
+        if file.is_some() {
+            *file = Some(next);
+            next += 1;
+            true
+        } else {
+            false
         }
-    }
-    for item in items.values_mut() {
+    });
+    for item in sources.items.values_mut() {
         item.file = file_numbers[item.file as usize].expect("retained source file");
     }
-    (
-        std::sync::Arc::new(SourceMap {
-            files,
-            items,
-            points: sources.points.clone(),
-        }),
-        uses,
-    )
 }
 
 /// Whether each of `sources`' items, in map order, is one of `names` by its
@@ -597,6 +640,120 @@ fn check_chained_rebases(file: &object::read::macho::MachOFile64<'_>, bytes: &[u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+    #[test]
+    fn cold_source_plan_preserves_owner_aliases_and_file_ranks() {
+        use crate::source_delta::{prepare, site_item, unit_item};
+        use emitted_object as writer;
+        use hirsel_core_ids::ContentHash;
+        use hirsel_core_ir::source::{ItemSource, release_site_owner};
+
+        let digest = ContentHash([7; 32]);
+        let points = BTreeMap::from([
+            (
+                "a.hirsel".into(),
+                (digest, BTreeSet::from([(1, 1), (2, 1)])),
+            ),
+            (
+                "b.hirsel".into(),
+                (digest, BTreeSet::from([(3, 1), (4, 1)])),
+            ),
+            ("c.hirsel".into(), (digest, BTreeSet::from([(5, 1)]))),
+        ]);
+        let original = [("a.hirsel".into(), 1, 1, digest)];
+        let relocated = [
+            ("b.hirsel".into(), 4, 1, digest),
+            ("b.hirsel".into(), 3, 1, digest),
+        ];
+        let make_plan = || {
+            prepare(
+                points.clone(),
+                [
+                    ("main".into(), &original[..], &[(0, 0)][..]),
+                    ("main".into(), &relocated[..], &[(0, 0), (12, 1)][..]),
+                ]
+                .into_iter(),
+            )
+            .unwrap()
+        };
+        let direct = site_item("a.hirsel", 2, 1);
+        let first = unit_item("main", "0".into());
+        let next = unit_item("main", "12".into());
+        let owner = release_site_owner(&first);
+        let mut object = writer::write::Object::new(
+            writer::BinaryFormat::Elf,
+            writer::Architecture::X86_64,
+            writer::Endianness::Little,
+        );
+        let data = object.add_section(vec![], b".data".to_vec(), writer::SectionKind::Data);
+        object.section_mut(data).set_data(vec![0; 16], 8);
+        for (i, item) in [direct.clone(), owner].into_iter().enumerate() {
+            let symbol = object.add_symbol(writer::write::Symbol {
+                name: site_symbol(&item).into_bytes(),
+                value: 0,
+                size: 0,
+                kind: writer::SymbolKind::Unknown,
+                scope: writer::SymbolScope::Linkage,
+                weak: false,
+                section: writer::write::SymbolSection::Undefined,
+                flags: writer::SymbolFlags::None,
+            });
+            object
+                .add_relocation(
+                    data,
+                    writer::write::Relocation {
+                        offset: i as u64 * 8,
+                        symbol,
+                        addend: 0,
+                        flags: writer::RelocationFlags::Generic {
+                            kind: writer::RelocationKind::Absolute,
+                            encoding: writer::RelocationEncoding::Generic,
+                            size: 64,
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        let bytes = object.write().unwrap();
+        let keys = [(
+            ContentHash::of_bytes(&bytes),
+            crate::store::checksum(&bytes),
+        )];
+        let members = [std::sync::Arc::from(bytes)];
+        let (actual, _) = runtime_sources_planned(make_plan(), None, &members, &keys).unwrap();
+        let (prior, _) =
+            runtime_sources(&make_plan().finish(|_| true), None, &members, &keys).unwrap();
+        assert_eq!(actual.files, prior.files);
+        assert_eq!(actual.points, prior.points);
+        assert_eq!(actual.items, prior.items);
+        assert_eq!(
+            actual.items,
+            BTreeMap::from([
+                (
+                    direct,
+                    ItemSource {
+                        file: 0,
+                        file_offset: 1
+                    }
+                ),
+                (
+                    first,
+                    ItemSource {
+                        file: 1,
+                        file_offset: 1
+                    }
+                ),
+                (
+                    next,
+                    ItemSource {
+                        file: 1,
+                        file_offset: 0
+                    }
+                ),
+            ])
+        );
+    }
+
     #[test]
     fn absolute_site_symbols_and_section_relative_refusal() {
         use emitted_object as writer;

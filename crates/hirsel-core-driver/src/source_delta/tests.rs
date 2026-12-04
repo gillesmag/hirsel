@@ -65,7 +65,7 @@ fn full(owned: &[Owned], extra: &FilePoints) -> SourceMap {
     let bindings = owned
         .iter()
         .map(|unit| (unit.symbol.clone(), &unit.points[..], &unit.anchored[..]));
-    assemble(points, bindings, |_| true).unwrap()
+    prepare(points, bindings).unwrap().finish(|_| true)
 }
 
 /// Every item whose binding differs between `old` and `new`, and every file

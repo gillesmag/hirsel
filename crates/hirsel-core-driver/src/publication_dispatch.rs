@@ -53,7 +53,8 @@ fn prepare_publication_call(
         true,
         None,
     )?
-    .sources;
+    .sources
+    .finish();
     let revisions: Vec<_> = publication
         .addresses
         .iter()

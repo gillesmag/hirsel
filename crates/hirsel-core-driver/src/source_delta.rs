@@ -74,66 +74,59 @@ pub(crate) struct Contribution<'a> {
     pub(crate) anchored: &'a [(u32, u32)],
 }
 
-/// The map of `points` by file, with each binding's anchored items bound to
-/// their sites. A later binding of an item replaces an earlier one.
-pub(crate) fn assemble<'a>(
+/// Checked file ranks and unit anchors, before allocation of named source items.
+pub(crate) struct SourcePlan {
+    files: Vec<SourceFile>,
+    points: BTreeMap<String, Vec<(u32, u32)>>,
+    owners: Vec<String>,
+    anchors: Vec<(usize, u32, ItemSource)>,
+}
+
+/// Assign files and positions in the source map's exact order. The plan holds
+/// the same bindings while the compiler emits, and resolves their names at link.
+pub(crate) fn prepare<'a>(
     points: BTreeMap<String, (ContentHash, BTreeSet<(u32, u32)>)>,
     bindings: impl Iterator<Item = (String, &'a [Point], &'a [(u32, u32)])>,
-    keep: impl Fn(&DefPath) -> bool,
-) -> Result<SourceMap, String> {
-    let mut sources = SourceMap::default();
-    // Site items differ from each other only in file and name. Files come in
-    // order; ordering each file's items by name gives the map's own order,
-    // so it is built in one pass rather than by a search per site.
-    let mut items = Vec::new();
+) -> Result<SourcePlan, String> {
+    let mut plan = SourcePlan {
+        files: Vec::with_capacity(points.len()),
+        points: BTreeMap::new(),
+        owners: Vec::new(),
+        anchors: Vec::new(),
+    };
     for (path, (digest, points)) in points {
-        let file = u32::try_from(sources.files.len())
-            .map_err(|_| "source file table exceeds u32".to_owned())?;
-        let points: Vec<_> = points.into_iter().collect();
-        let first = items.len();
-        for (offset, &(line, column)) in points.iter().enumerate() {
-            let file_offset = u32::try_from(offset)
-                .map_err(|_| "source position table exceeds u32".to_owned())?;
-            let item = site_item(&path, line, column);
-            if keep(&item) {
-                items.push((item, ItemSource { file, file_offset }));
-            }
+        u32::try_from(plan.files.len()).map_err(|_| "source file table exceeds u32".to_owned())?;
+        if let Some(last) = points.len().checked_sub(1) {
+            u32::try_from(last).map_err(|_| "source position table exceeds u32".to_owned())?;
         }
-        items[first..].sort_unstable_by(|(a, _), (b, _)| a.0.name.cmp(&b.0.name));
-        sources.files.push(SourceFile {
+        plan.files.push(SourceFile {
             path: path.clone(),
             digest,
             text: String::new(),
         });
-        sources.points.insert(path, points);
+        plan.points.insert(path, points.into_iter().collect());
     }
-    // Bind unit items by their site's file and rank. Unit items share their
-    // package and first module, so their symbol and then their name order
-    // them as the map does; sorted, they join the site items as one more run
-    // rather than by a search per item.
-    let files: HashMap<_, _> = sources
+    let files: HashMap<_, _> = plan
         .files
         .iter()
         .enumerate()
-        .map(|(index, file)| {
-            (
-                file.path.as_str(),
-                (index as u32, &sources.points[&file.path]),
-            )
-        })
+        .map(|(index, file)| (file.path.as_str(), (index as u32, &plan.points[&file.path])))
         .collect();
-    let mut units = Vec::new();
     for (symbol, sites, anchored) in bindings {
-        let symbol: std::rc::Rc<str> = symbol.into();
+        if anchored.is_empty() {
+            continue;
+        }
+        let owner = plan.owners.len();
+        plan.owners.push(symbol);
         for &(index, point) in anchored {
             let (file, line, column, _) = &sites[point as usize];
             let (file, points) = files[file.as_str()];
             let file_offset = points
                 .binary_search(&(*line, *column))
                 .expect("the unit's points were added to the source map");
-            units.push((
-                std::rc::Rc::clone(&symbol),
-                index.to_string(),
+            plan.anchors.push((
+                owner,
+                index,
                 ItemSource {
                     file,
                     file_offset: file_offset as u32,
@@ -141,17 +134,57 @@ pub(crate) fn assemble<'a>(
             ));
         }
     }
-    // Stable, so a later binding of an item replaces an earlier one, as the
-    // map's construction from a sorted sequence keeps the last.
-    units.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-    items.extend(
-        units
+    Ok(plan)
+}
+
+impl SourcePlan {
+    pub(crate) fn has_items(&self) -> bool {
+        !self.anchors.is_empty() || self.points.values().any(|points| !points.is_empty())
+    }
+
+    pub(crate) fn finish(self, keep: impl Fn(&DefPath) -> bool) -> SourceMap {
+        let Self {
+            files,
+            points,
+            owners,
+            anchors,
+        } = self;
+        // Site items differ only by their file and name. The files are
+        // ordered already, so each file's name order builds one sorted run.
+        let mut items = Vec::new();
+        for (file, source) in files.iter().enumerate() {
+            let first = items.len();
+            for (file_offset, &(line, column)) in points[&source.path].iter().enumerate() {
+                let item = site_item(&source.path, line, column);
+                if keep(&item) {
+                    items.push((
+                        item,
+                        ItemSource {
+                            file: file as u32,
+                            file_offset: file_offset as u32,
+                        },
+                    ));
+                }
+            }
+            items[first..].sort_unstable_by(|(a, _), (b, _)| a.0.name.cmp(&b.0.name));
+        }
+        // Stable so the last binding of a repeated name wins, as in the
+        // resident map assembly.
+        let mut units = anchors
             .into_iter()
-            .map(|(symbol, name, at)| (unit_item(&symbol, name), at))
-            .filter(|(item, _)| keep(item)),
-    );
-    sources.items = items.into_iter().collect();
-    Ok(sources)
+            .filter_map(|(owner, index, at)| {
+                let item = unit_item(&owners[owner], index.to_string());
+                keep(&item).then_some((item, at))
+            })
+            .collect::<Vec<_>>();
+        units.sort_by(|(a, _), (b, _)| a.cmp(b));
+        items.extend(units);
+        SourceMap {
+            files,
+            items: items.into_iter().collect(),
+            points,
+        }
+    }
 }
 
 /// What a rebase changed between the maps keyed `from` and `to`, whose files

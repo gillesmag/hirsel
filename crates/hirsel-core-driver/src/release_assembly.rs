@@ -872,7 +872,7 @@ impl Publication {
             None,
             &options,
             sources_digest,
-            || Ok((sources, sources_key)),
+            || Ok((sources.finish(), sources_key)),
             image,
             link,
             closed_image,
