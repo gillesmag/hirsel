@@ -687,6 +687,263 @@ fn journal_cadence_failed_writes(tasks: Tasks) -> Result[(), Error] waits {
     Ok(())
 }
 
+// 30275 terminal rotation law. A Log Unit acknowledges one predecessor
+// group, accepts a rotation and fails before its successor exists.
+// A 20-digit successor makes the successor's names longer than the
+// predecessor's, so the smallest grant that acknowledges the predecessor
+// refuses the successor buffers inside the ready worker.
+const TERMINAL_SUCCESSOR: u64 = 10000000000000000000
+
+type TerminalProbe = StartRefused | Unacked | Rotated | Terminal(IoError, types.Failure)
+
+type TerminalCase {
+    grant: u64,
+    private: bool,
+    end_groups: u32,
+    fault_site: Option[u64]
+}
+
+fn terminal_rotation_probe(tasks: Tasks, c: Clock, case: TerminalCase) -> Result[TerminalProbe,
+    Error] waits {
+    let mut plan = std.sim.world.plan(1)
+    if let Some(site) = case.fault_site {
+        std.sim.world.script(mut plan, site, Eio)
+    }
+    let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), take plan, 1048576)
+    let id = StoreId(hi: 1, lo: 2)
+    let journal.DirJournalChannels(acks: take acks, received: take received, ready: take ready,
+        waiting: take waiting, written_send: take notices, written_receive: take written,
+        synced_send: take synced_send, synced_receive: take synced, returned_send: take returned,
+        returned_receive: take recycled) = result.unwrap(journal.dir_journal_channels())
+    let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
+        small_groups: DEFAULT_SMALL_GROUPS, end_groups: case.end_groups, end_interval_ms: 10)
+    let group = journal.group_head(65536, take recycled)
+    // The law keeps its own written sender, as the head does, so only a
+    // delivered notice can answer a read of `written`.
+    let input = journal.LogUnitStart(d: d, clock: c, store: store_key_to_rep(id), seq: 7,
+        prev_end: 0, poll_ns: DEFAULT_LOCK_POLL_NS, group_bytes: 65536, cadence: cadence_spec,
+        zero_extension: false, acks: take acks, ready: take ready, written: conn.client(notices),
+        synced: take synced_send, returned: take returned)
+    let worker = result.unwrap(
+        task.spawn_unit(tasks, bytes case.grant, take input, journal.log_unit_worker))
+    // Below its startup needs a worker refuses on the ready handshake or,
+    // at an unadmitted fixed buffer, stops; either grant is too small.
+    let send = match conn.receive(waiting) {
+        Ok(Ok(take client)) => take client,
+        Ok(Error(Full(Allocation(_)))) => {
+            failure_result_from_rep(result.unwrap(task.join(take worker)))?
+            let _ = sim_disk_unmount(take d, take mount)
+            return Ok(StartRefused)
+        },
+        Ok(Error(take problem)) => return Error(failure_from_rep(take problem)),
+        Error(_) => {
+            if let Ok(_) = task.join(take worker) {
+                fail("30277: the worker ended without answering ready")
+            }
+            let _ = sim_disk_unmount(take d, take mount)
+            return Ok(StartRefused)
+        },
+    }
+    let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
+    let raw = journal_empty_commit(ctx, 72, 1)
+    let handed = match journal.append_frame(group, send, take raw, 1) {
+        Ok(()) => journal.seal_group(group, send, true),
+        Error(take problem) => Error(take problem),
+    }
+    match conn.receive(received) {
+        Ok(DirJournaled(1, 42)) => (),
+        Ok(DirBroken(Closed)) => {
+            drop(take send)
+            match result.unwrap(task.join(take worker)) {
+                Error(Full(Allocation(_))) => (),
+                _ => fail("30277: a refused group did not return its allocation failure"),
+            }
+            let _ = sim_disk_unmount(take d, take mount)
+            return Ok(Unacked)
+        },
+        Error(_) => {
+            drop(take send)
+            if let Ok(_) = task.join(take worker) {
+                fail("30277: the worker ended without acknowledging its group")
+            }
+            let _ = sim_disk_unmount(take d, take mount)
+            return Ok(Unacked)
+        },
+        _ => fail("30277: the predecessor group was not acknowledged"),
+    }
+    if let Error(_) = handed {
+        fail("30277: an acknowledged group was refused at hand-over")
+    }
+    result.unwrap(conn.receive(synced))
+    let mut reply_wait: Option[Inbox[journal.WriteNotice]] = None
+    if case.private {
+        let (take reply, take wait) = failure_result_from_rep(journal.rotate_bg_pair())?
+        reply_wait = Some(take wait)
+        result.unwrap(conn.send(send, RotateBg(TERMINAL_SUCCESSOR, 114, take reply)))
+    } else {
+        result.unwrap(conn.send(send, Rotate(TERMINAL_SUCCESSOR, 114)))
+    }
+    // Closing the command sender ends a worker that rotated, so the ack read
+    // below returns whether or not the rotation failed.
+    drop(take send)
+    let cause = match conn.receive(received) {
+        Ok(DirBroken(e)) => e,
+        Ok(DirJournaled(..)) => fail("30277: a rotation produced a group ack"),
+        Error(_) => {
+            let rotated = match take reply_wait {
+                Some(wait) => match conn.try_receive(wait) {
+                    Ok(Written) => true,
+                    _ => false,
+                },
+                None => match conn.try_receive(written) {
+                    Ok(Written) => true,
+                    _ => false,
+                },
+            }
+            if !rotated {
+                fail("30277: the worker ended without its terminal notice")
+            }
+            failure_result_from_rep(result.unwrap(task.join(take worker)))?
+            let _ = sim_disk_unmount(take d, take mount)
+            return Ok(Rotated)
+        },
+    }
+    // The written notice precedes the broken ack, which follows the
+    // predecessor's ack; the synced wake follows both.
+    match conn.try_receive(written) {
+        Ok(WriteFailed(e)) if same_io(e, cause) => (),
+        _ => fail("30277: the terminal written notice did not precede the broken ack"),
+    }
+    if let Ok(_) = conn.try_receive(written) {
+        fail("30277: the written channel held a second notice")
+    }
+    if let Some(wait) = take reply_wait {
+        match conn.try_receive(wait) {
+            Ok(WriteFailed(e)) if same_io(e, cause) => (),
+            _ => fail("30277: the dequeued private reply lost the terminal cause"),
+        }
+        if let Ok(_) = conn.try_receive(wait) {
+            fail("30277: the private reply was answered twice")
+        }
+    }
+    if let Error(_) = conn.try_receive(synced) {
+        fail("30277: the terminal failure did not wake synced")
+    }
+    let joined = match result.unwrap(task.join(take worker)) {
+        Error(take failure) => take failure,
+        Ok(()) => fail("30277: the worker hid its terminal failure from join"),
+    }
+    if let Ok(_) = conn.try_receive(received) {
+        fail("30277: an ack followed the broken ack")
+    }
+    // No successor exists, and every acknowledged frame recovers from the
+    // predecessor that the failed rotation left behind.
+    let successor = failure_result_from_rep(
+        types.capacity(manifest.disk_path("j-", TERMINAL_SUCCESSOR, "")))?
+    if failure_result_from_rep(journal.disk_exists(d, successor))? {
+        fail("30277: a failed rotation left a successor segment")
+    }
+    if failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), 7))? != Some(114) {
+        fail("30277: the predecessor END does not name the acknowledged frame")
+    }
+    let recovered = journal_recover(d, id, 7, c, journal_initial())?
+    if recovered.end != 114 || recovered.replay.state.tips[0].head != 1 {
+        fail("30277: recovery lost an acknowledged frame")
+    }
+    drop(take notices)
+    let _ = sim_disk_unmount(take d, take mount)
+    Ok(Terminal(cause, take joined))
+}
+
+fn same_io(a: IoError, b: IoError) -> bool {
+    match a {
+        NotFound => match b {
+            NotFound => true,
+            _ => false,
+        },
+        Denied => match b {
+            Denied => true,
+            _ => false,
+        },
+        Exists => match b {
+            Exists => true,
+            _ => false,
+        },
+        Closed => match b {
+            Closed => true,
+            _ => false,
+        },
+        Other(x) => match b {
+            Other(y) => x == y,
+            _ => false,
+        },
+    }
+}
+
+// The smallest grant that acknowledges the predecessor, and its outcome.
+fn terminal_smallest_grant(tasks: Tasks, c: Clock, private: bool) -> Result[(u64, TerminalProbe),
+    Error] waits {
+    let mut low = 0u64
+    let mut high = journal.log_unit_grant(65536)
+    let mut found = Rotated
+    // Unbounded: halves [low, high] until the two meet.
+    while high - low > 1 forever {
+        let middle = low + (high - low) / 2
+        let outcome = terminal_rotation_probe(tasks, c,
+            TerminalCase(grant: middle, private, end_groups: 1, fault_site: None))?
+        let acked = match outcome {
+            StartRefused => false,
+            Unacked => false,
+            _ => true,
+        }
+        if acked {
+            high = middle
+            found = take outcome
+        } else {
+            low = middle
+        }
+    }
+    Ok((high, take found))
+}
+
+fn terminal_allocation_case(tasks: Tasks, c: Clock, private: bool) -> Result[(), Error] waits {
+    let (grant, take outcome) = terminal_smallest_grant(tasks, c, private)?
+    match take outcome {
+        Terminal(Closed, Full(Allocation(_))) => Ok(()),
+        _ => {
+            let mut note = string.from(
+                "30277: the successor buffers fit the smallest acking grant ")
+            string.push_u64(mut note, grant)
+            Error(Missing(take note))
+        },
+    }
+}
+
+fn terminal_io_case(tasks: Tasks, c: Clock, private: bool, end_groups: u32, site: u64) -> Result[(),
+    Error] waits {
+    let outcome = terminal_rotation_probe(tasks, c, TerminalCase(
+        grant: journal.log_unit_grant(65536), private, end_groups, fault_site: Some(site)))?
+    match take outcome {
+        Terminal(Other(5), Io(Other(5))) => Ok(()),
+        _ => Error(Missing("30277: an injected I/O error lost its exact cause")),
+    }
+}
+
+@test
+fn journal_terminal_rotation(tasks: Tasks) -> Result[(), Error] waits {
+    let (c, hand) = provide.clock(0, 0)
+    terminal_allocation_case(tasks, c, false)?
+    terminal_allocation_case(tasks, c, true)?
+    // Segment creation is calls 0-5, the group write 6 and its END 7, so
+    // the successor's open is call 8.
+    terminal_io_case(tasks, c, false, 1, 8)?
+    terminal_io_case(tasks, c, true, 1, 8)?
+    // With END unnamed at dequeue, the rotation's predecessor END is call 7.
+    terminal_io_case(tasks, c, true, 2, 7)?
+    drop(take hand)
+    Ok(())
+}
+
 // The four named reads below cover the whole fresh Directory when its entry count is four.
 fn genesis_file_count(dir: Dir) -> Result[u64, Error] waits {
     let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(dir, None)))?

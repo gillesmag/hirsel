@@ -272,6 +272,10 @@ pub fn close_directory(take state: DirJournalState, take prior: Option[types.Fai
         accounting: take accounting, writer: take writer, written: take notices,
         written_send: take notice_to, ..) = take state
     drop(take frames)
+    // Nobody reads notices after close, so release them before draining and
+    // joining: a terminal notice can then never wait on a full inbox.
+    drop(take notices)
+    drop(take notice_to)
     let mut failure = take prior
     let mut poison = accounting.poison
     if let Some(_) = poison {
@@ -299,8 +303,6 @@ pub fn close_directory(take state: DirJournalState, take prior: Option[types.Fai
             poison = Some(Closed)
         },
     }
-    drop(take notices)
-    drop(take notice_to)
     if let Error(e) = host.close(take lock) {
         if let None = poison {
             poison = Some(e)
