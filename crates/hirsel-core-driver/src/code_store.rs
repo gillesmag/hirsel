@@ -167,6 +167,13 @@ pub struct CodeStore {
     /// A cache store's pack directory; `None` for a durable store.
     packs: Option<Arc<Mutex<packs::Packs>>>,
     recipe_stage: Option<PathBuf>,
+    // A queued test reads its protected request packs and publishes to the ordinary cache.
+    batch: Option<Arc<Batch>>,
+}
+
+struct Batch {
+    _scratch: crate::store::Scratch,
+    cache: CodeStore,
 }
 
 impl CodeStore {
@@ -176,6 +183,7 @@ impl CodeStore {
             root: root.into(),
             packs: None,
             recipe_stage: None,
+            batch: None,
         }
     }
 
@@ -184,6 +192,22 @@ impl CodeStore {
     /// share the store's packs, so a row is checked once per process.
     pub fn cache(cas: &Path) -> io::Result<Self> {
         Self::keyed(cas, "packs", hpack::Key::user()?)
+    }
+
+    /// One shared, non-collecting pack store for the lifetime of a queued batch.
+    /// Its writes also publish to the caller's ordinary, capacity-limited cache.
+    pub fn test_batch(cas: &Path) -> io::Result<Self> {
+        let scratch = crate::store::Store::cas(cas)?.scratch()?;
+        let root = scratch.path().join("recipes");
+        Ok(Self {
+            packs: Some(Arc::new(Mutex::new(packs::Packs::product(root.clone())))),
+            root,
+            recipe_stage: None,
+            batch: Some(Arc::new(Batch {
+                _scratch: scratch,
+                cache: Self::cache(cas)?,
+            })),
+        })
     }
 
     fn keyed(cas: &Path, name: &str, key: hpack::Key) -> io::Result<Self> {
@@ -202,6 +226,7 @@ impl CodeStore {
             root,
             packs: Some(packs),
             recipe_stage: None,
+            batch: None,
         })
     }
 
@@ -291,6 +316,9 @@ impl CodeStore {
     /// as one pack. A durable store's objects are written by `put`.
     pub(crate) fn commit(&self) -> io::Result<()> {
         let _timing = crate::meter::law_report::store_write();
+        if let Some(batch) = &self.batch {
+            batch.cache.commit()?;
+        }
         match &self.packs {
             Some(packs) => packs.lock().unwrap().commit(),
             None => Ok(()),
@@ -410,11 +438,15 @@ impl CodeStore {
             len: bytes.len() as u64,
         };
         if let Some(packs) = &self.packs {
+            let payload = std::cell::LazyCell::new(shared);
+            if let Some(batch) = &self.batch {
+                batch.cache.put_shared(kind, hash, &payload)?;
+            }
             if !self.contains(kind, object)? {
                 packs.lock().unwrap().put(
                     (super::store::kind::CODE + kind.code(), object.hash.0),
                     hpack::LOCAL,
-                    shared(),
+                    Arc::clone(&payload),
                 )?;
             }
             return Ok(object);

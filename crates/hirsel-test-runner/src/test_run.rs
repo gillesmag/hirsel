@@ -1,6 +1,7 @@
 //! PROG-4: a checked test uses the ordinary entry ABI, in a fresh process. A run
 //! stop can end that process without ending another test's run.
 use crate::property_corpus;
+use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::EntryDecl;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{DefPath, launch::TestSweep};
@@ -308,7 +309,7 @@ pub fn affinity_jobs() -> io::Result<NonZeroUsize> {
 /// checked product.
 enum Published {
     Ready(hirsel_core_driver::native::recipe_build::Publication),
-    Stored(hirsel_core_ids::ContentHash),
+    Stored(hirsel_core_ids::ContentHash, CodeStore),
 }
 
 struct ReleaseLaunch {
@@ -333,8 +334,7 @@ impl ReleaseLaunch {
     ) -> Result<(hirsel_core_driver::BuildProduct, NativeOptions), NativeStop> {
         let publication = match self.publication {
             Published::Ready(publication) => publication,
-            Published::Stored(root) => {
-                let store = hirsel_core_driver::code_store::CodeStore::cache(&self.options.cas)?;
+            Published::Stored(root, store) => {
                 hirsel_core_driver::native::recipe_build::Publication::open(
                     self.options.compiler,
                     &store,
@@ -361,21 +361,6 @@ enum StagedBuild {
 }
 
 impl StagedBuild {
-    fn defer(self) -> Result<Self, NativeStop> {
-        match self {
-            Self::Release(mut release) => {
-                // Optimised LLVM publishes its entire closure and uses no unit memo index.
-                if release.options.llvm_release()
-                    && let Published::Ready(publication) = &release.publication
-                {
-                    release.publication = Published::Stored(publication.root());
-                }
-                Ok(Self::Release(release))
-            }
-            Self::Objects(objects) => objects.defer().map(Self::Objects),
-        }
-    }
-
     fn assemble_with_options(
         self,
     ) -> Result<(hirsel_core_driver::BuildProduct, NativeOptions), NativeStop> {
@@ -405,11 +390,6 @@ struct StagedLaunch {
 }
 
 impl StagedLaunch {
-    fn defer(mut self: Box<Self>) -> Result<Box<Self>, NativeStop> {
-        self.build = self.build.defer()?;
-        Ok(self)
-    }
-
     fn assemble(self, runner: &Runner) -> Result<TestLaunch, NativeStop> {
         let (built, options) = self.build.assemble_with_options()?;
         finish_test_launch(
@@ -614,7 +594,7 @@ impl<'product> TestProduct<'product> {
         schedule: bool,
     ) -> Result<TestLaunch, NativeStop> {
         match self.prepare_test_launch(
-            test, options, runner, cache, rerun, seed, recorded, laws, timeout, schedule,
+            test, options, runner, cache, rerun, seed, recorded, laws, timeout, schedule, None,
         )? {
             PreparedTestLaunch::Cached(outcome) => Ok(TestLaunch::Cached(outcome)),
             PreparedTestLaunch::Ready(launch) => Ok(launch),
@@ -637,6 +617,7 @@ impl<'product> TestProduct<'product> {
         laws: bool,
         timeout: Option<Duration>,
         schedule: bool,
+        batch: Option<&mut Option<CodeStore>>,
     ) -> Result<PreparedTestLaunch, NativeStop> {
         let mut checked = self.checked_test_launch(test, options, recorded, false)?;
         // An attempt reserves its entire executable volume before the compiler
@@ -697,7 +678,7 @@ impl<'product> TestProduct<'product> {
         let collection = cache.as_ref().and_then(|cache| cache.collection.clone());
         if options.coverage.is_none() {
             if recipe {
-                let release = self.publish_reached(test, reached, options)?;
+                let release = self.publish_reached(test, reached, options, batch)?;
                 return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
                     test: test.clone(),
                     build: StagedBuild::Release(release),
@@ -716,6 +697,11 @@ impl<'product> TestProduct<'product> {
             }
             if matches!(options.backend, hirsel_core_driver::Backend::Llvm) {
                 let objects = self.0.stage_objects(test, reached, options)?;
+                let objects = if batch.is_some() {
+                    objects.defer()?
+                } else {
+                    objects
+                };
                 return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
                     test: test.clone(),
                     build: StagedBuild::Objects(objects),
@@ -734,7 +720,8 @@ impl<'product> TestProduct<'product> {
             }
         }
         let built = if recipe {
-            self.publish_reached(test, reached, options)?.assemble()?
+            self.publish_reached(test, reached, options, None)?
+                .assemble()?
         } else {
             self.0.build_objects(test, &mut reached, options)?
         };
@@ -815,6 +802,7 @@ impl<'product> TestProduct<'product> {
         test: &DefPath,
         reached: hirsel_core_driver::Reachable<'_>,
         options: &NativeOptions,
+        batch: Option<&mut Option<CodeStore>>,
     ) -> Result<ReleaseLaunch, NativeStop> {
         let foreign_recipe = !options.foreign_grants.is_empty() && !options.recording;
         let options = if foreign_recipe {
@@ -822,7 +810,15 @@ impl<'product> TestProduct<'product> {
         } else {
             options.with_bound_exec()?.into_owned()
         };
-        let store = hirsel_core_driver::code_store::CodeStore::cache(&options.cas)?;
+        let batch = batch.filter(|_| options.llvm_release());
+        let queued = batch.is_some();
+        let store = match batch {
+            Some(slot) => match slot {
+                Some(store) => store.clone(),
+                None => slot.insert(CodeStore::test_batch(&options.cas)?).clone(),
+            },
+            None => CodeStore::cache(&options.cas)?,
+        };
         let publication = self.0.publish_release(
             test,
             &reached,
@@ -842,7 +838,11 @@ impl<'product> TestProduct<'product> {
         let counters = reached.counters;
         drop(reached);
         Ok(ReleaseLaunch {
-            publication: Published::Ready(publication),
+            publication: if queued {
+                Published::Stored(publication.root(), store)
+            } else {
+                Published::Ready(publication)
+            },
             options,
             counters,
             library: self.0.image.as_ref().map(|image| image.store_root()),
@@ -861,7 +861,7 @@ impl<'product> TestProduct<'product> {
         let recipe = checked.recipe();
         drop(InheritedSlots::take(&mut checked.options));
         if recipe {
-            self.publish_reached(test, checked.reached, &checked.options)
+            self.publish_reached(test, checked.reached, &checked.options, None)
                 .map(StagedBuild::Release)
         } else {
             self.0

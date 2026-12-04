@@ -143,6 +143,28 @@ fn adds() -> Result[(), ()] {
         "{rows:?}"
     );
 
+    // A queued release still assembles its original closure after the ordinary
+    // cache loses every published recipe and body. Both cache and scratch are private to this test.
+    let mut release = llvm_opts.clone();
+    release.optimize = true;
+    release.cas = dir.path().join("release-cas");
+    let cache_packs = release.cas.join("packs");
+    let mut batch = make_prepare(check(), release, vec![Engine::Native(Backend::Llvm)], false);
+    let other = DefPath::from_full("app@1/main/other").unwrap();
+    batch.tests.push(other.clone());
+    batch.instances.push((other, None));
+    let session = TestSession::prepare(batch);
+    assert!(!session.holds_product());
+    std::fs::rename(cache_packs, dir.path().join("collected-packs")).unwrap();
+    assert_eq!(session.conclude().unwrap(), 0);
+    let rows = REPORTER.0.lock().unwrap().clone();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row["source"] == "executed" && row["passed"] == true),
+        "{rows:?}"
+    );
+
     // 2. Warm LLVM dev session via the CLI (clean env) hits the pass cache.
     let law = PackageLaw::new();
     let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
