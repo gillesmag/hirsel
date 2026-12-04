@@ -248,18 +248,17 @@ class FullTestsCliTest(unittest.TestCase):
         self.assertIn("no passing execution for //:suite-03", done.stderr)
         self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"])
 
-    def test_receipt_distinguishes_cached_pass_from_required_execution(self):
+    def test_untrusted_cache_hit_stays_incomplete_with_or_without_receipt(self):
         self.write_fake_buck(cached=("root//:suite-04",))
         receipt = self.root / "selected-tests.json"
-        done = self.run_cli("--shard", "5/19", "--verdict-report", str(receipt))
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for options in ([], ["--verdict-report", str(receipt)]):
+            with self.subTest(options=options):
+                done = self.run_cli("--shard", "5/19", *options)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("//:suite-04: cached verdict has no validated original producer", done.stderr)
         report = json.loads(receipt.read_text())
-        self.assertEqual(report["verdicts"], {"//:suite-04": "pass"})
+        self.assertEqual(report["verdicts"], {"//:suite-04": "unknown"})
         self.assertEqual(report["executions"], {"//:suite-04": "cached"})
-        done = self.run_cli("--fresh", "--shard", "5/19", "--verdict-report", str(receipt))
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("no passing execution for //:suite-04", done.stderr)
-        self.assertIn("--no-remote-cache", self.read_calls()[-1]["argv"])
 
     def test_infra_and_timeout_statuses_classify_distinctly(self):
         shard2 = entry.select_shard(self.targets, (2, 8))

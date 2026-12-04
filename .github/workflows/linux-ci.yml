@@ -204,9 +204,9 @@ jobs:
           if len(results) != 1 or results[0][0] != 'core-deploy-e2e-golden-path':
               sys.exit('Expected one passing deploy golden path verdict')
           result = results[0][1]
-          execution = passing_execution(result)
+          execution = passing_execution(result, fresh=True)
           if execution is None:
-              sys.exit('Expected a successful deploy golden path execution or cache hit')
+              sys.exit('Expected a fresh successful deploy golden path execution')
           print(f'Deploy golden path passed ({execution})')
           PY
 

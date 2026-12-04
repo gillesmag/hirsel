@@ -566,10 +566,6 @@ def _rust_test_impl(ctx):
             labels = ctx.attrs.labels,
             run_from_project_root = True,
             use_project_relative_paths = True,
-            # A pool run's passing verdict is cached by its action key (command,
-            # environment and inputs), so a rerun on unchanged inputs does not
-            # execute; a failure is never cached. The host platform has no cache.
-            supports_test_execution_caching = ctx.attrs.pool,
             default_executor = test_executor(int(ctx.attrs.request[0]), int(ctx.attrs.request[1]), ctx.attrs.request[2]) if ctx.attrs.pool else None,
         ),
     ]

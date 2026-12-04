@@ -99,7 +99,7 @@ def first_errors(text):
     return list(dict.fromkeys(found))[:20]
 
 
-def classify_verdicts(selected, returncode, output, build_report, event_records, *, require_execution):
+def classify_verdicts(selected, returncode, output, build_report, event_records):
     """Combine Buck2 build-report and event-log records into per-target verdicts."""
     canonical = [canonical_label(target) for target in selected]
     verdicts = {label: "unknown" for label in canonical}
@@ -134,9 +134,12 @@ def classify_verdicts(selected, returncode, output, build_report, event_records,
         record = records[0]
         if record.get("status") in FAIL_STATUSES:
             verdicts[label] = "fail"
-        elif execution := event_logs.passing_execution(record, fresh=require_execution):
-            verdicts[label] = "pass"
+        elif execution := event_logs.passing_execution(record):
             executions[label] = execution
+            if execution == "fresh":
+                verdicts[label] = "pass"
+            else:
+                errors.append(f"{label}: cached verdict has no validated original producer")
 
     return verdicts, executions, errors
 
@@ -237,8 +240,7 @@ def main(argv=None):
         else:
             decode_error = []
         verdicts, executions, errors = classify_verdicts(
-            targets, buck_exit_code, "".join(output), read_json(report_path), event_records,
-            require_execution=args.fresh)
+            targets, buck_exit_code, "".join(output), read_json(report_path), event_records)
         errors.extend(decode_error)
     if args.verdict_report is not None:
         write_json(args.verdict_report, {
