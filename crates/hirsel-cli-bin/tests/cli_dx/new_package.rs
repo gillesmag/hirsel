@@ -123,3 +123,41 @@ fn new_scoped_path_keeps_library_and_place_templates() {
     assert!(!work.path().join("both").exists());
     assert!(!work.path().join("acme.dev").exists());
 }
+
+#[test]
+fn new_place_emits_canonical_sources_and_refuses_existing_files() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let output = run_in(root, &["new", "acme.dev/notes", "--place"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = run_in(
+        &root.join("notes"),
+        &[
+            "fmt",
+            "--check",
+            "hirsel.hcfg",
+            "main.hirsel",
+            "auth.hirsel",
+            "tests.hirsel",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+
+    for existing in ["tests.hirsel", ".dev-issuer.jwk"] {
+        let destination = root.join("collision");
+        fs::create_dir(&destination).unwrap();
+        let file = destination.join(existing);
+        fs::write(&file, b"keep existing bytes").unwrap();
+        let output = run_in(root, &["new", "collision", "--place"]);
+        assert!(!output.status.success(), "{}", stdout(&output));
+        assert!(stderr(&output).contains(&format!("existing `{existing}`")));
+        assert_eq!(fs::read(&file).unwrap(), b"keep existing bytes");
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+        fs::remove_dir_all(&destination).unwrap();
+    }
+}

@@ -1,5 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hirsel_cli_args::{DevTokenOption, Request};
+use hirsel_core_syntax::{ParseMode, format_generated};
 use hirsel_pkg::package_manifest::name::Version;
 use ring::{
     rand::{SecureRandom, SystemRandom},
@@ -26,6 +27,8 @@ pub(super) struct Starter {
     key: IssuerKey,
     auth: String,
     manifest: String,
+    main: String,
+    tests: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -70,17 +73,27 @@ impl Starter {
         };
         Ok(Self {
             key,
-            auth,
-            manifest,
+            auth: format_generated("auth.hirsel", &auth, ParseMode::Source)?,
+            manifest: format_generated("hirsel.hcfg", &manifest, ParseMode::Data)?,
+            main: format_generated(
+                "main.hirsel",
+                include_str!("main.hirsel"),
+                ParseMode::Source,
+            )?,
+            tests: format_generated(
+                "tests.hirsel",
+                include_str!("tests.hirsel"),
+                ParseMode::Source,
+            )?,
         })
     }
 
     pub(super) fn files(&self) -> Vec<(&'static str, &str)> {
         vec![
             ("hirsel.hcfg", self.manifest.as_str()),
-            ("main.hirsel", include_str!("main.hirsel")),
+            ("main.hirsel", self.main.as_str()),
             ("auth.hirsel", self.auth.as_str()),
-            ("tests.hirsel", include_str!("tests.hirsel")),
+            ("tests.hirsel", self.tests.as_str()),
             (WEB_INDEX, include_str!("web/index.html")),
             ("web/dist/session.js", include_str!("web/session.js")),
             ("web/dist/app.js", include_str!("web/app.js")),

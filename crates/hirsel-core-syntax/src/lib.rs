@@ -16,9 +16,11 @@ pub use derive::{
     Derive, DeriveContext, GeneratedOrigin, codec_context, declaration_of, derive, derived_from,
 };
 #[cfg(feature = "formatter")]
-pub use format::{FormatAnchor, Formatted, format, format_anchored, format_verified};
+pub use format::{
+    FormatAnchor, Formatted, format, format_anchored, format_generated, format_verified,
+};
 #[cfg(all(test, not(feature = "formatter")))]
-use format::{format, format_anchored, format_verified};
+use format::{format, format_anchored, format_generated, format_verified};
 pub use lexer::{LexOutput, lex};
 pub use literals::{
     FormatSpec, byte_value, character_value, cooked_into, quoted_bytes, quoted_into,

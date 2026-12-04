@@ -424,6 +424,9 @@ fn scaffold(
     };
     let mount = crate::host::wsl_storage::destination(directory);
     check_place_mount(directory, template, mount)?;
+    let place = (template == Scaffold::Place)
+        .then(|| place_starter::Starter::new(name, version))
+        .transpose()?;
     let mount = if exists {
         mount
     } else {
@@ -469,9 +472,6 @@ pub fn twice(n: u64) -> u64 {
     .into_iter()
     .chain(library.then_some(("lib.hirsel", lib)))
     .collect();
-    let place = (template == Scaffold::Place)
-        .then(|| place_starter::Starter::new(name, version))
-        .transpose()?;
     let required = match &place {
         Some(starter) => starter.files(),
         None => basic,

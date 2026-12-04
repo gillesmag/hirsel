@@ -63,3 +63,29 @@ pub fn format_verified(
     }
     Ok(Some(output))
 }
+
+/// Canonical bytes of a generated source, proven before publication.
+///
+/// `name` identifies the file in a refusal. Generated text that does not parse,
+/// or whose canonical layout cannot be proven equivalent, is an error: a
+/// generator never publishes bytes its own printer has not accepted.
+pub fn format_generated(name: &str, source: &str, mode: ParseMode) -> io::Result<String> {
+    let mut symbols = Symbols::default();
+    let parsed = parse(source, mode, &mut symbols);
+    match format_verified(&parsed, mode, &mut symbols) {
+        Ok(Some(text)) => Ok(text),
+        Ok(None) => {
+            let reason = match (&parsed.resource_refusal, parsed.diagnostics.first()) {
+                (Some(refusal), _) => refusal.to_string(),
+                (None, Some(diagnostic)) => diagnostic.message.clone(),
+                (None, None) => "the printer refused it".to_owned(),
+            };
+            Err(io::Error::other(format!(
+                "cannot publish generated `{name}`: {reason}"
+            )))
+        }
+        Err(error) => Err(io::Error::other(format!(
+            "cannot publish generated `{name}`: {error}"
+        ))),
+    }
+}

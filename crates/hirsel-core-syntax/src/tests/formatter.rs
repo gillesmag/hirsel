@@ -434,3 +434,34 @@ fn formatter_preserves_comma_line_and_comment_boundaries() {
             .is_err()
     );
 }
+
+#[test]
+fn generated_sources_are_canonical_or_refused() {
+    // A generator publishes the printer's own bytes: formatting its output
+    // again returns it unchanged.
+    let messy = "\n\nfn twice(n: u64) -> u64 {\n        n + n\n}\n\n\n";
+    let source = format_generated("main.hirsel", messy, ParseMode::Source).unwrap();
+    assert!(source.contains("fn twice(n: u64) -> u64 {"), "{source}");
+    assert_ne!(source, messy);
+    assert_eq!(
+        format_generated("main.hirsel", &source, ParseMode::Source).unwrap(),
+        source
+    );
+    // Generated text that does not parse is refused, never published as-is.
+    let error = format_generated("main.hirsel", "fn broken(", ParseMode::Source).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot publish generated `main.hirsel`"),
+        "{error}"
+    );
+
+    // Data files take the same admission in Data mode.
+    let manifest = "pkg_v1.Package(\n  name: \"local/app\",\n  version: \"1.0.0\")\n";
+    let data = format_generated("hirsel.hcfg", manifest, ParseMode::Data).unwrap();
+    assert_eq!(
+        format_generated("hirsel.hcfg", &data, ParseMode::Data).unwrap(),
+        data
+    );
+    assert!(format_generated("hirsel.hcfg", "pkg_v1.Package(", ParseMode::Data).is_err());
+}

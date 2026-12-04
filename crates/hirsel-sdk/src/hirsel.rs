@@ -5,6 +5,7 @@
 //! entry bodies.
 use crate::binding::{BindingEntry, BindingIr, EntryBinding, QueryBinding, SlotKeyIndex};
 use crate::{Describe, Error, Recovery, SlotKind};
+use hirsel_core_syntax::{ParseMode, format_generated};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -80,11 +81,15 @@ fn generate_ir(ir: &BindingIr<'_>, package_name: &str) -> Result<BTreeMap<String
     let planned = plan_names(&ir.entries);
     let place = render_place(ir, &planned)?;
     let live = live::render_live(ir, &planned)?;
-    Ok(BTreeMap::from([
-        ("hirsel.hcfg".to_owned(), manifest),
-        ("place.hirsel".to_owned(), place),
-        ("live.hirsel".to_owned(), live),
-    ]))
+    let mut files = BTreeMap::new();
+    for (name, source, mode) in [
+        ("hirsel.hcfg", manifest, ParseMode::Data),
+        ("place.hirsel", place, ParseMode::Source),
+        ("live.hirsel", live, ParseMode::Source),
+    ] {
+        files.insert(name.to_owned(), format_generated(name, &source, mode)?);
+    }
+    Ok(files)
 }
 
 fn render_place(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Result<String, Error> {

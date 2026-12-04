@@ -1,5 +1,28 @@
 use super::stubs::stub_path;
 use super::*;
+use hirsel_core_syntax::{ParseMode, format_generated};
+
+/// Whitespace-insensitive containment: line breaks belong to the printer, so
+/// generated declarations are matched over their token text.
+trait Has {
+    fn has(&self, needle: &str) -> bool;
+}
+impl Has for str {
+    fn has(&self, needle: &str) -> bool {
+        // Layout belongs to the printer: line breaks, indentation and the
+        // trailing comma it inserts before a closer do not change a declaration.
+        fn tokens(text: &str) -> String {
+            let mut joined: String = text.split_whitespace().collect();
+            while [",)", ",]", ",}"].iter().any(|pair| joined.contains(pair)) {
+                for pair in [",)", ",]", ",}"] {
+                    joined = joined.replace(pair, &pair[1..]);
+                }
+            }
+            joined
+        }
+        tokens(self).contains(&tokens(needle))
+    }
+}
 
 fn blob(out: &mut Vec<u8>, value: &[u8]) {
     out.extend_from_slice(&(value.len() as u32).to_le_bytes());
@@ -800,14 +823,24 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
 
     let files = generate_hirsel(&description, "board_sdk").unwrap();
     assert_eq!(files, generate_hirsel(&description, "board_sdk").unwrap());
+    // Published bytes are a fixed point of the printer that produced them: a
+    // second pass returns the same bytes for every generated file.
+    for (name, mode) in [
+        ("hirsel.hcfg", ParseMode::Data),
+        ("place.hirsel", ParseMode::Source),
+        ("live.hirsel", ParseMode::Source),
+    ] {
+        let reprinted = format_generated(name, &files[name], mode).unwrap();
+        assert_eq!(reprinted, files[name], "{name} is not canonical");
+    }
 
     let manifest = &files["hirsel.hcfg"];
-    assert!(manifest.contains("name: \"local/board_sdk\""));
-    assert!(manifest.contains("(\"place.hirsel\", \"place\")"));
-    assert!(manifest.contains("(\"live.hirsel\", \"live\")"));
-    assert!(manifest.contains("Toolchain(package: \"std\", major: 1, authority: [])"));
-    assert!(manifest.contains("Toolchain(package: \"runner\", major: 1, authority: [])"));
-    assert!(!manifest.contains("store"));
+    assert!(manifest.has("name: \"local/board_sdk\""));
+    assert!(manifest.has("(\"place.hirsel\", \"place\")"));
+    assert!(manifest.has("(\"live.hirsel\", \"live\")"));
+    assert!(manifest.has("Toolchain(package: \"std\", major: 1, authority: [])"));
+    assert!(manifest.has("Toolchain(package: \"runner\", major: 1, authority: [])"));
+    assert!(!manifest.has("store"));
 
     let source = &files["place.hirsel"];
     let live = &files["live.hirsel"];
@@ -827,80 +860,84 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
         }
     }
     // Disambiguated entry names (`main_board` vs `extra_board`), typed APIs, pending & acknowledge.
-    assert!(source.contains("pub fn subscribe_main_board("));
-    assert!(source.contains("pub fn write_note("));
-    assert!(source.contains("pub fn start_write_note("));
-    assert!(source.contains("pub fn settle_write_note("));
-    assert!(source.contains("pub fn secret_ping("));
-    assert!(source.contains("pub fn subscribe_updates("));
-    assert!(source.contains("pub fn decode_updates_event("));
-    assert!(source.contains("pub fn pending(api: Api)"));
-    assert!(source.contains("pub fn acknowledge(mut api: Api,"));
-    assert!(source.contains("pub fn main_board_decode_raw("));
-    assert!(source.contains("pub fn main_board_apply_raw_delta("));
-    assert!(source.contains("pub fn lounge_room_entry("));
+    assert!(source.has("pub fn subscribe_main_board("));
+    assert!(source.has("pub fn write_note("));
+    assert!(source.has("pub fn start_write_note("));
+    assert!(source.has("pub fn settle_write_note("));
+    assert!(source.has("pub fn secret_ping("));
+    assert!(source.has("pub fn subscribe_updates("));
+    assert!(source.has("pub fn decode_updates_event("));
+    assert!(source.has("pub fn pending(api: Api)"));
+    assert!(source.has("pub fn acknowledge(mut api: Api,"));
+    assert!(source.has("pub fn main_board_decode_raw("));
+    assert!(source.has("pub fn main_board_apply_raw_delta("));
+    assert!(source.has("pub fn lounge_room_entry("));
     // Desc composite key uses KeyedSlot + Arc[Row[K, V]]
-    assert!(source.contains("pub type MainBoardSlot0Key = (u32, std.codec.Desc[String])"));
-    assert!(source.contains("pub fn ranked_rows(i: MainBoardImage) -> View[List[Arc[runner.client.Row[MainBoardSlot0Key,"));
-    assert!(source.contains("pub fn ranked_map(i: MainBoardImage) -> View[Map[MainBoardSlot0Key, Arc[runner.client.Row[MainBoardSlot0Key,"));
-    assert!(source.contains("pub fn get_ranked(i: MainBoardImage, key: MainBoardSlot0Key)"));
+    assert!(source.has("pub type MainBoardSlot0Key = (u32, std.codec.Desc[String])"));
+    assert!(source.has("pub fn ranked_rows(i: MainBoardImage) -> View[List[Arc[runner.client.Row[MainBoardSlot0Key,"));
+    assert!(source.has("pub fn ranked_map(i: MainBoardImage) -> View[Map[MainBoardSlot0Key, Arc[runner.client.Row[MainBoardSlot0Key,"));
+    assert!(source.has("pub fn get_ranked(i: MainBoardImage, key: MainBoardSlot0Key)"));
     // Non-key composite ordered suffix `(String, f64)` uses SuffixSlot indexed by canonical Bytes!
-    assert!(source.contains("pub type MainBoardSlot1Key = (String, f64)"));
-    assert!(source.contains("runner.client.SuffixSlot[MainBoardSlot1Key, MainBoardSlot1Row]"));
-    assert!(source.contains("pub fn scores_map(i: MainBoardImage) -> View[Map[Bytes, Arc[runner.client.Row[MainBoardSlot1Key,"));
-    assert!(source.contains("pub fn get_scores(i: MainBoardImage, key: MainBoardSlot1Key) -> Option[View[MainBoardSlot1Row]] in i {"));
-    assert!(source.contains("encode_key_e2_s1(key)"));
-    assert!(source.contains("runner.client.decode_cell_slot(rows, 2u16)?"));
+    assert!(source.has("pub type MainBoardSlot1Key = (String, f64)"));
+    assert!(source.has("runner.client.SuffixSlot[MainBoardSlot1Key, MainBoardSlot1Row]"));
+    assert!(source.has("pub fn scores_map(i: MainBoardImage) -> View[Map[Bytes, Arc[runner.client.Row[MainBoardSlot1Key,"));
+    assert!(source.has("pub fn get_scores(i: MainBoardImage, key: MainBoardSlot1Key) -> Option[View[MainBoardSlot1Row]] in i {"));
+    assert!(source.has("encode_key_e2_s1(key)"));
+    assert!(source.has("runner.client.decode_cell_slot(rows, 2u16)?"));
 
     // Typed live-actor facade (`live.hirsel`) backed by `runner@1/live` and LANG-14 safe wake.
-    assert!(live.contains("pub opaque type Live {"));
-    assert!(live.contains("pub fn open_live("));
-    assert!(live.contains("pub fn open_live_notifying("));
-    assert!(live.contains("pub fn posted_wake() -> runner.live.Wake"));
-    assert!(live.contains("runner.live.open_notifying("));
-    assert!(live.contains("pub fn status(live: Live) -> View[runner.live.ConnectionState]"));
-    assert!(live.contains("pub fn pending(live: Live) -> View[List[runner.live.PendingIntent]]"));
-    assert!(live.contains("pub fn acknowledge(mut live: Live, intent: runner.live.IntentId)"));
-    assert!(live.contains("pub fn close(take live: Live) -> runner.live.CloseReport waits"));
-    assert!(live.contains("pub fn subscribe_main_board(mut live: Live,"));
-    assert!(live.contains("pub fn subscribe_updates(mut live: Live,"));
-    assert!(live.contains("pub fn subscribe_lounge(mut live: Live,"));
-    assert!(live.contains("pub fn rows_ranked(live: Live, handle: MainBoardHandle)"));
-    assert!(live.contains("pub fn map_ranked(live: Live, handle: MainBoardHandle)"));
-    assert!(live.contains(
+    assert!(live.has("pub opaque type Live {"));
+    assert!(live.has("pub fn open_live("));
+    assert!(live.has("pub fn open_live_notifying("));
+    assert!(live.has("pub fn posted_wake() -> runner.live.Wake"));
+    assert!(live.has("runner.live.open_notifying("));
+    assert!(live.has("pub fn status(live: Live) -> View[runner.live.ConnectionState]"));
+    assert!(live.has("pub fn pending(live: Live) -> View[List[runner.live.PendingIntent]]"));
+    assert!(live.has("pub fn acknowledge(mut live: Live, intent: runner.live.IntentId)"));
+    assert!(live.has("pub fn close(take live: Live) -> runner.live.CloseReport waits"));
+    assert!(live.has("pub fn subscribe_main_board(mut live: Live,"));
+    assert!(live.has("pub fn subscribe_updates(mut live: Live,"));
+    assert!(live.has("pub fn subscribe_lounge(mut live: Live,"));
+    assert!(live.has("pub fn rows_ranked(live: Live, handle: MainBoardHandle)"));
+    assert!(live.has("pub fn map_ranked(live: Live, handle: MainBoardHandle)"));
+    assert!(live.has(
         "pub fn get_ranked(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot0Key)"
     ));
-    assert!(live.contains("pub fn rows_scores(live: Live, handle: MainBoardHandle)"));
-    assert!(live.contains(
-        "pub fn map_scores(live: Live, handle: MainBoardHandle) -> Option[View[Map[Bytes,"
-    ));
-    assert!(live.contains(
+    assert!(live.has("pub fn rows_scores(live: Live, handle: MainBoardHandle)"));
+    assert!(
+        live.has(
+            "pub fn map_scores(live: Live, handle: MainBoardHandle) -> Option[View[Map[Bytes,"
+        )
+    );
+    assert!(live.has(
         "pub fn get_scores(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot1Key)"
     ));
-    assert!(live.contains("pub fn rows_counter(live: Live, handle: MainBoardHandle)"));
-    assert!(live.contains(
+    assert!(live.has("pub fn rows_counter(live: Live, handle: MainBoardHandle)"));
+    assert!(live.has(
         "pub fn get_counter(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot2Key)"
     ));
-    assert!(live.contains("pub fn write_note(mut live: Live,"));
-    assert!(live.contains("pub fn start_write_note(mut live: Live,"));
-    assert!(live.contains("pub fn settle_write_note(mut live: Live,"));
-    assert!(live.contains("pub fn decode_write_note_fate("));
-    assert!(live.contains("pub fn secret_ping(mut live: Live,"));
-    assert!(live.contains("pub fn extra_board(mut live: Live,"));
-    assert!(live.contains(
+    assert!(live.has("pub fn write_note(mut live: Live,"));
+    assert!(live.has("pub fn start_write_note(mut live: Live,"));
+    assert!(live.has("pub fn settle_write_note(mut live: Live,"));
+    assert!(live.has("pub fn decode_write_note_fate("));
+    assert!(live.has("pub fn secret_ping(mut live: Live,"));
+    assert!(live.has("pub fn extra_board(mut live: Live,"));
+    assert!(live.has(
         "runner.live.transact_entry_meta(place.write_note_entry(), (Recovered : runner.Recovery))"
     ));
-    assert!(live.contains("runner.live.granted_entry_meta(place.secret_ping_entry())"));
-    assert!(live.contains(
+    assert!(live.has("runner.live.granted_entry_meta(place.secret_ping_entry())"));
+    assert!(live.has(
         "runner.live.query_entry_meta(place.main_board_entry(), place.main_board_row_checks())"
     ));
-    assert!(live.contains(
-        "runner.live.event_entry_meta(place.updates_entry(), place.updates_row_checks())"
-    ));
-    assert!(live.contains("runner.live.compute_entry_meta(place.extra_board_entry())"));
-    assert!(live.contains(
-        "runner.live.room_entry_meta(place.lounge_room_entry(), place.lounge_row_checks())"
-    ));
+    assert!(
+        live.has("runner.live.event_entry_meta(place.updates_entry(), place.updates_row_checks())")
+    );
+    assert!(live.has("runner.live.compute_entry_meta(place.extra_board_entry())"));
+    assert!(
+        live.has(
+            "runner.live.room_entry_meta(place.lounge_room_entry(), place.lounge_row_checks())"
+        )
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("board-sdk");

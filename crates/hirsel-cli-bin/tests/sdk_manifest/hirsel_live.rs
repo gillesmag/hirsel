@@ -229,6 +229,15 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
     let gen_manifest = std::fs::read_to_string(place_sdk.join("hirsel.hcfg")).unwrap();
     let gen_place = std::fs::read_to_string(place_sdk.join("place.hirsel")).unwrap();
     let gen_live = std::fs::read_to_string(place_sdk.join("live.hirsel")).unwrap();
+    // The published package is the printer's fixed point: a check pass with the
+    // same CLI lists nothing.
+    run(Command::new(&hirsel).current_dir(&place_sdk).args([
+        "fmt",
+        "--check",
+        "hirsel.hcfg",
+        "place.hirsel",
+        "live.hirsel",
+    ]));
     assert!(gen_manifest.contains("name: \"local/place_sdk\""));
     assert!(gen_manifest.contains("(\"place.hirsel\", \"place\")"));
     assert!(gen_manifest.contains("(\"live.hirsel\", \"live\")"));
