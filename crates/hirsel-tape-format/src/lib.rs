@@ -21,6 +21,7 @@ mod index;
 pub mod launch;
 pub mod media;
 mod payload;
+mod port;
 #[cfg(test)]
 mod port_tests;
 mod units;
@@ -435,6 +436,11 @@ impl Out {
                 || port_total.is_some_and(|total| b.len() > total || b.is_empty() != (total == 0))
             {
                 return Err(Corrupt);
+            }
+            if let Some(total) = port_total
+                && written == 1
+            {
+                port::call_header(b, total)?;
             }
             if matches!(op, op::LISTEN | op::ACCEPT | op::LOCAL_ADDR | op::PEER_ADDR) {
                 if status == OK {

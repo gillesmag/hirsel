@@ -67,3 +67,48 @@ fn port_next_rejects_noncanonical_delivery_metadata() {
         );
     }
 }
+
+#[test]
+fn port_next_checks_typed_input_lengths_before_accepting_call_data() {
+    let delivery = |words: [u64; 9], total: u64, bytes: &[u8]| {
+        let mut wire = vec![0x11, 4, 59, 2, 0, 0x52, 0, 4, 0, 0, 1];
+        super::put_varint(&mut wire, total);
+        super::put_varint(&mut wire, 72 + bytes.len() as u64);
+        wire.extend(words.into_iter().flat_map(u64::to_le_bytes));
+        wire.extend_from_slice(bytes);
+        Decoder::default().block(&wire, false)
+    };
+
+    let rename = [25, 0, 3, 5, 0, 0, 0, 0, 0];
+    let write_at = [13, 8, 4096, 8, 0, 0, 0, 0, 0];
+    let read_at = [11, 8, 4096, 8, 0, 0, 0, 0, 0];
+    let released = [20, 8, 0, 0, 0, 0, 0, 0, 0];
+    assert!(matches!(
+        delivery(rename, 80, b"oldnewer").unwrap().as_slice(),
+        [_, Frame::Done { out: Out { payload, .. }, .. }] if &payload[72..] == b"oldnewer"
+    ));
+    assert!(matches!(
+        delivery(write_at, 80, b"contents").unwrap().as_slice(),
+        [_, Frame::Done { out: Out { payload, .. }, .. }] if &payload[72..] == b"contents"
+    ));
+    assert!(delivery(read_at, 72, b"").is_ok());
+    assert!(delivery(released, 72, b"").is_ok());
+
+    let mut extra_word = rename;
+    extra_word[8] = 1;
+    let mut overflowing = rename;
+    overflowing[2] = u64::MAX;
+    let mut unknown = rename;
+    unknown[0] = 27;
+    for (words, total, bytes) in [
+        (rename, 81, &b"old\0newer"[..]),
+        (write_at, 79, &b"content"[..]),
+        (read_at, 80, &b"contents"[..]),
+        (released, 73, &b"x"[..]),
+        (extra_word, 80, &b"oldnewer"[..]),
+        (overflowing, 80, &b"oldnewer"[..]),
+        (unknown, 80, &b"oldnewer"[..]),
+    ] {
+        assert_eq!(delivery(words, total, bytes), Err(Corrupt));
+    }
+}

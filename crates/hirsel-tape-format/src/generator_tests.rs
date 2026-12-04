@@ -105,7 +105,8 @@ fn port_next_out(size: usize, entropy: &[u8]) -> Out {
         return Out::default();
     }
     let mut payload = Vec::with_capacity(size);
-    for word in 1..=9u64 {
+    // Stat on the root, followed by its one input field.
+    for word in [3u64, 0, (size - PORT_CALL_WORDS) as u64, 0, 0, 0, 0, 0, 0] {
         payload.extend_from_slice(&word.to_le_bytes());
     }
     payload.extend_from_slice(&entropy[..size - PORT_CALL_WORDS]);
