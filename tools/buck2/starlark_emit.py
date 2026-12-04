@@ -311,30 +311,36 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
         '"core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/case_progress.py"]'
     )
     store_crash_data = store_common_data + ' + ["core/tools/store_crash_tests.py", "core/tools/store_crash.c"]'
+    # Native package resolution captures every member's sources and Foreign files.
+    store_s1_data = Raw(store_common_data + ' + glob(["core/programs/**/hirsel.hcfg", '
+                        '"core/programs/**/*.hirsel", "core/programs/ffi_laws/*.a", "core/programs/wasm_laws/*.wasm", '
+                        '"core/vendor/**"]) + ["core/programs/hirsel.lock", "core/tools/std_schedule.c"]')
+    store_s1_exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     emit(out, "hirsel_script_test", name="core-store-s1-checker", script="core/tools/store_tests.py",
          args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-store-s1-checker/hirsel", "--checker-only"],
          bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-         data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
+         files_env=store_s1_exporter, data=store_s1_data)
     for shard in range(1, 9):
         target = f"core-store-s1-eval-{shard}"
         emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
              args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel-core-contract-eval",
                    "--backend", "evaluator", "--no-checker", "--eval-shard", f"{shard}/8"],
              bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
-             data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
-    cranelift_parts = [(f"-{part}", ["--native-shard", f"{part}/16"]) for part in range(1, 17)]
-    cranelift_parts.append(("-schedules", ["--schedules-only"]))
+             files_env=store_s1_exporter, data=store_s1_data)
+    native_parts = [(f"-{part}", ["--native-shard", f"{part}/16"]) for part in range(1, 17)]
+    native_parts.append(("-schedules", ["--schedules-only"]))
     for backend in ("cranelift", "llvm", "llvm-release"):
-        parts = cranelift_parts if backend == "cranelift" else [("", [])]
-        for suffix, selection in parts:
+        for suffix, selection in native_parts:
             target = f"core-store-s1-{backend}{suffix}"
+            # Keep native package launches on the host. The LLVM schedule gates use the scripted runtime.
+            host = backend == "cranelift" or suffix != "-schedules"
             emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
-                 host=True,
+                 host=host,
                  args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--no-checker", *selection],
                  bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-                            "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
-                 data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
+                 files_env=store_s1_exporter | {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                               "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
+                 data=store_s1_data)
     emit(out, "hirsel_library", name="core-store-crash-provider", crate="store_crash_bridge",
          crate_root="core/tools/store_crash_bridge.rs",
          srcs=["core/tools/store_crash_bridge.rs", "core/tools/store_crash_late.rs", "core/tools/store_crash_reach.rs", "core/tools/store_crash_snapshot.rs", "core/tools/store_crash_staged.rs", "core/tools/store_crash_sync.rs", "core/tools/store_crash_window.rs"],

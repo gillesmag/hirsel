@@ -478,6 +478,8 @@ def main():
     engines = () if args.checker_only else (args.backend or ['evaluator', 'cranelift', 'llvm', 'llvm-release'])
     if (args.native_shard or args.schedules_only) and (len(engines) != 1 or 'evaluator' in engines):
         p.error('select one native backend for --native-shard or --schedules-only')
+    if not os.environ.get('HIRSEL_CONFIG_EXPORTER'):
+        p.error('Store S1 requires HIRSEL_CONFIG_EXPORTER from the test inputs')
     rows = []
     with tempfile.TemporaryDirectory(prefix='hirsel-store-laws-') as tmp:
         work = Path(tmp)

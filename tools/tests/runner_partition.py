@@ -3,11 +3,14 @@
 
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/tools"))
@@ -228,6 +231,45 @@ class RunnerPartitionTest(unittest.TestCase):
             self.assertIn(0, ranges[0])
             self.assertIn(last_cut, ranges[-1])
 
+    def test_store_s1_native_targets_partition_the_inventory_for_each_backend(self):
+        with patch.object(starlark_emit, "emit") as emit:
+            starlark_emit.emit_core_and_tool_script_gates([], "", lambda: None, lambda: None)
+        gates = [call.kwargs for call in emit.call_args_list
+                 if call.kwargs.get("script") == "core/tools/store_tests.py"]
+        for gate in gates:
+            self.assertEqual(gate["files_env"]["HIRSEL_CONFIG_EXPORTER"],
+                             "//:hirsel-config-export-bin-hirsel-config-export", gate["name"])
+        targets = [gate for gate in gates if "--compiler" in gate["args"] and "--checker-only" not in gate["args"]]
+        definitions = [f"store@1/store/test_{i:02}" for i in range(34)] + ["store@1/store/follow_schedules"]
+        inventory = {"tests": [{"definition": name} for name in reversed(definitions)]}
+        by_name = {target["name"]: target for target in targets}
+        expected_names = []
+        for backend in ("cranelift", "llvm", "llvm-release"):
+            prefix = f"core-store-s1-{backend}"
+            covered = []
+            for shard in range(1, store_tests.S1_NATIVE_SHARDS + 1):
+                name = f"{prefix}-{shard}"
+                expected_names.append(name)
+                args = by_name[name]["args"]
+                self.assertEqual(args[2:6], ["--backend", backend, "--no-checker", "--native-shard"])
+                index, total = store_tests.parse_eval_shard(args[6])
+                self.assertEqual((index, total), (shard, store_tests.S1_NATIVE_SHARDS))
+                selected = store_tests.native_shard_definitions(inventory, index, total)
+                self.assertTrue(selected, name)
+                covered.extend(selected)
+            self.assertCountEqual(covered, definitions, backend)
+            name = f"{prefix}-schedules"
+            expected_names.append(name)
+            self.assertEqual(by_name[name]["args"][2:], ["--backend", backend, "--no-checker", "--schedules-only"])
+        self.assertCountEqual([target["name"] for target in targets], expected_names)
+
+    def test_store_s1_requires_the_declared_config_exporter(self):
+        command = [sys.executable, str(ROOT / "core/tools/store_tests.py"), "--checker-only"]
+        env = os.environ | {"HIRSEL_CONFIG_EXPORTER": ""}
+        outcome = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(outcome.returncode, 2, outcome.stderr)
+        self.assertIn("Store S1 requires HIRSEL_CONFIG_EXPORTER", outcome.stderr)
+
     def test_starlark_emit_splits_store_and_observe_targets(self):
         emitted = []
         starlark_emit.emit_core_and_tool_script_gates(
@@ -237,13 +279,6 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertIn('name = "core-store-s1-checker"', text)
         for shard in range(1, store_tests.S1_EVAL_SHARDS + 1):
             self.assertIn(f'name = "core-store-s1-eval-{shard}"', text)
-        self.assertNotIn('name = "core-store-s1-cranelift"', text)
-        for shard in range(1, store_tests.S1_NATIVE_SHARDS + 1):
-            self.assertIn(f'name = "core-store-s1-cranelift-{shard}"', text)
-        self.assertIn('name = "core-store-s1-cranelift-schedules"', text)
-        for backend in ("llvm", "llvm-release"):
-            self.assertIn(f'name = "core-store-s1-{backend}"', text)
-            self.assertNotIn(f'name = "core-store-s1-{backend}-1"', text)
         self.assertNotIn('name = "core-store-s1"', text)
         self.assertIn('name = "core-store-s2-eval"', text)
         for backend in ("cranelift", "llvm", "llvm-release"):
