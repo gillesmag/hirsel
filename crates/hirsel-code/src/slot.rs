@@ -3,6 +3,10 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+#[path = "tests/worker.rs"]
+mod tests;
+
 /// Entry target stored in a slot or worker row: optional slab image pin (`None`
 /// for process-lifetime statically linked entries) + entry code address.
 type Raw = (Option<Arc<Image>>, usize);
@@ -517,15 +521,7 @@ impl Worker {
     /// Release one dispatch borrow on return or unwind.
     pub fn end_dispatch(&mut self, token: BorrowToken) {
         match token {
-            BorrowToken::Row(at) => {
-                if let Some(row) = self.rows[at].as_mut() {
-                    debug_assert!(row.borrows > 0);
-                    row.borrows -= 1;
-                    if row.borrows == 0 && row.cell.version.load(Ordering::Relaxed) != row.version {
-                        self.rows[at] = None;
-                    }
-                }
-            }
+            BorrowToken::Row(at) => self.release_row(at, |_| ()),
             BorrowToken::Owned(image) => drop(image),
             BorrowToken::Promoted => {}
         }
@@ -535,20 +531,24 @@ impl Worker {
     /// leaves worker custody (suspension / worker migration). After this returns,
     /// the worker may freely evict or drop the row.
     pub fn promote(&mut self, token: &mut BorrowToken) -> CodePin {
-        match std::mem::replace(token, BorrowToken::Promoted) {
-            BorrowToken::Row(at) => {
-                let row = self.rows[at].as_mut().expect("borrowed worker row");
-                let pin = CodePin(row.code.0.clone());
-                debug_assert!(row.borrows > 0);
-                row.borrows -= 1;
-                if row.borrows == 0 && row.cell.version.load(Ordering::Relaxed) != row.version {
-                    self.rows[at] = None;
-                }
-                pin
-            }
-            BorrowToken::Owned(image) => CodePin(image),
+        let pin = match token {
+            BorrowToken::Row(at) => self.release_row(*at, |row| CodePin(row.code.0.clone())),
+            BorrowToken::Owned(image) => CodePin(image.take()),
             BorrowToken::Promoted => CodePin::static_pin(),
+        };
+        *token = BorrowToken::Promoted;
+        pin
+    }
+
+    fn release_row<R>(&mut self, at: usize, keep: impl FnOnce(&Row) -> R) -> R {
+        let slot = &mut self.rows[at];
+        let row = slot.as_mut().expect("borrowed worker row");
+        row.borrows = row.borrows.checked_sub(1).expect("worker borrow underflow");
+        let kept = keep(row);
+        if row.borrows == 0 && row.cell.version.load(Ordering::Relaxed) != row.version {
+            *slot = None;
         }
+        kept
     }
 
     /// Call `with` on the slot's current entry, or return `None` for an empty slot. A

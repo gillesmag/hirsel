@@ -113,7 +113,7 @@ fn image(k: u64) -> hirsel_mod::Image {
     }
 }
 
-fn config() -> Config {
+pub(super) fn config() -> Config {
     Config {
         abi: hirsel_mod::abi(),
         policy: 0,
