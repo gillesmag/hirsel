@@ -16,7 +16,7 @@ use hirsel_core_ir::{
         self as wire, BodyRef, Export, ForeignFunction, ForeignLeaf, GrantBinding, GrantKind,
         Launch, ObjectRef, Recipe, Role,
     },
-    source::{SourceMap, anchored_items},
+    source::anchored_items,
 };
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignCode, ForeignModuleCapture};
 use hirsel_pkg::grant::{GRANT_NAMES, kind};
@@ -37,7 +37,7 @@ pub(super) use binding::{Sources, bind_annexes, std_sources};
 #[path = "recipe_unit.rs"]
 mod unit;
 pub(super) use unit::prepare_std_unit;
-use unit::{instance_builtins, prepare_unit};
+use unit::{file_digests, instance_builtins, memo_key, prepare_unit};
 #[path = "place_image.rs"]
 mod place_image;
 #[path = "place_members.rs"]
@@ -242,6 +242,23 @@ pub struct Publication {
     link_archives: LinkArchives,
 }
 
+/// A checked recipe published for Place assembly. The admitted recipe supplies
+/// the assembly units, so only the launch annex stays in memory here.
+pub struct PlacePublication(Publication);
+
+impl PlacePublication {
+    pub fn root(&self) -> ContentHash {
+        self.0.root()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnitPreparation {
+    Eager,
+    Deferred,
+    Place,
+}
+
 pub(super) enum RootAnnex<'a> {
     Serve(&'a [EntryParameter], Option<Vec<u8>>),
     Export(&'a ExportDeclaration),
@@ -255,6 +272,44 @@ impl CheckProduct {
         options: &NativeOptions,
         store: &CodeStore,
         n_place: u64,
+    ) -> Result<Publication, NativeStop> {
+        self.publish_release_for(
+            entry,
+            reached,
+            options,
+            store,
+            n_place,
+            UnitPreparation::Deferred,
+        )
+    }
+
+    pub fn publish_place_release(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        store: &CodeStore,
+        n_place: u64,
+    ) -> Result<PlacePublication, NativeStop> {
+        self.publish_release_for(
+            entry,
+            reached,
+            options,
+            store,
+            n_place,
+            UnitPreparation::Place,
+        )
+        .map(PlacePublication)
+    }
+
+    fn publish_release_for(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        store: &CodeStore,
+        n_place: u64,
+        preparation: UnitPreparation,
     ) -> Result<Publication, NativeStop> {
         let _keys = crate::meter::trace::span("reach/keys");
         let _phase = crate::meter::trace::span("recipe publication");
@@ -273,6 +328,7 @@ impl CheckProduct {
         // Keep the canonical bytes through publication for deferred assembly.
         let Released {
             mut units,
+            codes,
             mut memos,
             groups,
             inline_groups,
@@ -284,7 +340,7 @@ impl CheckProduct {
             store,
             Some(RootAnnex::Serve(&decl.parameters, error)),
             index.as_ref(),
-            true,
+            preparation,
             options.coverage.as_ref(),
         )?;
         let place = self.reaches_place(addresses.keys());
@@ -296,9 +352,9 @@ impl CheckProduct {
             hirsel_config_schema::launch::check_place_budget(n_place, root_limit)
                 .map_err(NativeStop::Entry)?;
         }
-        let mut bodies: BTreeMap<_, _> = units
-            .iter()
-            .map(|(_, unit)| (unit.code.body.hash, unit.code))
+        let mut bodies: BTreeMap<_, _> = codes
+            .values()
+            .map(|&code| (code.body.hash, code))
             .chain(
                 memos
                     .values()
@@ -322,7 +378,7 @@ impl CheckProduct {
             store,
             &mut values,
             &reached.materialized,
-            units.keys().chain(memos.keys()),
+            codes.keys().chain(memos.keys()),
         )?;
         let serve = if let Some(selection) = &self.serving_selection {
             let binding = self.placement_binding(selection, &addresses)?;
@@ -353,7 +409,7 @@ impl CheckProduct {
                     store,
                     Some(RootAnnex::Export(meta)),
                     None,
-                    true,
+                    preparation,
                     options.coverage.as_ref(),
                 )?;
                 exports.push(Export {
@@ -395,10 +451,10 @@ impl CheckProduct {
                     store,
                     &mut values,
                     &reached.materialized,
-                    released.units.keys(),
+                    released.codes.keys(),
                 )?;
-                for unit in released.units.values() {
-                    bodies.entry(unit.code.body.hash).or_insert(unit.code);
+                for code in released.codes.into_values() {
+                    bodies.entry(code.body.hash).or_insert(code);
                 }
                 for (hash, payload) in released.raw_bodies {
                     raw_bodies.entry(hash).or_insert(payload);
@@ -546,7 +602,7 @@ impl CheckProduct {
         store: &CodeStore,
         root_annex: Option<RootAnnex<'_>>,
         index: Option<&Memos>,
-        defer_modules: bool,
+        preparation: UnitPreparation,
         coverage: Option<&hirsel_core_ir::coverage::Scope>,
     ) -> Result<Released, NativeStop> {
         self.release_instance_units(
@@ -556,7 +612,7 @@ impl CheckProduct {
             store,
             root_annex,
             index,
-            defer_modules,
+            preparation,
             coverage,
         )
     }
@@ -570,7 +626,7 @@ impl CheckProduct {
         store: &CodeStore,
         root_annex: Option<RootAnnex<'_>>,
         index: Option<&Memos>,
-        defer_modules: bool,
+        preparation: UnitPreparation,
         coverage: Option<&hirsel_core_ir::coverage::Scope>,
     ) -> Result<Released, NativeStop> {
         let _phase = crate::meter::trace::span("release units");
@@ -582,16 +638,19 @@ impl CheckProduct {
             .collect::<io::Result<Vec<_>>>()?;
         let items = anchored.iter().flatten().cloned().collect::<Vec<_>>();
         let map = self.native_sources(&items)?;
+        drop(items);
         let sources = map.positions();
         let files = index.map(|_| file_digests(&map)).transpose()?;
         drop(phase);
         let local = index.filter(|_| store.is_cache() && crate::working_sets::retaining());
         let write_loose = store.is_cache();
         let mut units = BTreeMap::new();
+        let mut codes = BTreeMap::new();
         let mut memos = BTreeMap::new();
         let mut raw_bodies = BTreeMap::new();
         for (identity, anchored) in instances.iter().zip(&anchored) {
             let instance = materialized.get(identity);
+            let keep_unit = preparation != UnitPreparation::Place || identity == entry;
             let factory = self
                 .serving_selection
                 .as_ref()
@@ -616,29 +675,33 @@ impl CheckProduct {
             // A public dev Place builds its image from the admitted recipe. Its
             // previous publication can still supply this unit's exact source
             // annex, even though executable assembly never wrote a unit index.
-            let cached_key =
-                memo.filter(|_| local.is_some() && defer_modules && coverage.is_none());
+            let cached_key = memo.filter(|_| {
+                local.is_some() && preparation != UnitPreparation::Eager && coverage.is_none()
+            });
             if let Some((code, annex)) =
                 cached_key.and_then(|key| crate::working_sets::PUBLISHED_ANNEXES.get(&key))
                 && store.contains(ObjectKind::Body, code.body)?
                 && store.contains(ObjectKind::Annex, code.annex)?
             {
                 raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex.encode()));
-                units.insert(
-                    identity.clone(),
-                    Unit {
-                        code,
-                        module: UnitModule::Encoded(
-                            Arc::clone(&instance.code),
-                            instance.values.clone(),
-                        ),
-                        values: instance.values.clone(),
-                        annex,
-                        builtins: instance_builtins(instance),
-                        memo,
-                        coverage: None,
-                    },
-                );
+                codes.insert(identity.clone(), code);
+                if keep_unit {
+                    units.insert(
+                        identity.clone(),
+                        Unit {
+                            code,
+                            module: UnitModule::Encoded(
+                                Arc::clone(&instance.code),
+                                instance.values.clone(),
+                            ),
+                            values: instance.values.clone(),
+                            annex,
+                            builtins: instance_builtins(instance),
+                            memo,
+                            coverage: None,
+                        },
+                    );
+                }
                 continue;
             }
             // The materialised body is the unit's, before binding: it still
@@ -655,14 +718,19 @@ impl CheckProduct {
             };
             // The materialised module is `retain`'s canonical decoding of
             // `instance.code`, so its annex is read off without encoding again.
-            let (mut annex, module) = if defer_modules && identity != entry {
+            let (mut annex, module) = if !keep_unit {
+                (instance.annex(&sources)?, None)
+            } else if preparation != UnitPreparation::Eager && identity != entry {
                 (
                     instance.annex(&sources)?,
-                    UnitModule::Encoded(Arc::clone(&instance.code), instance.values.clone()),
+                    Some(UnitModule::Encoded(
+                        Arc::clone(&instance.code),
+                        instance.values.clone(),
+                    )),
                 )
             } else {
                 let (annex, module) = instance.prepare_assembly(&sources)?;
-                (annex, UnitModule::Decoded(Box::new(module)))
+                (annex, Some(UnitModule::Decoded(Box::new(module))))
             };
             if let Some(declaration) = factory {
                 annex.3 = Some(declaration.clone());
@@ -696,22 +764,25 @@ impl CheckProduct {
                 )
             };
             raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex_bytes));
-            let annex = Arc::new(annex);
-            if let Some(key) = cached_key {
-                crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
+            codes.insert(identity.clone(), code);
+            if let Some(module) = module {
+                let annex = Arc::new(annex);
+                if let Some(key) = cached_key {
+                    crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
+                }
+                units.insert(
+                    identity.clone(),
+                    Unit {
+                        code,
+                        module,
+                        values: instance.values.clone(),
+                        annex,
+                        builtins: instance_builtins(instance),
+                        memo,
+                        coverage,
+                    },
+                );
             }
-            units.insert(
-                identity.clone(),
-                Unit {
-                    code,
-                    module,
-                    values: instance.values.clone(),
-                    annex,
-                    builtins: instance_builtins(instance),
-                    memo,
-                    coverage,
-                },
-            );
         }
         let invalid = || NativeStop::Entry("incomplete or inconsistent recipe closure".into());
         let _phase = crate::meter::trace::span("release unit groups");
@@ -764,9 +835,11 @@ impl CheckProduct {
         groups.sort_unstable_by_key(|group| group.hash);
         inline_groups.sort_unstable_by_key(|group| group.hash);
         units.retain(|identity, _| addresses.contains_key(identity));
+        codes.retain(|identity, _| addresses.contains_key(identity));
         memos.retain(|identity, _| addresses.contains_key(identity));
         Ok(Released {
             units,
+            codes,
             memos,
             groups,
             inline_groups,
@@ -782,7 +855,7 @@ fn publish_adapter(
 ) -> Result<(wire::InlineGroup, Unit, Arc<[u8]>, Vec<u8>), NativeStop> {
     let module = &export.module;
     let root = export.adapter;
-    let sources = SourceMap::default();
+    let sources = hirsel_core_ir::source::SourceMap::default();
     let (body, annex) = normal::encode_with_annex(module, root, &sources.positions());
     let body_bytes: Arc<[u8]> = body.bytes.into();
     let annex_bytes = annex.encode();
@@ -866,134 +939,10 @@ fn store_values<'a>(
 /// address.
 pub(super) struct Released {
     pub(super) units: BTreeMap<Identity, Unit>,
+    codes: BTreeMap<Identity, BodyRef>,
     memos: Hits,
     groups: Vec<ObjectRef>,
     inline_groups: Vec<wire::InlineGroup>,
     raw_bodies: BTreeMap<ContentHash, (Arc<[u8]>, Vec<u8>)>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
-}
-
-/// Each source file's digest: its path, its text and its annex points, all
-/// a site resolved in it reads.
-fn file_digests(map: &SourceMap) -> io::Result<Vec<ContentHash>> {
-    map.files
-        .iter()
-        .map(|file| {
-            key(
-                "hirsel.recipe-unit-file.v1",
-                &(
-                    &file.path,
-                    file.digest,
-                    &file.text,
-                    map.points.get(&file.path),
-                ),
-            )
-        })
-        .collect()
-}
-
-/// A unit's memo key: every input of its preparation. The instance's
-/// identity and its definition's record fix its module, as they key its
-/// instance object; its body hash fixes the normal body; and its anchored
-/// items' bindings, with the digests of their files, fix every site its
-/// annex resolves. The entry, whose annex also takes the startup names, is
-/// never memoized.
-fn memo_key(
-    identity: &Identity,
-    instance: &crate::instances::InstanceBody,
-    anchored: &[DefPath],
-    map: &SourceMap,
-    files: &[ContentHash],
-) -> io::Result<ContentHash> {
-    let positions = anchored
-        .iter()
-        .map(|item| {
-            let binding = map.items.get(item);
-            (
-                item,
-                binding.map(|binding| (files[binding.file as usize], binding.file_offset)),
-            )
-        })
-        .collect::<Vec<_>>();
-    key(
-        "hirsel.recipe-unit.v1",
-        &(
-            identity,
-            instance.product.as_ref().map(|product| product.record),
-            instance.body,
-            &instance.signatures.values,
-            instance.function.0,
-            positions,
-        ),
-    )
-}
-
-impl Memos {
-    /// The bound module of the unit `identity` whose memo is `memo`, decoded
-    /// from its stored body and annex as its preparation made it. Its items
-    /// are bound in the source map as its memo's (`bind_annexes`).
-    fn module(&self, identity: &Identity, memo: &Memo) -> Result<Module, NativeStop> {
-        use std::io::Read;
-        let read = |kind: ObjectKind, (hash, len): (ContentHash, u64)| {
-            let mut bytes = Vec::new();
-            self.code.open(kind, hash)?.read_to_end(&mut bytes)?;
-            if bytes.len() as u64 != len || kind.hash(&bytes) != hash {
-                return Err(NativeStop::Link(format!(
-                    "a memoized unit's stored code changed: {}",
-                    identity.definition
-                )));
-            }
-            Ok(bytes)
-        };
-        let refused = |error| {
-            NativeStop::Link(format!(
-                "a memoized unit's stored code does not decode: {}: {error:?}",
-                identity.definition
-            ))
-        };
-        let body = read(ObjectKind::Body, memo.body)?;
-        let mut module = normal::decode(&body, &Debit::unlimited())
-            .map_err(refused)?
-            .module;
-        let annex = Annex::decode(
-            &read(ObjectKind::Annex, memo.annex)?,
-            &module,
-            &Debit::unlimited(),
-        )
-        .map_err(refused)?;
-        crate::instances::bind_values(&mut module, &memo.values);
-        let symbol = hirsel_core_ir::symbol(identity.digest());
-        bind_module(&mut module, &annex, Some(&symbol));
-        Ok(module)
-    }
-
-    /// The unit index of `entry`'s publications under `options`, read from `options`' store:
-    /// none for an optimised LLVM build, whose units a separately lowered std takes, or a coverage
-    /// build. Its key names no code store: a memo is taken only while `code` holds its body and
-    /// annex, and its module is read back under its hash.
-    fn open(
-        options: &NativeOptions,
-        entry: &Identity,
-        code: &CodeStore,
-    ) -> Result<Option<Self>, NativeStop> {
-        // A coverage build reads each unit's decisions off its body.
-        if matches!(options.backend, Backend::Llvm) && options.optimize
-            || options.coverage.is_some()
-        {
-            return Ok(None);
-        }
-        let key = key("hirsel.recipe-unit-index.v3", &(options.compiler.0, entry))?;
-        let records = Store::cas(&options.cas)?;
-        let read = records
-            .get_shared(key)?
-            .and_then(|bytes| crate::decode::<UnitIndex>(bytes.as_ref()))
-            .filter(|index| index.schema == UNIT_INDEX_SCHEMA)
-            .unwrap_or_default();
-        Ok(Some(Self {
-            key,
-            read,
-            records,
-            code: code.clone(),
-        }))
-    }
 }

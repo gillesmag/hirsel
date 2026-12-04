@@ -211,7 +211,7 @@ impl CheckProduct {
                 &code,
                 None,
                 None,
-                false,
+                recipe_build::UnitPreparation::Eager,
                 options.coverage.as_ref(),
             )?
             .units;

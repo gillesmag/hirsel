@@ -24,6 +24,26 @@ impl CheckProduct {
         self.serving_selection.is_some()
     }
 }
+
+impl PlacePublication {
+    pub fn serving_plan(
+        &self,
+        options: &NativeOptions,
+    ) -> Result<(hirsel_core_net::LaunchPlan, ServingExecutor), NativeStop> {
+        self.0.serving_plan(options)
+    }
+
+    pub fn assemble_place(
+        self,
+        store: &CodeStore,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        retained: Option<&mut PlaceLink>,
+    ) -> Result<BuildProduct, NativeStop> {
+        self.0.assemble_place(store, options, counters, retained)
+    }
+}
+
 impl Publication {
     /// Select a serving executor from this publication's launch requirements
     /// before assembling the Place module.

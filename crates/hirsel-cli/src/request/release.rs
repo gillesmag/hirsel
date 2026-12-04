@@ -2,16 +2,17 @@
 use super::{Meter, NativeOptions, Output, Path, PathBuf, ReachableOutput};
 use hirsel_core_driver::reach::ReachCounters;
 use hirsel_core_driver::request_record::{self, Answer, Value};
-use hirsel_core_driver::{CheckProduct, GapStop, NativeStop, Reachable};
+use hirsel_core_driver::{BuildProduct, CheckProduct, GapStop, NativeStop, Reachable};
 use hirsel_core_driver::{
-    code_admission::limits::local_admission_limits, code_store::CodeStore,
-    native::recipe_build::Publication,
+    code_admission::limits::local_admission_limits,
+    code_store::CodeStore,
+    native::recipe_build::{PlaceLink, PlacePublication, Publication},
 };
 use hirsel_core_ids::ContentHash;
 use std::time::Duration;
 
 pub(super) fn dev_dedicated_reason(
-    publication: &Publication,
+    publication: &PlacePublication,
     options: &NativeOptions,
 ) -> Option<&'static str> {
     use hirsel_core_driver::native::recipe_build::ServingExecutor;
@@ -21,6 +22,50 @@ pub(super) fn dev_dedicated_reason(
     }
     let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
     crate::launcher::pack_host::dev_pack_service_refusal(&services)
+}
+
+pub(super) enum Published {
+    Native(Publication),
+    Place(PlacePublication),
+}
+
+impl Published {
+    pub(super) fn root(&self) -> ContentHash {
+        match self {
+            Self::Native(publication) => publication.root(),
+            Self::Place(publication) => publication.root(),
+        }
+    }
+
+    pub(super) fn into_native(self) -> Publication {
+        match self {
+            Self::Native(publication) => publication,
+            Self::Place(_) => unreachable!("Place assembly returns with its module"),
+        }
+    }
+}
+
+pub(super) fn assemble_native(
+    publication: Publication,
+    options: &NativeOptions,
+    counters: ReachCounters,
+    library: Option<&Path>,
+    manifest: Option<&Path>,
+    grant_lines: bool,
+    place_timeout: Duration,
+) -> Result<Result<BuildProduct, NativeStop>, Box<dyn std::error::Error>> {
+    let root = publication.root();
+    let recipe = (manifest.is_some() || grant_lines).then(|| publication.recipe().clone());
+    let built = publication.assemble_with(options, counters, library);
+    if let (Ok(built), Some(path), Some(recipe)) = (&built, manifest, &recipe) {
+        crate::release_manifest::write(path, &built.executable, root, recipe, place_timeout)?;
+    }
+    if let (true, Ok(_), Some(recipe)) = (grant_lines, &built, &recipe) {
+        for line in hirsel_core_driver::native::recipe_build::foreign_grant_lines(recipe, root) {
+            eprintln!("{line}");
+        }
+    }
+    Ok(built)
 }
 
 pub(super) fn open_recipe(
@@ -91,11 +136,9 @@ impl Report {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
         &mut self,
-        publication: Publication,
-        place_store: Option<(
-            &hirsel_core_driver::code_store::CodeStore,
-            Option<&mut hirsel_core_driver::native::recipe_build::PlaceLink>,
-        )>,
+        publication: Published,
+        store: &CodeStore,
+        retained: Option<&mut PlaceLink>,
         options: &NativeOptions,
         counters: ReachCounters,
         library: Option<&Path>,
@@ -104,29 +147,19 @@ impl Report {
         place_timeout: Duration,
         meter: &mut Meter,
     ) -> Result<Output<'_>, Box<dyn std::error::Error>> {
-        let built = if let Some((store, retained)) = place_store {
-            publication.assemble_place(store, options, counters, retained)
-        } else {
-            let root = publication.root();
-            let recipe = (manifest.is_some() || grant_lines).then(|| publication.recipe().clone());
-            let built = publication.assemble_with(options, counters, library);
-            if let (Ok(built), Some(path), Some(recipe)) = (&built, manifest, &recipe) {
-                crate::release_manifest::write(
-                    path,
-                    &built.executable,
-                    root,
-                    recipe,
-                    place_timeout,
-                )?;
+        let built = match publication {
+            Published::Place(publication) => {
+                publication.assemble_place(store, options, counters, retained)
             }
-            if let (true, Ok(_), Some(recipe)) = (grant_lines, &built, &recipe) {
-                for line in
-                    hirsel_core_driver::native::recipe_build::foreign_grant_lines(recipe, root)
-                {
-                    eprintln!("{line}");
-                }
-            }
-            built
+            Published::Native(publication) => assemble_native(
+                publication,
+                options,
+                counters,
+                library,
+                manifest,
+                grant_lines,
+                place_timeout,
+            )?,
         };
         let module_unsupported = match &built {
             Err(NativeStop::Module(reason)) => Some(reason.clone()),

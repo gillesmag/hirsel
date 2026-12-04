@@ -609,6 +609,11 @@ fn release_publication_binds_the_same_borrowed_option_as_development() {
         publication.recipe.exports[0].address,
         dev.address(&entry).unwrap()
     );
+    let place_store = crate::code_store::CodeStore::new(dir.path().join("place-code"));
+    let place = product
+        .publish_place_release(&entry, &reached, &options, &place_store, 0)
+        .unwrap();
+    assert_eq!(place.root(), publication.root());
 }
 
 #[test]

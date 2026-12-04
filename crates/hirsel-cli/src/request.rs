@@ -979,22 +979,32 @@ fn run_compiler_request(
             let local_code = (!recipe_command && !grant_lines && !place_module)
                 .then(|| CodeStore::cache(&options.cas))
                 .transpose()?;
-            match product.publish_release(
-                entry,
-                reached,
-                options,
-                local_code.as_ref().unwrap_or(&code_store),
-                n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES),
-            ) {
+            let n_place = n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES);
+            let publication = if place_module {
+                product
+                    .publish_place_release(entry, reached, options, &code_store, n_place)
+                    .map(release::Published::Place)
+            } else {
+                product
+                    .publish_release(
+                        entry,
+                        reached,
+                        options,
+                        local_code.as_ref().unwrap_or(&code_store),
+                        n_place,
+                    )
+                    .map(release::Published::Native)
+            };
+            match publication {
                 Ok(publication) => {
                     let root = publication.root();
                     if emit_recipe {
                         release::published(root, json, &meter, metrics)?;
                         return conclude(Outcome::Exit(0));
                     }
-                    if place_module
+                    if let release::Published::Place(place) = &publication
                         && let Some(build) = dev.as_deref_mut()
-                        && let Some(why) = release::dev_dedicated_reason(&publication, options)
+                        && let Some(why) = release::dev_dedicated_reason(place, options)
                     {
                         eprintln!("hirsel dev: the Place serves in its own process: {why}");
                         build.require_executable();
@@ -1010,8 +1020,8 @@ fn run_compiler_request(
                         drop(product);
                         let output = report.assemble(
                             publication,
-                            place_module
-                                .then(|| (&code_store, dev.map(|build| build.place_link()))),
+                            &code_store,
+                            dev.filter(|_| place_module).map(|build| build.place_link()),
                             options,
                             counters,
                             library.as_deref(),
@@ -1026,30 +1036,16 @@ fn run_compiler_request(
                         let output = output?;
                         return finish_build(&output, &mut meter, metrics);
                     }
-                    let recipe = (release_manifest.is_some() || grant_lines)
-                        .then(|| publication.recipe().clone());
                     let library = product.image.as_ref().map(|image| image.store_root());
-                    let built =
-                        publication.assemble_with(options, reached.finish(), library.as_deref());
-                    if let (Ok(built), Some(path), Some(recipe)) =
-                        (&built, &release_manifest, &recipe)
-                    {
-                        crate::release_manifest::write(
-                            path,
-                            &built.executable,
-                            root,
-                            recipe,
-                            place_timeout,
-                        )?;
-                    }
-                    if let (true, Ok(_), Some(recipe)) = (grant_lines, &built, &recipe) {
-                        for line in hirsel_core_driver::native::recipe_build::foreign_grant_lines(
-                            recipe, root,
-                        ) {
-                            eprintln!("{line}");
-                        }
-                    }
-                    built
+                    release::assemble_native(
+                        publication.into_native(),
+                        options,
+                        reached.finish(),
+                        library.as_deref(),
+                        release_manifest.as_deref(),
+                        grant_lines,
+                        place_timeout,
+                    )?
                 }
                 Err(error) => Err(error),
             }

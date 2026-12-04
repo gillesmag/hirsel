@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ir::source::SourceMap;
 use hirsel_core_layout::Row;
 use std::collections::HashSet;
 
@@ -242,5 +243,130 @@ impl Publication {
                 (identity.digest(), hirsel_core_ir::code_revision(address))
             }),
         )
+    }
+}
+
+/// Each source file's digest: its path, its text and its annex points, all
+/// a site resolved in it reads.
+pub(super) fn file_digests(map: &SourceMap) -> io::Result<Vec<ContentHash>> {
+    map.files
+        .iter()
+        .map(|file| {
+            key(
+                "hirsel.recipe-unit-file.v1",
+                &(
+                    &file.path,
+                    file.digest,
+                    &file.text,
+                    map.points.get(&file.path),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// A unit's memo key: every input of its preparation. The instance's
+/// identity and its definition's record fix its module, as they key its
+/// instance object; its body hash fixes the normal body; and its anchored
+/// items' bindings, with the digests of their files, fix every site its
+/// annex resolves. The entry, whose annex also takes the startup names, is
+/// never memoized.
+pub(super) fn memo_key(
+    identity: &Identity,
+    instance: &crate::instances::InstanceBody,
+    anchored: &[DefPath],
+    map: &SourceMap,
+    files: &[ContentHash],
+) -> io::Result<ContentHash> {
+    let positions = anchored
+        .iter()
+        .map(|item| {
+            let binding = map.items.get(item);
+            (
+                item,
+                binding.map(|binding| (files[binding.file as usize], binding.file_offset)),
+            )
+        })
+        .collect::<Vec<_>>();
+    key(
+        "hirsel.recipe-unit.v1",
+        &(
+            identity,
+            instance.product.as_ref().map(|product| product.record),
+            instance.body,
+            &instance.signatures.values,
+            instance.function.0,
+            positions,
+        ),
+    )
+}
+
+impl Memos {
+    /// The bound module of the unit `identity` whose memo is `memo`, decoded
+    /// from its stored body and annex as its preparation made it. Its items
+    /// are bound in the source map as its memo's (`bind_annexes`).
+    pub(super) fn module(&self, identity: &Identity, memo: &Memo) -> Result<Module, NativeStop> {
+        use std::io::Read;
+        let read = |kind: ObjectKind, (hash, len): (ContentHash, u64)| {
+            let mut bytes = Vec::new();
+            self.code.open(kind, hash)?.read_to_end(&mut bytes)?;
+            if bytes.len() as u64 != len || kind.hash(&bytes) != hash {
+                return Err(NativeStop::Link(format!(
+                    "a memoized unit's stored code changed: {}",
+                    identity.definition
+                )));
+            }
+            Ok(bytes)
+        };
+        let refused = |error| {
+            NativeStop::Link(format!(
+                "a memoized unit's stored code does not decode: {}: {error:?}",
+                identity.definition
+            ))
+        };
+        let body = read(ObjectKind::Body, memo.body)?;
+        let mut module = normal::decode(&body, &Debit::unlimited())
+            .map_err(refused)?
+            .module;
+        let annex = Annex::decode(
+            &read(ObjectKind::Annex, memo.annex)?,
+            &module,
+            &Debit::unlimited(),
+        )
+        .map_err(refused)?;
+        crate::instances::bind_values(&mut module, &memo.values);
+        let symbol = hirsel_core_ir::symbol(identity.digest());
+        bind_module(&mut module, &annex, Some(&symbol));
+        Ok(module)
+    }
+
+    /// The unit index of `entry`'s publications under `options`, read from `options`' store:
+    /// none for an optimised LLVM build, whose units a separately lowered std takes, or a coverage
+    /// build. Its key names no code store: a memo is taken only while `code` holds its body and
+    /// annex, and its module is read back under its hash.
+    pub(super) fn open(
+        options: &NativeOptions,
+        entry: &Identity,
+        code: &CodeStore,
+    ) -> Result<Option<Self>, NativeStop> {
+        // A coverage build reads each unit's decisions off its body.
+        if matches!(options.backend, Backend::Llvm) && options.optimize
+            || options.coverage.is_some()
+        {
+            return Ok(None);
+        }
+        let key = key("hirsel.recipe-unit-index.v3", &(options.compiler.0, entry))?;
+        let records = Store::cas(&options.cas)?;
+        let read = records
+            .get_shared(key)?
+            .and_then(|bytes| crate::decode::<UnitIndex>(bytes.as_ref()))
+            .filter(|index| index.schema == UNIT_INDEX_SCHEMA)
+            .unwrap_or_default();
+        Ok(Some(Self {
+            key,
+            read,
+            records,
+            code: code.clone(),
+        }))
     }
 }
