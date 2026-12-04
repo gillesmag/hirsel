@@ -52,63 +52,62 @@ impl CheckProduct {
                 .is_some_and(|dir| dir.definitions.contains_key(&path));
         defined.then_some(path)
     }
+}
 
-    /// Keep the materialized instances when teardown adds a second root. Replay
-    /// their edges in the ordinary two-root order so limits and diagnostic
-    /// chains are identical to a fresh walk from both roots.
-    pub(crate) fn collect_with_teardown<S: Sync, P: Send>(
-        &self,
-        roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
-        jobs: usize,
-        state: &mut S,
-        prepare: impl Fn(&S, &Identity) -> Result<P, crate::instances::InstanceStop> + Sync,
-        mut merge: impl FnMut(
-            &mut S,
-            &Identity,
-            P,
-        ) -> Result<Vec<Identity>, crate::instances::InstanceStop>,
-    ) -> Result<Vec<Identity>, crate::instances::InstanceStop> {
-        use crate::instance_walk::walk;
-
-        let roots: Vec<_> = roots.into_iter().collect();
-        let mut children = std::collections::BTreeMap::new();
-        let reached = walk(
-            roots.iter().cloned(),
-            limit,
-            jobs,
-            &mut (&mut *state, &mut children),
-            |(state, _), id| prepare(state, id),
-            |(state, children), id, prepared| {
-                let reads = merge(state, id, prepared)?;
-                children.insert(id.clone(), reads.clone());
-                Ok(reads)
-            },
-        )?;
-        let contains = |path: &DefPath| {
-            reached.iter().any(|id| &id.definition == path) && !self.is_foreign(path)
-        };
-        let constructor = DefPath::from_full(hirsel_core_ir::law::STORE_EMPTY_DB).unwrap();
-        let Some(extra) = self
-            .store_teardown_def()
-            .filter(|extra| contains(&constructor) && !contains(extra))
-        else {
-            return Ok(reached);
-        };
-        drop(reached);
-        walk(
-            roots.into_iter().chain([Identity::plain(extra)]),
-            limit,
-            jobs,
-            &mut (state, &children),
-            |(state, children), id| match children.contains_key(id) {
-                true => Ok(None),
-                false => prepare(state, id).map(Some),
-            },
-            |(state, children), id, prepared| match prepared {
-                None => Ok(children[id].clone()),
-                Some(prepared) => merge(state, id, prepared),
-            },
-        )
+// The test constructor pins the runtime-entered verifier through an ordinary
+// typed function slot. Publication and admission then walk the same closure.
+pub(super) fn pin_verifier(
+    module: &mut Module,
+    constructor: FuncId,
+    verifier: DefPath,
+) -> Result<(), String> {
+    use hirsel_core_ir::{
+        Function, Inst, InstanceId, InstanceKey, Loan, Param, PlaceTy, SigId, Signature, ValueId,
+    };
+    let ctor = &module.functions[constructor.index()];
+    let db = module.signatures[ctor.signature.index()]
+        .dest
+        .filter(|ty| module.types[ty.index()].name == hirsel_core_ir::law::STORE_DB_TYPE)
+        .ok_or("Store teardown constructor must return Db")?;
+    let instance = InstanceId(module.instances.len() as u32);
+    module.instances.push(InstanceKey {
+        definition: verifier,
+        arguments: vec![],
+        dictionaries: vec![],
+    });
+    let signature = SigId(module.signatures.len() as u32);
+    module.signatures.push(Signature::new(
+        vec![Param::Address {
+            place: PlaceTy::Declared(db),
+            loan: Loan::View,
+        }],
+        vec![],
+        None,
+    ));
+    let function = FuncId(module.functions.len() as u32);
+    module.functions.push(Function {
+        instance,
+        signature,
+        body: None,
+        cold: false,
+        versioned: false,
+        pack_export: false,
+    });
+    let body = module.functions[constructor.index()]
+        .body
+        .as_mut()
+        .expect("checked constructor");
+    let result = ValueId(body.values.len() as u32);
+    body.values.push(hirsel_core_layout::Ty::Ptr);
+    let at = body.blocks[0].insts.start;
+    body.insts
+        .insert(at as usize, Inst::FunctionRef { result, function });
+    body.inst_anchors.insert(at as usize, None);
+    body.blocks[0].insts.len += 1;
+    for block in &mut body.blocks[1..] {
+        if block.insts.start >= at {
+            block.insts.start += 1;
+        }
     }
+    Ok(())
 }

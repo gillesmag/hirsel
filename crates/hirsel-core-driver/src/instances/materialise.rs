@@ -115,6 +115,7 @@ pub(super) fn materialise(
     arguments: &[&hirsel_core_ir::Closure],
     observe: &(dyn Fn(&Identity, &'static str) + Sync),
     compact_recipe: bool,
+    verifier: Option<DefPath>,
     target: hirsel_core_layout::BuildTarget,
     values: &[(DefPath, Arc<crate::comptime::Value>)],
 ) -> Result<Materialised, InstanceStop> {
@@ -133,9 +134,13 @@ pub(super) fn materialise(
         (Some(product), None) => {
             // Decoded for this materialization only: holding every reached
             // body's module would add the whole program's IR to reach.
-            let module = product
+            let mut module = product
                 .transient_ir()
                 .map_err(|e| InstanceStop::from_io(key.definition.clone(), e))?;
+            if let Some(verifier) = verifier {
+                teardown::pin_verifier(module.to_mut(), product.check.function.unwrap(), verifier)
+                    .map_err(input)?;
+            }
             let own = Published {
                 module: &module,
                 function: product.check.function.unwrap(),

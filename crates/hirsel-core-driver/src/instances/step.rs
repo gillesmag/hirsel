@@ -276,6 +276,18 @@ impl CheckProduct {
                 .as_ref()
                 .map(|p| crate::comptime::own_with_values(p.record, &values))
                 .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
+            let verifier = if instances.teardown_constructor.as_ref() == Some(&key.definition) {
+                self.store_teardown_def()
+            } else {
+                None
+            };
+            let own = if verifier.is_some() {
+                own.map(|hash| {
+                    ContentHash::of_parts("hirsel.test-db-constructor.v1", [hash.0.as_slice()])
+                })
+            } else {
+                own
+            };
             let memo_key = (own != Some(ContentHash::default()))
                 .then(|| (key.clone(), own, target, instances.compact_recipe));
             // Concurrent walks over instance records share compact recipes until
@@ -300,6 +312,7 @@ impl CheckProduct {
                         &arguments,
                         observe,
                         instances.compact_recipe,
+                        verifier.clone(),
                         target,
                         &values,
                     )

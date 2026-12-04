@@ -182,6 +182,7 @@ pub(crate) struct InstanceSet {
     pub table: std::collections::BTreeMap<Identity, u32>,
     /// The record fields of each materialised instance, for its record.
     pub fields: std::collections::BTreeMap<Identity, Fields>,
+    teardown_constructor: Option<DefPath>,
     summarize_foreign: bool,
     compact_recipe: bool,
     /// Whether a record hit is materialised too. A prebuild takes the hit's
@@ -755,6 +756,8 @@ impl CheckProduct {
         jobs: usize,
         observe: &(dyn Fn(&Identity, &'static str) + Sync),
     ) -> Result<Vec<Identity>, InstanceStop> {
+        instances.teardown_constructor = store_teardown
+            .then(|| DefPath::from_full(hirsel_core_ir::law::STORE_EMPTY_DB).unwrap());
         let mut walk = Walk {
             resolver: Resolver::default(),
             instances,
@@ -765,11 +768,8 @@ impl CheckProduct {
         let merge = |walk: &mut Walk<'_>, key: &Identity, stepped| {
             Ok(walk.instances.merge(&mut walk.resolver, key, stepped))
         };
-        let mut reached = if store_teardown {
-            self.collect_with_teardown(roots, limit, jobs, &mut walk, prepare, merge)?
-        } else {
-            crate::instance_walk::walk(roots, limit, jobs, &mut walk, prepare, merge)?
-        };
+        let mut reached =
+            crate::instance_walk::walk(roots, limit, jobs, &mut walk, prepare, merge)?;
         drop(walk);
         self.shared.prune_closures();
         if !instances.foreign.is_empty() {
