@@ -141,7 +141,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         }
         return Ok(SubscriptionRefusal(sub, take outcome))
     }
-    let room_entry: Option[View[RoomEntry]] = match registered_adapter(r, key) {
+    let room_entry: Option[View[Box[RoomEntry]]] = match registered_adapter(r, key) {
         Some(Query(_, _, entry)) => match view entry.ephemeral {
             Some(room_rule) => Some(room_rule),
             None => None

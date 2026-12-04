@@ -116,7 +116,7 @@ pub fn room_via[G: send, H: shareable + inert + send, F, Env: inert + send, A: c
     let entry = RoomEntry(bounds, arg_limit, roster_bytes, state_schema: take state_schema,
         message_schema: take message_schema, codecs: take make, hooks: room_hooks, index)
     register_query(mut r, definition, descriptor, run, true, take declarations, store.copy_env, n,
-        steps, Primary, Some(take entry))
+        steps, Primary, Some(box.new(take entry)))
 }
 
 fn room_live_minimum(state: u32, message: u32) -> u64 {

@@ -39,7 +39,7 @@ fn grant_room_handles[G: send, H: shareable + inert + send](r: Registry[G, H], l
     pub_to: PublisherPost, c: WireConfig, caller: Caller, to: Sender[RoomHandle]) {
     let mut found: List[LocalRoom] = list.new()
     for row in r.t.rows {
-        let entry: Option[View[RoomEntry]] = match registered_adapter(r, row.key) {
+        let entry: Option[View[Box[RoomEntry]]] = match registered_adapter(r, row.key) {
             Some(Query(_, _, listed)) => match view listed.ephemeral {
                 Some(rule) => Some(rule),
                 None => None

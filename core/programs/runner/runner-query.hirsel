@@ -196,7 +196,7 @@ type QueryRun[H: send]: send =
 type QueryEntry[H: send]: send {
     by_caller: bool,
     bindings: Option[List[BoundSlot]],
-    ephemeral: Option[RoomEntry],
+    ephemeral: Option[Box[RoomEntry]],
     slots: Box[Slots[H]],
     run: QueryRun[H]
 }
@@ -262,7 +262,7 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
     Env: inert + send, A: codec, R: codec](mut r: Registry[G, Outer], definition: StaticFn[F],
     descriptor: Env, run: fn(store.Tx, H, Caller, take A, Env) -> Result[Answer[R], Capacity],
     by_caller: bool, take registered_slots: Slots[Outer], select: fn(Outer) -> H, n: u64, s: u64,
-    reads: Reads, take ephemeral: Option[RoomEntry]) -> Result[(), RegisterError] {
+    reads: Reads, take ephemeral: Option[Box[RoomEntry]]) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
     let body = QueryBody(run: run, env: store.copy_env(descriptor))
