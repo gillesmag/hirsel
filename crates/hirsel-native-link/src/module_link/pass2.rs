@@ -20,13 +20,11 @@ struct ChunkOutput {
     data_fixups: Vec<Fixup>,
     words: Vec<hirsel_mod::slab::Word>,
     text_align: u64,
-    uses: Vec<Reference>,
     applied: Vec<(Part, Applied)>,
 }
 
 pub(super) struct RelocatedPass {
     pub(super) text_align: u64,
-    pub(super) uses: Vec<Reference>,
     pub(super) applied: FxHashMap<Part, Applied>,
 }
 
@@ -108,7 +106,6 @@ fn relocate_member<'a, B, F>(
     data_fixups: &mut Vec<Fixup>,
     words: &mut Vec<hirsel_mod::slab::Word>,
     text_align: &mut u64,
-    uses: &mut Vec<Reference>,
     mut record_applied: impl FnMut(Part, Applied),
 ) -> Result<(), String>
 where
@@ -136,7 +133,6 @@ where
         if section.relocations.is_empty() {
             continue;
         }
-        let first_use = uses.len();
         let fixup_start = (text_fixups.len(), data_fixups.len());
         let mut scratch_rip_fields = None;
         for relocation in &*section.relocations {
@@ -171,15 +167,11 @@ where
                     rip_source,
                 },
             )?;
-            if retain_layout {
-                uses.push(reference);
-            }
         }
         if retain_layout {
             record_applied(
                 part,
                 Applied {
-                    references: first_use..uses.len(),
                     text_fixups: fixup_start.0..text_fixups.len(),
                     data_fixups: fixup_start.1..data_fixups.len(),
                 },
@@ -200,7 +192,6 @@ pub(super) fn relocate_pass<'a, B, F>(
     slots: u64,
     pointer_bytes: usize,
     text_sections_end: usize,
-    total_references: usize,
     kept_sections: &[KeptSectionSpec],
     text: &mut [u8],
     data: &mut [u8],
@@ -264,11 +255,6 @@ where
     }
 
     let mut text_align = 0u64;
-    let mut uses = if retain_layout {
-        Vec::with_capacity(total_references)
-    } else {
-        Vec::new()
-    };
     let mut applied = FxHashMap::default();
 
     // Single-worker path streams straight into the pre-sized output fixup vectors
@@ -289,7 +275,6 @@ where
                 data_fixups,
                 words,
                 &mut text_align,
-                &mut uses,
                 |part, entry| {
                     applied.insert(part, entry);
                 },
@@ -297,7 +282,6 @@ where
         }
         return Ok(RelocatedPass {
             text_align,
-            uses,
             applied,
         });
     }
@@ -319,7 +303,6 @@ where
             data_fixups: Vec::new(),
             words: Vec::new(),
             text_align: 0,
-            uses: Vec::new(),
             applied: Vec::new(),
         };
         for work in chunk {
@@ -337,7 +320,6 @@ where
                 &mut out.data_fixups,
                 &mut out.words,
                 &mut out.text_align,
-                &mut out.uses,
                 |part, entry| out.applied.push((part, entry)),
             )?;
         }
@@ -346,20 +328,16 @@ where
 
     for chunk in chunk_outputs {
         text_align = text_align.max(chunk.text_align);
-        let use_base = uses.len();
         let text_fixup_base = text_fixups.len();
         let data_fixup_base = data_fixups.len();
         text_fixups.extend(chunk.text_fixups);
         data_fixups.extend(chunk.data_fixups);
         words.extend(chunk.words);
         if retain_layout {
-            uses.extend(chunk.uses);
             for (part, entry) in chunk.applied {
                 applied.insert(
                     part,
                     Applied {
-                        references: (use_base + entry.references.start)
-                            ..(use_base + entry.references.end),
                         text_fixups: (text_fixup_base + entry.text_fixups.start)
                             ..(text_fixup_base + entry.text_fixups.end),
                         data_fixups: (data_fixup_base + entry.data_fixups.start)
@@ -372,7 +350,6 @@ where
 
     Ok(RelocatedPass {
         text_align,
-        uses,
         applied,
     })
 }

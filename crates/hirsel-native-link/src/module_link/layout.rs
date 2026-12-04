@@ -56,7 +56,6 @@ struct Linked {
     roots: Vec<RootSpec>,
     image: Image,
     at: Placement,
-    references: Vec<Reference>,
     applied: FxHashMap<Part, Applied>,
     names: Names,
 }
@@ -90,7 +89,6 @@ impl Layout {
         roots: &[Root<'_>],
         image: &Image,
         at: Placement,
-        references: Vec<Reference>,
         applied: FxHashMap<Part, Applied>,
         names: Names,
     ) {
@@ -98,7 +96,6 @@ impl Layout {
             roots: roots.iter().map(RootSpec::from).collect(),
             image: image.clone(),
             at,
-            references,
             applied,
             names,
         });
@@ -244,11 +241,12 @@ impl Layout {
                     match next.format() {
                         ObjectFormat::Elf => Some((
                             object,
+                            pos,
                             section,
                             linked
                                 .applied
                                 .get(&(object, pos))
-                                .ok_or("a changed section has no retained references")?,
+                                .ok_or("a changed section has no retained fixups")?,
                         )),
                         // A Mach-O relocation reads its addend from the bytes it
                         // relocates, so the retained references name the old ones.
@@ -270,18 +268,48 @@ impl Layout {
         let text_len = image.text.len() as u64;
         let data_len = image.data.len() as u64;
         let mut text_align = u64::from(image.header.text_align);
+        // The compared relocations name the prior link's symbols, so resolve them
+        // through its members and names as that link did.
+        let headers = HeaderStore::Loaded(&self.members);
+        let global = |name: PrehashedName<'_>| {
+            linked
+                .names
+                .defined
+                .get(name.bytes)
+                .map(|&(object, index)| (object, SymbolIndex(index)))
+        };
         for (band, range, raw, relocated) in patches {
             let bytes = match band {
                 Band::Text => &mut image.text[range],
                 Band::Data => &mut image.data[range],
             };
             bytes.copy_from_slice(raw);
-            let Some((object, section, applied)) = relocated else {
+            let Some((object, pos, section, applied)) = relocated else {
                 continue;
             };
             let (mut text_fixups, mut data_fixups, mut words) =
                 (Vec::new(), Vec::new(), Vec::new());
-            for reference in &linked.references[applied.references.clone()] {
+            let prior = headers.get(object).section_at(pos);
+            for relocation in &*prior.relocations {
+                let reference = relocation::resolve_relocation_with(
+                    &headers,
+                    |obj, sym, addend| {
+                        resolve_symbol(
+                            &headers,
+                            global,
+                            Imports::Rows,
+                            |_| unreachable!("a pack link has no host imports"),
+                            obj,
+                            sym,
+                            addend,
+                        )
+                    },
+                    header.target.arch(),
+                    (object, pos),
+                    prior,
+                    relocation,
+                )
+                .map_err(|_| "a retained relocation no longer resolves")?;
                 let mut out = relocation::SectionOut {
                     bytes,
                     text_len,
@@ -297,7 +325,7 @@ impl Layout {
                 };
                 linked
                     .at
-                    .apply(header.target.arch(), slots, reference, &mut out)
+                    .apply(header.target.arch(), slots, &reference, &mut out)
                     .map_err(|_| "a retained reference no longer applies")?;
             }
             if text_fixups.len() != applied.text_fixups.len()

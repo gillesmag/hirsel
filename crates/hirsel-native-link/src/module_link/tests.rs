@@ -735,14 +735,16 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     // An emitter names a rebuilt object's private symbols by the object's key.
     // A rename no resolution reads keeps the edit. One another member reads
     // does not: a stale edit would keep the caller's branch to a symbol the
-    // new members no longer define.
+    // new members no longer define. The renamed member's own branch to its
+    // renamed code resolves as the full link resolved it, by the old name.
     let keyed = |value: u8, key: &str| {
         let mut obj = x86();
-        let code = [0xb0, value, 0xc3];
+        let code = [0xb0, value, 0xe9, 0, 0, 0, 0, 0xc3];
         let text = section(&mut obj, ".text.keyed", SectionKind::Text, &code, 1);
         symbol(&mut obj, "work", Some((text, 0)), true);
-        symbol(&mut obj, &format!("code_{key}"), Some((text, 0)), true);
+        let own = symbol(&mut obj, &format!("code_{key}"), Some((text, 0)), true);
         symbol(&mut obj, &format!("static_{key}"), Some((text, 0)), false);
+        relocate(&mut obj, text, 3, own, elf::R_X86_64_PC32, -4);
         obj.write().unwrap()
     };
     let caller = |callee: &str| {
@@ -770,8 +772,8 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     }
 }
 
-/// Cold links stream relocations in two passes without buffering `Vec<Reference>`,
-/// while retained links pre-size their reference table. Both must produce identical
+/// Cold and retained links apply each relocation as they resolve it, without
+/// buffering `Vec<Reference>`. Both must produce identical
 /// encoded images across x86-64 (including PC32-to-data RIP displacement lookup,
 /// GOT relaxation, and weak/strong symbol precedence) and AArch64 ELF/Mach-O.
 #[test]

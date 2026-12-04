@@ -114,10 +114,9 @@ struct Reference {
     takes_address: bool,
 }
 
-/// The relocations of one section and the fixups they produced, as ranges of
-/// the link's reference and fixup sequences.
+/// The fixups the relocations of one section produced, as ranges of the
+/// image's fixup sequences.
 struct Applied {
-    references: std::ops::Range<usize>,
     text_fixups: std::ops::Range<usize>,
     data_fixups: std::ops::Range<usize>,
 }
@@ -409,7 +408,7 @@ where
         };
         let Target::Place(part, _) = resolve_symbol(
             headers,
-            &globals,
+            |name| globals.get(&name).map(|&(other, index, _)| (other, index)),
             imports,
             |name| {
                 let next = hosts.len() as u32;
@@ -434,7 +433,7 @@ where
         if let Some(&(object, symbol, _)) = globals.get(&descriptor_key)
             && let Target::Place(part, _) = resolve_symbol(
                 headers,
-                &globals,
+                |name| globals.get(&name).map(|&(other, index, _)| (other, index)),
                 imports,
                 |name| {
                     let next = hosts.len() as u32;
@@ -450,7 +449,6 @@ where
         entries.push((root, (object, symbol)));
     }
 
-    let mut total_references = 0usize;
     let mut text_fixups_cap = 0usize;
     let mut data_fixups_cap = 0usize;
     while let Some(part) = pending.pop() {
@@ -463,14 +461,13 @@ where
         let section = headers.get(part.0).section_at(part.1);
         let band = section.band(part.0, imports == Imports::Host)?;
         at.set_band(part, band);
-        total_references += section.relocations.len();
         for relocation in &*section.relocations {
             let reference = relocation::resolve_relocation_with(
                 headers,
                 |obj, sym, addend| {
                     resolve_symbol(
                         headers,
-                        &globals,
+                        |name| globals.get(&name).map(|&(other, index, _)| (other, index)),
                         imports,
                         |name| {
                             let next = hosts.len() as u32;
@@ -743,7 +740,6 @@ where
 
     let pass2::RelocatedPass {
         text_align: pass_align,
-        uses,
         applied,
     } = relocate_pass(
         arch,
@@ -754,7 +750,6 @@ where
         slots,
         8 * ordered_pointers.len(),
         text_sections_end,
-        total_references,
         &kept_sections,
         &mut text,
         &mut data,
@@ -868,7 +863,7 @@ where
             shared: shared.into_iter().map(Into::into).collect(),
         };
         next.refused = refused;
-        next.remember(roots, &image, resolved.at, uses, applied, names);
+        next.remember(roots, &image, resolved.at, applied, names);
     }
     image.sites = sites;
     finish_bindings(&mut image, activation.is_some(), binding)?;

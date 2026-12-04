@@ -144,9 +144,11 @@ pub(super) struct Placement {
     pub(super) row_stubs: Vec<u64>,
 }
 
+/// What `symbol` of `object` names. `global` gives the definition a global
+/// name resolved to in the link.
 pub(super) fn resolve_symbol<'a>(
     headers: &'a HeaderStore<'a>,
-    globals: &PrehashedMap<'a, (usize, SymbolIndex, bool)>,
+    global: impl Fn(PrehashedName<'a>) -> Option<(usize, SymbolIndex)>,
     imports: Imports,
     mut host_lookup: impl FnMut(PrehashedName<'a>) -> u32,
     object: usize,
@@ -158,8 +160,8 @@ pub(super) fn resolve_symbol<'a>(
     let mut home = object;
     if found.global() || found.undefined() {
         let name = file.symbol_hashed_name(found);
-        match globals.get(&name) {
-            Some(&(other, index, _)) => {
+        match global(name) {
+            Some((other, index)) => {
                 home = other;
                 found = headers.get(other).symbol(index)?;
             }
@@ -211,7 +213,11 @@ impl<'a> ResolvedLink<'a> {
     ) -> Result<Target, String> {
         resolve_symbol(
             self.headers,
-            &self.globals,
+            |name| {
+                self.globals
+                    .get(&name)
+                    .map(|&(other, index, _)| (other, index))
+            },
             self.imports,
             |name| {
                 *self
