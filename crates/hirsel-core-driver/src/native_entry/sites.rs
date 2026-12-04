@@ -184,7 +184,12 @@ fn rebase(
     }
     used.iter().all(|&used| used).then(|| {
         std::sync::Arc::new(SourceMap {
-            files: prior.files.clone(),
+            files: sources
+                .files
+                .iter()
+                .zip(numbers)
+                .filter_map(|(file, number)| number.map(|_| file.clone()))
+                .collect(),
             items,
             points: sources.points.clone(),
         })

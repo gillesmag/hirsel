@@ -129,6 +129,124 @@ fn a_patched_link_is_the_lld_link_of_the_edited_objects() {
     step("after-fallback", unit("movabsq $4, %rax", 7, 'd', 11), true);
 }
 
+/// Plan both member edits, refuse a later member that grew, then link the
+/// earlier edit against the same remembered image before rearming with LLD.
+#[test]
+fn seeded_member_edits_match_lld_across_decline_retry_and_recovery() {
+    use super::Decline;
+
+    fn slots<'a>(start: &'a [u8], members: &'a [Arc<[u8]>; 2]) -> [Slot<'a>; 3] {
+        let keyed = |n: usize| {
+            let bytes = &members[n];
+            Slot::Keyed((ContentHash::of_bytes(bytes), 0), bytes)
+        };
+        [Slot::Bytes(start), keyed(0), keyed(1)]
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let start = assemble(
+        dir,
+        "start",
+        &MAIN.replace("    call value", "    call value\n    call other"),
+    );
+    let frame = ContentHash::of_bytes(b"frame");
+    for seed in [11u8, 28, 47, 82] {
+        let make = |name: &str, values: [u8; 2], right_grows: bool| {
+            [0, 1].map(|n| {
+                let value = values[n];
+                let instruction = if n == 1 && right_grows {
+                    format!("movabsq ${value}, %rax")
+                } else {
+                    format!("movl ${value}, %eax")
+                };
+                let data = if (seed as usize + n) % 2 == 0 {
+                    value
+                } else {
+                    seed
+                };
+                let note = if (seed as usize + n) % 2 == 0 {
+                    seed
+                } else {
+                    value
+                };
+                let mut source = unit(&instruction, data, ['a', 'b'][n], note);
+                if n == 1 {
+                    source = source
+                        .replace("value", "other")
+                        .replace("__hirsel_data_7", "__hirsel_data_8")
+                        .replace(".note.hirsel.source", ".note.hirsel.other");
+                }
+                Arc::from(assemble(dir, &format!("{name}{n}"), &source))
+            })
+        };
+        let draw = |stage: u8| {
+            let bytes = ContentHash::of_bytes(&[seed, stage]).0;
+            [stage * 32 + bytes[0] % 32, stage * 32 + bytes[1] % 32]
+        };
+        let clean =
+            |members: &[Arc<[u8]>; 2]| Arc::new(lld(dir, &[&start, &members[0], &members[1]]));
+        let base = make("base", draw(0), false);
+        let mut linker = Incremental::default();
+        linker
+            .remember(
+                frame,
+                &slots(&start, &base),
+                &clean(&base),
+                Collection::default(),
+            )
+            .unwrap();
+
+        let mut patches = 0;
+        let mut patch = |linker: &mut Incremental, step: &str, members: &[Arc<[u8]>; 2]| {
+            let image = linker
+                .patch(frame, &slots(&start, members), &|_| Some(()))
+                .unwrap_or_else(|reason| panic!("seed {seed}, {step}: {reason:?}"));
+            assert!(
+                image == clean(members),
+                "seed {seed}, {step}: patched bytes differ from LLD"
+            );
+            patches += 1;
+            image
+        };
+        let both = make("both", draw(1), false);
+        let predecessor = patch(&mut linker, "both members", &both);
+        let resized = make("resized", draw(2), true);
+        let mut declines = 0;
+        let mut decline = |linker: &mut Incremental, step: &str, predecessor: &[u8]| {
+            assert_eq!(
+                linker
+                    .patch(frame, &slots(&start, &resized), &|_| Some(()))
+                    .err(),
+                Some(Decline::UnplaceableEdit),
+                "seed {seed}, {step}"
+            );
+            assert!(
+                linker.0.as_ref().unwrap().image.as_slice() == predecessor,
+                "seed {seed}, {step}: decline changed the remembered image"
+            );
+            declines += 1;
+        };
+        decline(&mut linker, "late resize", &predecessor);
+        // Reuse the earlier edit from the declined pair and the unchanged
+        // right member. This also proves the first member was placeable.
+        let retry = [Arc::clone(&resized[0]), Arc::clone(&both[1])];
+        let retried = patch(&mut linker, "retry before LLD", &retry);
+        decline(&mut linker, "resize after retry", &retried);
+        linker
+            .remember(
+                frame,
+                &slots(&start, &resized),
+                &clean(&resized),
+                Collection::default(),
+            )
+            .unwrap();
+        let recovered = make("recovered", draw(3), true);
+        patch(&mut linker, "both after LLD", &recovered);
+        assert_eq!((patches, declines), (3, 2), "seed {seed}");
+    }
+}
+
 /// A Cranelift unit with one static, `d0`, holding `byte`, which its
 /// function names; the function returns `value`.
 fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
