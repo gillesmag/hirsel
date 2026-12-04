@@ -913,6 +913,27 @@ fn package_dev_takes_grants_from_program() {
 }
 
 #[test]
+fn package_dev_watch_reports_progress_until_first_release_serves() {
+    let fixture = Fixture::new();
+    fixture
+        .law
+        .write("runner/dev_place.hirsel", "pub fn broken(");
+    let mut dev = fixture.dev("watch-progress", &[]);
+    dev.wait_for("Building the first release");
+    dev.wait_for("watching for changes. Save a fix to try again.");
+    let before = fs::read_to_string(&dev.output).unwrap();
+    assert!(
+        !before.contains("Open ") && !before.contains("Sign in "),
+        "{before}"
+    );
+    fixture.release(0);
+    dev.wait_for("Rebuilding after a save");
+    dev.wait_for(PUBLIC);
+    dev.wait_for("Open http://127.0.0.1:");
+    dev.stop();
+}
+
+#[test]
 fn package_dev_wait_reports_failed_edit_and_serving_predecessor() {
     receipt_law::check_failed_edit();
 }

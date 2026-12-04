@@ -321,6 +321,19 @@ impl Supervisor<'_> {
     }
 
     /// One stdout line (or `address` record under `--json`) per bound service.
+    fn announce_build(&self, first: bool) {
+        let activity = if first {
+            "Building the first release"
+        } else {
+            "Rebuilding after a save"
+        };
+        if self.options.workspace {
+            eprintln!("hirsel dev {}: {activity}...", self.options.name);
+        } else {
+            eprintln!("hirsel dev: {activity}...");
+        }
+    }
+
     fn announce(&self) -> Result<(), Error> {
         let services =
             std::iter::once(("public", self.public)).chain(self.link.map(|link| ("link", link)));

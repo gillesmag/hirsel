@@ -58,6 +58,8 @@ pub(super) fn watch(
                     Some(attempt),
                     dev.control.snapshot(),
                 )?;
+            } else {
+                dev.announce_build(attempt == 1);
             }
             let result = match &inputs {
                 Ok(found) => dev.build(found, &|| source_state(&files) != seen),
@@ -90,6 +92,12 @@ pub(super) fn watch(
             };
             if dev.options.workspace && !dev.options.json {
                 eprintln!("hirsel dev {}: {outcome:?}", dev.options.name);
+            }
+            if !dev.options.json && attempt == 1 && outcome == Outcome::Failed && result.is_ok() {
+                eprintln!(
+                    "hirsel dev {}: watching for changes. Save a fix to try again.",
+                    dev.options.name
+                );
             }
             let receipt = dev.control.finish(outcome, superseded);
             if tracing {

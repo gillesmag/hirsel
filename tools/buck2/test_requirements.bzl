@@ -131,6 +131,7 @@ DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
     "package_dev_wait_reports_failed_edit_and_serving_predecessor",
     "place_starter::public_relay_serves_sequential_writes",
     "place_starter::old_sdk_places_entries_after_contract_update",
+    "package_dev_watch_reports_progress_until_first_release_serves",
 ]]
 
 # These bodies use the real Linux OS Dir provider. Compile on the pool, execute

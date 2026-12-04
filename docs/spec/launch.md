@@ -1489,7 +1489,9 @@ fails after an install, NEW stays activated, dev reports `serving` with `sdk: "f
 cause, and retries from NEW's describe on the next wake without reinstalling.
 
 **Output.** Once the first generation serves, stdout carries the address lines described
-under **Addresses**. Compiler output and Place diagnostics go to stderr.
+under **Addresses**. Human output reports a build in progress on stderr. If the first build
+fails and dev keeps watching, stderr tells the developer to save a fix. Compiler output and
+Place diagnostics also go to stderr.
 
 With `--json`, stdout carries NDJSON. The first edit produces a snapshot, later edit
 attempts and results produce events, and a controlled stop produces one end record.
