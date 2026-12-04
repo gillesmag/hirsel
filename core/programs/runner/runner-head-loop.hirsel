@@ -39,6 +39,7 @@ pub type HeadInput: send =
     | DeskTimelineCommand(u64)
     | DeskTimelineStats(Sender[(u64, u64, u64)])
     | LiveWriterCommand(Box[LiveWriterOp])
+    | ArchivePolicyCommand(Box[ArchivePolicyRequest])
 
 type HeadLoop {
     closed: bool,

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -51,6 +52,9 @@ class ManagedArchive(SeatHandler):
 
     def answer(self, code, data=b"", etag=None, span=None):
         target = urlsplit(self.path)
+        if (self.role == "write" and code == 200 and self.command == "PUT"
+                and target.path.endswith("/archive-head")):
+            self.server.serving_heads.append((target.path, self.headers.get("If-Match"), etag))
         if self.role == "expiry" and code == 200:
             if self.command == "PUT" and target.path.endswith("/archive-head"):
                 self.server.applied.append((target.path, self.headers.get("If-Match"), etag))
@@ -72,7 +76,8 @@ def build_fixtures(compiler, runtime, work):
     outputs = []
     for package, fixture, module, entry, grants in [
         ("runner", "enroll", "runner", "runner@1/runner/maintenance_fixture",
-         ["--dir", "/proc/self/cwd/source", "--dir", "/proc/self/cwd/scratch", "--grant", "Stderr"]),
+         ["--dir", "/proc/self/cwd/source", "--dir", "/proc/self/cwd/scratch", "--grant", "Stderr",
+          "--grant", "Telemetry", "--grant", "Net=Connect 127.0.0.1/32 1-65535"]),
         ("fleet", "inventory", "fleet_control", "hirsel.ai/fleet@1/fleet_control/archive_seed_fixture",
          ["--dir", "/proc/self/cwd", "--grant", "Stdin"]),
     ]:
@@ -89,6 +94,71 @@ def build_fixtures(compiler, runtime, work):
     return outputs
 
 
+def offer(control, replies, command):
+    control.sendall(blob(command))
+    return read_reply(replies)
+
+
+def read_reply(replies):
+    header = replies.read(4)
+    assert len(header) == 4, "Runner closed the private stream before replying"
+    size = struct.unpack("<I", header)[0]
+    assert 4 <= size <= 16 * 1024 * 1024, size
+    frame = replies.read(size)
+    assert len(frame) == size, (size, frame)
+    return frame
+
+
+def signed_policy(state, scratch, decision):
+    message = scratch / "message"
+    message.write_bytes(b"hirsel fleet archive policy decision v1\0" + decision)
+    signature = openssl("pkeyutl", "-sign", "-rawin", "-keyform", "DER", "-inkey",
+                        state / "identity/assign.der", "-in", message)
+    return decision + blob(signature)
+
+
+def install_policy(objects, state, scratch, place, control, replies, binding, wrong_binding, policy):
+    opened = read_reply(replies)
+    assert opened[:4] == word(0), opened
+    actual = opened[12:28]
+    receipt_start = len(opened) - len(binding) - 36
+    assert opened[receipt_start:-16] == word(1) + binding + actual, opened
+
+    request = blob(bytes([place]) * 16)
+    cut = number(time.time_ns() // 1_000_000)
+    decision = request + binding + actual + policy + cut
+    proof = signed_policy(state, scratch, decision)
+    refused = word(22) + word(1) + blob(b"Archive policy does not match the open Store")
+    ordinary = word(2) + blob(b"Store acceptance required")
+    before = len(objects.serving_heads)
+    assert offer(control, replies, word(8)) == ordinary
+    assert offer(control, replies, word(14) + blob(word(2))) == ordinary
+    wrong_store = bytes([actual[0] ^ 1]) + actual[1:]
+    for different in (wrong_binding + actual, binding + wrong_store):
+        wrong = signed_policy(state, scratch, request + different + policy + cut)
+        assert offer(control, replies, word(15) + wrong) == refused
+    forged = proof[:-1] + bytes([proof[-1] ^ 1])
+    assert offer(control, replies, word(15) + forged) == word(22) + word(1) + blob(b"Foreign")
+    assert len(objects.serving_heads) == before
+    assert offer(control, replies, word(8)) == ordinary
+
+    command = word(15) + proof
+    # Discard the first result before the issuer observes it, then repeat the exact request.
+    dropped = offer(control, replies, command)
+    retry = offer(control, replies, command)
+    prefix = word(22) + word(0) + decision
+    assert retry == dropped and retry.startswith(prefix), (dropped, retry)
+    (_, prior, etag), = objects.serving_heads[before:]
+    assert prior and prior != etag and retry[len(prefix) + 8:] == blob(etag.encode()), retry
+    assert offer(control, replies, word(8)) == ordinary
+    control.sendall(blob(word(4)))
+    snapshot = offer(control, replies, word(8))
+    assert snapshot[:4] == word(15) and len(snapshot) > 8, snapshot
+    assert offer(control, replies, command) == word(22) + word(1) + blob(b"Store already accepted")
+    assert offer(control, replies, word(12)) == word(21)
+    return proof
+
+
 def enroll(executable, objects, state, place, signer):
     home = state / f"place-{place}"
     scratch = home / "scratch"
@@ -96,7 +166,10 @@ def enroll(executable, objects, state, place, signer):
     (home / "source").mkdir()
     sink = b"".join(blob(field.encode()) for field in
                     (f"http://127.0.0.1:{objects.server_port}", "us-east-1", "drill", f"fleet/archive/{place}/"))
-    binding = number(place) + blob(signer) + number(place) + number(1) + sink + word(0)
+    lineage = number(place) + blob(signer) + number(place)
+    target = sink + word(0)
+    binding = lineage + number(1) + target
+    wrong_binding = lineage + number(2) + target
     policy = number(1) + word(1) + word(2)
     handle = blob(bytes([17]) * 32) + number(1)
     opening = binding + policy + handle * 2 + number(5000)
@@ -107,28 +180,17 @@ def enroll(executable, objects, state, place, signer):
         with os.fdopen(write, "wb") as stream:
             stream.write(b"\x01" + records)
         env = dict(os.environ, HIRSEL_SECRET_RIGHTS=f"{os.getpid()}:{read}")
-        with process([executable], env, cwd=home, pass_fds=(read,)) as serving:
-            def activated():
-                assert serving.poll() is None, serving.returncode
-                file = scratch / "activation"
-                return file.read_bytes() if file.exists() and file.stat().st_size >= len(binding) + 32 else None
-
-            receipt = until("missing Runner archive activation", activated)
-            assert receipt.startswith(binding)
-            actual = receipt[len(binding):len(binding) + 16]
-            decision = (blob(bytes([place]) * 16) + binding + actual + policy
-                        + number(time.time_ns() // 1_000_000))
-            message = scratch / "message"
-            message.write_bytes(b"hirsel fleet archive policy decision v1\0" + decision)
-            signature = openssl("pkeyutl", "-sign", "-rawin", "-keyform", "DER", "-inkey",
-                                state / "identity/assign.der", "-in", message)
-            proof = decision + blob(signature)
-            staged = scratch / "pending"
-            staged.write_bytes(proof)
-            staged.rename(scratch / "proof")
-            assert serving.wait(timeout=30) == 0
-            assert (scratch / "receipt").read_bytes().startswith(decision)
-            return proof
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = str(listener.getsockname()[1])
+            listener.settimeout(30)
+            with process([executable, port], env, cwd=home, pass_fds=(read,)) as serving:
+                with listener.accept()[0], listener.accept()[0] as control:
+                    control.settimeout(30)
+                    with control.makefile("rb") as replies:
+                        proof = install_policy(objects, state, scratch, place, control, replies,
+                                               binding, wrong_binding, policy)
+                assert serving.wait(timeout=30) == 0
+                return proof
     finally:
         os.close(read)
 
@@ -143,7 +205,7 @@ def check(hirsel, fixtures, state):
     with ArchiveServer(empty) as objects:
         objects.RequestHandlerClass = ManagedArchive
         objects.uploads, objects.controller_reads, objects.writer_responses, objects.conditions = {}, [], [], []
-        objects.applied, objects.scanned = [], []
+        objects.applied, objects.scanned, objects.serving_heads = [], [], []
         proofs = [enroll(fixtures[0], objects, state, place, fleet) for place in (1, 2)]
         env = dict(os.environ, XDG_CONFIG_HOME=str(state / "cfg"))
 

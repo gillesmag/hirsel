@@ -898,6 +898,11 @@ pub fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr])
 
 type StopSource: key = RequestedStop | LostStop | ManagedDrain
 
+pub type ArchivePolicyRequest: send {
+    proof: store.ArchivePolicyDecisionProof,
+    answer: Sender[Result[store.ArchivePolicyReceipt, String]]
+}
+
 type LifeEvent: send =
     StopRequested(StopSource)
     | Recovered
@@ -906,6 +911,7 @@ type LifeEvent: send =
     | Published(PublisherPost)
     | ServePrepared
     | StoreAccepted(Sender[()], bool)
+    | ArchivePolicyRequested(Box[ArchivePolicyRequest])
     | ReplacementFront(Socket)
     | Settled
     | HeadEnded(Result[Option[u64], StartError])

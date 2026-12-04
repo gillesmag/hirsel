@@ -420,6 +420,11 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                 accept_answer = Some(take done)
                 let _ = channel.try_send(head_to, HeadContinue)
             },
+            ArchivePolicyRequested(take request) => if awaiting_store && !place_stopping(phase) {
+                let _ = channel.try_send(head_to, ArchivePolicyCommand(take request))
+            } else {
+                let _ = channel.try_send(request.answer, Error("Store is not awaiting acceptance"))
+            },
             StageRequested(take asked) => {
                 staging = start_staging(take asked)
             },

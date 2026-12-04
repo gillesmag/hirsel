@@ -41,12 +41,16 @@ type ArchiveWriterGrant {
         Random) -> OpenStore waits,
 }
 
+type ArchivePolicyInstaller = fn(mut store.Db, store.ArchivePolicyDecisionProof) -> Result[
+    store.ArchivePolicyReceipt, store.Error] waits
+
 type ArchiveVerifier {
     requested: store.ArchiveOpen,
     reader: s3.Client,
     scratch: Dir,
     verify: fn(mut store.Db, mut s3.Client, store.ArchiveOpen, Dir) -> Result[
         store.ArchiveActivationReceipt, store.Error] waits,
+    install_policy: ArchivePolicyInstaller,
 }
 
 type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool, take Option[
@@ -217,6 +221,38 @@ fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress
     }
 }
 
+fn head_await_store_acceptance(mut db: store.Db, inbox: Receiver[HeadInput], to: Sender[LifeEvent],
+    take activated: LifeEvent, archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)]) ->
+    bool waits {
+    if let Error(_) = channel.send(to, take activated) {
+        return false
+    }
+    loop {
+        match channel.receive(inbox) {
+            Ok(HeadContinue) => return true,
+            Ok(ArchivePolicyCommand(take request)) => {
+                let outcome = install_open_archive_policy(mut db, archive, request.proof)
+                let _ = channel.try_send(request.answer, take outcome)
+            },
+            _ => return false,
+        }
+    }
+}
+
+fn install_open_archive_policy(mut db: store.Db, archive: Option[(store.ArchiveBinding,
+    ArchivePolicyInstaller)], proof: store.ArchivePolicyDecisionProof) -> Result[
+    store.ArchivePolicyReceipt, String] waits {
+    let Some((binding, install)) = archive else {
+        return Error("Store has no managed archive open")
+    }
+    let actual = store.identity(db)
+    if proof.decision.store_id != actual || !store.same_archive_lineage(binding,
+        proof.decision.binding, actual) {
+        return Error("Archive policy does not match the open Store")
+    }
+    Ok(install(mut db, proof) ?=> |take why| store.refusal_name(why))
+}
+
 fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[G, H, S,
     A]) -> () waits {
     let to = channel.sender(job.to)
@@ -359,7 +395,8 @@ fn connect_serving_archive(take grant: store.ServingArchiveGrant, scratch: Dir,
         "fleet_archive_write", requested, tasks, c, r)?
     Ok((ArchiveWriterGrant(grant: take grant, sink: take writer, open_dir: open_archived_directory),
         ArchiveVerifier(requested: take requested, reader: take reader, scratch,
-        verify: store.verify_serving_archive)))
+        verify: store.verify_serving_archive,
+        install_policy: store.install_serving_archive_policy)))
 }
 
 fn open_archived_directory(dir: Dir, take client: s3.Client, proof: store.ServingArchiveGrant,
@@ -696,13 +733,15 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
             return Error(Open(StoreMismatch(expected, actual)))
         }
     }
-    let archive_receipt = match take archive_reader {
-        None => None,
-        Some(ArchiveVerifier(requested: take requested_open, reader: take client, scratch,
-            verify)) => {
+    let (take archive_receipt, take archive_policy): (Option[store.ArchiveActivationReceipt],
+        Option[(store.ArchiveBinding, ArchivePolicyInstaller)]) = match take archive_reader {
+        None => (None, None),
+        Some(ArchiveVerifier(requested: take requested_open, reader: take client, scratch, verify,
+            install_policy)) => {
             let mut reader = take client
             match verify(mut db, mut reader, requested_open, scratch) {
-                Ok(take receipt) => Some(take receipt),
+                Ok(take receipt) => (Some(take receipt), Some((clone(requested_open.binding),
+                    install_policy))),
                 Error(take why) => {
                     let _ = close_store(take db)
                     return Error(Open(Store(take why)))
@@ -766,8 +805,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     } else {
         list.new()
     }
-    if !head_advance(to, inbox, Activated(clone(release), version, store.identity_words(db),
-        take read, take reported, take archive_receipt)) {
+    let activated = Activated(clone(release), version, store.identity_words(db), take read,
+        take reported, take archive_receipt)
+    if !head_await_store_acceptance(mut db, inbox, to, take activated, archive_policy) {
         close_store(take db) ?=> Open
         end_wake(take wake, migrated, false)
         return Ok(None)

@@ -441,6 +441,17 @@ fn host_reader(take reader: HostReader) -> () waits {
     let mut replace_front = false
     while let Some(take delivery) = read_next(mut input, maximum, replace_front) {
         let request = match take delivery {
+            HostFrame(HostArchivePolicy(take proof)) => {
+                let result = if accepted {
+                    Error("Store already accepted")
+                } else {
+                    host_archive_policy(life, take proof)
+                }
+                if let Error(_) = channel.send(answer, PlaceArchivePolicy(take result)) {
+                    return
+                }
+                continue
+            },
             HostFrame(take command) => take command,
             FrontRight(take stream) => {
                 if let Error(_) = channel.send(life, ReplacementFront(take stream)) {
@@ -514,6 +525,7 @@ fn host_reader(take reader: HostReader) -> () waits {
             HostStoreAccepted => continue,
             HostStoreAcceptedFront => continue,
             HostDrain => continue,
+            HostArchivePolicy(_) => continue,
             HostBackup(attempt) => host_backup(head, scratch, attempt),
             HostSnapshot => host_snapshot(head),
             HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
@@ -560,6 +572,19 @@ fn host_reader(take reader: HostReader) -> () waits {
     if lifecycle_stop {
         let _ = channel.send(life, StopRequested(LostStop))
     }
+}
+
+fn host_archive_policy(life: Sender[LifeEvent], take proof: store.ArchivePolicyDecisionProof) ->
+    Result[store.ArchivePolicyReceipt, String] waits {
+    let (answer, replies): (Sender[Result[store.ArchivePolicyReceipt, String]], Receiver[Result[
+        store.ArchivePolicyReceipt, String]]) = channel.new(1u64)
+    let asked = ArchivePolicyRequest(proof: take proof, answer: take answer)
+    if let Ok(()) = channel.send(life, ArchivePolicyRequested(box.new(take asked))) {
+        if let Ok(take response) = channel.receive(replies) {
+            return take response
+        }
+    }
+    Error("Store control closed")
 }
 
 fn finish_control(take host: HostControl, take report: HostReply) -> Result[(), StartError] waits {
@@ -723,6 +748,7 @@ pub type HostCommand: codec + send =
     | HostDrain
     | HostStoreAcceptedFront
     | HostRows(Bytes)
+    | HostArchivePolicy(store.ArchivePolicyDecisionProof)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -851,3 +877,4 @@ pub type HostReply: codec + send =
     | PlaceFlight(FlightSample)
     | PlaceCutover(Bytes, CutoverAnswer)
     | PlaceDrained
+    | PlaceArchivePolicy(Result[store.ArchivePolicyReceipt, String])
