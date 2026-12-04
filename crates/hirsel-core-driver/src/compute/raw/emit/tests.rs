@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn net_permits_connect_refuses_standalone_compute() {
+    let module = text::parse(
+        "core v1
+sig g0 = (u64, u8, u64, u64, u16) -> (u64, u8, u32, u64)
+inst n0 = tests@1/net/permits [] []
+fn f0 = n0 g0 {
+b0(v0: u64, v1: u8, v2: u64, v3: u64, v4: u16):
+ v5: u64, v6: u8, v7: u32, v8: u64 = call rt.net_permits_connect g0 (v0,v1,v2,v3,v4) fail b1
+ return v5,v6,v7,v8
+b1:
+ propagate
+}",
+    )
+    .unwrap();
+    wf::module(&module).unwrap();
+    let profile = ComputeProfile {
+        memory_pages: 4,
+        stack_bytes: 4096,
+        cleanup_bytes: 4096,
+    };
+    let frames = Frames::new(&module, profile).unwrap();
+    let err = program(
+        &module,
+        &[],
+        profile,
+        Boundary::Words,
+        &Revisions::new(),
+        &frames,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "unavailable compute host operation NetPermitsConnect"
+    );
+}
+
+#[test]
 fn closed_calls_and_drops_keep_only_unproved_status_branches() {
     let module = text::parse(include_str!("tests/status.core")).unwrap();
     let profile = ComputeProfile {

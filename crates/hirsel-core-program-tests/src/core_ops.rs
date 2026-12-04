@@ -642,3 +642,57 @@ fn secret_mac_authority_is_an_intersection() {
         "RFC 2202 SHA-1 cases"
     );
 }
+
+#[test]
+fn net_permits_connect_uses_live_static_rules() {
+    let source = r#"
+fn permits(n: Net, ip: Ip, port: u16) -> bool noalloc {
+    net.permits_connect(n, Addr(ip: ip, port: port))
+}
+
+fn query() -> bool {
+    let (root, _port) = provide.net(bytes 64)
+    let loopback = V4(127, 0, 0, 1)
+    let public = V4(8, 8, 8, 8)
+    let v6 = V6(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111)
+    let mut rules: List[Rule] = list.new()
+    list.push(mut rules, Rule(dir: Listen, prefix: loopback, bits: 32, ports: (80u16, 80u16), reach: Any))
+    list.push(mut rules, Rule(dir: Connect, prefix: V4(0, 0, 0, 0), bits: 0, ports: (80u16, 81u16), reach: Public))
+    list.push(mut rules, Rule(dir: Connect, prefix: v6, bits: 128, ports: (443u16, 443u16), reach: Any))
+    let narrowed = result.unwrap(net.narrow(root, rules))
+    let empty_rules: List[Rule] = list.new()
+    let empty = result.unwrap(net.narrow(root, empty_rules))
+
+    assert(permits(root, loopback, 80))
+    assert(!permits(narrowed, loopback, 80))
+    assert(permits(narrowed, public, 80))
+    assert(permits(narrowed, public, 81))
+    assert(!permits(narrowed, public, 82))
+    assert(permits(narrowed, v6, 443))
+    assert(!permits(narrowed, V6(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1112), 443))
+    assert(!permits(root, V6(0, 0, 0, 0, 0, 0xffff, 0x0808, 0x0808), 80))
+    assert(!permits(root, V6(0xfe80, 0, 0, 0, 0, 0, 0, 1), 80))
+    assert(!permits(root, V4(0, 0, 0, 0), 80))
+    assert(!permits(empty, public, 80))
+
+    let counts = net.denials(root)
+    counts.not_public == 0 && counts.own_address == 0 && counts.missing_rule == 0
+}
+
+fn retired() -> bool {
+    let n = result.unwrap(bound bytes 1024 {
+        let (root, _port) = provide.net(bytes 64)
+        root
+    })
+    permits(n, V4(127, 0, 0, 1), 80)
+}
+"#;
+    let (module, functions) = crate::SourceProgram::lower(source, None);
+    let query = eval::run(&module, functions["query"], &[], 4096);
+    assert_eq!(query.outcome, eval::Outcome::Returned(vec![1]));
+    let retired = eval::run(&module, functions["retired"], &[], 4096);
+    assert_eq!(
+        retired.outcome,
+        eval::Outcome::Failed(vec!["Bounds".into()])
+    );
+}

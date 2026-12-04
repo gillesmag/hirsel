@@ -129,6 +129,19 @@ pub(super) fn config() -> Config {
     }
 }
 
+#[test]
+fn net_permits_connect_import_refuses_a_no_host_loader() {
+    let row = hirsel_mod::row("hirsel_core_net_permits_connect").unwrap();
+    let mut module = image(2000);
+    module.imports[0] = Import::Row(row);
+    let loader = Loader::new(config()).unwrap();
+    assert_eq!(
+        load(&loader, &module.encode()).err(),
+        Some(Refusal::Import(row))
+    );
+    assert_eq!(loader.installed(), 0);
+}
+
 /// Whether the law owner refuses the next image.
 static REFUSES_OWNER: AtomicBool = AtomicBool::new(false);
 
