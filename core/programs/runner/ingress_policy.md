@@ -11,7 +11,10 @@ mapped IPv6 addresses share their IPv4 key. IPv6 spelling follows RFC 5952.
 Canonical address parsing uses inline storage. Configure CIDRs with
 `std.net.parse_unmapped_prefix` to represent mapped IPv6 CIDRs as IPv4.
 
-`policy(take prefixes, header)` supplies this resolver to `std.http`. The server applies
+`policy(take prefixes, header, pre_head_max)` supplies this resolver to `std.http`. With
+`Some(n)`, at most `n` sockets from trusted peers wait for their first head without a source
+key, and the first head always claims its source slot, even when it names the peer itself.
+`None` charges each trusted socket to its peer until the first head. The server applies
 it to each request head and updates the per-source reservation before it runs
 the handler. Runner also applies `source_for_head` with `ForwardedFor` to WebSocket upgrade heads
 before accepting an upgraded connection.

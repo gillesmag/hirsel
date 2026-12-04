@@ -156,7 +156,7 @@ fn ingress_keepalive_and_mapped_prefix(n: Net, c: Clock, tasks: Tasks) -> bool w
             std.http.serve(take ingress, time, group, http_law_log(), take config, take built, ()))
     }
     let intake: std.http.Ingress = Listeners(take listeners,
-        ingress_policy.policy(take trusted, ForwardedFor))
+        ingress_policy.policy(take trusted, ForwardedFor, None))
     let server = task.spawn(tasks, bytes 262144,
         (take intake, take cfg, result.unwrap(std.router.build(take routes)), c, tasks), serve)
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 1000))
@@ -282,8 +282,14 @@ fn fly_value(extra: String, trusted: List[std.net.Prefix]) -> (u16, u64, u64) {
     source_value(ingress_request(extra), std.net.LOCALHOST_V4, trusted, FlyClientIp)
 }
 
-fn serve_fly(n: Net, c: Clock, tasks: Tasks, take trusted: List[std.net.Prefix]) -> (Task[()],
-    Addr) waits {
+fn ok_routes() -> std.router.Builder[()] {
+    let mut routes: std.router.Builder[()] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/ok", std.router.raw(ingress_ok)))
+    take routes
+}
+
+fn serve_fly(n: Net, c: Clock, tasks: Tasks, take trusted: List[std.net.Prefix],
+    pre_head_max: Option[u64], take routes: std.router.Builder[()]) -> (Task[()], Addr) waits {
     let mut cfg = std.http.defaults()
     cfg.sockets_max = 8
     cfg.http_max = 8
@@ -296,11 +302,11 @@ fn serve_fly(n: Net, c: Clock, tasks: Tasks, take trusted: List[std.net.Prefix])
     cfg.refuse_max = 0
     cfg.handler_bytes = 4096
     cfg.drain_max = 16
+    cfg.upgrades_max = 4
+    cfg.state_max = 64
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    let mut routes: std.router.Builder[()] = std.router.builder()
-    result.unwrap(std.router.add(mut routes, "GET", "/ok", std.router.raw(ingress_ok)))
     let serve = fn(take job: (std.http.Ingress, std.http.Config, std.router.Router[()], Clock,
         Tasks)) waits {
         let (take ingress, take config, take built, time, group) = take job
@@ -308,8 +314,8 @@ fn serve_fly(n: Net, c: Clock, tasks: Tasks, take trusted: List[std.net.Prefix])
             std.http.serve(take ingress, time, group, http_law_log(), take config, take built, ()))
     }
     let intake: std.http.Ingress = Listeners(take listeners,
-        ingress_policy.policy(take trusted, FlyClientIp))
-    let server = task.spawn(tasks, bytes 262144,
+        ingress_policy.policy(take trusted, FlyClientIp, pre_head_max))
+    let server = task.spawn(tasks, bytes 1048576,
         (take intake, take cfg, result.unwrap(std.router.build(take routes)), c, tasks), serve)
     (take server, addr)
 }
@@ -325,7 +331,7 @@ fn ingress_fly_listener(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000))
     let mut trusted: List[std.net.Prefix] = list.with_capacity(1)
     list.push(mut trusted, option.unwrap(std.net.prefix(std.net.LOCALHOST_V4, 32)))
-    let (take server, addr) = serve_fly(n, c, tasks, take trusted)
+    let (take server, addr) = serve_fly(n, c, tasks, take trusted, None, ok_routes())
     // ingress_ok answers 204 only while peer_ip is still the loopback transport peer.
     let (take r_a, take w_a) = std.net.split(result.unwrap(host.connect(n, addr, until)))
     let mut in_a = take r_a
@@ -372,7 +378,7 @@ fn ingress_fly_listener(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     // An untrusted peer's Fly-Client-IP is ignored: both sockets charge 127.0.0.1.
     let mut elsewhere: List[std.net.Prefix] = list.with_capacity(1)
     list.push(mut elsewhere, option.unwrap(std.net.prefix(V4(10, 0, 0, 0), 8)))
-    let (take spoofed, spoof_addr) = serve_fly(n, c, tasks, take elsewhere)
+    let (take spoofed, spoof_addr) = serve_fly(n, c, tasks, take elsewhere, None, ok_routes())
     let (take r_s, take w_s) = std.net.split(result.unwrap(host.connect(n, spoof_addr, until)))
     let mut in_s = take r_s
     let mut out_s = take w_s
@@ -396,6 +402,189 @@ fn http_ingress_fly_client_ip(tasks: Tasks) -> Result[(), u64] waits {
     let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
     let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
     let passed = ingress_fly_listener(n, time, tasks)
+    result.unwrap(task.join(take link))
+    result.unwrap(task.join(take ticker))
+    assert(passed)
+    Ok(())
+}
+
+fn fly_split(n: Net, addr: Addr, until: Until) -> (ReadHalf, WriteHalf) waits {
+    std.net.split(result.unwrap(host.connect(n, addr, until)))
+}
+
+fn fly_once(n: Net, addr: Addr, request: Bytes, until: Until) -> (u16, bool) waits {
+    let (take r, take w) = fly_split(n, addr, until)
+    let mut input = take r
+    let mut output = take w
+    keepalive_status(mut output, mut input, request, until)
+}
+
+fn ingress_pre_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000))
+    let mut trusted: List[std.net.Prefix] = list.with_capacity(1)
+    list.push(mut trusted, option.unwrap(std.net.prefix(std.net.LOCALHOST_V4, 32)))
+    let (take server, addr) = serve_fly(n, c, tasks, take trusted, Some(2u64), ok_routes())
+    // Two proxy sockets wait before any head; a third exceeds the pre-head bound.
+    let (take r_a, take w_a) = fly_split(n, addr, until)
+    let mut in_a = take r_a
+    let mut out_a = take w_a
+    let (take r_b, take w_b) = fly_split(n, addr, until)
+    let mut in_b = take r_b
+    let mut out_b = take w_b
+    let excess = fly_once(n, addr, fly_get("192.0.2.9"), until)
+    // A's first head moves its slot to its Fly source while B still waits, which
+    // reclaims a pre-head slot for D; D's head names A's source and is over quota.
+    let a_first = keepalive_status(mut out_a, mut in_a, fly_get("192.0.2.1"), until)
+    let over = fly_once(n, addr, fly_get("192.0.2.1"), until)
+    let b_first = keepalive_status(mut out_b, mut in_b, fly_get("192.0.2.2"), until)
+    // The first head claims its source even when it names the proxy's own address.
+    let (take r_e, take w_e) = fly_split(n, addr, until)
+    let mut in_e = take r_e
+    let mut out_e = take w_e
+    let e_first = keepalive_status(mut out_e, mut in_e, fly_get("127.0.0.1"), until)
+    let same_as_peer = fly_once(n, addr, fly_get("127.0.0.1"), until)
+    // A keep-alive head rekeys A's slot, which frees 192.0.2.1 for B.
+    let a_rekey = keepalive_status(mut out_a, mut in_a, fly_get("192.0.2.3"), until)
+    let b_rekey = keepalive_status(mut out_b, mut in_b, fly_get("192.0.2.1"), until)
+    let _ = task.cancel_join(take server)
+    if excess != (0u16, false) || a_first != (204u16, true) || over != (503u16, true) || b_first !=
+        (204u16, true) || e_first != (204u16, true) || same_as_peer != (503u16, true) || a_rekey !=
+        (204u16, true) || b_rekey != (204u16, true) {
+        return false
+    }
+    // The bound applies only to trusted peers: an untrusted peer is charged at accept.
+    let mut elsewhere: List[std.net.Prefix] = list.with_capacity(1)
+    list.push(mut elsewhere, option.unwrap(std.net.prefix(V4(10, 0, 0, 0), 8)))
+    let (take spoofed, spoof_addr) = serve_fly(n, c, tasks, take elsewhere, Some(2u64), ok_routes())
+    let (take r_s, take w_s) = fly_split(n, spoof_addr, until)
+    let mut in_s = take r_s
+    let mut out_s = take w_s
+    let first = keepalive_status(mut out_s, mut in_s, fly_get("192.0.2.1"), until)
+    let second = fly_once(n, spoof_addr, fly_get("192.0.2.2"), until)
+    let _ = task.cancel_join(take spoofed)
+    first == (204u16, true) && second == (0u16, false)
+}
+
+// 30252 + Compiler 14034: trusted sockets before any head share the pre-head bound,
+// attribution reclaims the slot, and the first head always claims its source.
+@test
+fn http_ingress_trusted_pre_head(tasks: Tasks) -> Result[(), u64] waits {
+    let (take world, time) = std.sim.world.new(1, 0, 0)
+    let (n, take port) = provide.net(bytes 65536)
+    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
+    let passed = ingress_pre_head(n, time, tasks)
+    result.unwrap(task.join(take link))
+    result.unwrap(task.join(take ticker))
+    assert(passed)
+    Ok(())
+}
+
+// Answers "ok" once the upgraded peer sends "xyz".
+fn fly_echo(take handover: std.upgrade.Taken) waits {
+    let started: Result[std.upgrade.Started[u64], std.upgrade.StartError] = std.upgrade.start(
+        take handover)
+    let mut session = match take started {
+        Ok(take session) => take session,
+        Error(_) => return,
+    }
+    if session.argument != 7u64 || !std.upgrade.established(mut session.socket) {
+        return
+    }
+    let mut incoming: Bytes = list.with_capacity(3)
+    let until = At(session.clock, std.clock.deadline_after_ms(host.mono_ns(session.clock), 2000))
+    while list.len(incoming) < 3u64 {
+        match std.upgrade.read(mut session.socket, mut incoming, until) {
+            Ok(0) => return,
+            Ok(_) => {},
+            Error(_) => return,
+        }
+    }
+    if incoming == b"xyz" {
+        let _ = std.upgrade.write(mut session.socket, b"ok", until)
+    }
+}
+
+// A plain GET on the upgrade route answers 204, so a leaked route or source claim shows as 503.
+fn fly_upgrade_route(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    _state: ()) -> Result[std.http.Outcome, std.http.HandlerError] {
+    if std.http.peer_ip(req) != std.net.LOCALHOST_V4 {
+        return std.http.empty_reply(500, false)
+    }
+    if option.is_none(std.http.field(req, b"upgrade")) {
+        return std.http.empty_reply(204, false)
+    }
+    Ok(Upgrade(std.upgrade.spec(req, "echo", 4096, std.upgrade.encoded(req, 7u64, fly_echo)?)?))
+}
+
+fn fly_upgrade(ip: String) -> Bytes {
+    let mut request = string.from(
+        "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\nFly-Client-IP: ")
+    string.push(mut request, ip)
+    string.push(mut request, "\r\n\r\n")
+    clone(string.as_bytes(request))
+}
+
+fn fly_plain(ip: String) -> Bytes {
+    let mut request = string.from("GET /echo HTTP/1.1\r\nHost: a\r\nFly-Client-IP: ")
+    string.push(mut request, ip)
+    string.push(mut request, "\r\n\r\n")
+    clone(string.as_bytes(request))
+}
+
+fn ingress_upgrade_budgets(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000))
+    let mut routes = ok_routes()
+    result.unwrap(std.router.add(mut routes, "GET", "/echo", std.router.Route(
+        handler: fly_upgrade_route, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
+        steps: None)))
+    if !std.router.set_admission(mut routes, "GET", "/echo",
+        std.router.RouteAdmission(requests_max: Some(2u64), upgrades_max: Some(1u64))) {
+        return false
+    }
+    let mut trusted: List[std.net.Prefix] = list.with_capacity(1)
+    list.push(mut trusted, option.unwrap(std.net.prefix(std.net.LOCALHOST_V4, 32)))
+    let (take server, addr) = serve_fly(n, c, tasks, take trusted, Some(4u64), take routes)
+    // U1 holds the route's only upgrade. U2 passes the request claim and its promotion
+    // is refused, so its source slot and request claim must both return.
+    let (take r_1, take w_1) = fly_split(n, addr, until)
+    let mut in_1 = take r_1
+    let mut out_1 = take w_1
+    let upgraded = keepalive_status(mut out_1, mut in_1, fly_upgrade("192.0.2.1"), until)
+    let refused = fly_once(n, addr, fly_upgrade("192.0.2.2"), until)
+    host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 6))
+    let returned = fly_once(n, addr, fly_plain("192.0.2.2"), until)
+    // U1's session completes, releasing its upgrade, request claim and source.
+    let mut echoed: Bytes = list.with_capacity(16)
+    let ended = match host.send_pair(mut out_1, b"xyz", b"", until) {
+        Ok(3) => {
+            loop {
+                match host.recv_bounded(mut in_1, mut echoed, 16, until) {
+                    Ok(0) => break,
+                    Ok(_) => {},
+                    Error(_) => break,
+                }
+            }
+            echoed == b"ok"
+        },
+        _ => false,
+    }
+    host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 6))
+    let again = fly_once(n, addr, fly_upgrade("192.0.2.1"), until)
+    let _ = task.cancel_join(take server)
+    upgraded == (101u16, true) && refused == (503u16, true) && returned == (204u16, true) &&
+        ended && again == (101u16, true)
+}
+
+// 30252 + Compiler 14034: a route upgrade budget through the Fly policy. A refused
+// promotion returns its source slot and request claim; a completed upgrade returns all three.
+@test
+fn http_ingress_upgrade_budgets(tasks: Tasks) -> Result[(), u64] waits {
+    let (take world, time) = std.sim.world.new(1, 0, 0)
+    let (n, take port) = provide.net(bytes 65536)
+    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
+    let passed = ingress_upgrade_budgets(n, time, tasks)
     result.unwrap(task.join(take link))
     result.unwrap(task.join(take ticker))
     assert(passed)

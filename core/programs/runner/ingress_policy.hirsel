@@ -1,9 +1,10 @@
 /// The one request field a trusted peer uses to name the source.
 pub type SourceHeader: send = ForwardedFor | FlyClientIp
 
-// Only a trusted peer can name a request's source.
-pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader) -> Option[Arc[
-    std.http.SourcePolicy]] {
+// Only a trusted peer can name a request's source. `pre_head_max` bounds trusted sockets
+// that have not yet sent their first head; None charges each such socket to its peer.
+pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader, pre_head_max: Option[
+    u64]) -> Option[Arc[std.http.SourcePolicy]] {
     if list.len(prefixes) == 0 {
         return None
     }
@@ -13,7 +14,7 @@ pub fn policy(take prefixes: List[std.net.Prefix], header: SourceHeader) -> Opti
         FlyClientIp => fly_client_head,
     }
     Some(arc.new(
-        std.http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: None, resolve)))
+        std.http.SourcePolicy(prefixes: take prefixes, trusted_pre_head_max: pre_head_max, resolve)))
 }
 
 fn forwarded_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) ->
