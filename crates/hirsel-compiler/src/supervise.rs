@@ -200,7 +200,7 @@ pub(crate) fn run(
     let mut diagnostics =
         Output::new(child.stderr.take(), diagnostics_limit).map_err(unavailable)?;
     let abort = AtomicBool::new(false);
-    let status = thread::scope(|scope| {
+    let status = thread::scope(|scope| -> Result<_, Refusal> {
         let abort = &abort;
         let writer = stdin
             .map(|pipe| {
@@ -212,7 +212,11 @@ pub(crate) fn run(
                     };
                     let mut buffered =
                         BufWriter::with_capacity(64 << 10, &mut pipe as &mut dyn Write);
-                    let _ = write(&mut buffered).and_then(|()| buffered.flush());
+                    let result = write(&mut buffered).and_then(|()| buffered.flush());
+                    // Dropping BufWriter would retry sending pending bytes after
+                    // an input error, even if those bytes failed verification.
+                    let _ = buffered.into_parts();
+                    result
                 })
             })
             .transpose()
@@ -242,7 +246,18 @@ pub(crate) fn run(
             }
         })();
         abort.store(true, Ordering::Release);
-        result
+        let status = result?;
+        if let Some(writer) = writer {
+            let written = writer
+                .join()
+                .map_err(|_| Refusal::Internal("worker input producer panicked".into()))?;
+            // A worker can refuse before it has consumed its input. Preserve
+            // its status in that case, even if closing stdin broke the pipe.
+            if status.success() {
+                written.map_err(|error| unavailable(format!("worker input: {error}")))?;
+            }
+        }
+        Ok(status)
     })?;
     Ok(Reply {
         status,

@@ -1,6 +1,62 @@
 use super::*;
 
 #[test]
+fn worker_success_requires_complete_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = r#"if IFS= read -r line; then printf '%s' "$line" >&2; fi"#;
+    let pending = b"pending\n";
+    let large = [0; 128 << 10];
+    for (script, input, source_error, expected) in [
+        (
+            format!("{lines}; exit 0"),
+            pending.as_slice(),
+            false,
+            Some((0, "pending")),
+        ),
+        (format!("{lines}; exit 0"), pending.as_slice(), true, None),
+        (
+            format!("{lines}; exit 2"),
+            pending.as_slice(),
+            true,
+            Some((2, "")),
+        ),
+        (
+            "exec 0<&-; printf 'early refusal' >&2; exit 2".into(),
+            large.as_slice(),
+            false,
+            Some((2, "early refusal")),
+        ),
+    ] {
+        let compiler = service(dir.path(), &script, caps(), 1, 0);
+        let reply = worker::run_module(
+            &compiler,
+            input.len() as u64,
+            &AtomicBool::new(false),
+            "ignored",
+            caps(),
+            caps().diagnostics_bytes,
+            |out| {
+                out.write_all(input)?;
+                if source_error {
+                    return Err(std::io::Error::other("staged input failed"));
+                }
+                Ok(())
+            },
+        );
+        if let Some((exit, diagnostics)) = expected {
+            let reply = reply.unwrap();
+            assert_eq!(reply.status.code(), Some(exit));
+            assert_eq!(reply.diagnostics, diagnostics.as_bytes());
+        } else {
+            assert!(matches!(reply, Err(Refusal::Unavailable(reason))
+                if reason == "worker input: staged input failed"));
+        }
+        assert!(compiler.seat(input.len() as u64).is_ok());
+        assert_scratch_empty(&compiler.scratch);
+    }
+}
+
+#[test]
 fn wall_deadline_covers_inherited_pipes_after_the_worker_exits() {
     for (publication, fd) in [(false, 2), (true, 0), (true, 1), (true, 2)] {
         let dir = tempfile::tempdir().unwrap();
