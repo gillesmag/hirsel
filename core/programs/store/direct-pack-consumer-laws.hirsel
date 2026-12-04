@@ -244,14 +244,15 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         _ => fail("missing retained pack lost its corruption witness"),
     }
     let _ = failure_result_from_rep(manifest.disk_remove_optional(src, path))?
-    let (_, before_gap) = preview_head(mut sink, id, due)?
-    match history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due) {
-        Error(Lost) => (),
-        _ => fail("budget gap masked a promised missing pack"),
+    let (take before_gap, before_tag) = preview_head(mut sink, id, due)?
+    match failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due)) {
+        Error(Corrupt(Fault(file: name, offset: 0, why: Absent))) if name == path => (),
+        _ => fail("missing in-floor source segment did not report Corrupt(Absent)"),
     }
-    let (_, after_gap) = preview_head(mut sink, id, due)?
-    if before_gap != after_gap {
-        fail("damaged promise changed the head")
+    let (_, after_absence) = preview_head(mut sink, id, due)?
+    if before_tag != after_absence {
+        fail("in-floor source damage changed the archive head")
     }
     let ro = match open_copied(target, c, stamp.attempt, archive_hold_options(false), false) {
         Ok(take restored) => take restored,
@@ -262,7 +263,42 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         bytes_in)) {
         fail("backup depended on source pack")
     }
-    close_follower_service(take service)
+    drop(take f)
+    close_follower_service(take service)?
+    // Put the source back so the writer can replay it and publish a real release.
+    failure_result_from_rep(manifest.disk_write_synced(src, path, log))?
+    failure_result_from_rep(manifest.disk_write_synced(src, pack, wire))?
+    let mut released = open_directory_bound_funded(tasks, src, c, r, archive_hold_options(false),
+        42, Some(0u64))?
+    let ticket = checkpoint(mut released)?
+    durable(mut released, ticket)?
+    close(take released)?
+    let (_, _, take selected) = failure_result_from_rep(capture.read_only_manifest(src))?
+    if selected.prev_first <= seq || archive_hold_exists(src, path)? {
+        fail("budget cut did not durably release the successor segment")
+    }
+    // The same missing source segment now has a release witness. Its archived
+    // journal-only pack is still owed at the earlier, published boundary.
+    match failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due)) {
+        Error(Lost) => (),
+        Error(Corrupt(Fault(file: name, ..))) if name == dst => (),
+        _ => fail("budget gap masked a promised missing pack"),
+    }
+    let (_, after_damage) = preview_head(mut sink, id, due)?
+    if before_tag != after_damage {
+        fail("damaged promise changed the head")
+    }
+    let (take repaired, _) = s3.store(mut sink, dst, take wire, due)
+    let _ = repaired ?=> Remote
+    let step = failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due))?
+    let (take gap, _) = preview_head(mut sink, id, due)?
+    if !step.gap_committed || !gap.open_gap || gap.through != before_gap.through || gap.rev !=
+        before_gap.rev + 1 || !gap.intervals[list.len(gap.intervals) - 1].closed_by_gap {
+        fail("intact archive did not publish a Gap at the released segment")
+    }
+    Ok(())
 }
 
 @test
