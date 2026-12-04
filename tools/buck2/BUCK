@@ -344,6 +344,7 @@ platform(
 
 export_file(name = "test_launcher.sh", src = "test_launcher.sh", visibility = ["PUBLIC"])
 export_file(name = "test_report.py", visibility = ["PUBLIC"])
+export_file(name = "test_supervisor.py", visibility = ["PUBLIC"])
 export_file(name = "test_executor.py", visibility = ["PUBLIC"])
 export_file(name = "runtime_parts.py", src = "runtime_parts.py", visibility = ["PUBLIC"])
 export_file(name = "runner_gates.py", mode = "reference", visibility = ["PUBLIC"])

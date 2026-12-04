@@ -449,6 +449,7 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
          files_env={"HIRSEL_TEST_LAUNCHER": "//tools/buck2:test_launcher.sh",
                     "HIRSEL_SCRATCH_OWNER": "//tools/buck2:scratch.py",
                     "HIRSEL_TEST_REPORTER": "//tools/buck2:test_report.py",
+                    "HIRSEL_TEST_SUPERVISOR": "//tools/buck2:test_supervisor.py",
                     "HIRSEL_TEST_EXECUTOR": "//tools/buck2:test_executor.py",
                     "HIRSEL_TEST_REPORT_FIXTURE": "//:test-report-fixture-harness",
                     "HIRSEL_TEST_NATIVE_ENVIRONMENT": "//tools/buck2/native-toolchain:environment.tsv",
