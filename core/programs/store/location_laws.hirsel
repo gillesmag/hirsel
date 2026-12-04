@@ -375,9 +375,8 @@ fn law_same_pack(a: pages.PagePack, b: pages.PagePack) -> bool {
         b.payload_bytes && a.index == b.index
 }
 
-fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocationGraph,
+fn law_parse_locations(d: Dir, raw: Bytes, expected_fence: Option[u32]) -> Result[LawLocationGraph,
     Error] waits {
-    let raw = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     let manifest_kind: u16 = list.word_le(raw, 72)
     let payload_end = format.read_le(raw, 76, 4) + 88
     if manifest_kind != 0x0031 || payload_end > list.len(raw) {
@@ -491,7 +490,9 @@ fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocatio
 
 fn law_compare_locations(db: Db) -> Result[LawLocationGraph, Error] waits {
     let disk = disk_state(db)
-    let oracle = law_parse_locations(log_directory(db)?, Some(0u32))?
+    let d = log_directory(db)?
+    let raw = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
+    let oracle = law_parse_locations(d, raw, Some(0u32))?
     let known = manifest.pack_locations(disk.packs)
     if manifest.disk_index_len(known.frames) != map.len(oracle.frames) || manifest.disk_index_len(
         known.packs) != map.len(oracle.packs) {

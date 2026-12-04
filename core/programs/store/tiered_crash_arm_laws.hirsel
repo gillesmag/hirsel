@@ -316,7 +316,6 @@ fn residency_checkpoint_walk(report: s3.sim.Report, store: Bytes, d: Dir, entry:
     let mark = 128u64
     let record = residency_wire_object(report, store, residency_wire_ref(entry, mark, true), prefix,
         "m-", 1)
-    failure_result_from_rep(manifest.write_manifest_slots_synced(d, record))?
     let mark_width = format.read_le(entry, 116, 4)
     if mark_width != 85 + 32 * format.read_le(entry, mark + 41, 4) || entry[mark + 40] > 3 {
         fail("invalid retained MARK or locator depth")
@@ -324,7 +323,7 @@ fn residency_checkpoint_walk(report: s3.sim.Report, store: Bytes, d: Dir, entry:
     let mut located: List[u64] = list.new()
     residency_locator_walk(report, store, d, entry, mark + mark_width, entry[mark + 40], prefix,
         mut located)?
-    let graph = law_parse_locations(d, expected_fence)?
+    let graph = law_parse_locations(d, record, expected_fence)?
     if list.len(located) != map.len(graph.packs) {
         fail("the locator and the MANIFEST name different pack sets")
     }
