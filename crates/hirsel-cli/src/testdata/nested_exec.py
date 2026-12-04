@@ -10,7 +10,8 @@ import sys
 
 cli = Path(sys.argv[1]).resolve()
 root = Path.cwd()
-env = dict(os.environ, XDG_CACHE_HOME=str(root / "cache"))
+paths = {"XDG_CACHE_HOME": str(root / "cache"), "XDG_STATE_HOME": str(root / "state")}
+env = dict(os.environ, **paths)
 with socket.socket() as listener:
     listener.bind(("127.0.0.1", 0))
     listener.listen()
@@ -32,11 +33,12 @@ with socket.socket() as listener:
     args = ["run", str(leaf), "--grant", grant, "--store", str(root / "store")]
     push_args = "\n".join(f"        list.push(mut args, b{json.dumps(arg)})" for arg in args)
     forms = ", ".join(f"Lit({json.dumps(arg)})" for arg in args)
+    fixed_env = ", ".join(f"({json.dumps(key)}, Fixed({json.dumps(value)}))" for key, value in paths.items())
     policy = root / "exec.hcfg"
     path = json.dumps(str(cli))
     digest = hashlib.sha256(cli.read_bytes()).hexdigest()
     policy.write_text(f'''exec_v1.Policy(profiles: [("cli", Profile(image: {path}, sha256: "{digest}",
-        argv0: "hirsel", args: [[{forms}]], env: [("XDG_CACHE_HOME", Fixed({json.dumps(env["XDG_CACHE_HOME"])}))], dirs: [("work", {json.dumps(str(root))})]))])''')
+        argv0: "hirsel", args: [[{forms}]], env: [{fixed_env}], dirs: [("work", {json.dumps(str(root))})]))])''')
     caller = root / "caller"
     caller.mkdir()
     (caller / "main.hirsel").write_text(f'''pub fn main(e: Exec) -> Result[(), Exit] waits {{
