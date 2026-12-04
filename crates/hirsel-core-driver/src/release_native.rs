@@ -13,6 +13,8 @@
 use super::*;
 #[path = "release_partitioning.rs"]
 mod partitioning;
+#[path = "release_native/parts.rs"]
+mod parts;
 use super::{recipe_build::Unit, std_release::StdSide};
 use hirsel_core_ir::{Callee, FuncId, RtOp};
 #[cfg(test)]
@@ -20,6 +22,11 @@ pub(crate) use partitioning::{
     PARTITION_PEAK, RELEASE_BUDGET, RELEASE_JOBS, RELEASE_LOWERED, RELEASE_PARTITION, RELEASE_PEAK,
 };
 use partitioning::{partition_bound, partition_workers};
+#[cfg(test)]
+use parts::PARTS_SCHEMA;
+#[cfg(test)]
+pub(super) use parts::TAIL_FIXTURES;
+use parts::{Generation, Held, Joined, Parts, load_parts};
 use serde::{Deserialize, Serialize};
 
 /// The release unit's key: its inputs and the role facts each unit consumed.
@@ -58,147 +65,6 @@ fn unit_key(
     ))
 }
 
-/// A part's key: the compiler, libLLVM and target
-/// (`generator`), the target machine's settings as libLLVM states them
-/// (`machine`: CPU, features, relocation and code model, codegen options), and
-/// the part's key (`ir`: what its bitcode records), which is all a part's
-/// object is a function of. A coverage part also takes its unit's map
-/// fragment (`coverage`), which the shared store keeps with the object: the
-/// bitcode names only the record ids, not the places a fragment gives its
-/// sites, so an edit can move a place and keep the part's bitcode.
-fn part_key(
-    generator: &impl serde::Serialize,
-    machine: &str,
-    ir: &[u8; 32],
-    coverage: Option<ContentHash>,
-) -> io::Result<ContentHash> {
-    let part = (generator, machine, ContentHash(*ir));
-    match coverage {
-        None => crate::native::key("hirsel.core-release-part.v3", &part),
-        Some(fragment) => crate::native::key("hirsel.core-release-part.v3", &(part, fragment)),
-    }
-}
-
-/// A release tail's key: the compiler, libLLVM and target
-/// (`generator`), the machine text and the linkage the definition's part
-/// does not keep (`key`), and the key of the part at the cut (`ir`), which is
-/// all the tail's output is a function of.
-fn tail_key(
-    generator: &impl serde::Serialize,
-    key: &[u8],
-    ir: &[u8; 32],
-) -> io::Result<ContentHash> {
-    crate::native::key(
-        "hirsel.core-release-tail.v3",
-        &(generator, ContentHash::of_bytes(key), ContentHash(*ir)),
-    )
-}
-
-/// What the content store holds for a release program: each part's
-/// object and each definition's release tail. A store error stops the
-/// program after generation; until then nothing more is loaded or kept.
-struct SharedParts<'a, G> {
-    generator: &'a G,
-    /// The digest of a coverage unit's map fragment ([`part_key`]).
-    coverage: Option<ContentHash>,
-    shared: &'a Store,
-    /// The remote cache a part this host lacks is read from.
-    remote: Option<&'a crate::store::remote::Remote>,
-    parts: &'a mut Vec<ContentHash>,
-    held: &'a mut Vec<Held>,
-    failure: &'a mut Option<io::Error>,
-}
-
-#[cfg(test)]
-pub(super) struct TailFixture {
-    pub key: Vec<u8>,
-    pub ir: [u8; 32],
-    pub input: Vec<u8>,
-    pub cached: Vec<u8>,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    pub(super) static TAIL_FIXTURES: std::cell::RefCell<Option<Vec<TailFixture>>> = const { std::cell::RefCell::new(None) };
-}
-
-impl<G: serde::Serialize> hirsel_llvm_lazy::Held for SharedParts<'_, G> {
-    fn part(&mut self, _: &str, machine: &str, ir: &[u8; 32]) -> bool {
-        let loaded = part_key(self.generator, machine, ir, self.coverage).and_then(|key| {
-            self.parts.push(key);
-            let local = crate::native_object::load(self.shared, key)?;
-            let loaded = match (local, self.remote) {
-                (None, Some(remote)) => remote.object(self.shared, key)?,
-                (local, _) => local,
-            };
-            Ok(loaded.map(|loaded| (key, loaded)))
-        });
-        match loaded {
-            Ok(Some((key, (bare, object)))) => {
-                self.held.push((key, bare, object, false));
-                true
-            }
-            Ok(None) => false,
-            Err(error) => {
-                self.failure.get_or_insert(error);
-                true
-            }
-        }
-    }
-
-    fn tail(&mut self, key: &[u8], ir: &[u8; 32]) -> Option<Vec<u8>> {
-        if self.failure.is_some() {
-            return None;
-        }
-        tail_key(self.generator, key, ir)
-            .and_then(|key| self.shared.get(key))
-            .unwrap_or_else(|error| {
-                self.failure.get_or_insert(error);
-                None
-            })
-    }
-
-    fn keep_tail(&mut self, key: &[u8], ir: &[u8; 32], input: &[u8], tail: &[u8]) {
-        if self.failure.is_some() {
-            return;
-        }
-        #[cfg(test)]
-        TAIL_FIXTURES.with(|fixtures| {
-            if let Some(fixtures) = fixtures.borrow_mut().as_mut() {
-                fixtures.push(TailFixture {
-                    key: key.to_vec(),
-                    ir: *ir,
-                    input: input.to_vec(),
-                    cached: tail.to_vec(),
-                });
-            }
-        });
-        if let Err(error) =
-            tail_key(self.generator, key, ir).and_then(|key| self.shared.put_keyed(key, tail))
-        {
-            self.failure.get_or_insert(error);
-        }
-    }
-
-    /// A test that collects tail fixtures replays each tail from its input.
-    #[cfg(test)]
-    fn witness(&self) -> bool {
-        TAIL_FIXTURES.with(|fixtures| fixtures.borrow().is_some())
-    }
-}
-
-/// The release unit's record: its parts' keys in link order. A program whose
-/// module cannot be cut is one part.
-#[derive(Serialize, Deserialize)]
-struct Parts {
-    schema: u32,
-    parts: Vec<ContentHash>,
-    sites: Vec<hirsel_core_ir::source::ReleaseSite>,
-    debug_sites: Vec<hirsel_core_ir::source::ReleaseSite>,
-    remarks: Vec<hirsel_core_ir::source::CodegenRemark>,
-}
-const PARTS_SCHEMA: u32 = 7;
-
 /// The checked release unit selected by a publication's code-generation inputs.
 /// Link-only settings (including the standalone Place allowance) do not change it.
 #[derive(Serialize, Deserialize)]
@@ -209,160 +75,6 @@ struct ReleaseUnit {
     private_variants: usize,
 }
 
-type Held = (
-    ContentHash,
-    crate::store::Bare,
-    hirsel_core_ir::source::NativeObject,
-    bool,
-);
-
-/// Where a release program's parts are generated and kept.
-struct Generation<'a, G> {
-    generator: &'a G,
-    /// The digest of a coverage unit's map fragment ([`part_key`]).
-    coverage: Option<ContentHash>,
-    fragment: Option<hirsel_core_ir::coverage::Fragment>,
-    shared: &'a Store,
-    remote: Option<&'a crate::store::remote::Remote>,
-}
-
-impl<G: serde::Serialize> Generation<'_, G> {
-    /// Generate `program`'s parts, each the store holds reused, and publish
-    /// each part generated. Returns its record, without sites, and its
-    /// objects in link order.
-    fn parts(
-        &self,
-        program: impl FnOnce(
-            &mut dyn hirsel_llvm_lazy::Held,
-        ) -> Result<hirsel_llvm_lazy::Program, String>,
-        emit: &dyn Fn(String) -> NativeStop,
-    ) -> Result<(Parts, Vec<Held>), NativeStop> {
-        let mut parts = Vec::new();
-        let mut held = Vec::new();
-        let mut failure = None;
-        let mut reuse = SharedParts {
-            generator: self.generator,
-            coverage: self.coverage,
-            shared: self.shared,
-            remote: self.remote,
-            parts: &mut parts,
-            held: &mut held,
-            failure: &mut failure,
-        };
-        let program = program(&mut reuse).map_err(emit)?;
-        if let Some(error) = failure {
-            return Err(error.into());
-        }
-        // Each missed part's object, or the one object of a module
-        // generated whole, is cut to the part's finished object; those
-        // parts join the hits in part order. The cut names a part's debug
-        // alias by what its bitcode records, never the cache key: that key
-        // names the libLLVM file, and the alias must not.
-        let missed = program
-            .parts
-            .iter()
-            .filter(|part| !part.reused)
-            .map(|part| (part.name.as_str(), crate::native::debug_alias(&part.ir)))
-            .collect::<Vec<_>>();
-        let cut = |object: &[u8], parts: &[(&str, ContentHash)]| {
-            hirsel_llvm_lazy::core::split_native_object(object, parts, true, self.fragment.clone())
-                .map_err(emit)
-        };
-        let mut made = match program.objects.as_slice() {
-            [object] => cut(object, &missed)?,
-            objects => {
-                let mut made = Vec::with_capacity(missed.len());
-                for (object, part) in objects.iter().zip(&missed) {
-                    made.extend(cut(object, std::slice::from_ref(part))?);
-                }
-                made
-            }
-        }
-        .into_iter();
-        let mut hits = std::mem::take(&mut held).into_iter();
-        for (part, &key) in program.parts.iter().zip(&parts) {
-            held.push(match part.reused {
-                true => hits.next().expect("a reused part was loaded"),
-                false => {
-                    let object = made.next().expect("a missed part was generated");
-                    let bare = crate::native_object::publish(self.shared, key, &object)?;
-                    if let Some(remote) = self.remote {
-                        remote.offer(crate::store::remote::Kind::Object, self.shared, key);
-                    }
-                    (key, bare, object, true)
-                }
-            });
-        }
-        let mut remarks = program.remarks;
-        remarks.sort_unstable();
-        let record = Parts {
-            schema: PARTS_SCHEMA,
-            parts,
-            sites: Vec::new(),
-            debug_sites: Vec::new(),
-            remarks,
-        };
-        Ok((record, held))
-    }
-}
-
-/// A partitioned release unit's parts, in partition order. A part two
-/// partitions both define (a descriptor, a weak revision) is linked once.
-#[derive(Default)]
-struct Joined {
-    parts: Vec<ContentHash>,
-    held: Vec<Held>,
-    remarks: Vec<hirsel_core_ir::source::CodegenRemark>,
-    sites: Vec<hirsel_core_ir::source::ReleaseSite>,
-    debug_sites: Vec<hirsel_core_ir::source::ReleaseSite>,
-    seen: std::collections::HashSet<ContentHash>,
-}
-
-impl Joined {
-    fn add(&mut self, record: Parts, held: Vec<Held>) {
-        self.remarks.extend(record.remarks);
-        self.sites.extend(record.sites);
-        self.debug_sites.extend(record.debug_sites);
-        for (key, held) in record.parts.into_iter().zip(held) {
-            if self.seen.insert(key) {
-                self.parts.push(key);
-                self.held.push(held);
-            }
-        }
-    }
-
-    fn finish(self) -> (Parts, Vec<Held>) {
-        let record = Parts {
-            schema: PARTS_SCHEMA,
-            parts: self.parts,
-            sites: self.sites,
-            debug_sites: self.debug_sites,
-            remarks: self.remarks,
-        };
-        (record, self.held)
-    }
-}
-
-fn load_parts(
-    store: &Store,
-    key: ContentHash,
-    partition: bool,
-) -> io::Result<Option<(Parts, Vec<Held>)>> {
-    let Some(record) = store.get(key)?.and_then(|bytes| decode::<Parts>(&bytes)) else {
-        return Ok(None);
-    };
-    if record.schema != PARTS_SCHEMA || (!partition && record.parts.is_empty()) {
-        return Ok(None);
-    }
-    let mut held = Vec::with_capacity(record.parts.len());
-    for &key in &record.parts {
-        let Some((bare, object)) = crate::native_object::load(store, key)? else {
-            return Ok(None);
-        };
-        held.push((key, bare, object, false));
-    }
-    Ok(Some((record, held)))
-}
 /// Whether a stored payload is a release unit's record.
 #[cfg(test)]
 pub(crate) fn is_unit_record(payload: &[u8]) -> bool {
@@ -416,6 +128,7 @@ fn emit_release_image(
     closed_executable: bool,
     std: &StdSide,
     memory: Option<(crate::assembly_memory::Probe, u64)>,
+    spool: &super::object_product::Spool,
 ) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
     joined.external_call_sites = !options.foreign_grants.is_empty();
     joined.law_observation = options.recording;
@@ -610,6 +323,7 @@ fn emit_release_image(
             .transpose()?,
         fragment,
         shared,
+        spool,
         remote: remote.as_deref(),
     };
     // A set: the order entries were reached in, or which of them is the
@@ -624,7 +338,7 @@ fn emit_release_image(
     let cached = if printed {
         None
     } else {
-        load_parts(store, unit, false)?
+        load_parts(store, spool, unit, false)?
     };
     let (record, held) = match cached {
         Some(hit) => hit,
@@ -665,7 +379,7 @@ fn emit_release_image(
             let partition = |partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
                 let key = partition_key(&partition)?;
                 if let Some(key) = key
-                    && let Some(hit) = load_parts(store, key, true)?
+                    && let Some(hit) = load_parts(store, spool, key, true)?
                 {
                     return Ok::<_, NativeStop>(hit);
                 }
@@ -769,18 +483,17 @@ fn emitted(
     } = record;
     let objects = held
         .into_iter()
-        .map(|(key, bare, object, compiled)| ObjectProduct {
-            definitions: vec![],
-            key,
-            private_variants: std::mem::take(&mut private_variants),
-            instance: instance.clone(),
-            store: Some(shared.clone()),
-            identity: bare.address,
-            check: bare.check,
-            bytes: Some(object.bytes.into()),
-            debug: object.debug.map(std::sync::Arc::new),
-            debug_record: None,
-            compiled,
+        .map(|part| {
+            let mut object = ObjectProduct::staged(
+                (instance.clone(), part.key),
+                shared,
+                part.bare,
+                part.range,
+                part.debug,
+                part.compiled,
+            );
+            object.private_variants = std::mem::take(&mut private_variants);
+            object
         })
         .collect();
     Emitted {
@@ -806,6 +519,7 @@ pub(super) fn release_objects(
     store: &Store,
     closed_executable: bool,
 ) -> Result<Emitted, NativeStop> {
+    let spool = super::object_product::Spool::new(store);
     let selection = codegen
         .filter(|_| {
             options.coverage.is_none() && std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_none()
@@ -825,7 +539,7 @@ pub(super) fn release_objects(
     };
     let cached = match selected {
         Some(unit) => {
-            load_parts(store, unit.parts, false)?.map(|(parts, held)| (unit, parts, held))
+            load_parts(store, &spool, unit.parts, false)?.map(|(parts, held)| (unit, parts, held))
         }
         None => None,
     };
@@ -843,6 +557,7 @@ pub(super) fn release_objects(
                 runtime,
                 store,
                 closed_executable,
+                &spool,
             )?;
             if let Some(selection) = selection {
                 store
@@ -852,7 +567,7 @@ pub(super) fn release_objects(
         }
     };
     let mut emitted = emitted(entry, store, unit, parts, held);
-    let linked = std.objects(&emitted.objects, options)?;
+    let linked = std.objects(&emitted.objects, options, (store, &spool))?;
     emitted.objects.extend(linked);
     Ok(emitted)
 }
@@ -865,6 +580,7 @@ fn prepare_release_unit(
     runtime: ContentHash,
     store: &Store,
     closed_executable: bool,
+    spool: &super::object_product::Spool,
 ) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
     let memory = crate::assembly_memory::Probe::enabled()
         .map(|probe| (probe, units.values().map(|unit| unit.code.body.len).sum()));
@@ -930,6 +646,7 @@ fn prepare_release_unit(
         closed_executable,
         std,
         memory,
+        spool,
     )
 }
 

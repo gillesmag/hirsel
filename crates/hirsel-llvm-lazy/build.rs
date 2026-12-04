@@ -100,7 +100,7 @@ fn main() -> Result<(), String> {
         );
         object
     });
-    for header in ["builder.h", "key.h"] {
+    for header in ["builder.h", "key.h", "part_spool.h", "part_output.h"] {
         println!(
             "cargo:rerun-if-changed={}",
             source.with_file_name(header).display()

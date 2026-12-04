@@ -576,21 +576,21 @@ fn assemble_place_closure(
             &store,
             false,
         )?;
-        let mut raw_members = Vec::with_capacity(emitted.objects.len());
+        let mut ranges = Vec::with_capacity(emitted.objects.len());
         let mut keys = Vec::with_capacity(emitted.objects.len());
         let mut compiled = 0usize;
         for object in emitted.objects {
             compiled += usize::from(object.compiled);
-            let bytes = object.bytes.expect("a held release object");
             keys.push((object.identity, object.check));
-            raw_members.push(bytes);
+            ranges.push(object.range.expect("a staged release object"));
         }
+        let read = |index: usize| ranges[index].read();
         let (sources, _) = match sources {
-            super::recipe_build::Sources::Ready(map) => {
-                crate::native_entry::runtime_sources(&map, sources_key, &raw_members, &keys)
+            binding::Sources::Ready(map) => {
+                crate::native_entry::runtime_sources_checked(&map, sources_key, &keys, read)
             }
-            super::recipe_build::Sources::Pending(plan) => {
-                crate::native_entry::runtime_sources_planned(plan, sources_key, &raw_members, &keys)
+            binding::Sources::Pending(plan) => {
+                crate::native_entry::runtime_sources_planned(plan, sources_key, &keys, read)
             }
         }?;
         drop(phase);
@@ -609,10 +609,7 @@ fn assemble_place_closure(
             .decode_shared(Arc::from(symbols))
             .map_err(NativeStop::Module)?;
         drop(phase);
-        let objects: Vec<ColdInput> = raw_members
-            .into_iter()
-            .map(|bytes| ColdInput::Raw(bytes, false))
-            .collect();
+        let objects = ranges.into_iter().map(ColdInput::Prepared).collect();
         (PlaceInputs::Cold(objects), symbols, sites, compiled, false)
     } else {
         let mut bound = BTreeMap::new();
@@ -834,6 +831,10 @@ fn assemble_place_closure(
                 let (raw, already_observed) = match &cold_inputs[index] {
                     ColdInput::Raw(bytes, observed) => {
                         (ColdBytes::Raw(Arc::clone(bytes)), *observed)
+                    }
+                    ColdInput::Prepared(range) => {
+                        let bytes = range.read().map_err(|error| error.to_string())?;
+                        (ColdBytes::Read(bytes), false)
                     }
                     ColdInput::Blob(bare) => {
                         let entry = store

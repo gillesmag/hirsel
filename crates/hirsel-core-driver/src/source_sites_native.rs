@@ -585,6 +585,8 @@ fn failure_sites_discarded_by_linker() {
         check: crate::store::checksum(&bytes),
         bytes: Some(bytes.into()),
         store: None,
+        range: None,
+        staged_debug: None,
         debug: None,
         debug_record: None,
         compiled: true,

@@ -58,7 +58,7 @@ mod store_io;
 /// CPU's free page lists under the zone lock: writing a 50 MB executable that
 /// way took from 50 ms to over a second (edit-loop-d-2432). Writes of at most
 /// this size take smaller folios from the per-CPU lists.
-const WRITE_CHUNK: usize = 256 << 10;
+pub(crate) const WRITE_CHUNK: usize = 256 << 10;
 
 static DAMAGED_BODIES: AtomicU64 = AtomicU64::new(0);
 

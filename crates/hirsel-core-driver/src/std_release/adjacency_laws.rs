@@ -34,12 +34,12 @@ pub(super) fn selected(objects: &[ObjectProduct]) {
     TRACE.with_borrow_mut(|trace| {
         if let Some(trace) = trace {
             trace.parts.extend(objects.iter().map(|object| {
-                let bytes = object.bytes.as_deref().expect("held std object");
+                let bytes = object.read();
                 let debug = object
-                    .debug
+                    .staged_debug
                     .as_ref()
-                    .map(|rows| ContentHash::of_bytes(&encode(rows).unwrap()));
-                (object.key, ContentHash::of_bytes(bytes), debug)
+                    .map(|range| ContentHash::of_bytes(&encode(&range.debug().unwrap()).unwrap()));
+                (object.key, ContentHash::of_bytes(&bytes), debug)
             }));
         }
     });
@@ -147,6 +147,7 @@ fn std_adjacency_preserves_reach_after_a_provider_changes() {
         dir.path().join("cas"),
     );
     let store = Store::cas(&options.cas).unwrap();
+    let spool = crate::native::object_product::Spool::new(&store);
     let legacy_store = Store::cas(&dir.path().join("legacy")).unwrap();
     let root = Identity::plain(DefPath::core("adjacency"));
     let program = {
@@ -198,14 +199,21 @@ fn std_adjacency_preserves_reach_after_a_provider_changes() {
             write_part(&legacy, 2, Some(callee), true);
             write_part(&indexed, 2, Some(callee), false);
             let select = |side: &StdSide| {
-                let (parts, trace) = capture(|| side.objects(&program, &options).unwrap());
+                let (parts, trace) =
+                    capture(|| side.objects(&program, &options, (&store, &spool)).unwrap());
                 assert_eq!(
                     parts.iter().map(|part| part.key).collect::<Vec<_>>(),
                     expected.map(|i| part_name(key, i).unwrap()),
                 );
                 let bytes = parts
                     .into_iter()
-                    .map(|part| (part.identity, part.read(), encode(&part.debug).unwrap()))
+                    .map(|part| {
+                        (
+                            part.identity,
+                            part.read(),
+                            encode(&part.staged_debug().unwrap()).unwrap(),
+                        )
+                    })
                     .collect::<Vec<_>>();
                 (bytes, trace.scanned)
             };
@@ -218,7 +226,10 @@ fn std_adjacency_preserves_reach_after_a_provider_changes() {
         let missing: &str = &format!("missing{STD_NAMESPACE}");
         for (side, legacy) in [(&legacy, true), (&indexed, false)] {
             write_part(side, 2, Some(missing), legacy);
-            let error = side.objects(&program, &options).err().unwrap();
+            let error = side
+                .objects(&program, &options, (&store, &spool))
+                .err()
+                .unwrap();
             assert!(matches!(error, NativeStop::Emit { message, .. }
                 if message == format!("no part of the release std defines {missing}")));
         }

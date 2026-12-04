@@ -1170,7 +1170,7 @@ fn link_objects(
                             None => refused.push(object.instance.clone()),
                         }
                     }
-                    (None, None) => {}
+                    (None, None) => rows.extend(object.staged_debug()?.map(std::sync::Arc::new)),
                 }
             }
             if !refused.is_empty() {

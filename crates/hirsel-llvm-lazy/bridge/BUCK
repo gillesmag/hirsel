@@ -26,6 +26,8 @@ cxx_library(
     headers = {
         "builder.h": "builder.h",
         "key.h": "key.h",
+        "part_spool.h": "part_spool.h",
+        "part_output.h": "part_output.h",
         "frame_bound.h": "//crates/hirsel-llvm/bridge:frame_bound.h",
         "pass_cost.h": "//crates/hirsel-llvm/bridge:pass_cost.h",
     },
@@ -43,6 +45,8 @@ cxx_binary(
     headers = {
         "builder.h": "builder.h",
         "key.h": "key.h",
+        "part_spool.h": "part_spool.h",
+        "part_output.h": "part_output.h",
         "frame_bound.h": "//crates/hirsel-llvm/bridge:frame_bound.h",
         "parts.cpp": "parts.cpp",
         "pass_cost.h": "//crates/hirsel-llvm/bridge:pass_cost.h",

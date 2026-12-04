@@ -43,7 +43,16 @@ pub(crate) fn runtime_sources(
     members: &[std::sync::Arc<[u8]>],
     keys: &[(hirsel_core_ids::ContentHash, u64)],
 ) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
-    let scans = scan_inputs(members, keys)?;
+    runtime_sources_checked(sources, map, keys, |index| Ok(&members[index]))
+}
+
+pub(crate) fn runtime_sources_checked<B: AsRef<[u8]>>(
+    sources: &SourceMap,
+    map: Option<hirsel_core_ids::ContentHash>,
+    keys: &[(hirsel_core_ids::ContentHash, u64)],
+    read: impl FnMut(usize) -> std::io::Result<B>,
+) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
+    let scans = scan_inputs(keys, read)?;
     let digests: Vec<_> = scans.iter().map(|scan| scan.digest).collect();
     let key = map.map(|map| (map, digests.clone()));
     crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
@@ -61,13 +70,13 @@ pub(crate) fn runtime_sources(
 }
 
 /// Bind only the planned source items used by the cold link.
-pub(crate) fn runtime_sources_planned(
+pub(crate) fn runtime_sources_planned<B: AsRef<[u8]>>(
     plan: crate::source_delta::SourcePlan,
     map: Option<hirsel_core_ids::ContentHash>,
-    members: &[std::sync::Arc<[u8]>],
     keys: &[(hirsel_core_ids::ContentHash, u64)],
+    read: impl FnMut(usize) -> std::io::Result<B>,
 ) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
-    let scans = scan_inputs(members, keys)?;
+    let scans = scan_inputs(keys, read)?;
     let key = map.map(|map| (map, scans.iter().map(|scan| scan.digest).collect()));
     crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
         let uses = runtime_uses(&scans);
@@ -87,14 +96,14 @@ pub(crate) fn runtime_sources_planned(
     })
 }
 
-fn scan_inputs(
-    members: &[std::sync::Arc<[u8]>],
+fn scan_inputs<B: AsRef<[u8]>>(
     keys: &[(hirsel_core_ids::ContentHash, u64)],
+    mut read: impl FnMut(usize) -> std::io::Result<B>,
 ) -> std::io::Result<Vec<Referenced>> {
     keys.iter()
         .enumerate()
         .map(|(index, key)| {
-            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(&members[index]))
+            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(read(index)?.as_ref()))
         })
         .collect()
 }
@@ -725,7 +734,8 @@ mod tests {
             crate::store::checksum(&bytes),
         )];
         let members = [std::sync::Arc::from(bytes)];
-        let (actual, _) = runtime_sources_planned(make_plan(), None, &members, &keys).unwrap();
+        let (actual, _) =
+            runtime_sources_planned(make_plan(), None, &keys, |index| Ok(&members[index])).unwrap();
         let (prior, _) =
             runtime_sources(&make_plan().finish(|_| true), None, &members, &keys).unwrap();
         assert_eq!(actual.files, prior.files);

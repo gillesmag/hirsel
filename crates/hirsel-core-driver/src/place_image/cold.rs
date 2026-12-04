@@ -4,6 +4,7 @@ use super::*;
 pub(super) enum ColdBytes {
     Raw(Arc<[u8]>),
     Entry(crate::store::Entry),
+    Read(Vec<u8>),
 }
 
 impl AsRef<[u8]> for ColdBytes {
@@ -11,6 +12,7 @@ impl AsRef<[u8]> for ColdBytes {
         match self {
             Self::Raw(bytes) => bytes,
             Self::Entry(entry) => entry.as_ref(),
+            Self::Read(bytes) => bytes,
         }
     }
 }
@@ -18,6 +20,7 @@ impl AsRef<[u8]> for ColdBytes {
 pub(super) enum ColdInput {
     Raw(Arc<[u8]>, bool),
     Blob(crate::store::Bare),
+    Prepared(crate::native::object_product::LinkRange),
 }
 
 impl ColdInput {

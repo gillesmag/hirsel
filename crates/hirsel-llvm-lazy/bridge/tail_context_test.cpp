@@ -61,7 +61,7 @@ int deferred_use_order() {
         };
         char *message = nullptr;
         if (hirsel_llvm_emit_parts(wrap(&module), reinterpret_cast<LLVMTargetMachineRef>(machine.get()),
-                                   1, nullptr, nullptr, &bytes, 0, nullptr, nullptr, deliver, &message)) {
+                                   1, nullptr, nullptr, nullptr, &bytes, 0, nullptr, nullptr, deliver, &message)) {
             errs() << message << '\n';
             free(message);
             return std::string();
@@ -74,6 +74,121 @@ int deferred_use_order() {
     if (!first.empty() && first == second) return 0;
     errs() << "deferred library bitcode changes with use-list order\n";
     return 1;
+}
+
+int part_delivery() {
+    InitializeNativeTargetAsmPrinter();
+    LLVMContext context;
+    Triple triple(sys::getDefaultTargetTriple());
+    std::string error;
+    const Target *target = TargetRegistry::lookupTarget(triple, error);
+    if (!target) return 2;
+    auto machine = std::unique_ptr<TargetMachine>(target->createTargetMachine(
+        triple, "generic", "", TargetOptions(), Reloc::PIC_, std::nullopt,
+        CodeGenOptLevel::Aggressive));
+    if (!machine) return 2;
+    auto encode = [&](StringRef name, unsigned value, bool allowed) {
+        Module module("delivery", context);
+        module.setTargetTriple(triple);
+        module.setDataLayout(machine->createDataLayout());
+        auto *word = Type::getInt64Ty(context);
+        auto *f = Function::Create(FunctionType::get(word, {}, false),
+                                   GlobalValue::ExternalLinkage, name, module);
+        if (allowed) f->addFnAttr("hirsel-native-frame-limit", "4096");
+        IRBuilder<> builder(BasicBlock::Create(context, "", f));
+        builder.CreateRet(builder.getInt64(value));
+        SmallVector<char, 0> code;
+        bitcode(module, code);
+        return std::string(code.data(), code.size());
+    };
+    struct Run {
+        std::vector<std::string> objects;
+        std::string error;
+    };
+    auto generate = [&](ArrayRef<std::string> code, unsigned jobs, size_t refuse = SIZE_MAX) {
+        Run result;
+        struct Input {
+            ArrayRef<std::string> code;
+            size_t refuse;
+            mutable std::mutex mutex;
+            mutable std::condition_variable entered;
+            mutable bool saw_later = false;
+        } input{code, refuse};
+        SmallVector<const uint8_t *, 4> pointers(code.size(), nullptr);
+        SmallVector<size_t, 4> lengths;
+        for (auto &part : code) lengths.push_back(part.size());
+        auto read = [](const void *context, size_t i, uint8_t *bytes, size_t length) {
+            // The input bytes themselves are immutable for all workers.
+            auto &input = *static_cast<const Input *>(context);
+            // The largest part starts first even at one job. Do not let
+            // ordinal zero read until ordinal one enters the worker.
+            if (input.code.size() == 3 && i < 2) {
+                std::unique_lock lock(input.mutex);
+                if (i == 0) input.entered.wait(lock, [&] { return input.saw_later; });
+                else {
+                    input.saw_later = true;
+                    input.entered.notify_all();
+                }
+            }
+            if (i == input.refuse || input.code[i].size() != length) return 0;
+            memcpy(bytes, input.code[i].data(), length);
+            return 1;
+        };
+        auto deliver = [](void *out, const uint8_t *bytes, size_t length) {
+            static_cast<Run *>(out)->objects.emplace_back(reinterpret_cast<const char *>(bytes), length);
+        };
+        char *error = nullptr;
+        bool failed = hirsel_llvm_generate_parts(
+            reinterpret_cast<LLVMTargetMachineRef>(machine.get()),
+            pointers.data(), lengths.data(), code.size(), jobs, nullptr,
+            read, &input, deliver, &result, &error);
+        if (failed) result.error = error ? error : "missing backend diagnostic";
+        std::free(error);
+        return result;
+    };
+    std::vector<std::string> code = {
+        encode("a", 1, true),
+        encode(std::string(5000, 'b'), 2, true),
+        encode("last", 3, true),
+    };
+    if (code[1].size() <= code[0].size() || code[1].size() <= code[2].size()) return 2;
+    std::vector<std::string> expected;
+    for (const auto &part : code) {
+        auto one = generate(ArrayRef<std::string>(&part, 1), 1);
+        if (!one.error.empty() || one.objects.size() != 1) return 2;
+        expected.push_back(std::move(one.objects.front()));
+    }
+    for (unsigned jobs : {1u, 2u}) {
+        auto run = generate(code, jobs);
+        if (!run.error.empty() || run.objects != expected) {
+            errs() << "delivered objects differ from individually generated inputs: " << run.error << '\n';
+            return 1;
+        }
+    }
+    std::vector<std::string> refused = {
+        encode("first", 1, false),
+        encode(std::string(6000, 'x'), 2, false),
+    };
+    auto first = generate(ArrayRef<std::string>(&refused[0], 1), 1);
+    auto second = generate(ArrayRef<std::string>(&refused[1], 1), 1);
+    auto batch = generate(refused, 2);
+    if (!StringRef(first.error).contains("FAIL-17: first") || second.error.empty() ||
+        first.error == second.error || batch.error != first.error || !batch.objects.empty()) {
+        errs() << "wrong error precedence in part delivery: " << batch.error << '\n';
+        return 1;
+    }
+    auto read_failure = generate(code, 2, 1);
+    auto backend_first = generate(refused, 2, 1);
+    if (read_failure.error != "could not read deferred LLVM part bitcode" ||
+        !read_failure.objects.empty() || backend_first.error != first.error ||
+        !backend_first.objects.empty()) {
+        errs() << "read failure changed native delivery or its error precedence\n";
+        return 1;
+    }
+    {
+        hirsel_llvm::PartBytes::Credit turn(part_bytes, std::numeric_limits<size_t>::max());
+    }
+    return generate(code, 2).objects == expected ? 0 : 1;
 }
 
 std::string decoded_part(StringRef code) {
@@ -184,6 +299,7 @@ Law key_law(StringRef input, StringRef ir) {
 int main(int argc, char **argv) {
     InitializeNativeTarget();
     if (argc == 2 && StringRef(argv[1]) == "--deferred-use-order") return deferred_use_order();
+    if (argc == 2 && StringRef(argv[1]) == "--part-delivery") return part_delivery();
     if (argc != 5) return 2;
     auto key = MemoryBuffer::getFile(argv[1]);
     auto input = MemoryBuffer::getFile(argv[2]);

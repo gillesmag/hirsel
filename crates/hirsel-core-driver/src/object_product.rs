@@ -5,6 +5,36 @@ use crate::store::Bare;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::Identity;
 
+#[path = "object_product/spool.rs"]
+mod spool;
+pub(super) use spool::{LinkRange, Spool};
+
+pub(super) enum LinkBytes {
+    Shared(std::sync::Arc<[u8]>),
+    Entry(crate::store::Entry),
+    Staged(Vec<u8>),
+}
+
+impl AsRef<[u8]> for LinkBytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Shared(bytes) => bytes,
+            Self::Entry(bytes) => bytes.as_ref(),
+            Self::Staged(bytes) => bytes,
+        }
+    }
+}
+
+impl LinkBytes {
+    pub(super) fn into_shared(self) -> std::sync::Arc<[u8]> {
+        match self {
+            Self::Shared(bytes) => bytes,
+            Self::Entry(bytes) => std::sync::Arc::from(bytes.as_ref()),
+            Self::Staged(bytes) => bytes.into(),
+        }
+    }
+}
+
 pub struct ObjectProduct {
     pub(crate) definitions: super::glue::Definitions,
     pub private_variants: usize,
@@ -22,6 +52,8 @@ pub struct ObjectProduct {
     /// linker. None: a stored object named by a record, which the link reads
     /// and checks.
     pub(crate) bytes: Option<std::sync::Arc<[u8]>>,
+    pub(super) range: Option<LinkRange>,
+    pub(super) staged_debug: Option<LinkRange>,
     pub debug: Option<std::sync::Arc<hirsel_core_ir::source::NativeDebug>>,
     /// Stored debug rows: their store and blob. A link with debug lines
     /// reads them when `debug` is not in hand.
@@ -73,6 +105,8 @@ impl ObjectProduct {
             store: Some(store.clone()),
             check: object.check,
             bytes: None,
+            range: None,
+            staged_debug: None,
             debug: None,
             debug_record: debug.map(|d| (store.clone(), d)),
             compiled,
@@ -115,6 +149,8 @@ impl ObjectProduct {
             store: Some(store.clone()),
             check: object.check,
             bytes: Some(bytes),
+            range: None,
+            staged_debug: None,
             debug,
             debug_record: None,
             compiled,
@@ -124,21 +160,47 @@ impl ObjectProduct {
         self.definitions = definitions;
         self
     }
-    /// The object's bytes: held, or read and checked from its store. For
-    /// tests and the examples, which cannot reach the store.
+    pub(super) fn staged(
+        (instance, key): (Identity, ContentHash),
+        store: &Store,
+        object: Bare,
+        range: LinkRange,
+        debug: Option<LinkRange>,
+        compiled: bool,
+    ) -> Self {
+        let mut product = Self::stored_with(instance, key, store, object, None, compiled);
+        product.range = Some(range);
+        product.staged_debug = debug;
+        product
+    }
+
+    pub(super) fn link_bytes(&self) -> std::io::Result<Option<LinkBytes>> {
+        if let Some(range) = &self.range {
+            return Ok(Some(LinkBytes::Staged(range.read()?)));
+        }
+        if let Some(bytes) = &self.bytes {
+            return Ok(Some(LinkBytes::Shared(bytes.clone())));
+        }
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        Ok(store.get_blob(self.bare())?.map(LinkBytes::Entry))
+    }
+
+    pub(super) fn staged_debug(
+        &self,
+    ) -> std::io::Result<Option<hirsel_core_ir::source::NativeDebug>> {
+        self.staged_debug.as_ref().map(LinkRange::debug).transpose()
+    }
+
+    /// The checked link bytes for tests and examples.
     #[doc(hidden)]
     pub fn read(&self) -> Vec<u8> {
-        match &self.bytes {
-            Some(bytes) => bytes.to_vec(),
-            None => self
-                .store
-                .as_ref()
-                .unwrap()
-                .get_blob(self.bare())
-                .unwrap()
-                .unwrap()
-                .to_vec(),
-        }
+        self.link_bytes()
+            .expect("read link object")
+            .expect("link object is stored")
+            .as_ref()
+            .to_vec()
     }
     pub(crate) fn bare(&self) -> Bare {
         Bare {

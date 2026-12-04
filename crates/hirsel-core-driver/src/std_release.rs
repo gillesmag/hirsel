@@ -48,6 +48,8 @@ use hirsel_core_ir::step_contexts::Summary;
 use hirsel_core_ir::{FuncId, Identity, source::NativeObject};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+#[path = "std_release/deferred.rs"]
+mod deferred;
 #[path = "std_release/finish.rs"]
 mod finish;
 use finish::finish;
@@ -647,18 +649,28 @@ fn lower_module(
         .map_err(emit)?;
     drop(facts);
     let index = record.exports.len();
+    let mut deferred = deferred::Deferred {
+        path: store.root(),
+        module: index,
+        parts: Vec::new(),
+        failure: None,
+        spool: super::object_product::Spool::new(store),
+    };
     let program = lowered
         .emit(
             &exports,
             hirsel_guard::jobs() as u32,
-            &mut hirsel_llvm_lazy::Unheld,
+            &mut deferred,
             hirsel_llvm_lazy::Lend::Lend {
                 limit: LEND_LIMIT,
                 namespace: &namespace(index),
             },
         )
         .map_err(emit)?;
-    if program.deferred.is_empty() {
+    if let Some(error) = deferred.failure {
+        return Err(error.into());
+    }
+    if deferred.parts.is_empty() {
         return Err(NativeStop::Entry(
             "the release std module has no part".into(),
         ));
@@ -670,26 +682,17 @@ fn lower_module(
     }
     let offset = record.parts.len();
     record.exports.push(exports.into_iter().collect());
-    record
-        .parts
-        .extend(program.deferred.iter().map(|part| StdPart {
-            name: part.name.clone(),
-            strong: part.strong,
-            module: index,
-        }));
+    let (parts, deferred): (Vec<_>, Vec<_>) = deferred.parts.into_iter().unzip();
+    record.parts.extend(parts);
     if record.prebuilt {
         let private_names = private_names(&record.parts, &record.exports);
-        // Generated in batches, so the objects in hand stay few.
-        for (batch, codes) in program.deferred.chunks(256).enumerate() {
-            let codes: Vec<&[u8]> = codes.iter().map(|part| part.code.as_slice()).collect();
-            let generated =
-                hirsel_llvm_lazy::generate_parts(&codes, target, hirsel_guard::jobs() as u32)
-                    .map_err(emit)?;
-            for (j, object) in generated.iter().enumerate() {
+        // Keep the existing batch-level ordering of generation and publication.
+        for (batch, codes) in deferred.chunks(256).enumerate() {
+            deferred::generate(codes.iter(), store.root(), target, &emit, |j, object| {
                 let i = offset + batch * 256 + j;
                 let part_key = part_name(key, i)?;
                 let (object, adjacency) = finish(
-                    crate::native::debug_alias(codes[j]),
+                    codes[j].alias,
                     &record.parts[i],
                     object,
                     &record.exports[index],
@@ -697,11 +700,12 @@ fn lower_module(
                 )
                 .map_err(emit)?;
                 write_prebuilt_object(store, part_key, &object, &adjacency)?;
-            }
+                Ok(())
+            })?;
         }
     } else {
-        for (i, part) in program.deferred.iter().enumerate() {
-            store.put_keyed_blob(code_name(key, i)?, &part.code)?;
+        for (i, code) in deferred.iter().enumerate() {
+            store.put_keyed_blob(code_name(key, i)?, &code.read()?)?;
         }
     }
     record.roots.extend(roots);
@@ -782,10 +786,11 @@ impl StdSide {
     /// whole is its one part. The shared cache holds each part's object, or
     /// gets it, generated from the part's bitcode alone, as its program
     /// would have generated it, under the link contract.
-    pub(crate) fn objects(
+    pub(super) fn objects(
         &self,
         program: &[ObjectProduct],
         options: &NativeOptions,
+        (scratch, spool): (&Store, &super::object_product::Spool),
     ) -> Result<Vec<ObjectProduct>, NativeStop> {
         let parts = &self.parts;
         let (Some(instance), Some(store)) = (&parts.instance, &parts.store) else {
@@ -837,10 +842,26 @@ impl StdSide {
         } else {
             let mut named = Vec::new();
             for object in program {
-                let bytes = object.bytes.as_deref().expect("a held release object");
-                named.extend(hirsel_llvm_lazy::core::undefined_symbols(bytes).map_err(emit)?);
+                let bytes = object.link_bytes()?.expect("a verified release object");
+                named.extend(
+                    hirsel_llvm_lazy::core::undefined_symbols(bytes.as_ref()).map_err(emit)?,
+                );
             }
             reach(named)?
+        };
+        let product = |key, bare: Bare, object: NativeObject| {
+            let frame = spool.put(&object.bytes, bare.check)?;
+            io::Result::Ok(ObjectProduct::staged(
+                (instance.clone(), key),
+                store,
+                bare,
+                frame,
+                object
+                    .debug
+                    .map(|debug| spool.put_debug(debug))
+                    .transpose()?,
+                false,
+            ))
         };
         let mut linked = BTreeMap::new();
         let mut private_names = None;
@@ -866,50 +887,54 @@ impl StdSide {
                             }
                         };
                         named.extend(referenced);
-                        linked.insert(i, (bare, object));
+                        linked.insert(i, product(key, bare, object)?);
                     }
                     None => missed.push(i),
                 }
             }
             if !missed.is_empty() {
+                let bitcode_spool = super::object_product::Spool::new(scratch);
                 let bitcode = missed
                     .iter()
                     .map(|&i| {
-                        let code = store.get_keyed_blob(code_name(self.key, i)?)?;
-                        code.map(|(_, code)| code).ok_or_else(|| {
-                            NativeStop::Entry("a release std part's bitcode is missing".into())
-                        })
+                        let (_, code) =
+                            store
+                                .get_keyed_blob(code_name(self.key, i)?)?
+                                .ok_or_else(|| {
+                                    NativeStop::Entry(
+                                        "a release std part's bitcode is missing".into(),
+                                    )
+                                })?;
+                        Ok(deferred::Code::stage(&bitcode_spool, &code)?)
                     })
                     .collect::<Result<Vec<_>, NativeStop>>()?;
                 let target = hirsel_core_layout::Target::from_triple(&options.target)
                     .expect("supported native target");
-                let generated = hirsel_llvm_lazy::generate_parts(
-                    &bitcode.iter().map(|code| &code[..]).collect::<Vec<_>>(),
-                    target,
-                    hirsel_guard::jobs() as u32,
-                )
-                .map_err(emit)?;
                 let private_names = private_names
                     .get_or_insert_with(|| self::private_names(&parts.parts, &parts.exports));
-                for ((&i, object), code) in missed.iter().zip(&generated).zip(&bitcode) {
-                    let part = &parts.parts[i];
-                    let (object, adjacency) = finish(
-                        crate::native::debug_alias(code),
-                        part,
-                        object,
-                        &parts.exports[part.module],
-                        &private_names[part.module],
-                    )
-                    .map_err(emit)?;
-                    let bare = native_object::publish_std(
-                        store,
-                        part_name(self.key, i)?,
-                        &object,
-                        &adjacency,
-                    )?;
-                    named.extend(adjacency.referenced);
-                    linked.insert(i, (bare, object));
-                }
+                deferred::generate(
+                    bitcode.iter(),
+                    scratch.root(),
+                    target,
+                    &emit,
+                    |n, object| {
+                        let i = missed[n];
+                        let part = &parts.parts[i];
+                        let (object, adjacency) = finish(
+                            bitcode[n].alias,
+                            part,
+                            object,
+                            &parts.exports[part.module],
+                            &private_names[part.module],
+                        )
+                        .map_err(emit)?;
+                        let key = part_name(self.key, i)?;
+                        let bare = native_object::publish_std(store, key, &object, &adjacency)?;
+                        named.extend(adjacency.referenced);
+                        linked.insert(i, product(key, bare, object)?);
+                        Ok(())
+                    },
+                )?;
             }
             next = if by_name.is_empty() {
                 Vec::new()
@@ -917,16 +942,7 @@ impl StdSide {
                 reach(named)?
             };
         }
-        let product = |(i, (bare, object)): (usize, (Bare, NativeObject))| {
-            let named = (instance.clone(), part_name(self.key, i)?);
-            let debug = object.debug.map(std::sync::Arc::new);
-            let held = (bare, object.bytes.into());
-            io::Result::Ok(ObjectProduct::shared(named, store, held, debug, false))
-        };
-        let products = linked
-            .into_iter()
-            .map(product)
-            .collect::<io::Result<Vec<_>>>()?;
+        let products: Vec<_> = linked.into_values().collect();
         #[cfg(test)]
         adjacency_laws::selected(&products);
         Ok(products)

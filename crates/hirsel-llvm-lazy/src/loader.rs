@@ -96,6 +96,7 @@ type Program = unsafe extern "C" fn(
     *const libc::c_char,
     *const libc::c_char,
     u32,
+    *const libc::c_char,
     FindTail,
     KeepTail,
     Reuse,
@@ -111,6 +112,7 @@ type Program = unsafe extern "C" fn(
     Option<Code>,
     *mut Output,
 );
+type ReadCode = unsafe extern "C" fn(*const libc::c_void, usize, *mut u8, usize) -> libc::c_int;
 type Generate = unsafe extern "C" fn(
     *const Input,
     usize,
@@ -118,6 +120,9 @@ type Generate = unsafe extern "C" fn(
     *const libc::c_char,
     *const libc::c_char,
     u32,
+    *const libc::c_char,
+    Option<ReadCode>,
+    *const libc::c_void,
     Deliver,
     *mut libc::c_void,
     *mut Output,
@@ -256,8 +261,8 @@ fn load() -> Result<Backend, String> {
     // engine.c built in this same artifact. No foreign component is selected.
     let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v3".as_ptr()) };
     let free = unsafe { libc::dlsym(handle, c"hirsel_llvm_output_free_v1".as_ptr()) };
-    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v13".as_ptr()) };
-    let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v1".as_ptr()) };
+    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v14".as_ptr()) };
+    let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v2".as_ptr()) };
     let join_lent = unsafe { libc::dlsym(handle, c"hirsel_llvm_join_lent_v1".as_ptr()) };
     // SAFETY: the table getter is part of the same embedded component ABI.
     let construction = unsafe { libc::dlsym(handle, c"hirsel_llvm_builder_v2".as_ptr()) };
@@ -503,21 +508,26 @@ unsafe extern "C" fn defer_part(
     unsafe {
         let receiver = &mut *(receiver as *mut Receiver<'_>);
         let name = std::slice::from_raw_parts(name, name_len);
-        receiver.program.deferred.push(crate::Deferred {
-            name: String::from_utf8_lossy(name).into_owned(),
-            strong: strong != 0,
-            code: std::slice::from_raw_parts(code, len).to_vec(),
-        });
+        let name = String::from_utf8_lossy(name);
+        let code = std::slice::from_raw_parts(code, len);
+        let strong = strong != 0;
+        if !receiver.held.stage_deferred(&name, strong, code) {
+            receiver.program.deferred.push(crate::Deferred {
+                name: name.into_owned(),
+                strong,
+                code: code.to_vec(),
+            });
+        }
     }
 }
 unsafe extern "C" fn deliver_part(receiver: *mut libc::c_void, object: *const u8, len: usize) {
     // SAFETY: as in `reuse_part`; the object is copied before the callback returns.
     unsafe {
         let receiver = &mut *(receiver as *mut Receiver<'_>);
-        receiver
-            .program
-            .objects
-            .push(std::slice::from_raw_parts(object, len).to_vec());
+        let bytes = std::slice::from_raw_parts(object, len);
+        if !receiver.held.stage_object(bytes) {
+            receiver.program.objects.push(bytes.to_vec());
+        }
     }
 }
 
@@ -639,6 +649,7 @@ fn emit(
     let triple = CString::new(target.llvm_triple()).unwrap();
     let cpu = CString::new(target.cpu()).unwrap();
     let features = CString::new(target.llvm_features()).unwrap();
+    let directory = spool_directory(held.scratch_directory())?;
     let backend = backend()?;
     let inputs: Vec<_> = units
         .iter_mut()
@@ -693,6 +704,9 @@ fn emit(
             cpu.as_ptr(),
             features.as_ptr(),
             jobs,
+            directory
+                .as_ref()
+                .map_or(std::ptr::null(), |path| path.as_ptr()),
             find_tail,
             keep_tail,
             reuse_part,
@@ -747,32 +761,77 @@ pub(crate) fn join_lent(modules: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The objects of the parts whose bitcode `codes` holds ([`crate::Deferred`]),
-/// in order, generated for `target` on up to `jobs` threads.
+fn spool_directory(path: Option<&std::path::Path>) -> Result<Option<CString>, String> {
+    path.map(|path| CString::new(path.as_os_str().as_encoded_bytes()))
+        .transpose()
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) enum DeferredInput<'a> {
+    Borrowed(&'a [&'a [u8]]),
+    Read {
+        lengths: &'a [usize],
+        read: &'a (dyn Fn(usize, &mut [u8]) -> bool + Sync),
+    },
+}
+
+/// Deliver the objects of the deferred parts in input order.
 pub(crate) fn generate(
-    codes: &[&[u8]],
+    code: DeferredInput<'_>,
     target: hirsel_core_layout::Target,
     jobs: u32,
-) -> Result<Vec<Vec<u8>>, String> {
+    directory: Option<&std::path::Path>,
+    object: &mut dyn FnMut(&[u8]),
+) -> Result<(), String> {
     let triple = CString::new(target.llvm_triple()).unwrap();
     let cpu = CString::new(target.cpu()).unwrap();
     let features = CString::new(target.llvm_features()).unwrap();
+    let directory = spool_directory(directory)?;
     let backend = backend()?;
-    let inputs: Vec<_> = codes
-        .iter()
-        .map(|code| Input {
-            data: code.as_ptr(),
-            len: code.len(),
-            module: std::ptr::null_mut(),
-        })
-        .collect();
-    let mut objects: Vec<Vec<u8>> = Vec::with_capacity(codes.len());
-    unsafe extern "C" fn deliver(receiver: *mut libc::c_void, object: *const u8, len: usize) {
-        // SAFETY: `receiver` is the vector `generate` passes for this
-        // synchronous call; the object is copied before the callback returns.
+    let (inputs, read): (Vec<_>, _) = match code {
+        DeferredInput::Borrowed(codes) => (
+            codes
+                .iter()
+                .map(|code| Input {
+                    data: code.as_ptr(),
+                    len: code.len(),
+                    module: std::ptr::null_mut(),
+                })
+                .collect(),
+            None,
+        ),
+        DeferredInput::Read { lengths, read } => (
+            lengths
+                .iter()
+                .map(|&len| Input {
+                    data: std::ptr::null(),
+                    len,
+                    module: std::ptr::null_mut(),
+                })
+                .collect(),
+            Some(read),
+        ),
+    };
+    unsafe extern "C" fn read_code(
+        receiver: *const libc::c_void,
+        index: usize,
+        bytes: *mut u8,
+        len: usize,
+    ) -> libc::c_int {
+        // SAFETY: the C worker borrows a Sync reader and its own distinct
+        // destination. No worker outlives the synchronous generator call.
         unsafe {
-            (*(receiver as *mut Vec<Vec<u8>>))
-                .push(std::slice::from_raw_parts(object, len).to_vec());
+            let read = &*(receiver as *const &(dyn Fn(usize, &mut [u8]) -> bool + Sync));
+            i32::from(read(index, std::slice::from_raw_parts_mut(bytes, len)))
+        }
+    }
+    let mut receiver = object;
+    unsafe extern "C" fn deliver(receiver: *mut libc::c_void, object: *const u8, len: usize) {
+        // SAFETY: the serial delivery phase borrows this receiver and the
+        // engine's current object for the duration of this callback.
+        unsafe {
+            let receiver = &mut *(receiver as *mut &mut dyn FnMut(&[u8]));
+            receiver(std::slice::from_raw_parts(object, len));
         }
     }
     let mut output = Output {
@@ -780,9 +839,8 @@ pub(crate) fn generate(
         len: 0,
         failed: 0,
     };
-    // SAFETY: the bitcode, the terminated target strings and the receiver
-    // stay borrowed through the synchronous C call, which delivers only
-    // during it. The paired component allocator owns its output.
+    // SAFETY: inputs and callbacks stay borrowed until the C call has
+    // joined its workers and delivered all objects on this thread.
     unsafe {
         (backend.generate)(
             inputs.as_ptr(),
@@ -791,14 +849,20 @@ pub(crate) fn generate(
             cpu.as_ptr(),
             features.as_ptr(),
             jobs,
+            directory
+                .as_ref()
+                .map_or(std::ptr::null(), |path| path.as_ptr()),
+            read.map(|_| read_code as ReadCode),
+            read.as_ref()
+                .map_or(std::ptr::null(), |reader| std::ptr::from_ref(reader).cast()),
             deliver,
-            &mut objects as *mut Vec<Vec<u8>> as *mut libc::c_void,
+            &mut receiver as *mut &mut dyn FnMut(&[u8]) as *mut libc::c_void,
             &mut output,
         );
         let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();
         (backend.free)(output.data);
         if output.failed == 0 {
-            Ok(objects)
+            Ok(())
         } else {
             Err(String::from_utf8_lossy(&bytes).into_owned())
         }

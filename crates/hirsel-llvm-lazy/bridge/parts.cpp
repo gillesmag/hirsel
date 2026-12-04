@@ -24,6 +24,8 @@
 #include "key.h"
 #include "frame_bound.h"
 #include "pass_cost.h"
+#include "part_spool.h"
+#include "part_output.h"
 
 #include <llvm-c/Core.h>
 #include <llvm-c/TargetMachine.h>
@@ -32,6 +34,7 @@
 #include <llvm/ADT/MapVector.h>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/SmallPtrSet.h>
+#include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/Bitcode/BitcodeReader.h>
@@ -50,7 +53,9 @@
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Object/ELF.h>
 #include <llvm/Support/CBindingWrapping.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FormattedStream.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/xxhash.h>
@@ -705,21 +710,12 @@ std::string unsplittable_content(const Module &m, bool shared) {
     return "";
 }
 
-// One missed part: its bitcode, or with one job its module in the composing
-// context, in; its object or an LLVM message out.
-struct Miss {
-    SmallVector<char, 0> code;
-    std::unique_ptr<Module> part;
-    SmallVector<char, 0> object;
-    std::string error;
-};
-
 // An error diagnostic is the part's error, and other diagnostics are dropped:
 // reading a part without debug lines drops its empty compile unit list with a
 // warning on every part.
-void diagnose(const DiagnosticInfo *d, void *miss) {
+void diagnose(const DiagnosticInfo *d, void *receiver) {
     if (d->getSeverity() != DS_Error) return;
-    std::string &error = static_cast<Miss *>(miss)->error;
+    auto &error = *static_cast<std::string *>(receiver);
     if (!error.empty()) return;
     raw_string_ostream os(error);
     DiagnosticPrinterRawOStream printer(os);
@@ -766,7 +762,7 @@ bool place_link_resolved_constants(Module &part, const Triple &target) {
     return placed;
 }
 
-Error finish_resolved_sections(SmallVectorImpl<char> &bytes) {
+Error finish_resolved_sections(MutableArrayRef<char> bytes) {
     auto file = object::ELF64LEFile::create(StringRef(bytes.data(), bytes.size()));
     if (!file) return file.takeError();
     auto sections = file->sections();
@@ -788,37 +784,26 @@ Error finish_resolved_sections(SmallVectorImpl<char> &bytes) {
 // MachineModuleInfo and AsmPrinter initialization and finalization on each
 // module, as in llc's compile-twice path.
 class ObjectEmitter {
-    SmallVector<char, 0> bytes;
-    raw_svector_ostream stream{bytes};
+    raw_pwrite_stream &stream;
     std::optional<hirsel_llvm::FramePassManager> passes;
 
 public:
-    // A part held in the composing context is generated as is: its bitcode
-    // read back is the same module, use-list orders included.
-    void generate_held(TargetMachine &tm, Miss &miss) {
-        LLVMContext &context = miss.part->getContext();
-        auto previous = context.getDiagnosticHandler();
-        context.setDiagnosticHandler(std::make_unique<DiagnosticHandler>());
-        context.setDiagnosticHandlerCallBack(diagnose, &miss);
-        auto restore = make_scope_exit([&] { context.setDiagnosticHandler(std::move(previous)); });
-        run(tm, *miss.part, miss);
-        miss.part.reset();
-    }
+    explicit ObjectEmitter(raw_pwrite_stream &stream) : stream(stream) {}
 
-    void generate(TargetMachine &tm, Miss &miss) {
+    bool generate(TargetMachine &tm, StringRef code, std::string &error) {
         LLVMContext context;
         context.setDiscardValueNames(true);
-        context.setDiagnosticHandlerCallBack(diagnose, &miss);
-        auto parsed = parseBitcodeFile(MemoryBufferRef(StringRef(miss.code.data(), miss.code.size()), "hirsel-part"), context);
+        context.setDiagnosticHandlerCallBack(diagnose, &error);
+        auto parsed = parseBitcodeFile(MemoryBufferRef(code, "hirsel-part"), context);
         if (!parsed) {
-            if (miss.error.empty()) miss.error = toString(parsed.takeError());
+            if (error.empty()) error = toString(parsed.takeError());
             else consumeError(parsed.takeError());
-            return;
+            return false;
         }
-        run(tm, **parsed, miss);
+        return run(tm, **parsed, error);
     }
 
-    void run(TargetMachine &tm, Module &part, Miss &miss) {
+    bool run(TargetMachine &tm, Module &part, std::string &error) {
         part.setDataLayout(tm.createDataLayout());
         // Only here: a lent entry must still fold its identity installs.
         hirsel_llvm_spill_caller_registers(wrap(&part));
@@ -828,17 +813,16 @@ public:
             passes.emplace();
             if (tm.addPassesToEmitFile(*passes, stream, nullptr, CodeGenFileType::ObjectFile) || !passes->hasFrameBound()) {
                 passes.reset();
-                miss.error = "the target cannot emit an object with bounded machine frames";
-                return;
+                error = "the target cannot emit an object with bounded machine frames";
+                return false;
             }
         }
         passes->run(part);
-        if (!passes->frameError.empty()) miss.error.swap(passes->frameError);
-        else if (resolved) {
-            if (Error err = finish_resolved_sections(bytes)) miss.error = toString(std::move(err));
+        if (!passes->frameError.empty()) {
+            error.swap(passes->frameError);
+            return false;
         }
-        miss.object = std::move(bytes);
-        bytes.clear();
+        return resolved;
     }
 };
 
@@ -976,28 +960,111 @@ void macho_part_layout(Module &m, StringRef machine_features) {
         if (!g.isDeclaration() && g.getAlign().valueOrOne() < Align(16)) g.setAlignment(Align(16));
 }
 
-// Generate every miss held in the composing context, on this thread, as
-// `generate_all` would on one.
-void generate_here(const TargetMachine &tm, std::vector<Miss> &misses) {
-    std::unique_ptr<TargetMachine> machine(tm.getTarget().createTargetMachine(
-        tm.getTargetTriple(), tm.getTargetCPU(), tm.getTargetFeatureString(), tm.Options,
-        tm.getRelocationModel(), tm.getCodeModel(), tm.getOptLevel()));
-    ObjectEmitter emitter;
-    for (Miss &miss : misses) {
-        if (machine) emitter.generate_held(*machine, miss);
-        else miss.error = "LLVM could not create the target machine";
+using hirsel_llvm::PartFile;
+using hirsel_llvm::PartSpool;
+using PartDelivery = void (*)(void *, const uint8_t *, size_t);
+hirsel_llvm::PartBytes part_bytes;
+
+Expected<std::shared_ptr<PartFile>> open_part_spool(const char *directory) {
+    SmallString<128> model;
+    if (directory) model = directory;
+    else sys::path::system_temp_directory(true, model);
+    sys::path::append(model, "hirsel-parts-%%%%%%%%");
+    SmallString<128> path;
+    int fd = -1;
+    auto mode = sys::fs::owner_read | sys::fs::owner_write;
+    if (std::error_code error = sys::fs::createUniqueFile(model, fd, path, sys::fs::OF_None, mode))
+        return errorCodeToError(error);
+    // Keep only the descriptor so aborting the request releases its disk space.
+    if (std::error_code error = sys::fs::remove(path)) {
+        close(fd);
+        return errorCodeToError(error);
     }
+    return std::make_shared<PartFile>(fd);
 }
 
-// Generate every miss on up to `jobs` threads.
-void generate_all(const TargetMachine &tm, std::vector<Miss> &misses, unsigned jobs) {
-    auto order = largest_first(misses.size(), [&](size_t k) { return misses[k].code.size(); });
+struct Replayed {
+    PartSpool::Range source;
+    hirsel_llvm::ObjectRange output;
+    std::string backend_error;
+    std::string spool_error;
+};
+
+// Each worker reads one part and stages its object before taking another.
+// The serial delivery step can then visit canonical positions without
+// holding a worker or its input buffer behind an earlier ordinal.
+template <typename Read>
+int generate_replayed(const TargetMachine &tm, std::vector<Replayed> &parts,
+                      unsigned jobs, const char *directory, PartDelivery deliver, void *receiver, char **error,
+                      bool ordinal, Read read) {
+    std::vector<size_t> order;
+    if (ordinal) {
+        order.resize(parts.size());
+        std::iota(order.begin(), order.end(), 0);
+    } else {
+        order = largest_first(parts.size(), [&](size_t i) { return parts[i].source.length; });
+    }
+    struct Worker {
+        hirsel_llvm::ObjectStream output;
+        ObjectEmitter emitter;
+        explicit Worker(std::shared_ptr<PartFile> file)
+            : output(std::move(file)), emitter(output) {}
+    };
     on_threads(tm, order, jobs, [&] {
-        return [&, emitter = std::make_unique<ObjectEmitter>()](TargetMachine *machine, size_t k) {
-            if (machine) emitter->generate(*machine, misses[k]);
-            else misses[k].error = "LLVM could not create the target machine";
+        auto opened = open_part_spool(directory);
+        std::unique_ptr<Worker> worker;
+        std::string failure;
+        if (opened) worker = std::make_unique<Worker>(std::move(*opened));
+        else failure = toString(opened.takeError());
+        return [&, worker = std::move(worker), failure = std::move(failure)](TargetMachine *machine, size_t i) {
+            Replayed &part = parts[i];
+            if (!part.spool_error.empty()) return;
+            if (!machine) {
+                part.backend_error = "LLVM could not create the target machine";
+                return;
+            }
+            if (!worker) {
+                part.spool_error = failure;
+                return;
+            }
+            bool resolved;
+            {
+                hirsel_llvm::PartBytes::Credit credit(part_bytes, part.source.length);
+                SmallVector<char, 0> scratch;
+                StringRef code = read(i, scratch, part.spool_error);
+                if (!part.spool_error.empty()) return;
+                resolved = worker->emitter.generate(*machine, code, part.backend_error);
+            }
+            hirsel_llvm::PartBytes::Credit credit(part_bytes, worker->output.size());
+            part.output = worker->output.finish(resolved, finish_resolved_sections,
+                                                part.spool_error, part.backend_error);
         };
     });
+    for (const Replayed &part : parts)
+        if (!part.backend_error.empty()) {
+            *error = strdup(part.backend_error.c_str());
+            return 1;
+        }
+    for (const Replayed &part : parts)
+        if (!part.spool_error.empty()) {
+            *error = strdup(part.spool_error.c_str());
+            return 1;
+        }
+    for (const Replayed &part : parts) {
+        // Delivery can cut the object while borrowing these bytes.
+        const auto size = part.output.range.length;
+        const auto overhead = std::min(size, std::numeric_limits<size_t>::max() - size);
+        hirsel_llvm::PartBytes::Credit credit(part_bytes, size + overhead);
+        SmallVector<char, 0> object;
+        std::string failure;
+        part.output.read(object, failure);
+        if (!failure.empty()) {
+            *error = strdup(failure.c_str());
+            return 1;
+        }
+        deliver(receiver, reinterpret_cast<const uint8_t *>(object.data()), object.size());
+    }
+    return 0;
 }
 
 // The bodies a separately generated library lends the programs over it, as
@@ -1069,6 +1136,7 @@ void lent_bodies(const Module &m, const StringMap<std::string> &sets, size_t lim
 // generated from (`hirsel_llvm_generate_parts`) go to `code`, in part order.
 // Returns 0, or 1 with `*error` set to an LLVM message.
 extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef machine, unsigned jobs,
+    const char *spool_directory,
     int (*reuse)(void *, const char *, size_t, const char *, size_t, const uint8_t *, size_t),
     void (*deliver)(void *, const uint8_t *, size_t), void *context, size_t lend_limit,
     const char *own, void (*lend)(void *, const uint8_t *, size_t),
@@ -1151,45 +1219,65 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
         return reuse(context, name.data(), name.size(), machine_key.data(), machine_key.size(),
                      key.data(), key.size()) != 0;
     };
-    std::vector<Miss> misses;
-    if (whole) {
-        if (ask("", hirsel_key::module_key(m))) return 0;
-        jobs = 0;
-        misses.emplace_back();
-    } else {
-        // Keyed while local definitions are still local: a part then
-        // carries each constant it reaches with its initializer, which the
-        // part's object holds a copy of. A missed part's bitcode is the
-        // input its worker generates from.
+    if (!whole && jobs != 0) {
         StringMap<std::string> sets = asm_lines(m);
         Owned owned = owned_descriptors(m);
-        std::vector<Function *> held;
+        std::shared_ptr<PartFile> file;
+        std::optional<PartSpool> spool;
+        std::vector<Replayed> misses;
+        std::string open_error;
         for (Function &f : m) {
             if (f.isDeclaration()) continue;
             with_part(m, f, sets, nullptr, nullptr, [&](auto &p) {
-                if (ask(f.getName(), hirsel_key::module_key(*p))) {
-                    held.push_back(&f);
-                    return;
+                if (ask(f.getName(), hirsel_key::module_key(*p))) return;
+                if (!file && open_error.empty()) {
+                    if (auto opened = open_part_spool(spool_directory)) {
+                        file = std::move(*opened);
+                        spool.emplace(file->fd());
+                    } else {
+                        open_error = toString(opened.takeError());
+                    }
                 }
-                Miss &miss = misses.emplace_back();
-                // One job generates on this thread, after every part is
-                // keyed: the part itself, with no bitcode between.
-                if (jobs == 1) miss.part = std::move(p);
-                else if (jobs) bitcode(*p, miss.code);
+                if (!spool) return;
+                Replayed &miss = misses.emplace_back();
+                // LLVM does not state the encoded length before writing.
+                // Give this indivisible encoding the full reservation.
+                hirsel_llvm::PartBytes::Credit encoding(part_bytes, std::numeric_limits<size_t>::max());
+                SmallVector<char, 0> code;
+                bitcode(*p, code);
+                spool->append(StringRef(code.data(), code.size()), miss.source, miss.spool_error);
+                // The single worker's key walk consumes moved bodies. Keep
+                // codegen out of that walk so it cannot change later keys.
+                if (jobs == 1) p.reset();
             }, &owned);
         }
-        if (jobs) {
-            if (misses.empty()) return 0;
-            if (jobs == 1) generate_here(tm, misses);
-            else generate_all(tm, misses, jobs);
-            for (Miss &miss : misses)
-                if (!miss.error.empty()) {
-                    *error = strdup(miss.error.c_str());
-                    return 1;
-                }
-            for (Miss &miss : misses) deliver(context, (const uint8_t *)miss.object.data(), miss.object.size());
-            return 0;
+        if (!open_error.empty()) {
+            *error = strdup(open_error.c_str());
+            return 1;
         }
+        if (misses.empty()) return 0;
+        return generate_replayed(tm, misses, jobs, spool_directory, deliver, context, error,
+                                 /*ordinal=*/jobs == 1,
+                                 [&](size_t i, SmallVectorImpl<char> &code, std::string &failure) {
+            spool->read(misses[i].source, code, failure);
+            return StringRef(code.data(), code.size());
+        });
+    }
+    if (whole) {
+        if (ask("", hirsel_key::module_key(m))) return 0;
+    } else {
+        StringMap<std::string> sets = asm_lines(m);
+        Owned owned = owned_descriptors(m);
+        SmallVector<Function *, 0> held;
+        bool missed = false;
+        for (Function &f : m) {
+            if (f.isDeclaration()) continue;
+            with_part(m, f, sets, nullptr, nullptr, [&](auto &p) {
+                if (ask(f.getName(), hirsel_key::module_key(*p))) held.push_back(&f);
+                else missed = true;
+            }, &owned);
+        }
+        if (!missed) return 0;
         // Every local definition is a hidden global: a part's references to
         // another part's definitions resolve at link time (weak in a release
         // partition, as `with_part` makes them).
@@ -1207,15 +1295,20 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
                 for (GlobalVariable *g : data) g->setLinkage(GlobalValue::ExternalLinkage);
         for (Function *f : held) f->deleteBody();
     }
-    if (misses.empty()) return 0;
-    Miss &miss = misses.front();
-    ObjectEmitter emitter;
-    emitter.run(tm, m, miss);
-    if (!miss.error.empty()) {
-        *error = strdup(miss.error.c_str());
+    // A module that needs whole emission takes the full group reservation.
+    hirsel_llvm::PartBytes::Credit group(part_bytes, std::numeric_limits<size_t>::max());
+    SmallVector<char, 0> object;
+    raw_svector_ostream stream(object);
+    ObjectEmitter emitter(stream);
+    std::string failure;
+    bool resolved = emitter.run(tm, m, failure);
+    if (resolved)
+        if (Error error = finish_resolved_sections(object)) failure = toString(std::move(error));
+    if (!failure.empty()) {
+        *error = strdup(failure.c_str());
         return 1;
     }
-    deliver(context, (const uint8_t *)miss.object.data(), miss.object.size());
+    deliver(context, reinterpret_cast<const uint8_t *>(object.data()), object.size());
     return 0;
 }
 
@@ -1225,20 +1318,22 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
 // part's object, in order. Returns 0, or 1 with `*error` set to an LLVM
 // message.
 extern "C" int hirsel_llvm_generate_parts(LLVMTargetMachineRef machine, const uint8_t *const *codes,
-    const size_t *lens, size_t count, unsigned jobs, void (*deliver)(void *, const uint8_t *, size_t),
-    void *context, char **error) {
+    const size_t *lens, size_t count, unsigned jobs, const char *spool_directory,
+    int (*read)(const void *, size_t, uint8_t *, size_t), const void *input,
+    void (*deliver)(void *, const uint8_t *, size_t), void *context, char **error) {
+    if (!count) return 0;
     TargetMachine &tm = *reinterpret_cast<TargetMachine *>(machine);
     part_options(tm);
-    std::vector<Miss> misses(count);
-    for (size_t i = 0; i < count; ++i) misses[i].code.assign(codes[i], codes[i] + lens[i]);
-    generate_all(tm, misses, jobs);
-    for (Miss &miss : misses)
-        if (!miss.error.empty()) {
-            *error = strdup(miss.error.c_str());
-            return 1;
-        }
-    for (Miss &miss : misses) deliver(context, (const uint8_t *)miss.object.data(), miss.object.size());
-    return 0;
+    std::vector<Replayed> parts(count);
+    for (size_t i = 0; i < count; ++i) parts[i].source.length = lens[i];
+    return generate_replayed(tm, parts, jobs, spool_directory, deliver, context, error, /*ordinal=*/false,
+                             [&](size_t i, SmallVectorImpl<char> &scratch, std::string &failure) {
+        if (!read) return StringRef(reinterpret_cast<const char *>(codes[i]), lens[i]);
+        scratch.resize(lens[i], char{0});
+        if (!read(input, i, reinterpret_cast<uint8_t *>(scratch.data()), scratch.size()))
+            failure = "could not read deferred LLVM part bitcode";
+        return StringRef(scratch.data(), scratch.size());
+    });
 }
 
 extern "C" void *hirsel_llvm_tail_open(LLVMModuleRef module, LLVMTargetMachineRef machine);

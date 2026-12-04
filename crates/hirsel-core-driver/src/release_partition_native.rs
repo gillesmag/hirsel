@@ -226,6 +226,15 @@ fn release_edit_is_the_cold_build() {
                     "HIRSEL_TEST_TAIL_CONTEXT names the tail-context tool; //:core-driver-native-shard-1 supplies it",
                 ));
                 let llvm = hirsel_llvm_lazy::llvm_library().unwrap();
+                let delivery = Command::new(&tool)
+                    .arg("--part-delivery")
+                    .env("LD_LIBRARY_PATH", llvm.parent().unwrap())
+                    .status()
+                    .unwrap();
+                assert!(
+                    delivery.success(),
+                    "deferred LLVM delivery preserves order and errors"
+                );
                 let mut built_keys = 0;
                 for fixture in fixtures {
                     let paths = [

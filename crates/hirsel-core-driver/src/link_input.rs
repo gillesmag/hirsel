@@ -175,21 +175,12 @@ pub(crate) fn object_members(
     let mut refused = Vec::new();
     let mut members = Vec::with_capacity(objects.len());
     for &object in objects {
-        if let Some(held) = &object.bytes {
-            members.push(Arc::clone(held));
-            continue;
-        }
-        if !object.compiled {
+        if !object.compiled && object.bytes.is_none() && object.range.is_none() {
             counters.objects_verified += 1;
         }
-        match object
-            .store
-            .as_ref()
-            .map(|s| s.get_blob(object.bare()))
-            .transpose()?
-        {
-            Some(Some(bytes)) => members.push(Arc::from(&*bytes)),
-            _ => refused.push(object.instance.clone()),
+        match object.link_bytes()? {
+            Some(bytes) => members.push(bytes.into_shared()),
+            None => refused.push(object.instance.clone()),
         }
     }
     if !refused.is_empty() {
