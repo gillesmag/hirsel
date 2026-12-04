@@ -183,10 +183,10 @@ fn markdown(data: Metadata, age: Eligibility) -> Result[String, directory_machin
     for item in data.facts.exports {
         code_block(mut text, item.definition)
         code_block(mut text, item.signature)
+        string.push(mut text, "\n")
         if string.byte_len(text) > METADATA_BYTES {
             return Error(TooLarge)
         }
-        string.push(mut text, "\n")
     }
     Ok(take text)
 }
