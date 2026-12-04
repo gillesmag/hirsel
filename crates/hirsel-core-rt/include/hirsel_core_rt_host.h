@@ -121,6 +121,10 @@ typedef struct {
    the exact-sized owned answer carrier. */
 HirselCoreHostOutcome hirsel_core_check_library(HirselCoreContext *, uint64_t compiler,
     const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
+HirselCoreHostOutcome hirsel_core_compiler_library_pipe(HirselCoreContext *, uint64_t compiler,
+    uint64_t site);
+HirselCoreHostOutcome hirsel_core_compiler_check_library_input(HirselCoreContext *, uint64_t compiler,
+    uint64_t receiver, const HirselCoreView *manifest, HirselCoreBuffer *reply, uint64_t site);
 HirselCoreHostOutcome hirsel_core_admit_module(HirselCoreContext *, uint64_t compiler, uint64_t loader,
     const uint8_t *key, const uint8_t *digest, uint64_t site);
 HirselCoreHostOutcome hirsel_core_compile_module(HirselCoreContext *, uint64_t compiler,

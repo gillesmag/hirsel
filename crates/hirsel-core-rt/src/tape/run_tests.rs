@@ -181,3 +181,57 @@ fn config(args: &[View], target: &[u8], stdout: i32, stderr: i32) -> OsConfig {
 
 #[path = "panic_trace_tests.rs"]
 mod panic_trace;
+
+#[test]
+fn compiler_library_input_refuses_record_and_replay_before_entry() {
+    use std::os::fd::AsRawFd;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ENTERED: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn empty(_: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
+        0
+    }
+    unsafe extern "C" fn open(context: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
+        ENTERED.fetch_add(1, Ordering::SeqCst);
+        unsafe { hirsel_rt_host::host_ops::hirsel_core_compiler_library_pipe(context, 1, 0) };
+        0
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let stderr_path = dir.path().join("stderr");
+    let stderr = std::fs::File::create(&stderr_path).unwrap();
+    let mut input = config(&[], b"compiler-tape", -1, stderr.as_raw_fd());
+    let tape = |name: &str| dir.path().join(name).as_os_str().as_bytes().to_vec();
+    let run = |input: &OsConfig, entry, name, mode| unsafe {
+        run_taped(
+            input,
+            ptr::null(),
+            ptr::null(),
+            entry,
+            tape(name),
+            mode,
+            c"compiler-tape".as_ptr(),
+            &[7; 32],
+            &[9; 32],
+            None,
+            None,
+            false,
+        )
+    };
+    // A complete tape lets replay reach grant admission independently of the
+    // refused recording (which has no successful main).
+    assert_eq!(run(&input, empty, "complete", 0), 0);
+    let req = hirsel_rt_kernel::entry::Requirement {
+        kind: entry::COMPILER,
+        index: 0,
+    };
+    input.parameters = &req;
+    input.parameters_len = 1;
+    input.grant_mask = 1 << entry::COMPILER;
+    assert_eq!(run(&input, open, "refused", 0), NOT_STARTED);
+    assert_eq!(run(&input, open, "complete", 1), 1);
+    assert_eq!(ENTERED.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        std::fs::read_to_string(stderr_path).unwrap(),
+        "tape: Compiler grant recording and replay are unavailable\nreplay: Compiler grant recording and replay are unavailable\n"
+    );
+}

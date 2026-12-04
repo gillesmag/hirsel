@@ -497,6 +497,50 @@ unsafe fn clock_wait(
     }
 }
 
+/// # Safety
+/// The checked caller supplies the live Compiler grant and the Unit's context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_compiler_library_pipe(
+    context: *mut Context,
+    compiler: u64,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        let mut row = request(COMPILER_LIBRARY_PIPE, 0, site, crate::net::empty_buffer());
+        row.path = (&raw mut (*files(context)).sockets).cast();
+        let (provider, handle) = capability_provider_and_handle(context, compiler);
+        row.handle = handle;
+        drive(context, provider, &mut row, None)
+    }
+}
+
+/// # Safety
+/// The caller consumes the whole receiver and lends the manifest and empty
+/// reply carrier through delivery or cancellation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_compiler_check_library_input(
+    context: *mut Context,
+    compiler: u64,
+    receiver: u64,
+    manifest: *const hirsel_rt_kernel::process::View,
+    reply: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        let sockets = &raw mut (*files(context)).sockets;
+        let call = crate::host::compiler::Call::library_input(sockets, receiver);
+        compiler_call(
+            context,
+            compiler,
+            COMPILER_CHECK_LIBRARY_INPUT,
+            *manifest,
+            reply,
+            site,
+            call,
+        )
+    }
+}
+
 /// Dispatch the private compiler row and install the exact-sized owned answer.
 /// # Safety
 /// The checked caller borrows the input and lends a fresh empty Bytes carrier
@@ -681,8 +725,10 @@ unsafe fn compiler_call(
             reply.drain(..8);
         }
         if outcome.error != IoError::OK
-            || (matches!(operation, CHECK_LIBRARY | COMPILE_MODULE)
-                && outcome.value == 0
+            || (matches!(
+                operation,
+                CHECK_LIBRARY | COMPILER_CHECK_LIBRARY_INPUT | COMPILE_MODULE
+            ) && outcome.value == 0
                 && reply.is_empty())
         {
             return Outcome {

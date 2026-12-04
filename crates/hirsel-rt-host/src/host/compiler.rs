@@ -1,6 +1,8 @@
 //! Each designation has a funded helper pool and a bounded FIFO. Only owned
 //! input and completion state cross to helpers. The task owns its reply.
 use crate::entry::{CompilerBinding, CompilerOperations};
+use crate::provider::{COMPILER_CHECK_LIBRARY_INPUT, COMPILER_LIBRARY_PIPE};
+use hirsel_core_net::LibraryInputSocket;
 use hirsel_rt_kernel::provider::{Outcome, Request, STEP_PENDING, Step};
 use hirsel_rt_kernel::tasks::Outside;
 use std::collections::VecDeque;
@@ -18,7 +20,47 @@ pub struct Call {
     pub reply: Vec<u8>,
     pub(crate) loader: u64,
     pub(crate) source: Option<(hirsel_rt_kernel::process::View, u64)>,
+    receiver: Option<LibraryReceiver>,
     pub pending: Option<Arc<Completion>>,
+}
+
+impl Call {
+    /// # Safety
+    /// The caller pins and serializes the Unit table until this call drops.
+    pub unsafe fn library_input(sockets: *mut hirsel_core_net::Sockets, key: u64) -> Self {
+        Self {
+            receiver: Some(LibraryReceiver { sockets, key }),
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(feature = "unit-check")]
+/// # Safety
+/// `handle` names a live native Compiler binding.
+pub unsafe fn queue_usage(handle: u64) -> (usize, u64) {
+    let queue = unsafe { &*(handle as *const Binding) }
+        .0
+        .queue
+        .lock()
+        .unwrap();
+    (queue.admitted, queue.bytes)
+}
+
+/// The checked call owns this Unit key until the job takes the stream.
+struct LibraryReceiver {
+    sockets: *mut hirsel_core_net::Sockets,
+    key: u64,
+}
+
+impl Drop for LibraryReceiver {
+    fn drop(&mut self) {
+        // SAFETY: the adapter pins the Unit table through delivery or pre-issue cancellation.
+        let sockets = unsafe { &mut *self.sockets };
+        if sockets.is_library_receiver(self.key) {
+            sockets.release(self.key);
+        }
+    }
 }
 
 pub struct Completion {
@@ -44,6 +86,7 @@ struct Job {
     token: u64,
     input: Vec<u8>,
     source: Option<(Vec<u8>, u64)>,
+    receiver: Option<LibraryInputSocket>,
     completion: Arc<Completion>,
 }
 
@@ -151,8 +194,13 @@ impl Lane {
         source: Option<(&[u8], u64)>,
         call: &mut Call,
     ) -> Result<(), Answer> {
+        let input_charge = (input.len() as u64)
+            .checked_add(source.map_or(0, |(path, _)| path.len() as u64))
+            .ok_or((6, Vec::new()))?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
+        let input_charge = if operation == COMPILER_CHECK_LIBRARY_INPUT {
+            self.service.admit_library_input(input)?
+        } else {
             if operation == crate::provider::ADMIT_MODULE {
                 if input.len() != 64 {
                     return Err((1, Vec::new()));
@@ -166,10 +214,10 @@ impl Lane {
             } else {
                 self.service.admit(input, source.map(|(path, _)| path))?;
             }
-        }
-        let charge = (input.len() as u64)
-            .checked_add(source.map_or(0, |(path, _)| path.len() as u64))
-            .and_then(|n| n.checked_add(self.reply_allowance))
+            input_charge
+        };
+        let charge = input_charge
+            .checked_add(self.reply_allowance)
             .ok_or((6, Vec::new()))?;
         {
             let mut q = self.queue.lock().unwrap();
@@ -182,6 +230,23 @@ impl Lane {
             q.bytes += charge;
             q.admitted += 1;
         }
+        let completion = Arc::new(Completion {
+            lane: Arc::downgrade(self),
+            charge,
+            cancelled: AtomicBool::new(false),
+            state: Mutex::new((Some(Outside::begin()), None)),
+        });
+        let receiver = if operation == COMPILER_CHECK_LIBRARY_INPUT {
+            let handle = call.receiver.take().ok_or((1, Vec::new()))?;
+            // SAFETY: only the issuing task accesses its pinned table. On failure
+            // the guard closes any receiver still held by the Unit.
+            Some(
+                unsafe { (&mut *handle.sockets).take_library_receiver(handle.key) }
+                    .map_err(|error| (1, error.to_string().into_bytes()))?,
+            )
+        } else {
+            None
+        };
         let input = input.to_vec();
         let source = source.map(|(path, limit)| (path.to_vec(), limit));
         let mut q = self.queue.lock().unwrap();
@@ -190,25 +255,16 @@ impl Lane {
             std::thread::Builder::new()
                 .name("hirsel-compiler".into())
                 .spawn(move || lane.work())
-                .map_err(|e| {
-                    q.admitted -= 1;
-                    q.bytes -= charge;
-                    (9, e.to_string().into_bytes())
-                })?;
+                .map_err(|e| (9, e.to_string().into_bytes()))?;
             q.helpers += 1;
         }
-        let completion = Arc::new(Completion {
-            lane: Arc::downgrade(self),
-            charge,
-            cancelled: AtomicBool::new(false),
-            state: Mutex::new((Some(Outside::begin()), None)),
-        });
         q.jobs.push_back(Job {
             loader: call.loader,
             operation,
             token,
             input,
             source,
+            receiver,
             completion: completion.clone(),
         });
         call.pending = Some(completion);
@@ -226,25 +282,35 @@ impl Lane {
                 job
             };
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            let answer = match job.source {
-                Some((path, limit)) => self.service.read_source_cancellable(
-                    &job.input,
-                    &path,
-                    limit,
-                    &job.completion.cancelled,
-                ),
-                None if job.operation == crate::provider::ADMIT_MODULE => {
-                    admit_compiled(&self.service, job.loader, &job.input)
+            let answer = if let Some(receiver) = job.receiver {
+                receiver.run(|stream| {
+                    self.service.run_library_input_admitted(
+                        &job.input,
+                        stream,
+                        &job.completion.cancelled,
+                    )
+                })
+            } else {
+                match job.source {
+                    Some((path, limit)) => self.service.read_source_cancellable(
+                        &job.input,
+                        &path,
+                        limit,
+                        &job.completion.cancelled,
+                    ),
+                    None if job.operation == crate::provider::ADMIT_MODULE => {
+                        admit_compiled(&self.service, job.loader, &job.input)
+                    }
+                    None if job.operation == crate::provider::COMPILE_MODULE => self
+                        .service
+                        .compile_module(&job.input, &job.completion.cancelled),
+                    None if job.operation == crate::provider::COMPILER_EVALUATE => {
+                        self.service.evaluate(&job.input, &job.completion.cancelled)
+                    }
+                    None => self
+                        .service
+                        .run_admitted(&job.input, &job.completion.cancelled),
                 }
-                None if job.operation == crate::provider::COMPILE_MODULE => self
-                    .service
-                    .compile_module(&job.input, &job.completion.cancelled),
-                None if job.operation == crate::provider::COMPILER_EVALUATE => {
-                    self.service.evaluate(&job.input, &job.completion.cancelled)
-                }
-                None => self
-                    .service
-                    .run_admitted(&job.input, &job.completion.cancelled),
             };
             #[cfg(target_os = "ios")]
             let answer = {
@@ -287,6 +353,30 @@ fn admit_compiled(
 
 /// The adapter pins Call until delivery or abort. Helpers never borrow it.
 pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
+    if row.operation == COMPILER_LIBRARY_PIPE {
+        let outcome = if row.handle == 0 {
+            Err(std::io::Error::from_raw_os_error(libc::EACCES))
+        } else {
+            // SAFETY: the pipe adapter pins the issuing Unit's socket table.
+            unsafe { &mut *row.path.cast_mut().cast::<hirsel_core_net::Sockets>() }.library_pipe()
+        };
+        return Step {
+            outcome: match outcome {
+                Ok((value, written)) => Outcome {
+                    value,
+                    written,
+                    ..Outcome::default()
+                },
+                Err(error) => Outcome {
+                    error: hirsel_rt_kernel::provider::IoError::from_errno(
+                        error.raw_os_error().unwrap_or(libc::EIO),
+                    ),
+                    ..Outcome::default()
+                },
+            },
+            ..Step::default()
+        };
+    }
     let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
     let binding = unsafe { (row.handle as *const Binding).as_ref() };
     let answer = if let Some(binding) = binding {

@@ -9,7 +9,13 @@ use hirsel_rt_kernel::provider::*;
 pub fn compiler_operation(operation: u8) -> bool {
     matches!(
         operation,
-        CHECK_LIBRARY | COMPILE_MODULE | COMPILER_EVALUATE | ADMIT_MODULE | COMPILER_READ_SOURCE
+        CHECK_LIBRARY
+            | COMPILE_MODULE
+            | COMPILER_EVALUATE
+            | ADMIT_MODULE
+            | COMPILER_READ_SOURCE
+            | COMPILER_LIBRARY_PIPE
+            | COMPILER_CHECK_LIBRARY_INPUT
     )
 }
 

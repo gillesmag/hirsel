@@ -54,6 +54,7 @@ FILE_RING_TEST_CASES = {
 
 # The io_uring iowait law measures a scratch systemd user scope's io.pressure.
 USER_SCOPE_TEST_CASES = {
+    "hirsel-core-rt-test-compiler_input": ["library_input_queue_custody_and_hcl2"],
     "hirsel-core-net-unittest": ["reactor::tests::iowait_tests::an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait"],
 }
 
