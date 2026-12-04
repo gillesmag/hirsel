@@ -13,15 +13,14 @@ impl Scopes {
     pub fn new(
         module: &Module,
         facts: &Facts,
-        id: FuncId,
+        (id, body): (FuncId, &Body),
         name: &str,
         next: &mut usize,
         sink: &mut dyn Sink,
         items: &mut Items,
     ) -> Option<Self> {
         let function = &module.functions[id.index()];
-        let body = function.body.as_ref()?;
-        let mut addresses = facts.roles(module, id);
+        let mut addresses = facts.body_roles(module, id, body);
         // A core slot move can write through a viewed header. Exposure has
         // erased its marks and may have copied the move into its caller.
         let viewed = |a: AddressId| addresses[a.index()] == Some(Role::ViewBuffers);

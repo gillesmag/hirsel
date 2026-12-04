@@ -306,9 +306,10 @@ pub(super) fn debug_plan(
     release: bool,
     partition: Option<u64>,
     members: Option<&[bool]>,
+    inputs: Inputs<'_>,
     next: &mut usize,
     sink: &mut dyn Sink,
-) -> DebugPlan {
+) -> Result<DebugPlan> {
     let mut node = |value: Metadata| {
         let id = *next;
         *next += 1;
@@ -317,7 +318,7 @@ pub(super) fn debug_plan(
     };
     let mut files = std::collections::BTreeMap::new();
     let mut owners = std::collections::BTreeMap::new();
-    for (_, body) in super::bodies(module, members) {
+    inputs.visit(members, |_, body| {
         for anchor in body
             .inst_anchors
             .iter()
@@ -340,9 +341,10 @@ pub(super) fn debug_plan(
                 }
             });
         }
-    }
+        Ok(())
+    })?;
     if files.is_empty() && module.functions.iter().all(|f| f.body.is_none()) {
-        return DebugPlan::default();
+        return Ok(DebugPlan::default());
     }
     // Generated adapters have no source positions of their own. Give them
     // an artificial scope so LLVM can describe source code inlined into them.
@@ -370,12 +372,8 @@ pub(super) fn debug_plan(
         items: vec![],
     });
     let signature = node(Metadata::SubroutineType { types });
-    let mut make = |i: usize, base: &str| {
-        if members.is_some_and(|members| !members[i]) {
-            return None;
-        }
+    let mut make = |i: usize, base: &str, body: &Body| {
         let function = &module.functions[i];
-        let body = function.body.as_ref()?;
         let first = body
             .inst_anchors
             .iter()
@@ -449,29 +447,36 @@ pub(super) fn debug_plan(
             });
             Some((wrapper, location))
         };
-        Some(DebugFunction {
+        DebugFunction {
             scope,
             wrapper,
             fallback,
             locations,
-        })
+        }
     };
     let mut plan = DebugPlan::default();
+    let mut scratch = Vec::new();
     for (i, name) in function_symbols.iter().enumerate() {
+        if members.is_some_and(|members| !members[i]) || module.functions[i].body.is_none() {
+            plan.base.push(None);
+            continue;
+        }
+        let body = inputs.read(i, &mut scratch)?;
         if versioned.is_some_and(|rows| rows[i]) {
             plan.base.push(None);
             for &level in X86_64_LEVELS {
-                if let Some(debug) = make(i, &versions::symbol(name, level)) {
-                    plan.versions.insert((i, level.number), debug);
-                }
+                plan.versions.insert(
+                    (i, level.number),
+                    make(i, &versions::symbol(name, level), &body),
+                );
             }
         } else {
-            plan.base.push(make(i, name));
+            plan.base.push(Some(make(i, name, &body)));
         }
     }
     sink.named_metadata("llvm.dbg.cu", &[unit]);
     sink.named_metadata("llvm.module.flags", &[dwarf_flag, debug_flag]);
-    plan
+    Ok(plan)
 }
 
 /// Debug positions are numbered on first use, independently in each

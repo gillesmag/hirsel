@@ -44,6 +44,7 @@ enum Glue {
 pub(super) fn emit(
     module: &Module,
     members: Option<&[bool]>,
+    inputs: Inputs<'_>,
     target: Target,
     recipes: &[hirsel_core_layout::RecipeRow],
     analyses: &Analyses,
@@ -54,19 +55,21 @@ pub(super) fn emit(
     let (call_layouts, failures) = (&analyses.call_layouts, &analyses.failures);
     // A spawned task's code takes an environment first; a root a transfer
     // enters (`RtOp::Transfer`) is a function's own, with none.
-    let pairs = super::bodies(module, members)
-        .flat_map(|(_, b)| b.calls.iter())
-        .filter_map(|c| match c.callee {
-            Callee::Runtime(RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r }) => {
-                Some(vec![(x, r, Glue::Task)])
+    let mut pairs = BTreeSet::new();
+    inputs.visit(members, |_, body| {
+        for call in &body.calls {
+            match call.callee {
+                Callee::Runtime(RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r }) => {
+                    pairs.insert((x, r, Glue::Task));
+                }
+                Callee::Runtime(RtOp::Transfer { x, r }) => {
+                    pairs.extend([(x, r, Glue::Transfer), (x, r, Glue::Resume)]);
+                }
+                _ => {}
             }
-            Callee::Runtime(RtOp::Transfer { x, r }) => {
-                Some(vec![(x, r, Glue::Transfer), (x, r, Glue::Resume)])
-            }
-            _ => None,
-        })
-        .flatten()
-        .collect::<BTreeSet<_>>();
+        }
+        Ok(())
+    })?;
     // A resumed root takes its job from a zero area at least as large as the
     // job, so whatever the root's entry reads of it is in bounds; it reads
     // nothing it uses (`returnable::job_dead`).
@@ -195,6 +198,7 @@ pub(super) fn emit(
     spawn_entries(
         module,
         members,
+        inputs,
         target,
         recipes,
         failures,
@@ -219,6 +223,7 @@ pub(super) fn emit(
 fn spawn_entries(
     module: &Module,
     members: Option<&[bool]>,
+    inputs: Inputs<'_>,
     target: Target,
     recipes: &[hirsel_core_layout::RecipeRow],
     failures: &failure::Failures,
@@ -240,7 +245,7 @@ fn spawn_entries(
             ));
         }
     }
-    for (_, body) in super::bodies(module, members) {
+    inputs.visit(members, |_, body| {
         for call in &body.calls {
             if let Callee::Runtime(RtOp::SpawnUnit { x, r }) = call.callee
                 && !units.contains_key(&(x, r))
@@ -248,7 +253,8 @@ fn spawn_entries(
                 units.insert((x, r), spawn_adapter(body, call)?);
             }
         }
-    }
+        Ok(())
+    })?;
     for marker in spawnable {
         sink.global(&Global {
             name: marker.into(),

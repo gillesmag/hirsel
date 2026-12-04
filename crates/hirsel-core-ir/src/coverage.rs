@@ -181,6 +181,11 @@ fn in_scope_of(module: &Module, function: FuncId, scope: &Scope) -> bool {
     let Some(body) = &row.body else {
         return false;
     };
+    body_in_scope(module, function, body, scope)
+}
+
+fn body_in_scope(module: &Module, function: FuncId, body: &Body, scope: &Scope) -> bool {
+    let row = &module.functions[function.index()];
     let definition = &module.instances[row.instance.index()].definition;
     scope.contains(&definition.0.package)
         && (body.blocks.iter().any(|b| b.anchor.is_some())
@@ -212,6 +217,18 @@ fn rooted_unit(module: &Module, function: FuncId) -> Option<String> {
 pub fn sites(module: &Module, function: FuncId) -> Result<Option<Sites>, Mismatch> {
     match module.coverage.as_ref() {
         Some(scope) => sites_of(module, function, scope),
+        None => Ok(None),
+    }
+}
+
+/// Coverage sites of an independently read body in the module's numbering.
+pub fn body_sites(
+    module: &Module,
+    function: FuncId,
+    body: &Body,
+) -> Result<Option<Sites>, Mismatch> {
+    match module.coverage.as_ref() {
+        Some(scope) => sites_for_body(module, function, body, scope),
         None => Ok(None),
     }
 }
@@ -291,13 +308,22 @@ fn rebound_unit<'m>(module: &'m Module, body: &Body) -> Option<&'m str> {
 }
 
 fn sites_of(module: &Module, function: FuncId, scope: &Scope) -> Result<Option<Sites>, Mismatch> {
-    if !in_scope_of(module, function, scope) {
+    let Some(body) = module.functions[function.index()].body.as_ref() else {
+        return Ok(None);
+    };
+    sites_for_body(module, function, body, scope)
+}
+
+fn sites_for_body(
+    module: &Module,
+    function: FuncId,
+    body: &Body,
+    scope: &Scope,
+) -> Result<Option<Sites>, Mismatch> {
+    if !body_in_scope(module, function, body, scope) {
         return Ok(None);
     }
     let row = &module.functions[function.index()];
-    let Some(body) = row.body.as_ref() else {
-        return Ok(None);
-    };
     let definition = module.instances[row.instance.index()].definition.clone();
     let mut sites = vec![Site {
         anchor: None,

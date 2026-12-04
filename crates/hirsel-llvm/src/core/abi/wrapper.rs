@@ -32,7 +32,7 @@ impl FunctionEmitter<'_> {
                 self.module,
                 self.recipes,
                 roles,
-                self.function.unwrap(),
+                (self.function.unwrap(), self.body),
                 sig,
                 &locals,
             ),

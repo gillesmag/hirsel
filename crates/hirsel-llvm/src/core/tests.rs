@@ -165,7 +165,7 @@ fn storage_roles_keep_moved_buffers_in_one_scope() {
     let scopes = alias::Scopes::new(
         &module,
         &hirsel_core_ir::roles::Facts::new(&module),
-        FuncId(0),
+        (FuncId(0), module.functions[0].body.as_ref().unwrap()),
         "test",
         &mut 2,
         &mut sink::TextSink::default(),

@@ -640,19 +640,12 @@ fn lower_module(
         hirsel_core_ir::capture::apply(&mut module).map_err(emit)?;
     }
     let facts = hirsel_core_ir::roles::Facts::program(&[&module], &[]);
-    // Lowering releases CoreIR and its facts before LLVM optimization.
-    let lowered = hirsel_llvm_lazy::lower_program(
-        &[hirsel_llvm_lazy::Unit::Core {
-            module: &module,
-            facts: &facts[0],
-            observe_charge: options.observe_charge,
-            debug_lines: true,
-        }],
-        target,
-    )
-    .map_err(emit)?;
+    let lowered =
+        hirsel_llvm_lazy::lower_std(module, &facts[0], target, options.observe_charge, || {
+            tempfile::tempfile_in(store.root())
+        })
+        .map_err(emit)?;
     drop(facts);
-    drop(module);
     let index = record.exports.len();
     let program = lowered
         .emit(

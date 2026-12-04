@@ -23,6 +23,7 @@ pub(super) struct Flags {
 /// denominator").
 pub(super) fn records(
     module: &Module,
+    inputs: Inputs<'_>,
     target: Target,
     sink: &mut dyn Sink,
 ) -> Result<Vec<Option<Flags>>> {
@@ -31,8 +32,14 @@ pub(super) fn records(
     }
     let mut records = Vec::with_capacity(module.functions.len());
     let mut names = Vec::new();
-    for f in 0..module.functions.len() {
-        let sites = hirsel_core_ir::coverage::sites(module, FuncId(f as u32))
+    let mut scratch = Vec::new();
+    for (f, function) in module.functions.iter().enumerate() {
+        if function.body.is_none() {
+            records.push(None);
+            continue;
+        }
+        let body = inputs.read(f, &mut scratch)?;
+        let sites = hirsel_core_ir::coverage::body_sites(module, FuncId(f as u32), &body)
             .map_err(|mismatch| Error::Llvm(mismatch.to_string()))?;
         let Some(sites) = sites else {
             records.push(None);

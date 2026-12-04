@@ -4,13 +4,13 @@ impl Facts {
     /// The unique mutable carrier whose address is returned unchanged on every
     /// success, when no other use observes its place. A word caller can rebuild
     /// that address after copying the carrier back, including across a cold call.
-    pub fn returned_carrier(&self, m: &Module, function: FuncId) -> Option<usize> {
+    pub fn returned_carrier(&self, m: &Module, function: FuncId, body: &Body) -> Option<usize> {
         let f = &m.functions[function.index()];
         let sig = &m.signatures[f.signature.index()];
         if sig.results != [Ty::Ptr] || sig.anchors.is_empty() || sig.dest.is_some() {
             return None;
         }
-        let s = shape(m, f)?;
+        let s = body_shape(m, f, body);
         if !s.b.parked_returns.is_empty() {
             return None;
         }

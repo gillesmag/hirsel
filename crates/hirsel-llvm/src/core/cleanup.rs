@@ -228,6 +228,7 @@ pub(super) fn glue_emitter<'a>(
 pub(super) fn drop_glue(
     module: &Module,
     members: Option<&[bool]>,
+    inputs: Inputs<'_>,
     target: Target,
     recipes: &[hirsel_core_layout::RecipeRow],
     failures: &failure::Failures,
@@ -241,14 +242,12 @@ pub(super) fn drop_glue(
     // The values runtime holders keep (a task's result, a channel's item, a
     // Latest's root), cleaned in place on the active drain.
     let mut values = BTreeSet::new();
-    // The capture rows of own-fn environments, released by the drain from
-    // their descriptors.
+    // The drain releases own-fn captures from their environment descriptors.
     let mut environments = BTreeSet::new();
-    // Resource types, each released through the drain by its recipe
-    // (`core_resource_T`) over its storage (LANG-19).
+    // The drain releases resource types through their recipes (LANG-19).
     let mut resources = BTreeSet::new();
     let mut pending = Vec::new();
-    for (_, body) in super::bodies(module, members) {
+    inputs.visit(members, |_, body| {
         for inst in &body.insts {
             match inst {
                 Inst::Alloc {
@@ -266,7 +265,8 @@ pub(super) fn drop_glue(
                 _ => {}
             }
         }
-    }
+        Ok(())
+    })?;
     for &t in &values {
         if let Some(drop) = &recipes[t].drop
             && module.types[t].repr != Repr::Resource

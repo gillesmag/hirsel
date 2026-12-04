@@ -127,7 +127,10 @@ struct Shape<'a> {
 }
 
 fn shape<'a>(m: &Module, f: &'a Function) -> Option<Shape<'a>> {
-    let b = f.body.as_ref()?;
+    Some(body_shape(m, f, f.body.as_ref()?))
+}
+
+fn body_shape<'a>(m: &Module, f: &Function, b: &'a Body) -> Shape<'a> {
     let sig = &m.signatures[f.signature.index()];
     let mut defs = vec![Def::Other; b.values.len()];
     for inst in &b.insts {
@@ -170,11 +173,11 @@ fn shape<'a>(m: &Module, f: &'a Function) -> Option<Shape<'a>> {
     let locs: Vec<Option<Loc>> = (0..b.addresses.len())
         .map(|a| d.loc(AddressId(a as u32)))
         .collect();
-    Some(Shape {
+    Shape {
         b,
         defs: d.defs,
         locs,
-    })
+    }
 }
 
 /// The version of what [`Facts`] derive (crate docs, "Roles"). A product that
@@ -452,9 +455,15 @@ impl Facts {
 
     /// Each address of `f`'s body's role, by `AddressId`; None makes no claim.
     pub fn roles(&self, m: &Module, f: FuncId) -> Vec<Option<Role>> {
-        let Some(s) = shape(m, &m.functions[f.index()]) else {
-            return Vec::new();
-        };
+        m.functions[f.index()]
+            .body
+            .as_ref()
+            .map_or_else(Vec::new, |body| self.body_roles(m, f, body))
+    }
+
+    /// The roles of an independently read body's addresses, using its unit's facts.
+    pub fn body_roles(&self, m: &Module, f: FuncId, body: &Body) -> Vec<Option<Role>> {
+        let s = body_shape(m, &m.functions[f.index()], body);
         // Two views of one place may be passed together, so a `view` parameter's
         // own bytes claim no role and the buffers of all of them share one.
         let sig = &m.signatures[m.functions[f.index()].signature.index()];

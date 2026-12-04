@@ -13,6 +13,8 @@ use hirsel_core_ir::renumber::{self, Renumber};
 /// that it has a body.
 pub(super) struct Projection {
     pub(super) module: Module,
+    pub(super) bodies: bodies::Bodies,
+    parked: Vec<std::collections::BTreeSet<BlockId>>,
     pub(super) recipes: Vec<hirsel_core_layout::RecipeRow>,
     pub(super) analyses: Analyses,
     pub(super) roles: hirsel_core_ir::roles::Facts,
@@ -85,6 +87,7 @@ impl Projection {
         roles: &hirsel_core_ir::roles::Facts,
         members: &[FuncId],
         sealed: &bodies::Bodies,
+        scratch: std::fs::File,
     ) -> std::io::Result<Self> {
         let mut map = Intern {
             types: Rows::new(module.types.len()),
@@ -101,12 +104,14 @@ impl Projection {
         // No lowering reads another body than its own: the others are
         // declared from their signatures and analyses ([`foreign_symbols`]).
         let mut bytes = Vec::new();
-        let mut bodies = Vec::with_capacity(members.len());
+        let mut writer = bodies::Writer::new(scratch, members.len());
+        let mut parked = Vec::with_capacity(members.len());
         for &member in members {
             let mut body = sealed.read(member, &mut bytes)?;
             body.debug = Default::default();
             renumber::body(&mut map, &mut body);
-            bodies.push(body);
+            writer.append(Some(&body))?;
+            parked.push(body.parked_returns);
         }
         drop(bytes);
         let descriptors = project_descriptors(module, analyses, &member, &mut map);
@@ -188,9 +193,6 @@ impl Projection {
             if after == before {
                 break;
             }
-        }
-        for (j, body) in bodies.into_iter().enumerate() {
-            functions[j].body = Some(body);
         }
         let order: Vec<FuncId> = map.functions.old.iter().map(|&f| FuncId(f)).collect();
         let mut sub = Module {
@@ -286,6 +288,8 @@ impl Projection {
                 .map(|f| f < members.len())
                 .collect(),
             module: sub,
+            bodies: writer.finish(),
+            parked,
             recipes,
             analyses,
             roles: roles.project(&order),
@@ -311,8 +315,19 @@ impl Projection {
         let parked: Vec<_> = module
             .functions
             .iter()
-            .map(|f| f.body.as_ref().map(|body| &body.parked_returns))
+            .enumerate()
+            .map(|(i, function)| {
+                function
+                    .body
+                    .as_ref()
+                    .map(|body| self.parked.get(i).unwrap_or(&body.parked_returns))
+            })
             .collect();
+        let framed = module.fields_with_bodies(|id, scratch| {
+            self.members[id.index()]
+                .then(|| self.bodies.read(id, scratch))
+                .transpose()
+        });
         let inline: Vec<_> = analyses
             .inline
             .iter()
@@ -333,7 +348,7 @@ impl Projection {
             "hirsel.release-partition-input.v1",
             &(
                 (
-                    module,
+                    framed,
                     parked,
                     self.members.iter().filter(|&&m| m).count(),
                     module.external_call_sites,

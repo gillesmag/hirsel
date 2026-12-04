@@ -216,7 +216,7 @@ pub fn lower_release<R: Send, E: Send>(
     closed_executable: bool,
     bound: usize,
     workers: usize,
-    scratch: impl FnOnce() -> std::io::Result<std::fs::File>,
+    scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
     each: &(dyn Fn(ReleasePartition<'_>) -> Result<R, E> + Sync),
 ) -> Result<Vec<R>, ReleaseStop<E>> {
     let neutral = core::step_neutral_program(&[&module]);
@@ -248,6 +248,23 @@ pub fn lower_release<R: Send, E: Send>(
     .map_err(|stop| match stop {
         core::Stop::Lower(error) => ReleaseStop::Lower(error.to_string()),
         core::Stop::Each(error) => ReleaseStop::Partition(error),
+    })
+}
+
+/// Lower one whole std unit from its prepared body file.
+pub fn lower_std(
+    module: hirsel_core_ir::Module,
+    facts: &hirsel_core_ir::roles::Facts,
+    target: hirsel_core_layout::Target,
+    observe_charge: bool,
+    scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
+) -> Result<Lowered, String> {
+    let neutral = core::step_neutral_program(&[&module]);
+    let module = core::emit_std_unit(module, facts, target, observe_charge, &neutral, scratch)
+        .map_err(|error| error.to_string())?;
+    Ok(Lowered {
+        units: vec![loader::ProgramUnit::Native(module)],
+        target,
     })
 }
 

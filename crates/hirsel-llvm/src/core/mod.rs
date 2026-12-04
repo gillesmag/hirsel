@@ -39,6 +39,8 @@ mod forward;
 mod frame;
 mod growth;
 mod inlining;
+mod inputs;
+use inputs::{Inputs, SourceEmission};
 mod law;
 mod optimized_ir;
 #[cfg(hirsel_lazy_core)]
@@ -58,7 +60,7 @@ use partition::{
     Analyses, Foreign, ForeignBody, bodies, carriers, define_static, foreign_symbols, prepare,
 };
 #[cfg(hirsel_lazy_core)]
-pub(crate) use partition::{LowerPartition, Stop, Visit, emit_release_unit};
+pub(crate) use partition::{LowerPartition, Stop, Visit, emit_release_unit, emit_std_unit};
 mod scalar;
 mod simd;
 mod sink;
@@ -104,18 +106,6 @@ pub enum Optimization {
     #[default]
     None,
     Speed,
-}
-
-#[derive(Clone, Copy)]
-struct SourceEmission<'s> {
-    batch_steps: bool,
-    test_hooks: bool,
-    relocatable_sites: bool,
-    debug_lines: bool,
-    /// Without relocatable sites, each item's first site word
-    /// (`SourceMap::item_sites`); empty means the module's own
-    /// (`source::module_sites`), as the evaluator's.
-    fixed_sites: &'s [u64],
 }
 
 /// An operation whose native contract has not been implemented yet, or a tool error.
@@ -389,6 +379,7 @@ fn emit_module(
         source,
         provided,
         None,
+        Inputs::Inline(&module),
         &mut sites,
         sink,
     )?;
@@ -410,6 +401,7 @@ fn emit_prepared(
     source: SourceEmission,
     provided: EmissionFacts<'_>,
     members: Option<&[bool]>,
+    inputs: Inputs<'_>,
     release_sites: &mut Option<ReleaseSites>,
     sink: &mut dyn Sink,
 ) -> Result<Foreign> {
@@ -469,7 +461,7 @@ fn emit_prepared(
             define_static(module, recipes, i, sink);
         }
     }
-    let records = coverage::records(module, target, sink)?;
+    let records = coverage::records(module, inputs, target, sink)?;
     // Each function a body of this unit describes, its descriptor `{code,
     // length, revision}` then the identity bytes, defined weak beside the
     // described instance: every unit that describes it defines it, and
@@ -564,9 +556,10 @@ fn emit_prepared(
                 .as_ref()
                 .and_then(|sites| sites.partition),
             members,
+            inputs,
             &mut next_scope,
             sink,
-        )
+        )?
     } else {
         sites::DebugPlan::default()
     };
@@ -574,6 +567,7 @@ fn emit_prepared(
         .roles
         .or(analyses.local_roles.as_ref())
         .filter(|_| facts);
+    let mut scratch = Vec::new();
     for (i, f) in module.functions.iter().enumerate() {
         let sig = &module.signatures[f.signature.index()];
         let (abi, has_status) = analyses.body_abi(module, target, i);
@@ -588,7 +582,7 @@ fn emit_prepared(
                 place_size(module, recipes, place)
             })
         };
-        let Some(body) = &f.body else {
+        if f.body.is_none() {
             let signature = abi.signature(params);
             if !versioned || versions::has_stub(sig) {
                 sink.declare(&name, &signature, &FnAttrs::default());
@@ -603,12 +597,14 @@ fn emit_prepared(
                 }
             }
             continue;
-        };
+        }
+        let body = inputs.read(i, &mut scratch)?;
+        let body = body.as_ref();
         let mut body_attrs = analyses.body_attrs(
             module,
             recipes,
             role_facts,
-            FuncId(i as u32),
+            (FuncId(i as u32), body),
             &locals,
             facts,
         );
@@ -694,7 +690,7 @@ fn emit_prepared(
                 alias::Scopes::new(
                     module,
                     r,
-                    FuncId(i as u32),
+                    (FuncId(i as u32), body),
                     &name,
                     &mut next_scope,
                     sink,
@@ -996,9 +992,11 @@ fn emit_prepared(
             }
         }
     }
+    drop(scratch);
     cleanup::drop_glue(
         module,
         members,
+        inputs,
         target,
         &recipes,
         failures,
@@ -1008,7 +1006,7 @@ fn emit_prepared(
         &mut items,
     )?;
     task_entry::emit(
-        module, members, target, &recipes, analyses, facts, sink, &mut items,
+        module, members, inputs, target, &recipes, analyses, facts, sink, &mut items,
     )?;
     fast::private_glue(module, target, recipes, failures, facts, sink, &mut items)?;
     *release_sites = items.emit(sink);

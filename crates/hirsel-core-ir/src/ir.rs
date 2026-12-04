@@ -847,7 +847,7 @@ pub mod called;
 mod revision;
 pub use revision::*;
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Function {
     pub instance: InstanceId,
     pub signature: SigId,
@@ -888,7 +888,7 @@ pub const WRITER_STATE_SHAPE: &str = "$hirsel.writer.state";
 pub const WRITER_DEST_STATE_SHAPE: &str = "$hirsel.writer.destination-state";
 
 /// One unit of emission.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Module {
     pub items: Vec<DefPath>,
     /// Named shapes. Their `TypeRef` and `FuncRef` index `types` and `functions`.
@@ -944,3 +944,5 @@ pub struct Module {
     /// `f` while no step bound is current, a time no step can be observed.
     pub step_free: std::collections::BTreeMap<FuncId, StepFree>,
 }
+
+mod serialization;

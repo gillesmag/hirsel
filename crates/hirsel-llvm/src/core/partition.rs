@@ -191,7 +191,7 @@ impl Analyses {
         module: &Module,
         recipes: &[hirsel_core_layout::RecipeRow],
         roles: Option<&hirsel_core_ir::roles::Facts>,
-        function: FuncId,
+        (function, body): (FuncId, &Body),
         locals: &[Local],
         facts: bool,
     ) -> FnAttrs {
@@ -213,7 +213,7 @@ impl Analyses {
                     module,
                     recipes,
                     roles,
-                    function,
+                    (function, body),
                     &module.signatures[f.signature.index()],
                     locals,
                 )
@@ -240,7 +240,7 @@ pub(super) fn carriers(
     module: &Module,
     recipes: &[hirsel_core_layout::RecipeRow],
     facts: Option<&hirsel_core_ir::roles::Facts>,
-    f: FuncId,
+    (f, body): (FuncId, &Body),
     sig: &Signature,
     locals: &[Local],
 ) -> String {
@@ -248,7 +248,7 @@ pub(super) fn carriers(
     let Some(facts) = facts else {
         return out;
     };
-    let returned = facts.returned_carrier(module, f);
+    let returned = facts.returned_carrier(module, f, body);
     for (i, p) in sig.params.iter().enumerate() {
         let Param::Address {
             place: PlaceTy::Declared(t),
@@ -613,9 +613,15 @@ fn owned(module: &Module, own: &hirsel_core_ids::PackageId) -> Vec<bool> {
 }
 
 #[cfg(hirsel_lazy_core)]
-mod bodies;
+pub(super) mod bodies;
 #[cfg(hirsel_lazy_core)]
 mod project;
+#[cfg(hirsel_lazy_core)]
+mod release_inputs;
+#[cfg(hirsel_lazy_core)]
+pub(crate) use release_inputs::emit_std_unit;
+#[cfg(hirsel_lazy_core)]
+use release_inputs::with_prepared;
 
 #[cfg(hirsel_lazy_core)]
 pub(crate) type LowerPartition<'a> =
@@ -644,7 +650,8 @@ struct Prepared<'u> {
     analyses: &'u Analyses,
     roles: &'u hirsel_core_ir::roles::Facts,
     plan: Option<&'u [Vec<FuncId>]>,
-    bodies: Option<&'u bodies::Bodies>,
+    bodies: &'u bodies::Bodies,
+    scratch: &'u (dyn Fn() -> std::io::Result<std::fs::File> + Sync),
     debug_items: Option<&'u std::sync::Arc<[hirsel_core_ids::DefPath]>>,
     printed: Option<&'u std::ffi::OsStr>,
     target: Target,
@@ -679,13 +686,14 @@ impl Prepared<'_> {
             )
         });
         let (input, key, symbols) = match members {
-            Some(members) if let Some(bodies) = self.bodies => {
+            Some(members) if self.module.coverage.is_none() => {
                 let projection = project::Projection::new(
                     self.module,
                     self.analyses,
                     self.roles,
                     members,
-                    bodies,
+                    self.bodies,
+                    (self.scratch)()?,
                 )?;
                 let key = self
                     .printed
@@ -711,7 +719,7 @@ impl Prepared<'_> {
         // paths, and the direct emitter's context on the x86 executable path.
         let anonymous = self.number_sites;
         let lower = Box::new(move || {
-            let (module, recipes, analyses, members, roles, items) = match &input {
+            let (module, recipes, analyses, members, roles, items, inputs) = match &input {
                 Input::Unit(mask) => (
                     self.module,
                     self.recipes,
@@ -719,6 +727,7 @@ impl Prepared<'_> {
                     mask.as_deref(),
                     self.provided.roles,
                     self.debug_items.cloned(),
+                    Inputs::Frames(self.module, self.bodies),
                 ),
                 Input::Projected(projection) => (
                     &projection.module,
@@ -727,6 +736,7 @@ impl Prepared<'_> {
                     Some(projection.members.as_slice()),
                     Some(&projection.roles),
                     self.debug_items.map(|_| projection.items.clone()),
+                    Inputs::Frames(&projection.module, &projection.bodies),
                 ),
             };
             let provided = EmissionFacts {
@@ -762,6 +772,7 @@ impl Prepared<'_> {
                     self.source,
                     provided,
                     members,
+                    inputs,
                     &mut sites,
                     sink,
                 )?;
@@ -854,75 +865,39 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
     bound: usize,
     workers: usize,
-    scratch: impl FnOnce() -> std::io::Result<std::fs::File>,
+    scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
     each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
 ) -> std::result::Result<Vec<R>, Stop<E>> {
-    let versions = match target.arch() {
-        hirsel_core_layout::Arch::X86_64 => Some(versions::program(&[&module])),
-        hirsel_core_layout::Arch::Aarch64 => None,
-    };
-    let source = SourceEmission {
-        batch_steps: true,
-        test_hooks: cfg!(test),
-        relocatable_sites: true,
-        debug_lines: true,
-        fixed_sites: &[],
-    };
-    let provided = EmissionFacts {
-        symbols: None,
-        roles: Some(roles),
-        neutral: Some(neutral),
-        prepay_step_trees: true,
-        release_sites: number_sites,
-        versions: versions.as_ref(),
-        no_jump_tables: module.pack_module,
-    };
-    let recipes = hirsel_core_layout::compute(&module.types).expect("producer layouts");
-    let debug_items = number_sites.then(|| std::sync::Arc::<[_]>::from(module.items.clone()));
-    let mut module = prepare(Cow::Owned(module), &recipes, source, provided);
-    let facts = facts_enabled();
-    let analyses = Analyses::new(&module, &recipes, source, provided, facts, observe_charge);
-    let plan = partitions(&module, &analyses.items.function_symbols, own, bound);
-    let bodies = (plan.is_some() && module.coverage.is_none())
-        .then(|| bodies::Bodies::seal(module.to_mut(), scratch()?))
-        .transpose()?;
-    let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE");
-    let count = plan.as_ref().map_or(1, Vec::len);
-    // The printed oracle writes each partition's text as it lowers.
-    let workers = if printed.is_some() {
-        1
-    } else {
-        workers.clamp(1, count)
-    };
-    let prepared = Prepared {
-        module: &module,
-        recipes: &recipes,
-        analyses: &analyses,
+    with_prepared(
+        module,
+        Some((own, bound)),
         roles,
-        plan: plan.as_deref(),
-        bodies: bodies.as_ref(),
-        debug_items: debug_items.as_ref(),
-        printed: printed.as_deref(),
         target,
         observe_charge,
         number_sites,
-        facts,
-        source,
-        provided,
-    };
-    if workers == 1 {
-        return (0..count)
-            .map(|partition| prepared.visit(partition, each))
-            .collect();
-    }
-    // The first stop in link order is the unit's.
-    hirsel_guard::in_order_on(
-        hirsel_guard::Pool {
-            threads: workers,
-            stack: WORKER_STACK,
+        neutral,
+        scratch,
+        |prepared, count| {
+            let workers = if prepared.printed.is_some() {
+                1
+            } else {
+                workers.clamp(1, count)
+            };
+            if workers == 1 {
+                return (0..count)
+                    .map(|partition| prepared.visit(partition, each))
+                    .collect();
+            }
+            // The first stop in link order is the unit's.
+            hirsel_guard::in_order_on(
+                hirsel_guard::Pool {
+                    threads: workers,
+                    stack: WORKER_STACK,
+                },
+                (0..count).collect(),
+                |partition| prepared.visit(partition, each),
+            )
         },
-        (0..count).collect(),
-        |partition| prepared.visit(partition, each),
     )
 }
 
