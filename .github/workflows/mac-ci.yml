@@ -453,8 +453,6 @@ jobs:
           "$compiler" std-product --install "$prefix" \
             --runtime "$RUNNER_TEMP/driver-inputs/hirsel-core-rt-archives.a" \
             --link-kit "$RUNNER_TEMP/driver-inputs/kit"
-          python3 tools/toolchain-dist/toolchain_programs.py pack "$compiler" core/programs \
-            "$prefix/core-packages" "$RUNNER_TEMP/compute-packages" store doc
           tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
             tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
           PYTHONPATH=tools/toolchain-dist python3 -c \
