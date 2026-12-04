@@ -22,6 +22,7 @@ import os
 import platform
 from pathlib import Path, PurePosixPath
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -141,6 +142,16 @@ def exporter_sources():
     return sources
 
 
+def tool_input(path):
+    path = Path(path)
+    try:
+        target = os.readlink(path) if path.is_symlink() else None
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        return None
+    return target, mode, project_config.file_digest(path)
+
+
 def projection_identity(env, local_execution):
     """The digest of everything the projections are computed from: the exporter's sources (whose
     Cargo.lock names the registry inputs), the actions' own code, the pinned Rust toolchain, Cargo,
@@ -155,9 +166,9 @@ def projection_identity(env, local_execution):
         'host': (sys.platform, platform.machine(), sys.version),
         'buck2': bootstrap.PIN['executable_sha256'],
         'exporter': {name: digest(path) for name, path in exporter_sources().items()},
-        'exporter_override': digest(override) if override else None,
-        'cargo': digest(env['CARGO']),
-        'rust': {name: digest(path) for name, path in rust_files().items()},
+        'exporter_override': tool_input(override) if override else None,
+        'cargo': tool_input(env['CARGO']),
+        'rust': {name: tool_input(path) for name, path in rust_files().items()},
         'code': {os.path.relpath(path, ROOT): digest(path) for path in code if path.is_file()},
         'manifests': sorted(project_config.inputs(ROOT)),
     }, sort_keys=True).encode()).hexdigest()

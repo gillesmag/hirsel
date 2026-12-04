@@ -448,9 +448,9 @@ def file_digest(path):
         return ''
 
 
-def file_identity(path):
+def file_identity(path, *, follow_symlinks=True):
     try:
-        info = path.stat()
+        info = path.stat(follow_symlinks=follow_symlinks)
     except (FileNotFoundError, NotADirectoryError):
         return None
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_ctime_ns
@@ -459,12 +459,13 @@ def file_identity(path):
 def tool_digests(paths, cache):
     result = {}
     for path in paths:
-        identity = (path.resolve(), file_identity(path))
+        resolved = path.resolve()
+        identity = (resolved, file_identity(resolved), file_identity(path, follow_symlinks=False))
         previous, digest = cache.get(path, (None, None))
         if identity != previous:
             digest = file_digest(path)
             cache[path] = (identity, digest)
-        result[str(path)] = digest
+        result[str(path)] = (str(resolved), digest)
     return result
 
 

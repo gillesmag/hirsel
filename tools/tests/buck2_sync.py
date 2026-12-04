@@ -60,6 +60,32 @@ class ExecutorConfiguration(unittest.TestCase):
 class ProjectionStamp(unittest.TestCase):
     """prepare.py skips the projection actions only for a file that still holds what they wrote."""
 
+    def test_tool_identity_tracks_content_mode_and_symlinks(self):
+        from remote_prepare import tool_input
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tool = root / 'tool'
+            tool.write_text('first\n')
+            tool.chmod(0o755)
+            identity = tool_input(tool)
+            sibling = root / 'sibling'
+            sibling.hardlink_to(tool)
+            self.assertEqual(tool_input(tool), identity)
+            sibling.unlink()
+            self.assertEqual(tool_input(tool), identity)
+            tool.chmod(0o644)
+            self.assertNotEqual(tool_input(tool), identity)
+            tool.chmod(0o755)
+            tool.write_text('next\n')
+            self.assertNotEqual(tool_input(tool), identity)
+            link = root / 'link'
+            link.symlink_to(tool.name)
+            identity = tool_input(link)
+            link.unlink()
+            link.symlink_to(tool)
+            self.assertNotEqual(tool_input(link), identity)
+
     def test_a_missing_or_edited_output_or_a_new_identity_is_not_current(self):
         import project_config
 

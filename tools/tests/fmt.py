@@ -501,11 +501,31 @@ class StagesAndReceipts(Fixture):
         for change in (lambda: self.write('crates/hirsel-core-rt/src/runtime.rs', 'fn two() {}\n'),
                        lambda: self.write('.buckconfig.local', '[hirsel]\nremote_properties = worker-2\n'),
                        lambda: self.write('BUCK', '# regenerated build file\n'),
+                       lambda: fmt.BUCK2.chmod(0o754),
                        lambda: fmt.BUCK2.write_text(fmt.BUCK2.read_text() + '\n# changed executable\n')):
             change()
             status, output = self.run_fmt_result('--check')
             self.assertEqual(status, 0, output)
             self.assertIn(self.OPENAT2, output)
+
+    def test_incomplete_if_a_tool_link_changes_during_the_stage(self):
+        self.write('crates/hirsel-core-rt/src/runtime.rs', 'fn one() {}\n')
+        tool = fmt.BUCK2.with_name('fixture-buck2')
+        fmt.BUCK2.rename(tool)
+        fmt.BUCK2.symlink_to(tool.name)
+        call = fmt.call
+
+        def change_link_after_test(command, *args, **kwargs):
+            result = call(command, *args, **kwargs)
+            if command[-1] == fmt.OPENAT2_SUITE and 'test' in command:
+                fmt.BUCK2.unlink()
+                fmt.BUCK2.symlink_to(tool)
+            return result
+
+        with patch.object(fmt, 'call', change_link_after_test):
+            status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, fmt.INCOMPLETE, output)
+        self.assertIn('openat2 suite: inputs changed during the check', output)
 
     def test_budget_stops_an_in_process_check(self):
         def stalled(_root):
