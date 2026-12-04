@@ -221,7 +221,8 @@ pub fn open(
     let header = &parsed.commitment.header;
     let attempt = attempts.reserve(*header, MAX_OPEN_FAILURES)?;
     let (info, aad) = wire::wrap_binding(header, &grant.recipient, grant.epoch);
-    let dek = key.unwrap(parsed.enc, parsed.wrapped, &info, &aad)?;
+    let mut dek = Zeroizing::new([0; DEK_LEN]);
+    key.unwrap_into(parsed.enc, parsed.wrapped, &info, &aad, &mut dek)?;
     if !wire::valid_header_tag(&dek, header, parsed.recipients, parsed.tag) {
         return Err(KeyFailure::Tampered);
     }

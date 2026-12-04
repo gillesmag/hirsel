@@ -28,17 +28,17 @@ impl Opener {
         &self.recipient
     }
 
-    pub(super) fn unwrap(
+    // Write directly into the caller's zeroizing owner to avoid a DEK copy on return.
+    pub(super) fn unwrap_into(
         &self,
         enc: &[u8; ENC_LEN],
         wrapped: &[u8; WRAP_LEN],
         info: &[u8],
         aad: &[u8],
-    ) -> Result<Zeroizing<[u8; DEK_LEN]>, KeyFailure> {
+        dek: &mut Zeroizing<[u8; DEK_LEN]>,
+    ) -> Result<(), KeyFailure> {
         let mut context = Context::receiver(&self.key, enc, info)?;
-        let mut dek = Zeroizing::new([0; DEK_LEN]);
-        context.open(wrapped, aad, dek.as_mut())?;
-        Ok(dek)
+        context.open(wrapped, aad, dek.as_mut())
     }
 }
 
