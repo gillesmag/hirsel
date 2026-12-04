@@ -1,8 +1,8 @@
 use super::*;
 use std::ops::Range;
 
-/// Pristine text and data before relocations. Keeping the prior input owners
-/// makes their addresses unambiguous for the lifetime of the range directory.
+/// Section ranges from the last full link. The retained members provide the
+/// original section bytes and keep the range directory's keys valid.
 #[derive(Default)]
 pub struct Layout {
     members: Vec<Arc<LinkMember>>,
@@ -10,8 +10,6 @@ pub struct Layout {
     /// Data buffer offsets shared by two or more deduplicated private constant sections.
     shared_data_starts: FxHashSet<usize>,
     linked: Option<Linked>,
-    text: Vec<u8>,
-    data: Vec<u8>,
     /// Why the link that made this layout could not edit the one before it.
     pub(super) refused: Option<&'static str>,
 }
@@ -21,16 +19,12 @@ impl Layout {
         members: &[Arc<LinkMember>],
         ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
         shared_data_starts: FxHashSet<usize>,
-        text: &[u8],
-        data: &[u8],
     ) -> Self {
         Self {
             members: members.to_vec(),
             ranges,
             shared_data_starts,
             linked: None,
-            text: text.to_owned(),
-            data: data.to_owned(),
             refused: None,
         }
     }
@@ -221,11 +215,10 @@ impl Layout {
                 let raw = next
                     .section_bytes(section)
                     .map_err(|_| "a member's section has no bytes")?;
-                let original = match band {
-                    Band::Text => &self.text[range.clone()],
-                    Band::Data => &self.data[range.clone()],
-                };
-                if raw == original {
+                let original = prior
+                    .section_bytes(old)
+                    .map_err(|_| "a retained section has no bytes")?;
+                if raw.len() == range.len() && raw == original {
                     continue;
                 }
                 if *band == Band::Data && self.shared_data_starts.contains(&range.start) {
@@ -341,32 +334,4 @@ impl Layout {
         }
         Ok(image)
     }
-}
-
-pub(super) fn copy_retained_section(
-    previous: Option<&Layout>,
-    next: &mut FxHashMap<(usize, usize), (Band, Range<usize>)>,
-    destination: &mut [u8],
-    range: Range<usize>,
-    band: Band,
-    member: &Arc<LinkMember>,
-    section: &Section,
-) -> Result<(), String> {
-    let key = (Arc::as_ptr(member) as usize, section.index as usize);
-    if let Some(previous) = previous
-        && let Some((prev_band, prev_range)) = previous.ranges.get(&key)
-    {
-        let source = match prev_band {
-            Band::Text => &previous.text,
-            Band::Data => &previous.data,
-        };
-        destination.copy_from_slice(&source[prev_range.clone()]);
-    } else {
-        let bytes = member.section_bytes(section)?;
-        if !(band == Band::Data && bytes.is_empty()) {
-            destination.copy_from_slice(bytes);
-        }
-    }
-    next.insert(key, (band, range));
-    Ok(())
 }

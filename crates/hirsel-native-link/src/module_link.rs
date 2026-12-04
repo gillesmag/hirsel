@@ -128,7 +128,7 @@ fn refuse<T>(reason: impl std::fmt::Display) -> Result<T, String> {
 mod relocation;
 use relocation::Use;
 mod pass2;
-use pass2::{KeptSectionSpec, emit_stubs, fill_trap, relocate_pass};
+use pass2::{KeptSectionSpec, emit_stubs, relocate_pass};
 
 fn offset32(value: u64, what: &str) -> Result<u32, String> {
     u32::try_from(value).map_err(|_| format!("{what} exceeds a module's 4 GiB"))
@@ -674,41 +674,18 @@ where
         }
     }
 
-    // For retained dev links, populate pristine sections and snapshot `Layout` before relocating.
+    // Keep the ranges in the linked image. The member objects still own their input bytes.
     let mut next_layout = if retain_layout {
         let objects = loaded.expect("retained layout requires loaded members");
         let mut ranges =
             FxHashMap::with_capacity_and_hasher(kept_sections.len(), Default::default());
-        let mut text_cursor = 0usize;
         for spec in &kept_sections {
             let member = &objects[spec.part.0];
             let section = member.header.section_at(spec.part.1);
-            match spec.band {
-                Band::Text => {
-                    fill_trap(arch, &mut text[text_cursor..spec.buf_start]);
-                    layout::copy_retained_section(
-                        layout.as_deref(),
-                        &mut ranges,
-                        &mut text[spec.buf_start..spec.buf_start + spec.len],
-                        spec.buf_start..spec.buf_start + spec.len,
-                        spec.band,
-                        member,
-                        section,
-                    )?;
-                    text_cursor = spec.buf_start + spec.len;
-                }
-                Band::Data => {
-                    layout::copy_retained_section(
-                        layout.as_deref(),
-                        &mut ranges,
-                        &mut data[spec.buf_start..spec.buf_start + spec.len],
-                        spec.buf_start..spec.buf_start + spec.len,
-                        spec.band,
-                        member,
-                        section,
-                    )?;
-                }
-            }
+            ranges.insert(
+                (Arc::as_ptr(member) as usize, section.index as usize),
+                (spec.band, spec.buf_start..spec.buf_start + spec.len),
+            );
         }
         for (part, range) in deduped_sections {
             let member = &objects[part.0];
@@ -718,13 +695,7 @@ where
                 (Band::Data, range),
             );
         }
-        Some(Layout::new(
-            objects,
-            ranges,
-            shared_data_starts,
-            &text,
-            &data,
-        ))
+        Some(Layout::new(objects, ranges, shared_data_starts))
     } else {
         None
     };

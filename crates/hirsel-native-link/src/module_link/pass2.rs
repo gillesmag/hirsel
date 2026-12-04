@@ -127,7 +127,7 @@ where
     for (part, band, sec_buf) in work.sections {
         let section = file.section_at(part.1);
         let src = section.bytes_in(raw_bytes)?;
-        if !retain_layout && !(band == Band::Data && src.is_empty()) {
+        if !(band == Band::Data && src.is_empty()) {
             sec_buf.copy_from_slice(src);
         }
         if section.relocations.is_empty() {
@@ -220,9 +220,7 @@ where
                 Band::Text => {
                     let gap = spec.buf_start - text_pos;
                     let (gap_bytes, after_gap) = text_rem.split_at_mut(gap);
-                    if !retain_layout {
-                        fill_trap(arch, gap_bytes);
-                    }
+                    fill_trap(arch, gap_bytes);
                     let (sec_bytes, rest) = after_gap.split_at_mut(spec.len);
                     text_rem = rest;
                     text_pos = spec.buf_start + spec.len;
