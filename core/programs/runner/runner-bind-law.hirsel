@@ -383,17 +383,18 @@ fn first_lifecycle_reply(take job: (std.wsock.Reader, Sender[u16])) waits {
     }
 }
 
-// Both lifecycle probes send one recovered u64 once the connection is admitted.
+// The lifecycle probes each send one recovered u64 after admission.
 fn request_marker_credit(mut reader: std.wsock.Reader, mut writer: std.wsock.Writer,
     mut outgoing: std.wsock.Outbound, time: Clock, window: wire_client.ClientWindow) waits {
     let mut credit = window
-    let head = wire_client.one_call(44u64)
+    let amount = runner.CALL_ITEM_HEADER_BYTES + list.len(u64_arg(0u64))
+    let head = wire_client.one_call(amount)
     let demand = wire_client.report_window(mut credit, head, head)
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut payload: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut payload, demand))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, time))
-    while !wire_client.can_send(credit, 44u64) {
+    while !wire_client.can_send(credit, amount) {
         let packet = result.unwrap(
             wire_client.receive(mut reader, mut writer, mut outgoing, time, Never))
         if let Credit(epoch, value) = packet {
@@ -575,12 +576,13 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let observing = task.spawn(tasks, bytes 1048576u64, (take read, take told),
         first_lifecycle_reply)
     let entry_keys = result.unwrap(fixture.entry_keys(code.describe(denying_place)))
+    let marker = u64_arg(13u64)
+    let marker_window = wire_client.one_call(runner.LOCAL_ITEM_HEADER_BYTES + list.len(marker))
     let mut frames: List[runner.Frame] = list.new()
-    list.push(mut frames, Hello(wire_client.wants(entry_keys),
-        runner.WindowWant(calls: 1u32, byte_count: 28u64, head_bytes: 28u32), None))
+    list.push(mut frames, Hello(wire_client.wants(entry_keys), marker_window, None))
     let mut items: List[runner.LocalItem] = list.new()
-    list.push(mut items, runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32,
-        arg: u64_arg(13u64), trace: None))
+    list.push(mut items,
+        runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32, arg: take marker, trace: None))
     list.push(mut frames, Call(list.new(), take items))
     list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None, None, None))
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
@@ -1169,8 +1171,8 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
     let mut writer = take output
     let mut outgoing = take encoder
     if !writer_first {
-        let faulty = wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0e"),
-            socket, 5000u64)
+        let faulty = wire_client.open(n, address, b"localhost", c, r, entry_keys,
+            Some(fixture.token(b"\x0e")), socket, 5000u64)
         if let Error(Transport(Protocol(1008u16))) = take faulty {} else {
             return Error("a fault in live did not refuse the bind")
         }
