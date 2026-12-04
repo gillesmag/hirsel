@@ -72,20 +72,21 @@ def traced_calls(files, work):
     text = re.sub(r'Held\(runner\.fixture_owner\(d\.post, (\w+\(\w+\))\)\)',
                   r'trace_conn(d, Held(runner.fixture_owner(d.post, \1)))', text)
     text = text.replace('match cn {', 'match cn.link {')
-    text = replace(text, 'fn ask(cn: Conn,', 'fn ask(mut cn: Conn,')
+    for name in ('ask', 'ask_slot'):
+        text = replace(text, f'fn {name}(cn: Conn,', f'fn {name}(mut cn: Conn,')
+        text = re.sub(rf'(?<![\w.]){name}\((\w+),', rf'{name}(mut \1,', text)
     for name in ('stall', 'wrote'):
         text = replace(text, f'fn {name}(b: Conn,', f'fn {name}(mut b: Conn,')
         text = re.sub(rf'(?<![\w.]){name}\(b,', f'{name}(mut b,', text)
     text = replace(text, 'fn put_at(w: Conn,', 'fn put_at(mut w: Conn,')
     text = re.sub(r'(?<![\w.])put_at\(w,', 'put_at(mut w,', text)
-    text = re.sub(r'(?<![\w.])ask\((\w+),', r'ask(mut \1,', text)
     text = re.sub(r'let (\w+)(: Conn)? = ((?:conn|conn_at|try_conn|trace_conn)\()',
                   r'let mut \1\2 = \3', text)
     text = replace(text, 'let Some(take cn) = try_conn', 'let Some(take available) = try_conn')
     text = replace(text, '''    let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn.link {
-        Socket(wire, _, birth) => wire_client.send_call(wire, store.StreamId(t: birth, n: int.widen(stream)), p, wire_client.slot(client_keys(), key), ms, take arg),
+        Socket(wire, _, birth) => wire_client.send_call(wire, store.StreamId(t: birth, n: int.widen(stream)), p, method.slot, ms, take arg),
         _ => fail("calls: synthetic owner cannot call")
     }''', '''    let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
@@ -93,8 +94,7 @@ def traced_calls(files, work):
         Socket(_, _, birth) => birth,
         _ => fail("calls: synthetic owner cannot call"),
     }
-    let slot = wire_client.slot(client_keys(), key)
-    trace_send(mut cn, store.StreamId(t: birth, n: int.widen(stream)), p, key, slot, take arg, ms, after)''')
+    trace_send(mut cn, store.StreamId(t: birth, n: int.widen(stream)), p, method.key, method.slot, take arg, ms, after)''')
     text = replace(text, '    let bad = fixture.string_arg(4096u64, true)', '    let mut cn = take available\n    let bad = fixture.string_arg(4096u64, true)')
     # Record all decoded batches, including malformed-frame probes and try_down.
     text = replace(text, '        Ok(take d) => take d,',

@@ -309,12 +309,14 @@ fn want(ok: bool, take what: String) {
 
 // Outcomes compare by their std codec bytes (C3's byte-equality).
 fn is(a: runner.Outcome, b: runner.Outcome) -> bool {
+    outcome_bytes(a) == outcome_bytes(b)
+}
+
+fn outcome_bytes(outcome: runner.Outcome) -> Bytes {
     let co: std.codec.Codec[runner.Outcome] = std.codec.of()
-    let mut x: Bytes = list.new()
-    let mut y: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, mut x, a))
-    result.unwrap(std.codec.encode(co, mut y, b))
-    x == y
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut encoded, outcome))
+    encoded
 }
 
 fn empty(inbox: Receiver[runner.HeadInput]) -> bool {
@@ -448,15 +450,28 @@ fn wsock_text(take prefix: String, e: std.wsock.Error) -> String {
     line
 }
 
+type CallMethod {
+    key: Bytes,
+    slot: u32
+}
+
+fn call_method(take key: Bytes) -> CallMethod {
+    let slot = wire_client.slot(client_keys(), key)
+    CallMethod(key: take key, slot: slot)
+}
+
 // A call with its deadline `after` ns from now.
 fn ask(cn: Conn, clock: Clock, s: u64, p: u64, take key: Bytes, take arg: Bytes, after: u64) ->
     () waits {
+    ask_slot(cn, s, p, call_method(take key), take arg, after)
+}
+
+fn ask_slot(cn: Conn, s: u64, p: u64, method: CallMethod, take arg: Bytes, after: u64) -> () waits {
     let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn {
         Socket(wire, _, birth) => wire_client.send_call(wire,
-            store.StreamId(t: birth, n: int.widen(stream)), p, wire_client.slot(client_keys(), key),
-            ms, take arg),
+            store.StreamId(t: birth, n: int.widen(stream)), p, method.slot, ms, take arg),
         _ => fail("calls: synthetic owner cannot call")
     }
 }
@@ -1074,11 +1089,12 @@ fn test_granted_budget_refused(c: Clock, r: Random, tasks: Tasks, n: Net, trace_
 // the next write commits at 5 (STORE-SPEC §7).
 fn drive_refusals(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
+    let write_method = call_method(k_write())
+    let malformed = outcome_bytes(Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64))))
     for _ in 0u64 .. 10000u64 {
-        ask(s0, d.clock, 1u64, 0u64, k_write(), list.new(), LATER)
+        ask_slot(s0, 1u64, 0u64, write_method, list.new(), LATER)
         let f = frame(s0)
-        want(is(f.outcome, Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64)))) && f.version ==
-            0u64, "refusals: malformed")
+        want(outcome_bytes(f.outcome) == malformed && f.version == 0u64, "refusals: malformed")
     }
     ask(s0, d.clock, 1u64, 0u64,
         key_of(code.identity(code.describe(write)), std.codec.of_u32(), reply(), Some(Recovered)),
