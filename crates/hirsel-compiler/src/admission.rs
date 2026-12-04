@@ -1,7 +1,7 @@
 //! Admission for compiler workers. A waiting request retains its input charge
 //! until its worker finishes and releases the seat.
 use crate::{Limit, Refusal};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Default)]
 struct Seats {
@@ -14,13 +14,23 @@ pub struct Grant {
     workers: usize,
     queue: usize,
     input_allowance: u64,
+    gate: Arc<Gate>,
+}
+
+#[derive(Default)]
+struct Gate {
     seats: Mutex<Seats>,
     freed: Condvar,
 }
 
-pub struct Seat<'a>(&'a Grant, u64);
+#[derive(Clone)]
+pub struct Seat {
+    _charge: Arc<Charge>,
+}
 
-impl Drop for Seat<'_> {
+struct Charge(Arc<Gate>, u64);
+
+impl Drop for Charge {
     fn drop(&mut self) {
         let mut seats = self.0.seats.lock().unwrap();
         seats.running -= 1;
@@ -35,20 +45,19 @@ impl Grant {
             workers,
             queue,
             input_allowance,
-            seats: Mutex::default(),
-            freed: Condvar::new(),
+            gate: Arc::default(),
         }
     }
 
     /// Keep admission and worker departures locked while inspecting the count
     /// (the service may evict shared images only when its worker is alone).
     pub(crate) fn with_running<T>(&self, work: impl FnOnce(usize) -> T) -> T {
-        let seats = self.seats.lock().unwrap();
+        let seats = self.gate.seats.lock().unwrap();
         work(seats.running)
     }
 
-    pub fn take(&self, input_bytes: u64) -> Result<Seat<'_>, Refusal> {
-        let mut seats = self.seats.lock().unwrap();
+    pub fn take(&self, input_bytes: u64) -> Result<Seat, Refusal> {
+        let mut seats = self.gate.seats.lock().unwrap();
         if seats.running >= self.workers && seats.waiting >= self.queue {
             return Err(Refusal::Busy);
         }
@@ -59,12 +68,15 @@ impl Grant {
         if seats.running >= self.workers {
             seats.waiting += 1;
             seats = self
+                .gate
                 .freed
                 .wait_while(seats, |seats| seats.running >= self.workers)
                 .unwrap();
             seats.waiting -= 1;
         }
         seats.running += 1;
-        Ok(Seat(self, input_bytes))
+        Ok(Seat {
+            _charge: Arc::new(Charge(Arc::clone(&self.gate), input_bytes)),
+        })
     }
 }

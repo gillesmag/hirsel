@@ -1,19 +1,12 @@
 //! Bounded stdin, stdout and stderr for confined Compiler capability workers.
 use crate::grant::module::{EVALUATE_WORKER, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING};
-use crate::{Caps, Job, Limit, MEMORY_STATUS, Refusal, Service, host, unavailable};
-use std::io::{BufWriter, Read, Write};
+use crate::{Caps, Job, Limit, MEMORY_STATUS, Refusal, Service, host, supervise, unavailable};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{ChildStdin, ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
 
-pub(crate) struct Reply {
-    pub(crate) status: ExitStatus,
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) diagnostics: Vec<u8>,
-}
+pub(crate) use supervise::Reply;
 
 pub(crate) fn run(
     service: &Service,
@@ -22,7 +15,7 @@ pub(crate) fn run(
     diagnostics_limit: usize,
     cancelled: &AtomicBool,
     images: bool,
-    write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
+    write: impl FnOnce(&mut supervise::Input<'_>) -> std::io::Result<()> + Send,
 ) -> Result<Reply, Refusal> {
     run_with(
         service,
@@ -46,7 +39,7 @@ pub(crate) fn run_module(
     arg: &str,
     caps: Caps,
     diagnostics_limit: usize,
-    write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
+    write: impl FnOnce(&mut supervise::Input<'_>) -> std::io::Result<()> + Send,
 ) -> Result<Reply, Refusal> {
     run_with(
         service,
@@ -67,7 +60,7 @@ fn run_with(
     caps: Caps,
     diagnostics_limit: usize,
     cancelled: &AtomicBool,
-    write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
+    write: impl FnOnce(&mut supervise::Input<'_>) -> std::io::Result<()> + Send,
     confine_registry: bool,
     input_bytes: u64,
     images: bool,
@@ -75,7 +68,7 @@ fn run_with(
     if cancelled.load(Ordering::Acquire) {
         return Err(unavailable("cancelled"));
     }
-    let _seat = service.seat(input_bytes)?;
+    let seat = service.seat(input_bytes)?;
 
     // 2. Create private per-job scratch directory (removed on drop; zero bytes
     //    persist on refusal).
@@ -168,93 +161,16 @@ fn run_with(
         command.env(crate::grant::module::METRICS, path);
     }
 
-    let deadline = Instant::now() + Duration::from_millis(caps.wall_ms);
-    let mut child = command.spawn().map_err(unavailable)?;
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let child_pid = child.id() as libc::pid_t;
-
-    let output_limit = caps.output_bytes as usize;
-    let diag_limit = diagnostics_limit;
-    let output_overflow = Arc::new(AtomicBool::new(false));
-    let overflow_flag = Arc::clone(&output_overflow);
-
-    let (stdout_tx, stdout_rx) = mpsc::channel();
-    let (stderr_tx, stderr_rx) = mpsc::channel();
-
-    let (status, reply_bytes, stderr_bytes, overflowed) = std::thread::scope(|scope| {
-        let writer = scope.spawn(move || {
-            let mut buffered = std::io::BufWriter::with_capacity(64 << 10, &mut stdin);
-            let _ = write(&mut buffered).and_then(|()| buffered.flush());
-            drop(buffered);
-            drop(stdin);
-        });
-        let out_reader = scope.spawn(move || {
-            let mut kept = Vec::new();
-            let mut chunk = [0u8; 8192];
-            let mut overflowed = false;
-            while let Ok(read @ 1..) = stdout.read(&mut chunk) {
-                let remaining = output_limit.saturating_sub(kept.len());
-                if read > remaining {
-                    overflowed = true;
-                    overflow_flag.store(true, Ordering::Release);
-                    drop(stdout);
-                    break;
-                }
-                kept.extend_from_slice(&chunk[..read]);
-            }
-            let _ = stdout_tx.send((kept, overflowed));
-        });
-        let err_reader = scope.spawn(move || {
-            let mut kept = Vec::new();
-            let mut chunk = [0u8; 4096];
-            // Always drain stderr to EOF so the worker never blocks on a full pipe.
-            while let Ok(read @ 1..) = stderr.read(&mut chunk) {
-                let room = diag_limit.saturating_sub(kept.len());
-                kept.extend_from_slice(&chunk[..read.min(room)]);
-            }
-            let _ = stderr_tx.send(kept);
-        });
-
-        let mut status = None;
-        while Instant::now() < deadline {
-            if cancelled.load(Ordering::Acquire) || output_overflow.load(Ordering::Acquire) {
-                // SAFETY: child leads its own process group and is unreaped.
-                unsafe { libc::kill(-child_pid, libc::SIGKILL) };
-                status = child.wait().ok();
-                break;
-            }
-            match child.try_wait() {
-                Ok(Some(exited)) => {
-                    status = Some(exited);
-                    break;
-                }
-                Ok(None) => {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                Err(_) => break,
-            }
-        }
-        if status.is_none() {
-            // SAFETY: child leads its own process group and is unreaped.
-            unsafe { libc::kill(-child_pid, libc::SIGKILL) };
-            let _ = child.wait();
-        }
-        let _ = writer.join();
-        let _ = out_reader.join();
-        let _ = err_reader.join();
-        let (reply_bytes, overflowed) = stdout_rx.recv().unwrap_or_default();
-        let stderr_bytes = stderr_rx.recv().unwrap_or_default();
-        (status, reply_bytes, stderr_bytes, overflowed)
-    });
-
-    if overflowed || output_overflow.load(Ordering::Acquire) {
-        return Err(Refusal::Limit(Limit::Output));
-    }
-    let Some(status) = status else {
-        return Err(Refusal::Limit(Limit::Wall));
-    };
+    let reply = supervise::run(
+        &mut command,
+        &seat,
+        caps.wall_ms,
+        caps.output_bytes as usize,
+        diagnostics_limit,
+        cancelled,
+        write,
+    )?;
+    let status = reply.status;
 
     match (status.code(), status.signal()) {
         (Some(0), _) => {}
@@ -276,9 +192,5 @@ fn run_with(
     if let (Some(staging), Some(0 | 1)) = (&staging, status.code()) {
         service.promote(staging);
     }
-    Ok(Reply {
-        status,
-        bytes: reply_bytes,
-        diagnostics: stderr_bytes,
-    })
+    Ok(reply)
 }

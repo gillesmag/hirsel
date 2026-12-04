@@ -8,14 +8,12 @@
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::Target;
 use hirsel_mod::{Backend, Module};
-use std::io::{Read, Seek, Write};
+use std::io::{Seek, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub mod admission;
 use admission::{Grant, Seat};
@@ -30,6 +28,7 @@ mod module_settings;
 mod publication;
 pub use module_settings::{DEFAULT_RETIRED_BYTES, ModulePolicy};
 pub mod read_source;
+mod supervise;
 mod worker;
 pub use publication::{PUBLICATION_UNSUPPORTED_EXIT, PUBLICATION_WORKER, PublishRequest};
 
@@ -266,7 +265,7 @@ impl Service {
         self
     }
 
-    pub(crate) fn seat(&self, input_bytes: u64) -> Result<Seat<'_>, Refusal> {
+    pub(crate) fn seat(&self, input_bytes: u64) -> Result<Seat, Refusal> {
         self.grant.take(input_bytes)
     }
 
@@ -327,7 +326,7 @@ impl Service {
                 request.policy
             )));
         }
-        let _seat = self.seat(self.caps.input_bytes - input.0)?;
+        let seat = self.seat(self.caps.input_bytes - input.0)?;
         let job = Job(self.scratch.join(format!(
             "job-{}-{}",
             std::process::id(),
@@ -388,41 +387,20 @@ impl Service {
         );
         // SAFETY: the closure makes async-signal-safe system calls only.
         unsafe { command.pre_exec(move || host::confine(cpu, file)) };
-        let deadline = Instant::now() + Duration::from_millis(self.caps.wall_ms);
-        let mut child = command.spawn().map_err(unavailable)?;
-        let mut stderr = child.stderr.take().unwrap();
-        let (sender, said) = mpsc::channel();
-        let diagnostics_bytes = self.caps.diagnostics_bytes;
-        let reader = std::thread::spawn(move || {
-            let mut kept = Vec::new();
-            let mut chunk = [0; 4096];
-            // Read to the end so the worker never blocks on a full pipe.
-            while let Ok(read @ 1..) = stderr.read(&mut chunk) {
-                let room = diagnostics_bytes - kept.len();
-                kept.extend_from_slice(&chunk[..read.min(room)]);
-            }
-            let _ = sender.send(kept);
-        });
-        // The worker's standard error closes when it and everything it started ends.
-        let said = said.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-        let mut status = None;
-        while said.is_ok() && status.is_none() && Instant::now() < deadline {
-            status = child.try_wait().map_err(unavailable)?;
-            if status.is_none() {
-                std::thread::sleep(Duration::from_micros(100));
-            }
-        }
-        let Some(status) = status else {
-            // The worker leads its own process group and is not yet reaped, so the
-            // group is still its own.
-            // SAFETY: kill takes two integers.
-            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-            let _ = child.wait();
-            let _ = reader.join();
-            return Err(Refusal::Limit(Limit::Wall));
-        };
-        let _ = reader.join();
-        let said = String::from_utf8_lossy(&said.unwrap_or_default()).into_owned();
+        let supervise::Reply {
+            status,
+            diagnostics,
+            ..
+        } = supervise::run(
+            &mut command,
+            &seat,
+            self.caps.wall_ms,
+            0,
+            self.caps.diagnostics_bytes,
+            &AtomicBool::new(false),
+            |_| Ok(()),
+        )?;
+        let said = String::from_utf8_lossy(&diagnostics).into_owned();
 
         let written = std::fs::metadata(&output).map_or(0, |file| file.len());
         if written > self.caps.output_bytes {

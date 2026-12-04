@@ -5,6 +5,7 @@ use super::*;
 use c_v4_fixtures::{TestBinding, encode_c_v4, encode_c_v4_exact_size};
 use hirsel_mod::{Header, Image};
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 const FILES: &[(&str, &[u8])] = &[("main.hirsel", b"pub fn main() {}")];
 
@@ -970,3 +971,5 @@ sys.stderr.write('MEMORY_CAP_BYPASSED\\n'); sys.exit(1)";
 mod c_v4_fixtures;
 mod check_library_reply;
 mod worker_result_tests;
+
+mod pipe_lifecycle;
