@@ -1,7 +1,9 @@
 use super::ready::Readiness;
 use super::secret_rights::SecretDelivery;
 use super::session::{InstallKind, Launch, Mode, Status, Wire};
-use super::{Artifact, Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
+use super::{
+    Artifact, Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid, wait_pid_until,
+};
 use hirsel_core_ids::{hex, launch::LAUNCH_IMAGE_ENV};
 use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr};
@@ -147,17 +149,32 @@ impl RunningChild {
         }
     }
 
-    pub(super) fn wait(mut self) -> io::Result<Status> {
-        self.reap_leader()?;
-        if let Some(group) = &self.group {
-            group.wait_empty()?;
+    pub(super) fn terminate(mut self, deadline: std::time::Instant) -> io::Result<()> {
+        if let Some(group) = self.group.take() {
+            group.kill_and_wait_empty(deadline)?;
+            self.wait_leader(Some(deadline))?;
+            group.reap_and_remove(Some(deadline))
+        } else {
+            self.signal(libc::SIGKILL)?;
+            self.wait_leader(None)
         }
-        self.finish()
+    }
+
+    pub(super) fn wait_leader(&mut self, deadline: Option<std::time::Instant>) -> io::Result<()> {
+        if self.status.is_none() {
+            let pid = self.process.pid();
+            let status = match deadline {
+                Some(deadline) => wait_pid_until(pid, deadline),
+                None => wait_pid(pid),
+            }?;
+            self.status = Some(status_of(status));
+        }
+        Ok(())
     }
 
     pub(super) fn reap_leader(&mut self) -> io::Result<()> {
         if self.status.is_none() {
-            self.status = Some(status_of(wait_pid(self.process.pid())?));
+            self.wait_leader(None)?;
             if let Some(group) = &self.group {
                 group.kill()?;
             }
@@ -167,8 +184,7 @@ impl RunningChild {
 
     pub(super) fn finish(self) -> io::Result<Status> {
         if let Some(group) = self.group {
-            group.reap_orphans()?;
-            group.remove()?;
+            group.reap_and_remove(None)?;
         }
         Ok(self.status.expect("leader reaped"))
     }
@@ -182,10 +198,9 @@ fn status_of(status: ExitStatus) -> Status {
 }
 
 pub(super) fn cleanup_cgroup(group: cgroup::Group) -> io::Result<()> {
-    group.kill()?;
-    group.wait_empty()?;
-    group.reap_orphans()?;
-    group.remove()
+    let deadline = cgroup::drain_deadline();
+    group.kill_and_wait_empty(deadline)?;
+    group.reap_and_remove(Some(deadline))
 }
 
 /// Reserve the child end in the launcher's private descriptor table.

@@ -4,9 +4,10 @@ use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::session::{Child, Role};
-use super::wait_pid;
+use super::{wait_pid, wait_pid_until};
 use hirsel_core_ids::{cgroup::resolve, hex};
 
 /// Process `pid`'s cgroup v2 directory; this process's when `pid` is `None`.
@@ -66,13 +67,23 @@ fn delegated_from(mountinfo: &str, cgroup: &str, state: &Path) -> io::Result<Pat
     }
 }
 
+// One deadline covers the population waits in a synchronous cleanup pass.
+const DRAIN_BUDGET: Duration = Duration::from_secs(1);
+
+pub(super) fn drain_deadline() -> Instant {
+    Instant::now() + DRAIN_BUDGET
+}
+
 pub(super) fn recover(root: &Path) -> io::Result<()> {
+    recover_until(root, drain_deadline())
+}
+
+fn recover_until(root: &Path, deadline: Instant) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() && entry.file_name().to_str().is_some_and(is_child_name) {
             let group = Group::open(entry.path())?;
-            group.kill()?;
-            group.wait_empty()?;
+            group.kill_and_wait_empty(deadline)?;
             group.remove()?;
         }
     }
@@ -125,6 +136,8 @@ pub(super) struct Group {
     path: PathBuf,
     events: File,
     identity: (u64, u64),
+    #[cfg(test)]
+    fixture: bool,
 }
 
 impl Group {
@@ -143,7 +156,19 @@ impl Group {
             path,
             events,
             identity: (info.dev(), info.ino()),
+            #[cfg(test)]
+            fixture: false,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture(root: &Path, child: &Child, population: &str) -> (Self, PathBuf) {
+        let path = root.join(child_name(child));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("cgroup.events"), population).unwrap();
+        let mut group = Self::open(path.clone()).unwrap();
+        group.fixture = true;
+        (group, path)
     }
 
     pub(super) fn directory(&self) -> io::Result<File> {
@@ -174,8 +199,17 @@ impl Group {
         ))
     }
 
-    pub(super) fn wait_empty(&self) -> io::Result<()> {
+    pub(super) fn kill_and_wait_empty(&self, deadline: Instant) -> io::Result<()> {
+        self.kill()?;
         while !self.empty()? {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("cgroup {} remains populated", self.path.display()),
+                ));
+            }
+            let millis = (left.as_millis() + 1).min(i32::MAX as u128) as i32;
             let mut ready = libc::pollfd {
                 fd: self.event_fd(),
                 events: libc::POLLPRI,
@@ -183,7 +217,7 @@ impl Group {
             };
             // SAFETY: poll borrows one live descriptor. The preceding read clears
             // stale readiness; a change after it wakes the wait.
-            if unsafe { libc::poll(&mut ready, 1, -1) } < 0 {
+            if unsafe { libc::poll(&mut ready, 1, millis) } < 0 {
                 let error = io::Error::last_os_error();
                 if error.kind() != io::ErrorKind::Interrupted {
                     return Err(error);
@@ -196,7 +230,7 @@ impl Group {
     /// cgroup.events counts live tasks. Once it is empty, every remaining
     /// descendant is exiting or a zombie. Wait only for our adopted children
     /// of this cgroup, including children reparented by each exit.
-    pub(super) fn reap_orphans(&self) -> io::Result<()> {
+    fn reap_orphans(&self, deadline: Option<Instant>) -> io::Result<()> {
         let launcher = std::process::id() as libc::pid_t;
         loop {
             let mut reaped = false;
@@ -222,7 +256,10 @@ impl Group {
                     }
                 }
                 if within {
-                    wait_pid(pid)?;
+                    match deadline {
+                        Some(deadline) => wait_pid_until(pid, deadline),
+                        None => wait_pid(pid),
+                    }?;
                     reaped = true;
                 }
             }
@@ -232,7 +269,18 @@ impl Group {
         }
     }
 
-    pub(super) fn remove(&self) -> io::Result<()> {
+    pub(super) fn reap_and_remove(&self, deadline: Option<Instant>) -> io::Result<()> {
+        self.reap_orphans(deadline)?;
+        self.remove()
+    }
+
+    fn remove(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if self.fixture {
+            // Kernfs supplies these files implicitly and removes them with the group.
+            fs::remove_file(self.path.join("cgroup.events"))?;
+            fs::remove_file(self.path.join("cgroup.kill"))?;
+        }
         remove_tree(&self.path)
     }
 }
@@ -293,6 +341,35 @@ mod laws {
         assert_eq!(
             resolved(&[whole], "1:cpu:/a").unwrap_err().kind(),
             io::ErrorKind::Unsupported
+        );
+    }
+
+    #[test]
+    fn recovery_times_out_and_keeps_the_child_name() {
+        use super::{Group, recover_until};
+        use crate::launcher::session::{Child, Group as Place, Role};
+        use std::{
+            fs,
+            time::{Duration, Instant},
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let child = Child {
+            group: Place {
+                name: "blocked".into(),
+                incarnation: 2,
+            },
+            role: Role::Serving(1),
+        };
+        let (_, path) = Group::fixture(root.path(), &child, "populated 1\n");
+        let failure = recover_until(root.path(), Instant::now() + Duration::from_millis(10))
+            .expect_err("recovery must refuse while a child cgroup is populated");
+        assert_eq!(failure.kind(), io::ErrorKind::TimedOut);
+        assert!(failure.to_string().contains(path.to_str().unwrap()));
+        assert_eq!(fs::read(path.join("cgroup.kill")).unwrap(), b"1");
+        assert_eq!(
+            fs::read(path.join("cgroup.events")).unwrap(),
+            b"populated 1\n"
         );
     }
 

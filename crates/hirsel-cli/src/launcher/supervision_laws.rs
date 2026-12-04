@@ -426,7 +426,82 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
             Mode::Serving(2, serve(2, None)),
         ));
         assert_eq!(launcher.take_events(), [Event::Refused(c2, Refusal::Held)]);
+    } else {
+        exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups();
     }
+}
+
+fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let mut launcher = Launcher::new(work, Lifecycle::Leader, || {
+        Ok(TestImages {
+            paths: vec![
+                script(work, "unexecutable", "exit 0", false),
+                script(work, "sleep", "exec sleep 30", true),
+            ],
+        })
+    })
+    .unwrap();
+    let group = grp("blocked");
+    let other = grp("other");
+    for name in [&group, &other] {
+        assert_eq!(
+            launcher.ask_request(Request::Bind(name.clone(), String::new())),
+            [Event::Bound(name.clone(), String::new())]
+        );
+    }
+
+    let failed = serving_child(group.clone(), 1);
+    launcher.handle(start_req(
+        group.clone(),
+        0,
+        work,
+        Mode::Serving(1, serve(1, None)),
+    ));
+    let (cgroup, path) = super::cgroup::Group::fixture(work, &failed, "populated 0\n");
+    fs::create_dir(path.join("cgroup.kill")).unwrap();
+    launcher.supervisor.pending_cgroup_fixture(&failed, cgroup);
+    assert!(matches!(
+        launcher.wait_start_reply(&failed),
+        Event::Refused(child, Refusal::Spawn(message))
+            if child == failed && message.to_lowercase().contains("permission denied")
+    ));
+
+    let retry = serving_child(group.clone(), 2);
+    assert_eq!(
+        launcher.ask_request(start_req(
+            group.clone(),
+            1,
+            work,
+            Mode::Serving(2, serve(2, None))
+        )),
+        [Event::Refused(retry, Refusal::Held)]
+    );
+    assert!(
+        launcher
+            .ask_request(Request::Retire(group.clone()))
+            .is_empty()
+    );
+    let serving = serving_child(other.clone(), 1);
+    assert_eq!(
+        launcher.ask_request(start_req(other, 1, work, Mode::Serving(1, serve(1, None)))),
+        [Event::Launched(serving, Phase::Started)]
+    );
+    assert!(launcher.is_child_live(&failed));
+    assert!(
+        path.join("cgroup.events").exists(),
+        "retain the original recovery name"
+    );
+
+    // Once cleanup can reach cgroup.kill, the retry removes the group and permits
+    // retirement without a second Refused or a synthetic Ended for the failed start.
+    fs::remove_dir(path.join("cgroup.kill")).unwrap();
+    let mut rig = super::laws::Rig { dir, launcher };
+    let retired = Event::Retired(group);
+    assert_eq!(rig.until(|events| events.contains(&retired)), [retired]);
+    assert!(!path.exists());
+    assert!(!rig.launcher.is_child_live(&failed));
 }
 
 /// Never a double `Started`: duplicate `Start` while a child is pending exec coalesces

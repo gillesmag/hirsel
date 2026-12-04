@@ -164,6 +164,14 @@ impl PendingSpawn {
         match self.0 {}
     }
 
+    pub(crate) fn reap_until(&mut self, _deadline: std::time::Instant) -> io::Result<()> {
+        match self.0 {}
+    }
+
+    pub(crate) fn leave_for_recovery(self) {
+        match self.0 {}
+    }
+
     pub(crate) fn kill_and_reap(self) {
         match self.0 {}
     }

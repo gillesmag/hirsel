@@ -8,14 +8,15 @@ use super::session::{
     Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Refusal, Role,
     Status,
 };
-use super::spawn::{PreparedChild, RunningChild, cleanup_cgroup, spawn_child};
-use super::{Conn, Image, spawn};
+use super::spawn::{PreparedChild, RunningChild, spawn_child};
+use super::{Conn, Image, cgroup, spawn};
 use hirsel_core_ids::hex;
 use listening::Listening;
 use rustc_hash::FxHashMap;
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
+use std::time::Instant;
 
 /// Group admission availability for `Request::Admit`.
 pub(super) enum GroupAdmitState {
@@ -112,6 +113,8 @@ struct QueuedStart {
 pub(super) struct ChildSupervisor {
     control: control::Control,
     draining: FxHashMap<Child, Unconfirmed>,
+    failed_cleanup: FxHashMap<Child, pending::Cleanup>,
+    cleanup_at: Option<Instant>,
     cgroup_root: Option<PathBuf>,
     scratch: PathBuf,
     #[cfg(test)]
@@ -161,6 +164,8 @@ impl ChildSupervisor {
         Ok(Self {
             control: control::Control::start(poll, &scratch)?,
             draining: FxHashMap::default(),
+            failed_cleanup: FxHashMap::default(),
+            cleanup_at: None,
             cgroup_root,
             scratch,
             #[cfg(test)]
@@ -415,10 +420,7 @@ impl ChildSupervisor {
         let watch = match poll.watch_exit(&running.process) {
             Ok(watch) => watch,
             Err(error) => {
-                if running.signal(libc::SIGKILL).is_ok() {
-                    let _ = running.wait();
-                }
-                return self.fail_active_start(&child, Refusal::Spawn(error.to_string()), notices);
+                return self.refuse_started(&child, error, running, notices);
             }
         };
         let mut exits = Vec::new();
@@ -754,6 +756,7 @@ impl ChildSupervisor {
                 notices.push(ChildNotice::Event(Event::Arrived(group)));
             }
         }
+        self.retry_failed_cleanup(notices)?;
         Ok(())
     }
 
@@ -941,6 +944,11 @@ impl ChildSupervisor {
     }
 
     #[cfg(test)]
+    pub(super) fn pending_cgroup_fixture(&mut self, child: &Child, group: cgroup::Group) {
+        self.pending.get_mut(child).unwrap().prepared.cgroup = Some(group);
+    }
+
+    #[cfg(test)]
     pub(super) fn has_pending_starts(&self) -> bool {
         !self.pending.is_empty() || !self.start_queue.is_empty()
     }
@@ -956,6 +964,7 @@ impl ChildSupervisor {
             .get(child)
             .is_some_and(|kept| kept.process.is_some())
             || self.draining.contains_key(child)
+            || self.failed_cleanup.contains_key(child)
             || self.pending.contains_key(child)
             || self.start_queue.contains_key(child)
     }

@@ -38,7 +38,9 @@ mod operator_remote;
 pub(crate) mod pack_host;
 mod places;
 mod ready;
+mod reaping;
 mod recovery;
+pub(crate) use reaping::{wait_pid, wait_pid_until};
 mod restoring;
 mod seat;
 mod seat_erasure;
@@ -93,9 +95,8 @@ use std::io::{self, Read};
 use std::net::TcpListener;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use supervision::Collection;
@@ -215,20 +216,6 @@ pub(crate) trait Images {
         keep: &BTreeSet<[u8; 32]>,
         reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
     ) -> io::Result<u64>;
-}
-
-pub(crate) fn wait_pid(pid: libc::pid_t) -> io::Result<ExitStatus> {
-    let mut status = 0;
-    loop {
-        // SAFETY: the caller owns this child and waitpid writes one status.
-        if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
-            return Ok(ExitStatus::from_raw(status));
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
 }
 
 pub(crate) struct Launcher<I> {
@@ -904,6 +891,7 @@ impl<I: Images> Launcher<I> {
             timeout,
             self.bootstrap.as_ref().and_then(|b| b.timeout()),
             self.supervisor.ingress_timeout(),
+            self.supervisor.cleanup_timeout(),
             self.telemetry.as_ref().and_then(telemetry::Unit::timeout),
         ]
         .into_iter()

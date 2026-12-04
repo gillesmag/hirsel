@@ -1,10 +1,125 @@
 use super::{
     CHANGE, Child, ChildNotice, ChildSupervisor, End, Event, Kept, PendingChild, PreparedChild,
-    READ, Readiness, Refusal, Role, RunningChild, Status, Unconfirmed, WatchTarget, cleanup_cgroup,
+    READ, Readiness, Refusal, Role, RunningChild, Status, Unconfirmed, WatchTarget, cgroup,
     control, io, spawn,
 };
 
+use std::time::{Duration, Instant};
+
+const CLEANUP_RETRY: Duration = Duration::from_millis(100);
+
+pub(super) struct Cleanup {
+    group: cgroup::Group,
+    leader: Option<CleanupLeader>,
+}
+
+enum CleanupLeader {
+    Pending(spawn::PendingSpawn),
+    Running(RunningChild),
+}
+
+impl Cleanup {
+    pub(super) fn pending(group: cgroup::Group, spawn: Option<spawn::PendingSpawn>) -> Self {
+        Self {
+            group,
+            leader: spawn.map(CleanupLeader::Pending),
+        }
+    }
+
+    fn finish(&mut self, deadline: Instant) -> io::Result<()> {
+        self.group.kill_and_wait_empty(deadline)?;
+        match &mut self.leader {
+            Some(CleanupLeader::Running(running)) => running.wait_leader(Some(deadline))?,
+            Some(CleanupLeader::Pending(spawn)) => spawn.reap_until(deadline)?,
+            None => {}
+        }
+        self.leader = None;
+        self.group.reap_and_remove(Some(deadline))
+    }
+
+    pub(super) fn teardown(mut self, deadline: Instant) {
+        if let Err(error) = self.finish(deadline) {
+            if let Some(CleanupLeader::Pending(spawn)) = self.leader.take() {
+                spawn.leave_for_recovery();
+            }
+            eprintln!("hirsel launcher: child cleanup during teardown: {error}");
+        }
+    }
+}
+
 impl ChildSupervisor {
+    pub(in crate::launcher) fn cleanup_timeout(&self) -> Option<Duration> {
+        self.cleanup_at
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    pub(super) fn retry_failed_cleanup(
+        &mut self,
+        notices: &mut Vec<ChildNotice>,
+    ) -> io::Result<()> {
+        let now = Instant::now();
+        if self.cleanup_at.is_none_or(|at| now < at) {
+            return Ok(());
+        }
+        let finished: Vec<_> = self
+            .failed_cleanup
+            .extract_if(|_, cleanup| cleanup.finish(now).is_ok())
+            .map(|(child, _)| child)
+            .collect();
+        self.cleanup_at = (!self.failed_cleanup.is_empty()).then(|| Instant::now() + CLEANUP_RETRY);
+        for child in finished {
+            self.dec_active(&child)?;
+            notices.push(ChildNotice::ClaimReleased(child.clone()));
+            self.check_retired(&child.group, notices);
+        }
+        Ok(())
+    }
+
+    fn refuse_with_cleanup(
+        &mut self,
+        child: &Child,
+        refusal: Refusal,
+        mut cleanup: Cleanup,
+        notices: &mut Vec<ChildNotice>,
+    ) {
+        // Keep the Store claim and the live-child count until cleanup proves the
+        // group is gone. The host still gets the original start refusal now.
+        if let Err(error) = cleanup.finish(Instant::now()) {
+            eprintln!("hirsel launcher: failed start cleanup for {child:?}: {error}");
+            self.failed_cleanup.insert(child.clone(), cleanup);
+            self.cleanup_at
+                .get_or_insert_with(|| Instant::now() + CLEANUP_RETRY);
+            Self::log_certs_refusal(child, &refusal);
+            notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
+        } else {
+            self.fail_active_start(child, refusal, notices);
+        }
+    }
+
+    pub(super) fn refuse_started(
+        &mut self,
+        child: &Child,
+        error: io::Error,
+        mut running: RunningChild,
+        notices: &mut Vec<ChildNotice>,
+    ) {
+        let refusal = Refusal::Spawn(error.to_string());
+        if let Some(group) = running.group.take() {
+            self.refuse_with_cleanup(
+                child,
+                refusal,
+                Cleanup {
+                    group,
+                    leader: Some(CleanupLeader::Running(running)),
+                },
+                notices,
+            );
+        } else {
+            let _ = running.terminate(cgroup::drain_deadline());
+            self.fail_active_start(child, refusal, notices);
+        }
+    }
+
     pub(super) fn install_pending(
         &mut self,
         poll: &Readiness,
@@ -23,11 +138,15 @@ impl ChildSupervisor {
         let (error_watch, pidfd_watch) = match watches {
             Ok(watches) => watches,
             Err(error) => {
-                pending_spawn.kill_and_reap();
+                let refusal = Refusal::Spawn(error.to_string());
                 if let Some(group) = prepared.cgroup.take() {
-                    let _ = cleanup_cgroup(group);
+                    let cleanup = Cleanup::pending(group, Some(pending_spawn));
+                    self.refuse_with_cleanup(&child, refusal, cleanup, notices);
+                } else {
+                    pending_spawn.kill_and_reap();
+                    self.fail_active_start(&child, refusal, notices);
                 }
-                return self.fail_active_start(&child, Refusal::Spawn(error.to_string()), notices);
+                return;
             }
         };
         let op = error_watch.token();
@@ -113,8 +232,7 @@ impl ChildSupervisor {
                     }
                     other => {
                         drop(pidfd_watch);
-                        let _ = running.signal(libc::SIGKILL);
-                        let _ = running.wait();
+                        let _ = running.terminate(cgroup::drain_deadline());
                         return Err(other
                             .err()
                             .unwrap_or_else(|| io::Error::other("unexpected EOF disposition")));
@@ -147,10 +265,6 @@ impl ChildSupervisor {
                     self.tokens.remove(&pidfd_watch.token());
                     drop(pidfd_watch);
                 }
-                drop(entry.spawn.take());
-                if let Some(group) = entry.prepared.cgroup.take() {
-                    cleanup_cgroup(group)?;
-                }
                 if !matches!(
                     self.control
                         .exchange(entry.op, control::Input::SpawnFailed)?,
@@ -158,12 +272,18 @@ impl ChildSupervisor {
                 ) {
                     return Err(io::Error::other("unexpected spawn failure disposition"));
                 }
-                self.dec_active(child)?;
                 let refusal = Refusal::Spawn(error.to_string());
-                Self::log_certs_refusal(child, &refusal);
-                notices.push(ChildNotice::ClaimReleased(child.clone()));
-                notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
-                self.check_retired(&child.group, notices);
+                if let Some(group) = entry.prepared.cgroup.take() {
+                    self.refuse_with_cleanup(
+                        child,
+                        refusal,
+                        Cleanup::pending(group, entry.spawn.take()),
+                        notices,
+                    );
+                } else {
+                    drop(entry.spawn.take());
+                    self.fail_active_start(child, refusal, notices);
+                }
                 Ok(())
             }
         }

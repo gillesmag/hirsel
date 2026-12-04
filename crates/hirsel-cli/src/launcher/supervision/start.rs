@@ -1,7 +1,7 @@
 use super::{
     Child, ChildNotice, ChildProgram, ChildReport, ChildSupervisor, End, Event, Kept, Mode,
     PreparedChild, Process, Readiness, Refusal, Role, RunningChild, Status, Watch, WatchTarget,
-    control, front, spawn, spawn_child,
+    cgroup, control, front, pending, spawn, spawn_child,
 };
 use crate::launcher::{
     Images,
@@ -27,6 +27,9 @@ impl ChildSupervisor {
         images: &mut impl Images,
     ) -> StartCheck {
         let child = launch.child();
+        if self.failed_cleanup.contains_key(&child) {
+            return StartCheck::Refused(Refusal::Held);
+        }
         match self.control.inspect(&child) {
             None => return StartCheck::Pending,
             Some(Some(state)) => {
@@ -183,47 +186,33 @@ impl ChildSupervisor {
         if let (Some(sig), Some(running)) = (pending_signal, &running) {
             let _ = running.signal(sig);
         }
-        if let Some(delivery) = &mut prepared.secret_delivery
-            && let Err(error) = delivery.watch.set(WRITE)
-        {
-            if let Some(running) = running
-                && running.signal(libc::SIGKILL).is_ok()
+        let ready = (|| {
+            if let Some(delivery) = &mut prepared.secret_delivery {
+                delivery.watch.set(WRITE)?;
+            }
+            if let Some(conn) = &mut prepared.endpoint {
+                conn.watch()?;
+            }
+            if let Some(stream) = &mut prepared.places
+                && !self.tokens.contains_key(&stream.token())
             {
-                let _ = running.wait();
+                self.watch_places(&child, stream)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = ready {
+            if let Some(running) = running {
+                self.refuse_started(&child, error, running, notices);
+                return Ok(());
             }
             let _ = self.dec_active(&child);
             return Err(error);
         }
-        if let Some(conn) = &mut prepared.endpoint {
-            if let Err(error) = conn.watch() {
-                if let Some(running) = running
-                    && running.signal(libc::SIGKILL).is_ok()
-                {
-                    let _ = running.wait();
-                }
-                let _ = self.dec_active(&child);
-                return Err(error);
-            }
+        if let Some(conn) = &prepared.endpoint {
             self.tokens
                 .insert(conn.watch.token(), WatchTarget::Endpoint(child.clone()));
         }
-        let places = match prepared.places.take() {
-            Some(mut stream) => {
-                if !self.tokens.contains_key(&stream.token())
-                    && let Err(error) = self.watch_places(&child, &mut stream)
-                {
-                    if let Some(running) = running
-                        && running.signal(libc::SIGKILL).is_ok()
-                    {
-                        let _ = running.wait();
-                    }
-                    let _ = self.dec_active(&child);
-                    return Err(error);
-                }
-                Some(stream)
-            }
-            None => None,
-        };
+        let places = prepared.places.take();
         let exit_immediately = exited_now || watch.as_ref().is_some_and(Watch::is_exited);
         if let Some(watch) = &watch {
             self.tokens
@@ -351,29 +340,29 @@ impl Drop for ChildSupervisor {
     fn drop(&mut self) {
         self.tokens.clear();
         self.start_queue.clear();
+        let deadline = cgroup::drain_deadline();
         for (_, mut entry) in self.pending.drain() {
             entry.error_watch.take();
             entry.pidfd_watch.take();
-            if let Some(spawn) = entry.spawn.take() {
+            if let Some(group) = entry.prepared.cgroup.take() {
+                pending::Cleanup::pending(group, entry.spawn.take()).teardown(deadline);
+            } else if let Some(spawn) = entry.spawn.take() {
                 spawn.kill_and_reap();
             }
-            if let Some(group) = entry.prepared.cgroup.take() {
-                let _ = super::cleanup_cgroup(group);
-            }
+        }
+        for (_, cleanup) in self.failed_cleanup.drain() {
+            cleanup.teardown(deadline);
         }
         for (_, entry) in self.draining.drain() {
             drop(entry.watch);
-            let _ = entry.running.signal(libc::SIGKILL);
-            let _ = entry.running.wait();
+            let _ = entry.running.terminate(deadline);
         }
         for (_, mut kept) in self.children.drain() {
             if let Some(mut process) = kept.process.take()
                 && let Some(child) = process.child.take()
             {
                 process.watch.take();
-                if child.signal(libc::SIGKILL).is_ok() {
-                    let _ = child.wait();
-                }
+                let _ = child.terminate(deadline);
             }
         }
     }

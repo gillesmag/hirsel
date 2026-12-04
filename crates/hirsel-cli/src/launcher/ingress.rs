@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
+use super::reaping::try_wait_pid;
 use super::secret_rights::SecretDelivery;
 use super::spawn::layout::Ingress as IngressSlot;
 use super::telemetry::{self, Kind, Lease, Sinks};
@@ -85,24 +86,6 @@ pub(crate) struct Ingress {
 
 fn wrap_error(step: impl std::fmt::Display, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{step}: {error}"))
-}
-
-fn try_wait_pid(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
-    let mut status = 0;
-    loop {
-        // SAFETY: the caller owns this child and waitpid writes one status without blocking.
-        let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-        if result == pid {
-            return Ok(Some(ExitStatus::from_raw(status)));
-        }
-        if result == 0 {
-            return Ok(None);
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
 }
 
 fn describe_exit_status(status: ExitStatus) -> String {

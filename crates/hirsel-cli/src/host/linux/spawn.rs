@@ -120,13 +120,8 @@ impl PendingSpawn {
         }
     }
 
-    /// Nonblocking poll of the exec error pipe.
-    ///
-    /// Closes the error path identically to synchronous `start`:
-    /// - EOF with 0 bytes => `Ready(Spawned)` (exec closed the `O_CLOEXEC` write end).
-    /// - 4 bytes => `wait_pid` + `Failed(from_raw_os_error)`.
-    /// - partial bytes then EOF => `wait_pid` + `Failed(UnexpectedEof)`.
-    /// - I/O error => `SIGKILL` + `wait_pid` + `Failed(error)`.
+    /// EOF with no error bytes transfers the child to `Spawned`. On failure the
+    /// caller still owns this pending child and must finish reaping it.
     pub(crate) fn poll_exec(&mut self) -> ExecPoll {
         loop {
             match self.errors.read(&mut self.buf[self.len..]) {
@@ -138,15 +133,11 @@ impl PendingSpawn {
                             pidfd,
                         });
                     }
-                    self.pidfd.take();
-                    let _ = wait_pid(self.pid);
                     return ExecPoll::Failed(io::Error::from(io::ErrorKind::UnexpectedEof));
                 }
                 Ok(n) => {
                     self.len += n;
                     if self.len == self.buf.len() {
-                        self.pidfd.take();
-                        let _ = wait_pid(self.pid);
                         return ExecPoll::Failed(io::Error::from_raw_os_error(i32::from_ne_bytes(
                             self.buf,
                         )));
@@ -157,10 +148,7 @@ impl PendingSpawn {
                     return ExecPoll::Pending;
                 }
                 Err(error) => {
-                    if let Some(pidfd) = self.pidfd.take() {
-                        let _ = send(&pidfd, libc::SIGKILL);
-                    }
-                    let _ = wait_pid(self.pid);
+                    let _ = self.signal(libc::SIGKILL);
                     return ExecPoll::Failed(error);
                 }
             }
@@ -173,6 +161,19 @@ impl PendingSpawn {
             let _ = send(&pidfd, libc::SIGKILL);
             let _ = wait_pid(self.pid);
         }
+    }
+
+    /// Reap after the cgroup has drained, within the same cleanup budget.
+    pub(crate) fn reap_until(&mut self, deadline: std::time::Instant) -> io::Result<()> {
+        crate::launcher::wait_pid_until(self.pid, deadline)?;
+        self.pidfd.take();
+        Ok(())
+    }
+
+    /// The launcher is shutting down and recovery still owns this cgroup name.
+    pub(crate) fn leave_for_recovery(mut self) {
+        let _ = self.signal(libc::SIGKILL);
+        self.pidfd.take();
     }
 
     /// Block until the exec pipe completes (used by synchronous `start`).
