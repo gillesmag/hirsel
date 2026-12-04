@@ -1,5 +1,6 @@
 """Buck runners for Python tool unit suites."""
 
+import ast
 import tomllib
 
 from starlark_emit import Raw, call
@@ -218,15 +219,20 @@ def python_gates(out, reads, root):
         "core/tools/bench_cpus.py",
     ]
     perf_test_git = {"HIRSEL_PERF_TEST_GIT": "//tools/buck2/native-toolchain:git"}
-    out.append("\n" + call("hirsel_script_test", name="test-board-freshness",
-                           script="tools/tests/test_board_freshness.py", needs_llvm=False,
-                           data=list(dict.fromkeys(perf_page + perf_scheduler)), files_env=perf_test_git))
-    out.append("\n" + call("hirsel_script_test", name="test-perf-schedule", needs_llvm=False,
-                           script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw"],
-                           data=perf_scheduler + perf_feed + check_jobs + [freshness_fixture], files_env=perf_test_git))
-    out.append("\n" + call("hirsel_script_test", name="test-perf-board-page",
-                           script="tools/tests/test_board_freshness.py", args=["PerfBoardPageTest"],
-                           data=perf_page, needs_llvm=False))
+    freshness_script = "tools/tests/test_board_freshness.py"
+    freshness_owners = {
+        "PerfScheduleLaw": ("test-perf-schedule", perf_scheduler + perf_feed + check_jobs + [freshness_fixture], perf_test_git),
+        "PerfBoardPageTest": ("test-perf-board-page", perf_page, {}),
+    }
+    classes = {node.name for node in ast.parse(reads.text(root / freshness_script)).body
+               if isinstance(node, ast.ClassDef)}
+    if classes != freshness_owners.keys():
+        raise ValueError(f"{freshness_script} classes and Buck owners differ: {sorted(classes ^ freshness_owners.keys())}")
+    for owner, (name, data, files_env) in freshness_owners.items():
+        out.append("\n" + call("hirsel_script_test", name=name, script=freshness_script, args=[owner],
+                               data=data, needs_llvm=False, files_env=files_env or None))
+    out.append("\n" + call("suite", name="test-board-freshness",
+                           tests=[":" + name for name, _, _ in freshness_owners.values()]))
     canary = {"script": "tools/tests/test_fast_perf_canary.py", "needs_llvm": False,
               "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
                        "tools/perf_canary_feed.py", "tools/perf_producer.py",
