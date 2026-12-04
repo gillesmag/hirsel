@@ -357,6 +357,7 @@ pub enum McpOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DevOption {
+    DevPort(String),
     DevMember(String),
     SettingsFile(String),
     Setting(String),
@@ -383,6 +384,7 @@ pub enum DevControlOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DevTokenOption {
+    TokenSubject(String),
     TokenLifetime(String),
 }
 

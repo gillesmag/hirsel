@@ -406,7 +406,20 @@ fn generated_place_serves_authenticated_rows() {
     ] {
         assert!(!law.path(&format!("app/{file}")).exists());
     }
-    let mut dev = start_dev(&law, command("dev"), true);
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let fixed_address = occupied.local_addr().unwrap();
+    let port = fixed_address.port().to_string();
+    let busy = command("dev").args(["--port", &port]).output().unwrap();
+    assert_eq!(busy.status.code(), Some(2), "{busy:?}");
+    let why = String::from_utf8_lossy(&busy.stderr);
+    assert!(
+        why.contains(&fixed_address.to_string()) && why.contains("in use"),
+        "{why}"
+    );
+    drop(occupied);
+    let mut fixed = command("dev");
+    fixed.args(["--port", &port]);
+    let mut dev = start_dev(&law, fixed, true);
     dev.wait_for("Sign in http://127.0.0.1:");
     let output = fs::read_to_string(&dev.output).unwrap();
     let public = address(&output, PUBLIC);
@@ -415,6 +428,7 @@ fn generated_place_serves_authenticated_rows() {
         public.parse::<std::net::SocketAddr>().unwrap().ip(),
         std::net::Ipv4Addr::LOCALHOST,
     );
+    assert_eq!(public, fixed_address.to_string());
     let browser_url = format!("Open {origin}/");
     assert!(output.lines().any(|line| line == browser_url));
     let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n";
@@ -430,29 +444,57 @@ fn generated_place_serves_authenticated_rows() {
         websocket_upgrade(public, "127.0.0.1", "http://127.0.0.1").0,
         "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
+    let wrong_port = format!("http://127.0.0.1:{}", fixed_address.port() ^ 1);
+    assert!(
+        websocket_upgrade(public, public, &wrong_port)
+            .0
+            .starts_with("HTTP/1.1 403")
+    );
     let link = address(&output, LINK);
     law.write(
         "app/exercise.mjs",
         include_str!("../../testdata/place_starter.mjs"),
     );
-    checked(
-        Command::new(node)
-            .args([
-                "--experimental-vm-modules",
-                "--test",
-                "--test-timeout=300000",
-            ])
-            .arg("exercise.mjs")
-            .env("PATH", law.path("empty-path"))
-            .env("TMPDIR", law.dir.path())
-            .env("HIRSEL_PLACE_URL", &origin)
-            .env("HIRSEL_DEV_STDOUT", &dev.output)
-            .env("HIRSEL_PLACE_LINK_URL", format!("http://{link}"))
-            .env("HIRSEL_BIN", command("dev").get_program())
-            .env("XDG_RUNTIME_DIR", law.path("run"))
-            .current_dir(law.path("app")),
-    );
+    let exercise = |dev: &Dev, origin: &str| {
+        let mut test = Command::new(&node);
+        test.args([
+            "--experimental-vm-modules",
+            "--test",
+            "--test-timeout=300000",
+        ])
+        .arg("exercise.mjs")
+        .env("PATH", law.path("empty-path"))
+        .env("TMPDIR", law.dir.path())
+        .env("HIRSEL_PLACE_URL", origin)
+        .env("HIRSEL_DEV_STDOUT", &dev.output)
+        .env("HIRSEL_BIN", command("dev").get_program())
+        .env("XDG_RUNTIME_DIR", law.path("run"))
+        .current_dir(law.path("app"));
+        test
+    };
+    checked(&mut exercise(&dev, &origin).env("HIRSEL_PLACE_LINK_URL", format!("http://{link}")));
     dev.stop();
+
+    let policy = law.path("app/auth.hirsel");
+    let source = fs::read_to_string(&policy).unwrap();
+    let strict = "caller.subject == b\"local\"";
+    assert!(source.contains(strict));
+    fs::write(
+        &policy,
+        source.replace(
+            strict,
+            "(caller.subject == b\"local\" || caller.subject == b\"second-user\")",
+        ),
+    )
+    .unwrap();
+    let mut fresh = command("dev");
+    fresh.arg("--fresh");
+    let mut admitting = start_dev(&law, fresh, false);
+    admitting.wait_for("Sign in http://127.0.0.1:");
+    let output = fs::read_to_string(&admitting.output).unwrap();
+    let origin = format!("http://{}", address(&output, PUBLIC));
+    checked(&mut exercise(&admitting, &origin).env("HIRSEL_PLACE_TEST_ADMITTED_SUBJECT", "1"));
+    admitting.stop();
 }
 
 #[test]

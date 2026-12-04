@@ -59,7 +59,7 @@ impl std::fmt::Display for HeldStore {
 
 impl std::error::Error for HeldStore {}
 const CONTROL_POLL: Duration = Duration::from_millis(100);
-/// Every dev listener binds this address, so the OS assigns its port.
+/// The default dev listener address, with an OS-assigned port.
 const LOOPBACK: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
     std::net::Ipv4Addr::LOCALHOST,
     0,

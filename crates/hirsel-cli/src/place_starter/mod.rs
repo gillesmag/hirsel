@@ -15,6 +15,7 @@ use std::{
 };
 
 const TOKEN_LIFETIME: u64 = 600;
+const TOKEN_SUBJECT: &str = "local";
 const WEB_INDEX: &str = "web/dist/index.html";
 pub(crate) const SDK_OUTPUT: &str = "web/dist/sdk/main";
 pub(super) const ISSUER_KEY: &str = ".dev-issuer.jwk";
@@ -98,21 +99,39 @@ impl Starter {
 }
 
 pub(crate) fn print_token(request: Request<DevTokenOption>) -> io::Result<()> {
-    let lifetime = match request.options.first() {
-        Some(DevTokenOption::TokenLifetime(seconds)) => seconds
-            .parse::<u64>()
-            .ok()
-            .filter(|seconds| (1..=3600).contains(seconds))
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "--lifetime must be a whole number from 1 to 3600 seconds",
-                )
-            })?,
-        None => TOKEN_LIFETIME,
-    };
+    let mut lifetime = TOKEN_LIFETIME;
+    let mut subject = TOKEN_SUBJECT;
+    for option in &request.options {
+        match option {
+            DevTokenOption::TokenLifetime(seconds) => {
+                lifetime = seconds
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|seconds| (1..=3600).contains(seconds))
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "--lifetime must be a whole number from 1 to 3600 seconds",
+                        )
+                    })?;
+            }
+            DevTokenOption::TokenSubject(id) => {
+                if !(1..=64).contains(&id.len()) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "--subject must be between 1 and 64 UTF-8 bytes",
+                    ));
+                }
+                subject = id;
+            }
+        }
+    }
     let directory = Path::new(request.positional.as_deref().unwrap_or("."));
-    writeln!(io::stdout().lock(), "{}", mint_token(directory, lifetime)?)
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        mint_token(directory, subject, lifetime)?
+    )
 }
 
 pub(crate) fn is_local(directory: &Path) -> bool {
@@ -139,24 +158,35 @@ pub(crate) fn announce_sign_in(directory: &Path, origin: &str, arguments: &[Stri
 
 fn dev_token(directory: &Path) -> io::Result<Option<String>> {
     match fs::symlink_metadata(directory.join(ISSUER_KEY)) {
-        Ok(meta) if meta.is_file() => mint_token(directory, TOKEN_LIFETIME).map(Some),
+        Ok(meta) if meta.is_file() => {
+            mint_token(directory, TOKEN_SUBJECT, TOKEN_LIFETIME).map(Some)
+        }
         Ok(_) => Ok(None),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
 
-fn mint_token(directory: &Path, lifetime: u64) -> io::Result<String> {
+fn mint_token(directory: &Path, subject: &str, lifetime: u64) -> io::Result<String> {
     let path = directory.join(ISSUER_KEY);
-    let bytes = fs::read(&path)
+    let key_file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+    if !key_file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a local dev issuer file",
+        ));
+    }
     let invalid_key = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{} is not a valid Ed25519 private JWK", path.display()),
         )
     };
-    let key: IssuerKey = serde_json::from_slice(&bytes).map_err(|_| invalid_key())?;
+    let key: IssuerKey = serde_json::from_reader(key_file).map_err(|_| invalid_key())?;
     if key.kty != "OKP" || key.crv != "Ed25519" {
         return Err(invalid_key());
     }
@@ -173,7 +203,7 @@ fn mint_token(directory: &Path, lifetime: u64) -> io::Result<String> {
     let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&serde_json::json!({
         "iss": "https://place.local.invalid",
         "aud": "place-starter",
-        "sub": "local",
+        "sub": subject,
         "exp": expiry,
     }))?);
     let message = format!("{header}.{claims}");

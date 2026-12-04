@@ -245,6 +245,10 @@ def exercise(cli, host, root):
                                cwd=root, env=env, capture_output=True, text=True, timeout=30)
     assert broadcast.returncode != 0 and "one selected dev Place" in broadcast.stdout, broadcast
 
+    ambiguous_port = subprocess.run([cli, "dev", ".", "--port", "0", "--json"],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=30)
+    assert ambiguous_port.returncode != 0 and "--port requires one selected" in ambiguous_port.stdout
+
     def start(options, directory=root):
         arguments = ["--", "--origin", "{origin}"] if directory != root else []
         process = subprocess.Popen([cli, "dev", ".", "--platform-host", host, *options, "--json", *arguments],
@@ -403,12 +407,15 @@ def exercise(cli, host, root):
         assert child.wait(timeout=30) == 0
         assert all(e["subject"].get("place") != "studio" for e in events)
         events.clear()
-        # A second checkout of the same Place serves beside the first: no dev
-        # listener has a fixed port, so neither session can take the other's.
+        # A fixed-port workspace member serves beside a default standalone session.
         twin = Path(tempfile.mkdtemp(dir=root.parent)) / "arena"
         shutil.copytree(root / "arena", twin, ignore=shutil.ignore_patterns(".hirsel-dev"))
-        child, lines = start([], directory=root / "arena")
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            fixed_port = reservation.getsockname()[1]
+        child, lines = start(["--member", "arena", "--port", str(fixed_port)])
         serving = until(lambda e: is_state(e, "arena", "Serving"))
+        assert serving["listen"] == f"127.0.0.1:{fixed_port}", serving
         assert events[0]["kind"] == "snapshot"
         first = child
         child, lines = start([], directory=twin)

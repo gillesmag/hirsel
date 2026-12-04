@@ -1137,7 +1137,7 @@ Swift outputs for each serving Place in its package manifest.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [SERVER] [--member NAME] [--link] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
+| `hirsel dev [SERVER] [--member NAME] [--port PORT] [--link] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
 | `hirsel dev wait [SERVER] [--json]` | Waits for the selected edit to settle. |
 | `hirsel status [SERVER] --context dev [--json]` | Reads the current session. |
 | `hirsel dev stop [SERVER]` | Stops the loop for the package. |
@@ -1167,10 +1167,12 @@ is reachable on its public listener at `/place/<key>/hirsel`. Dev edges also rou
 `/place/<key>/` to selected Places unless the edge declares a route at that prefix.
 A more specific edge route takes precedence.
 
-**Addresses.** Dev has no fixed port. Every listener it binds, the public listener, the
-inherited listener behind the public proxy, the `--link` relay and each dev edge, binds `127.0.0.1` port 0,
-and the OS assigns the port. Two sessions from two checkouts therefore run side by side on
-one host. Dev binds every selected member's listeners before it starts any member, and an
+**Addresses.** Dev binds to `127.0.0.1`. Every listener defaults to port 0,
+so the OS assigns ports and sessions from different checkouts can run side by side.
+Pass `--port PORT` to choose one selected Place's public port. Dev refuses an occupied
+port and derives its public origin from the bound address. The inherited listener behind
+the public proxy, the `--link` relay and each dev edge remain OS-assigned.
+Dev binds every selected member's listeners before it starts any member, and an
 address stays the same for the life of the `hirsel dev` process, across rebuilds and
 restarts. A member adopts the inherited listener by listening on port 0, under a listen
 grant that permits port 0. Dev reports each address in three places:

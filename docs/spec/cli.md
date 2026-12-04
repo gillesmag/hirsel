@@ -1206,9 +1206,9 @@ sessions. A failed compile leaves the last activated edit serving.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [DIR] [--member NAME] [--store DIR] [--fresh] [--link] [--record] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
+| `hirsel dev [DIR] [--member NAME] [--port PORT] [--store DIR] [--fresh] [--link] [--record] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
 | `hirsel dev [DIR] --record` | Starts each dev Place from the recording build and writes one tape for each serving start in `DIR/.hirsel-dev/tapes/`, named by its start time in fixed-width nanoseconds so the last name in sort order is the newest. Dev prints `hirsel dev: tape PATH` when that serving start ends. Accepts every other `hirsel dev` option. Without `--record` dev removes inherited recording variables and records nothing. [Where a tape comes from](../recording.md#where-a-tape-comes-from) |
-| `hirsel dev token [DIR] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
+| `hirsel dev token [DIR] [--subject ID] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
 | `hirsel dev link cut [DIR] [--json]` | Closes every relayed connection and clears both holds. |
@@ -1234,6 +1234,9 @@ indents child spans and events under their parent when the parent is present.
 defaults to the current directory. It works without a running dev session. Paste
 the token into the starter's sign-in form. The token expires after 600 seconds
 by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
+`--subject` selects a nonempty UTF-8 subject of at most 64 bytes. It defaults
+to `local`. The starter's `auth.hirsel` still allows edits only from `local`
+unless the application policy explicitly admits another subject.
 
 A registration that declares a view no session could serve fails the edit before it serves (RUNNER-SPEC §1.1 "Unservable bounds"). Describe reports `UnservableView(D, Room { requested: 16, available: A })`, where `D` is the view's definition identity, and `hirsel serve` prints `Place registration: view D cannot be served: its reply_max leaves A B for a 16 B Complete in the largest frame`.
 

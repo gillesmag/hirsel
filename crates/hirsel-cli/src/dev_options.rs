@@ -18,6 +18,7 @@ pub(super) struct Options {
     pub(super) desired_digest: Option<String>,
     pub(super) json: bool,
     pub(super) link: bool,
+    pub(super) port: u16,
     pub(super) record: bool,
     pub(super) platform_host: Option<PathBuf>,
     /// The compiler this dev session runs, whose identity admits its packed Places.
@@ -107,6 +108,7 @@ impl Options {
             n_place: settings::PLACE_DEFAULT_BYTES,
             json: false,
             link: false,
+            port: 0,
             record: false,
             platform_host: None,
             compiler,
@@ -120,6 +122,12 @@ impl Options {
                 }
                 Opt::Store(value) => {
                     options.store = Some(PathBuf::from(value));
+                    continue;
+                }
+                Opt::DevPort(value) => {
+                    options.port = value
+                        .parse()
+                        .map_err(|_| "--port must be a whole number from 0 to 65535")?;
                     continue;
                 }
                 Opt::Link => {

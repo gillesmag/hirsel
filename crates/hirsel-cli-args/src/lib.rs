@@ -128,8 +128,8 @@ commands! {
     "add", "add SOURCE... [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind verified libraries in the current package.";
         [PackageEdit] Add(AddOption), Many: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     #[first_day]
-    "dev", "dev [DIR] [--member NAME] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
-        [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, Setting as Repeatable, SettingsFile as Once,
+    "dev", "dev [DIR] [--member NAME] [--port PORT] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
+        [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, DevPort as Once, Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
             Store, Link, DevRecord, PlatformHost, Json;
     #[first_day]
@@ -356,8 +356,8 @@ commands! {
         DevControl(DevControlOption), One: HELP, Json;
     "dev link cut", "dev link cut [DIR] [--json]", "Close every relayed connection and clear the holds.";
         DevControl(DevControlOption), One: HELP, Json;
-    "dev token", "dev token [DIR] [--lifetime SECONDS]", "Print a signed token for a local Place starter.";
-        DevToken(DevTokenOption), One: HELP, TokenLifetime as Once;
+    "dev token", "dev token [DIR] [--subject ID] [--lifetime SECONDS]", "Print a signed token for a local Place starter.";
+        DevToken(DevTokenOption), One: HELP, TokenSubject as Once, TokenLifetime as Once;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
     "dev trace", "dev trace [DIR] [--follow] [--json]", "Read recent traces from this package's dev session.";

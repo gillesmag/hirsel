@@ -210,6 +210,14 @@ fn plan(
     {
         return Err("--link and --store require one selected dev Place".into());
     }
+    if result.len() > 1
+        && invocation
+            .options
+            .iter()
+            .any(|option| matches!(option, Opt::DevPort(_)))
+    {
+        return Err("--port requires one selected dev Place".into());
+    }
     for member in &result {
         for output in &outputs {
             if member.options.server.starts_with(output) {
@@ -253,17 +261,17 @@ pub(super) fn run(
 ) -> Result<i32, Error> {
     let Plan { members, edges } = plan(compiler, invocation)?;
     let json = members.first().is_some_and(|member| member.options.json);
-    // Every dev listener takes an OS-assigned loopback port; there is no fixed port.
-    let bind = |name: &str| {
-        TcpListener::bind(LOOPBACK).map_err(|error| format!("{name}: listen: {error}"))
+    let bind = |name: &str, port| {
+        let address = SocketAddr::new(LOOPBACK.ip(), port);
+        TcpListener::bind(address).map_err(|error| format!("{name}: listen on {address}: {error}"))
     };
     let mut addresses = BTreeMap::<String, SocketAddr>::new();
     let mut workers = Vec::new();
     let mut backends = BTreeMap::new();
     for member in members {
         let options = &member.options;
-        let public = bind(&options.name)?;
-        let backend = bind(&options.name)?;
+        let public = bind(&options.name, options.port)?;
+        let backend = bind(&options.name, 0)?;
         let current = session::Releases::for_member(&options.name);
         addresses.insert(options.name.clone(), public.local_addr()?);
         backends.insert(
@@ -274,7 +282,7 @@ pub(super) fn run(
     }
     let mut fronts = Vec::new();
     for edge in &edges {
-        let listener = bind(&edge.name)?;
+        let listener = bind(&edge.name, 0)?;
         let address = listener.local_addr()?;
         addresses.insert(edge.name.clone(), address);
         for (member, .., member_edges) in &mut workers {

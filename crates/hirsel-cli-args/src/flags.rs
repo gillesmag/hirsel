@@ -238,6 +238,7 @@ flags! {
     Libraries ["--libraries"] "ROOT" => "Select a root containing core/ and std/.";
     Fresh ["--fresh"] => "Start a new dev-owned store generation.";
     DevRecord ["--record"] => "Serve from the recording build and write one tape per serving start under .hirsel-dev/tapes.";
+    TokenSubject ["--subject"] "ID" => "Set the local token subject (default local).";
     TokenLifetime ["--lifetime"] "SECONDS" => "Set the local token lifetime, from 1 to 3600 seconds (default 600).";
     Store ["--store"] "DIRECTORY" => "Select the database for dry-run, or the request or product store.";
     Deep ["--deep"] => "Walk every reachable page graph.";
@@ -276,6 +277,7 @@ flags! {
     ProfileFront ["--profile-front"] => "Include nested published-image work in --metrics (adds profiling overhead).";
     Image ["--image"] "DIRECTORY" => "Load a published library image.";
     Lib ["--lib"] => "Create lib.hirsel and a runnable main that exercises it.";
+    DevPort ["--port"] "PORT" => "Bind the public listener for one Place on 127.0.0.1 (default port 0).";
     DevMember ["--member"] "NAME" => "Run this workspace dev member. Repeat to select multiple Places.";
     Place ["--place"] => "Create a Runner Place with a local issuer, blobs, and a browser client.";
     Link ["--link"] => "Bind a loopback byte relay for hirsel dev on an OS-assigned port.";

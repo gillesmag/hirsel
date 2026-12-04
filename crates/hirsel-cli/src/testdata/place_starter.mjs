@@ -100,7 +100,9 @@ const within = (answer, what) => Promise.race([answer, new Promise((_, fail) => 
 })]);
 await assert.rejects(connect(origin, 'invalid'), /Unbound/);
 
-const login = () => execFileSync(process.env.HIRSEL_BIN, ['dev', 'token'], {encoding: 'utf8'}).trim();
+const login = (...options) => execFileSync(
+  process.env.HIRSEL_BIN, ['dev', 'token', ...options], {encoding: 'utf8'},
+).trim();
 const started = performance.now();
 const startup = readFileSync(process.env.HIRSEL_DEV_STDOUT, 'utf8');
 const signIn = new URL(startup.split('\n').find(line => line.startsWith('Sign in ')).slice(8));
@@ -117,6 +119,17 @@ assert.deepEqual(identity, {iss: 'https://place.local.invalid', aud: 'place-star
 assert(Number.isInteger(exp) && exp > now && exp <= now + 600);
 const tampered = Buffer.from(JSON.stringify({...identity, exp: exp + 1})).toString('base64url');
 await assert.rejects(connect(origin, `${header}.${tampered}.${signature}`), /Unbound/);
+const minting = Math.floor(Date.now() / 1000);
+const custom = login('--subject', 'second-user');
+const minted = Math.floor(Date.now() / 1000);
+const {exp: customExpiry, ...customIdentity} = decode(custom.split('.')[1]);
+assert.deepEqual(customIdentity, {...identity, sub: 'second-user'});
+assert(Number.isInteger(customExpiry) && customExpiry >= minting + 600 && customExpiry <= minted + 600);
+if (process.env.HIRSEL_PLACE_TEST_ADMITTED_SUBJECT === '1') {
+  await checkExplicitlyAdmittedSubject();
+  process.exit(0);
+}
+await assert.rejects(connect(origin, custom), /Unbound/);
 const writer = await connect(origin, credential);
 try {
   stage('login (token and authenticated Welcome)', started);
@@ -330,5 +343,27 @@ if (linkOrigin) {
   } finally {
     await relayed.client.close();
     await normal.client.close();
+  }
+}
+
+async function checkExplicitlyAdmittedSubject() {
+  const admitted = await connect(origin, custom);
+  try {
+    const update = {id: 44, text: 'explicitly admitted edit'};
+    assert.equal(ok(returned(await admitted.api.call.main.write_note(update))), update.id);
+    const observed = Promise.withResolvers();
+    const unwatch = watch(admitted, current => {
+      const row = current.get('notes', update.id);
+      if (row.tag === 'Ready') observed.resolve(row.value?.value);
+    });
+    try {
+      assert.deepEqual(await within(observed.promise, 'custom subject row'), {
+        tag: 'Some', value: {owner: 'local', text: update.text},
+      });
+    } finally {
+      unwatch();
+    }
+  } finally {
+    await admitted.client.close();
   }
 }
