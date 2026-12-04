@@ -237,6 +237,10 @@ struct Slab {
     admitted_bytes: HashMap<ContentHash, Arc<[u8]>>,
     quarantined: HashSet<ContentHash>,
     installed: u64,
+    /// The checked binding directory of each live serving installation, by assembly
+    /// digest. A generation owns the directory, so its last pin makes the next
+    /// install of that digest cold.
+    places: HashMap<ContentHash, serving::Place>,
 }
 
 struct Shared {
@@ -476,6 +480,7 @@ impl Loader {
             admitted_bytes: HashMap::new(),
             quarantined: HashSet::new(),
             installed: 0,
+            places: HashMap::new(),
         };
         Ok(Self(Arc::new(Shared {
             config,

@@ -1,0 +1,121 @@
+//! A live generation's checked binding directory serves a later Start or Stage of
+//! the same assembly and recipe; anything else installs cold through the
+//! ordinary refusals (PACK-17).
+use super::*;
+use hirsel_code::{Refusal, ServingInstallation, ServingInstaller};
+use hirsel_mod::ServingRecipe;
+use std::sync::Arc;
+
+fn same(hit: &ServingInstallation, cold: &ServingInstallation) -> bool {
+    Arc::ptr_eq(hit.bindings(), cold.bindings())
+        && hit.class_install() == cold.class_install()
+        && hit.bindings().activator() == cold.bindings().activator()
+}
+
+fn live(
+    pool: &ServingInstaller,
+    recipe: &ServingRecipe,
+    digest: hirsel_core_ids::ContentHash,
+) -> Option<ServingInstallation> {
+    pool.live_place(recipe, digest).unwrap()
+}
+
+/// `images` are distinct assemblies, each with its admitted recipe.
+pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
+    // A pool of its own: quarantine is permanent for the pool.
+    let pool = installer(Mask::PROVIDER);
+    let digests: Vec<_> = images
+        .iter()
+        .map(|(bytes, _)| hirsel_mod::digest(bytes))
+        .collect();
+    assert!(digests.windows(2).all(|pair| pair[0] != pair[1]));
+    let mut held = Vec::new();
+    for ((bytes, recipe), &digest) in images.iter().zip(&digests) {
+        assert!(
+            live(pool, recipe, digest).is_none(),
+            "no directory before a cold install"
+        );
+        held.push(pool.install_place(recipe, bytes, digest).unwrap());
+    }
+    // Each root of a mixed pool hits only its own directory.
+    for (((_, recipe), &digest), cold) in images.iter().zip(&digests).zip(&held) {
+        assert!(same(&live(pool, recipe, digest).unwrap(), cold));
+    }
+    assert!(!Arc::ptr_eq(held[0].bindings(), held[1].bindings()));
+
+    let (bytes, recipe) = &images[0];
+    let digest = digests[0];
+    // A caller with its own bytes verifies them too. Its temporary installation
+    // must not replace the only weak reference to the serving directory.
+    let duplicate = pool.install_place(recipe, bytes, digest).unwrap();
+    assert!(same(&duplicate, &held[0]));
+    drop(duplicate);
+    assert!(same(&live(pool, recipe, digest).unwrap(), &held[0]));
+
+    // Another assembly digest or recipe is a miss, and the cold path refuses it.
+    let mut unknown = digest;
+    unknown.0[0] ^= 1;
+    assert!(live(pool, recipe, unknown).is_none());
+    assert_eq!(
+        pool.install_place(recipe, bytes, unknown).err(),
+        Some(Refusal::NotAdmitted)
+    );
+    let mut stale = recipe.clone();
+    stale.schema.0[0] ^= 1;
+    assert!(live(pool, &stale, digest).is_none());
+    assert_eq!(
+        pool.install_place(&stale, bytes, digest).err(),
+        Some(Refusal::Mismatch("Store schema"))
+    );
+
+    // A burst of Starts shares the one directory; a refused candidate's cleanup
+    // drops only its own handle.
+    let burst: Vec<_> = std::thread::scope(|scope| {
+        let starts: Vec<_> = (0..16)
+            .map(|_| scope.spawn(|| live(pool, recipe, digest).unwrap()))
+            .collect();
+        starts
+            .into_iter()
+            .map(|start| start.join().unwrap())
+            .collect()
+    });
+    assert!(burst.iter().all(|hit| same(hit, &held[0])));
+    drop(burst);
+    assert!(same(&live(pool, recipe, digest).unwrap(), &held[0]));
+
+    // The last pin retires the directory with its generation; the next install
+    // is cold and checked again.
+    let text = held[0].bindings().activator();
+    hirsel_rt_kernel::run_stop::ContainedWorker::scope(|runtime| {
+        use hirsel_pack::packed_place::{PackedImage, PackedSlot};
+        let image = PackedImage::live(pool, recipe, digest).unwrap().unwrap();
+        let slot = PackedSlot::new(pool.loader());
+        let staged = slot.stage(runtime, 0, &image, 64 << 20, 262144).unwrap();
+        drop(image);
+        drop(held.remove(0));
+        assert!(live(pool, recipe, digest).is_some(), "staged pin");
+        let published = staged.publish(runtime).unwrap();
+        assert!(live(pool, recipe, digest).is_some(), "published pin");
+        published.retire(runtime).unwrap();
+    })
+    .unwrap();
+    pool.loader().reclaim().unwrap();
+    assert!(
+        pool.loader().resolve(text).is_none(),
+        "a retired directory kept its image"
+    );
+    assert!(live(pool, recipe, digest).is_none());
+    let again = pool.install_place(recipe, bytes, digest).unwrap();
+    assert!(same(&live(pool, recipe, digest).unwrap(), &again));
+
+    // Quarantine after the first install refuses the hit, not a fresh read.
+    pool.loader().quarantine(digest);
+    assert_eq!(
+        pool.live_place(recipe, digest).err(),
+        Some(Refusal::Quarantined)
+    );
+    assert_eq!(
+        pool.install_place(recipe, bytes, digest).err(),
+        Some(Refusal::Quarantined)
+    );
+}

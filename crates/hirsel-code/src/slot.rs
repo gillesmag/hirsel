@@ -352,7 +352,7 @@ impl BindingSlot {
         let version = self.lease.0.activate(
             expected,
             Some(bindings.image().0.clone()),
-            bindings.activator,
+            bindings.activator(),
         )?;
         Ok(Checkout {
             lease: self.lease.clone(),

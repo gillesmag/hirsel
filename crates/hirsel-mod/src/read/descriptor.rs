@@ -10,7 +10,7 @@ pub struct Descriptor<'a> {
 }
 
 /// The private members of a serving image, pinned by the admitted recipe.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServingRecipe {
     pub root: hirsel_core_ids::ContentHash,
     pub registration: PinnedDescriptor,
@@ -39,7 +39,7 @@ impl ServingRecipe {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallEntry {
     pub member: hirsel_core_ids::ContentHash,
     pub signature: hirsel_core_ids::ContentHash,
@@ -47,7 +47,7 @@ pub struct InstallEntry {
     pub waits: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PinnedDescriptor {
     pub identity: Vec<u8>,
     pub revision: hirsel_core_ids::ContentHash,

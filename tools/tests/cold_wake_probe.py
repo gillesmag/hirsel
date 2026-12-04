@@ -149,13 +149,16 @@ def packed_deploy_cold_repeat_phase_budget(hirsel, recipe, code, pin, state, hos
         # image_slot_selected is emitted after both stage and publish have succeeded.
         completed = [int(p["ts_ns"]) for p in phases if p["phase"] == "image_slot_selected"]
         assert len(completed) == 1 and submitted_at <= completed[0] <= replied_at, phases
+        directory = [p["phase"] for p in phases if p["phase"].startswith("directory_")]
+        adoption = {p["phase"]: int(p["ts_ns"]) for p in phases if p["phase"] in ("child_start", "pool_adopted")}
         recipe_opens = opens(worker, state / "code" / "recipes" / recipe)
         module = state / "objects" / "modules" / row["assembly"]
         assert release_artifact(state, reply["digest"]) == module, (row, reply)
         module_opens = opens(worker, module)
         children.append({
             "group": group, "generation": row["generation"], "store_id": row["store_id"],
-            "pack_host_pid": worker, "recipe_open_total": recipe_opens,
+            "pack_host_pid": worker, "directory": directory, "adoption_ns": adoption,
+            "recipe_open_total": recipe_opens,
             "module_open_total": module_opens, "deploy_ms": (deployed_at - submitted_at) / 1e6,
             "first_verified_reply_ms": (replied_at - submitted_at) / 1e6,
             "request_to_reply_ms": (replied_at - requested_at) / 1e6,
@@ -165,7 +168,10 @@ def packed_deploy_cold_repeat_phase_budget(hirsel, recipe, code, pin, state, hos
     assert rows[0]["store_id"] != rows[1]["store_id"] and rows[0]["assembly"] == rows[1]["assembly"], rows
     assert replies[0] == replies[1], replies
     assert [c["recipe_open_total"] for c in children] == [1, 1], children
-    assert [c["module_open_total"] for c in children] == [1, 2], children
+    # One cold module read, digest, parse and binding directory; the second Store
+    # starts from the first generation's checked directory.
+    assert [c["module_open_total"] for c in children] == [1, 1], children
+    assert [c["directory"] for c in children] == [["directory_built"], ["directory_hit"]], children
 
     before = list(wake_records(wake_log))
     repeated = submit_fixture(commands[1], env=env)
@@ -173,10 +179,10 @@ def packed_deploy_cold_repeat_phase_budget(hirsel, recipe, code, pin, state, hos
     assert status("second")["generation"] == rows[1]["generation"]
     assert list(wake_records(wake_log)) == before, "AlreadyAt created another wake timeline"
     assert opens(worker, state / "code" / "recipes" / recipe) == 1
-    assert opens(worker, state / "objects" / "modules" / rows[1]["assembly"]) == 2
+    assert opens(worker, state / "objects" / "modules" / rows[1]["assembly"]) == 1
     return {
         "recipe_verifications": 1, "stages": 2, "publishes": 2, "matching_replies": 2,
-        "module_reads_per_start": [1, 1], "children": children, "idempotent_outcome": "AlreadyAt",
+        "module_reads_per_start": [1, 0], "children": children, "idempotent_outcome": "AlreadyAt",
     }
 
 
@@ -189,11 +195,12 @@ def measure(hirsel, idle_ms, work, *, wake_phases=False, json_out=None, cold_rep
             "--dir", "live", "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
     for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
         args.extend(["--grant", grant])
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
+    product = dict(os.environ, TMPDIR=str(work))
+    env = dict(product, XDG_STATE_HOME=str(work / "operator"))
     wake_log = work / "wake-phases.log" if wake_phases or cold_repeat else None
     if wake_log is not None:
-        env["HIRSEL_WAKE_PHASES"] = str(wake_log)
-    recipe = subprocess.check_output(args, text=True, cwd=work, env=env).strip()
+        product["HIRSEL_WAKE_PHASES"] = str(wake_log)
+    recipe = subprocess.check_output(args, text=True, cwd=work, env=product).strip()
     assert re.fullmatch("[0-9a-f]{64}", recipe), recipe
     state = work / "host"
     state.mkdir(mode=0o700)
@@ -210,7 +217,7 @@ def measure(hirsel, idle_ms, work, *, wake_phases=False, json_out=None, cold_rep
         idle_ms = 300_000
     if idle_ms is not None:
         launcher.extend(["--set", f"host.idle_ms={idle_ms}"])
-    with process(launcher, env, state / "operator.sock") as host:
+    with process(launcher, product, state / "operator.sock") as host:
         pin_host(state, pin)
         if cold_repeat:
             summary = packed_deploy_cold_repeat_phase_budget(

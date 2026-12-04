@@ -80,8 +80,8 @@ impl Drop for Storage {
 
 impl Storage {
     pub(crate) fn new(bindings: Arc<Bindings>) -> Result<Self, ActivationError> {
-        let layout = Layout::from_size_align(bindings.size, bindings.align)
-            .map_err(|_| ActivationError::Layout)?;
+        let (size, align) = bindings.layout();
+        let layout = Layout::from_size_align(size, align).map_err(|_| ActivationError::Layout)?;
         // SAFETY: the directory's table size is nonzero.
         let storage =
             NonNull::new(unsafe { std::alloc::alloc(layout) }).ok_or(ActivationError::Layout)?;
@@ -103,7 +103,7 @@ impl Storage {
         n_place: u64,
     ) -> Result<(), ActivationError> {
         // SAFETY: the loader resolved this private activation and allocated its result place.
-        let activate: Activate = unsafe { std::mem::transmute(self.bindings.activator) };
+        let activate: Activate = unsafe { std::mem::transmute(self.bindings.activator()) };
         let status = unsafe { activate(context, self.storage.as_ptr(), n_place) };
         if status != 0 {
             return Err(ActivationError::Failed(status));
@@ -147,7 +147,7 @@ impl Storage {
         field: u64,
     ) -> Result<u64, ActivationError> {
         // SAFETY: the caller's.
-        unsafe { self.word(context, self.bindings.fact, row, field) }
+        unsafe { self.word(context, self.bindings.fact(), row, field) }
     }
 
     /// Whether registration owns state beyond the checked adapter rows.
@@ -215,7 +215,7 @@ impl Storage {
             let key = &mut rows.last_mut().unwrap().key;
             for at in (0..length).step_by(8) {
                 // SAFETY: the initialized row owns its key through every read.
-                let word = unsafe { self.word(context, self.bindings.key, row, at) }?;
+                let word = unsafe { self.word(context, self.bindings.key(), row, at) }?;
                 let take = (length - at).min(8) as usize;
                 key.extend_from_slice(&word.to_le_bytes()[..take]);
             }
@@ -228,7 +228,7 @@ impl Storage {
             return Ok(());
         }
         // SAFETY: the checked release takes this table from its only owner.
-        let release: Release = unsafe { std::mem::transmute(self.bindings.release) };
+        let release: Release = unsafe { std::mem::transmute(self.bindings.release()) };
         let mut unit = ();
         let status = unsafe { release(context, &raw mut unit, self.storage.as_ptr()) };
         match status {

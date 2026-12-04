@@ -466,6 +466,16 @@ struct AdmittedPacked {
     recipe: hirsel_mod::ServingRecipe,
 }
 
+/// The wake phase that says whether a Start used a live generation's checked
+/// binding directory or installed the module cold.
+fn directory_phase(live: bool) -> &'static str {
+    if live {
+        "directory_hit"
+    } else {
+        "directory_built"
+    }
+}
+
 impl Host<'_> {
     /// Install the launcher-admitted module whose exact digest the order names.
     fn install(
@@ -474,7 +484,7 @@ impl Host<'_> {
         root: ContentHash,
         module: &std::path::Path,
         digest: ContentHash,
-    ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
+    ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage, bool), Error> {
         if self
             .admitted
             .as_ref()
@@ -488,10 +498,20 @@ impl Host<'_> {
             });
         }
         let admitted = self.admitted.as_ref().expect("admitted above");
-        let bytes = std::fs::read(module)?;
-        let image = PackedImage::open(self.installer, &admitted.recipe, &bytes, digest)
-            .map_err(|refusal| format!("install: {refusal:?}"))?;
-        Ok((admitted.plan.clone(), admitted.recipe.clone(), image))
+        let install = |refusal| format!("install: {refusal:?}");
+        // A live generation's checked directory serves Start and Stage without
+        // reading the module again.
+        let (image, live) =
+            match PackedImage::live(self.installer, &admitted.recipe, digest).map_err(install)? {
+                Some(image) => (image, true),
+                None => {
+                    let bytes = std::fs::read(module)?;
+                    let image = PackedImage::open(self.installer, &admitted.recipe, &bytes, digest)
+                        .map_err(install)?;
+                    (image, false)
+                }
+            };
+        Ok((admitted.plan.clone(), admitted.recipe.clone(), image, live))
     }
 
     fn start(
@@ -511,7 +531,7 @@ impl Host<'_> {
         };
         let trace_wake = hirsel_rt_kernel::wake_phases::enabled();
         let child_start_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
-        let (plan, recipe, image) = self.install(
+        let (plan, recipe, image, live) = self.install(
             &start.code,
             start.root,
             &start.module,
@@ -535,6 +555,7 @@ impl Host<'_> {
                 &[
                     ("child_start", child_start_ns),
                     ("pool_adopted", pool_adopted_ns),
+                    (directory_phase(live), pool_adopted_ns),
                     ("image_slot_selected", image_slot_selected_ns),
                 ],
             );
@@ -630,7 +651,7 @@ impl Host<'_> {
         if !self.places.contains_key(&stage.child) {
             return Err(failed("the pack host does not serve this Place".into()));
         }
-        let (plan, _recipe, image) = self
+        let (plan, _recipe, image, _live) = self
             .install(
                 &stage.code,
                 stage.root,

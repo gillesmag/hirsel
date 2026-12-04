@@ -13,29 +13,30 @@ pub struct BindingHandoff {
     pub output: hirsel_core_ids::ContentHash,
 }
 
-/// Native addresses of one installed Place's activation and binding table
-/// functions. It keeps the image installed.
+/// The checked binding directory of one installed Place image. Its rows are
+/// offsets into the image's text and data, resolved under the installation pin
+/// it holds, so one directory serves every generation of that installation.
 pub struct Bindings {
     image: Installed,
     /// Closed registration named by the activation root.
-    pub registration: ExportSelection,
-    pub schema: Option<hirsel_core_ids::ContentHash>,
-    /// Private factory entry in the native process-entry ABI, pinned by this installation.
-    pub serving_factory: Option<usize>,
-    /// `activate(context, table, n_place) -> status`.
-    pub activator: usize,
-    /// `fact(context, out, table, row, field) -> status`.
-    pub fact: usize,
-    /// `key(context, out, table, row, at) -> status`.
-    pub key: usize,
-    /// `release(context, out, table) -> status`.
-    pub release: usize,
-    /// Descriptor and entry addresses and the verified return type.
-    pub handoff: Option<BindingHandoff>,
-    pub size: usize,
-    pub align: usize,
+    registration: ExportSelection,
+    schema: Option<hirsel_core_ids::ContentHash>,
+    serving_factory: Option<usize>,
+    activator: usize,
+    fact: usize,
+    key: usize,
+    release: usize,
+    /// `(identity, descriptor offset, entry offset, output)`.
+    handoff: Option<(
+        hirsel_core_ids::ContentHash,
+        usize,
+        usize,
+        hirsel_core_ids::ContentHash,
+    )>,
+    size: usize,
+    align: usize,
     candidates: Box<[BindingCandidate]>,
-    /// Each candidate's descriptor address, sorted, with its row in `candidates`.
+    /// Each candidate's descriptor offset in the data, sorted, with its row in `candidates`.
     described: Box<[(usize, usize)]>,
 }
 
@@ -74,7 +75,7 @@ impl Installed {
             .spans()
             .enumerate()
             .find(|(i, _)| module.name(*i) == hirsel_mod::ACTIVATOR)
-            .map(|(_, span)| span.start)
+            .map(|(_, span)| span.start as usize)
             .ok_or(Refusal::NoEntry)?;
         let candidates: Box<[_]> = module
             .binding_candidates()
@@ -90,10 +91,9 @@ impl Installed {
                 .map(|at| &locals[at])
                 .filter(|entry| entry.text == candidate.adapter)
                 .ok_or(Refusal::NoEntry)?;
-            described.push((self.0.data + entry.descriptor as usize, row));
+            described.push((entry.descriptor as usize, row));
         }
         described.sort_unstable();
-        let text = |offset: u32| self.0.text + offset as usize;
         Ok(Some(Bindings {
             image: self.clone(),
             registration,
@@ -101,11 +101,11 @@ impl Installed {
             serving_factory: module
                 .entries()
                 .find(|entry| entry.role == EntryRole::ServingFactory)
-                .map(|entry| text(entry.text)),
-            activator: text(activator),
-            fact: text(table.fact),
-            key: text(table.key),
-            release: text(table.release),
+                .map(|entry| entry.text as usize),
+            activator,
+            fact: table.fact as usize,
+            key: table.key as usize,
+            release: table.release as usize,
             handoff: table
                 .handoff
                 .map(|h| {
@@ -113,12 +113,12 @@ impl Installed {
                         .iter()
                         .find(|e| e.descriptor == h.descriptor)
                         .ok_or(Refusal::NoEntry)?;
-                    Ok::<_, Refusal>(BindingHandoff {
-                        identity: row.identity,
-                        descriptor: self.0.data + h.descriptor as usize,
-                        entry: text(row.text),
-                        output: h.output,
-                    })
+                    Ok::<_, Refusal>((
+                        row.identity,
+                        h.descriptor as usize,
+                        row.text as usize,
+                        h.output,
+                    ))
                 })
                 .transpose()?,
             size: table.size as usize,
@@ -130,6 +130,60 @@ impl Installed {
 }
 
 impl Bindings {
+    fn text(&self, offset: usize) -> usize {
+        self.image.0.text + offset
+    }
+
+    /// Closed registration named by the activation root.
+    pub fn registration(&self) -> &ExportSelection {
+        &self.registration
+    }
+
+    pub fn schema(&self) -> Option<hirsel_core_ids::ContentHash> {
+        self.schema
+    }
+
+    /// Private factory entry in the native process-entry ABI.
+    pub fn serving_factory(&self) -> Option<usize> {
+        self.serving_factory.map(|offset| self.text(offset))
+    }
+
+    /// `activate(context, table, n_place) -> status`.
+    pub fn activator(&self) -> usize {
+        self.text(self.activator)
+    }
+
+    /// `fact(context, out, table, row, field) -> status`.
+    pub fn fact(&self) -> usize {
+        self.text(self.fact)
+    }
+
+    /// `key(context, out, table, row, at) -> status`.
+    pub fn key(&self) -> usize {
+        self.text(self.key)
+    }
+
+    /// `release(context, out, table) -> status`.
+    pub fn release(&self) -> usize {
+        self.text(self.release)
+    }
+
+    /// Descriptor and entry addresses and the verified return type.
+    pub fn handoff(&self) -> Option<BindingHandoff> {
+        self.handoff
+            .map(|(identity, descriptor, entry, output)| BindingHandoff {
+                identity,
+                descriptor: self.image.0.data + descriptor,
+                entry: self.text(entry),
+                output,
+            })
+    }
+
+    /// The table's `(size, align)`.
+    pub fn layout(&self) -> (usize, usize) {
+        (self.size, self.align)
+    }
+
     /// Closed PACK-15 candidates in the admitted image directory.
     pub fn candidates(&self) -> &[BindingCandidate] {
         &self.candidates
@@ -138,12 +192,13 @@ impl Bindings {
     /// The checked candidate whose local callable descriptor is at `descriptor`,
     /// and its adapter's address.
     pub fn candidate(&self, descriptor: usize) -> Option<(&BindingCandidate, usize)> {
+        let offset = descriptor.checked_sub(self.image.0.data)?;
         let at = self
             .described
-            .binary_search_by_key(&descriptor, |row| row.0)
+            .binary_search_by_key(&offset, |row| row.0)
             .ok()?;
         let candidate = &self.candidates[self.described[at].1];
-        Some((candidate, self.image.0.text + candidate.adapter as usize))
+        Some((candidate, self.text(candidate.adapter as usize)))
     }
 
     /// The image these addresses are in.

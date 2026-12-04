@@ -175,6 +175,7 @@ impl Shared {
         let mine = |held: &(u64, Weak<Image>)| held.0 == record.serial;
         if slab.images.get(&record.digest).is_some_and(mine) {
             slab.images.remove(&record.digest);
+            slab.places.remove(&record.digest);
         }
         let (from, bytes) = record.data;
         let cohort = record

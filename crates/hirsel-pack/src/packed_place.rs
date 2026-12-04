@@ -52,8 +52,27 @@ impl PackedImage {
         })
     }
 
+    /// The image of `assembly_digest` from the binding directory a live generation
+    /// of this pool holds for exactly `recipe`, without reading the module. `None`
+    /// when no generation holds one; [`Self::open`] then installs cold.
+    pub fn live(
+        installer: &hirsel_code::ServingInstaller,
+        recipe: &ServingRecipe,
+        assembly_digest: hirsel_core_ids::ContentHash,
+    ) -> Result<Option<Self>, Refusal> {
+        let pool = crate::loader_handle(installer.loader())
+            .ok_or(Refusal::Mismatch("unregistered pool"))?;
+        Ok(installer
+            .live_place(recipe, assembly_digest)?
+            .map(|installed| Self {
+                bindings: installed.bindings().clone(),
+                pool,
+                routes: Mutex::default(),
+            }))
+    }
+
     pub fn registration(&self) -> &ExportSelection {
-        &self.bindings.registration
+        self.bindings.registration()
     }
 
     fn routes(&self, entries: Vec<Entry>, n_place: u64, limit: u64) -> Arc<Routes> {
@@ -277,7 +296,7 @@ impl PackedSlot {
                     };
                     // A handoff Place registers again at wake, so its table can go
                     // even when a row's capture cannot be copied.
-                    if captures.is_some() || image.bindings.handoff.is_some() {
+                    if captures.is_some() || image.bindings.handoff().is_some() {
                         frozen = Some(captures);
                         activation.storage.finish(ctx)?;
                     }
@@ -304,7 +323,7 @@ impl PackedSlot {
                     Arc::get_mut(&mut activation.execution)
                         .expect("cold registration owns its execution")
                         .park();
-                } else if let Some(transfer) = image.bindings.handoff {
+                } else if let Some(transfer) = image.bindings.handoff() {
                     let directory = ServingDirectory {
                         routes: routes.clone(),
                         captures: captures.clone(),
@@ -711,7 +730,7 @@ impl PackedPlace {
         let entry = self
             .routes
             .image
-            .serving_factory
+            .serving_factory()
             .ok_or(PackedError::Entry(Refusal::NoEntry))?;
         let execution = self.instance.share_execution();
         let checkout = self.checkout.clone();
@@ -723,7 +742,7 @@ impl PackedPlace {
                         .install_serving_startup(startup)
                         .map_err(|err| PackedError::Admission(err.kind()))?;
                 }
-                if let Some(transfer) = self.routes.image.handoff {
+                if let Some(transfer) = self.routes.image.handoff() {
                     let (activation, captures) = self.instance.wake(runtime, &self.routes)?;
                     let directory = ServingDirectory {
                         routes: self.routes.clone(),

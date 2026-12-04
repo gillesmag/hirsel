@@ -320,6 +320,21 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         stale[31] ^= 1;
         let mut root = Some(root);
         let mut current: Option<PackedPlace> = None;
+        // The published generation pins its own directory. A same-root Stage
+        // still checks the Store predecessor and can be abandoned independently.
+        let same = PackedImage::live(installer, &first.recipe, ContentHash(first.digest))
+            .unwrap()
+            .unwrap();
+        let same_stage = slot
+            .stage_replacement(runtime, &head, &same, first.plan.root_limit, N_PLACE)
+            .unwrap();
+        last_id += 1;
+        host.stage(&first, store, activation, &stale);
+        assert_eq!(
+            host.answer(),
+            Reply::InstallRefused(INSTALL_PREDECESSOR, bound.clone())
+        );
+        same_stage.abandon(runtime).unwrap();
         for switch in 1..=3 {
             let to = if switch % 2 == 1 { &next } else { &first };
             let stage = |runtime: &mut ContainedWorker, head: &HeadCheckout| {

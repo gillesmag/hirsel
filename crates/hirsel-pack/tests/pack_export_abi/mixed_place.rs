@@ -3,6 +3,8 @@ use hirsel_mod::{BindingOperation, Class, Import, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
 #[path = "mixed_place/density.rs"]
 mod density;
+#[path = "mixed_place/live_directory.rs"]
+mod live_directory;
 #[path = "mixed_place/placement.rs"]
 mod placement;
 #[path = "mixed_place/recipe_edits.rs"]
@@ -459,7 +461,7 @@ fn exercise_class_install(artifacts: &Path) {
             installer.install_prepare(recipe, bytes, digest)
         };
         let prepared = admit_prepare(&prepare, &bytes).unwrap();
-        assert_ne!(prepared.prepare(), prepared.bindings().activator);
+        assert_ne!(prepared.prepare(), prepared.bindings().activator());
         for (mutate, expected) in [
             (0, "release recipe"),
             (1, "serving factory"),
@@ -666,7 +668,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         DefPath::from_full("local/mixed@1/main/place").unwrap(),
     );
     let mut directories = Vec::new();
-    let mut tables = Vec::new();
+    let (mut tables, mut images) = (Vec::new(), Vec::new());
     for backend in ["cranelift", "llvm"] {
         let artifact = |kind| input(&format!("HIRSEL_MIXED_{}_{kind}", backend.to_uppercase()));
         exercise_own_process(backend, &artifact("EXE").join("place"));
@@ -684,6 +686,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
             &read("place.json"),
             &input("HIRSEL_PREPARED_INSTALL"),
         );
+        images.push((bytes.clone(), recipe.clone()));
         let module = Module::parse(&bytes).unwrap();
         let starter = artifact("STARTER");
         let starter_bytes = std::fs::read(starter.join("place.mod")).unwrap();
@@ -875,7 +878,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
             .unwrap();
         assert!(installed.descriptor(&recipe.prepare.member).is_none());
         let bindings = || installed.bindings(&bytes).unwrap().unwrap();
-        let text = bindings().activator;
+        let text = bindings().activator();
         let mut budgets = Vec::new();
         for (n_place, order, steps) in [
             (
@@ -987,6 +990,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         );
     }
     assert_eq!(tables[0], tables[1], "backends disagree on bound rows");
+    live_directory::exercise(&images);
     assert_eq!(
         directories[0], directories[1],
         "backends disagree on checked candidates"

@@ -2,7 +2,15 @@
 use super::{Bindings, Config, ContentHash, Installed, Loader, Refusal};
 
 use hirsel_mod::{Module, ServingRecipe};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+/// A live serving installation's checked directory, as `install_place` built it.
+pub(crate) struct Place {
+    recipe: ServingRecipe,
+    /// Class Install entry offset in the image's text.
+    class_install: usize,
+    bindings: Weak<Bindings>,
+}
 
 /// Holds the checked registration and pins its admitted image for either executor.
 pub struct ServingInstallation {
@@ -130,7 +138,52 @@ impl ServingInstaller {
         })
     }
 
-    /// Check the package identities before publishing the image to the serving pool.
+    /// The installation of `assembly_digest` whose directory a cold
+    /// [`Self::install_place`] checked against exactly `recipe`, while a generation
+    /// still holds it. It reads no module: the loader authorizes the live image
+    /// under the current quarantine and publication. `None` when there is no such
+    /// directory, so the caller installs cold and gets that path's refusals.
+    pub fn live_place(
+        &self,
+        recipe: &ServingRecipe,
+        assembly_digest: ContentHash,
+    ) -> Result<Option<ServingInstallation>, Refusal> {
+        let shared = &*self.loader.0;
+        let mut slab = shared.slab.lock().unwrap();
+        let _ = shared.reclaim(&mut slab);
+        let Some(place) = slab.places.get(&assembly_digest) else {
+            return Ok(None);
+        };
+        let Some(bindings) = place.bindings.upgrade() else {
+            slab.places.remove(&assembly_digest);
+            return Ok(None);
+        };
+        if place.recipe != *recipe {
+            return Ok(None);
+        }
+        let class_install = place.class_install;
+        if slab.quarantined.contains(&assembly_digest) {
+            return Err(Refusal::Quarantined);
+        }
+        // The directory pins its image, so it is the digest's live image.
+        let image = bindings.image().0.clone();
+        let live = slab
+            .images
+            .get(&assembly_digest)
+            .and_then(|held| held.1.upgrade());
+        if !live.is_some_and(|live| Arc::ptr_eq(&live, &image)) {
+            return Ok(None);
+        }
+        let image = shared.settled(slab, image, true)?;
+        Ok(Some(ServingInstallation {
+            root: recipe.root,
+            class_install: image.text + class_install,
+            bindings,
+        }))
+    }
+
+    /// Check the package identities before publishing the image to the serving
+    /// pool. The bytes are digested and parsed once.
     pub fn install_place(
         &self,
         recipe: &ServingRecipe,
@@ -174,11 +227,35 @@ impl ServingInstaller {
         }
         Self::check_digest(bytes, assembly_digest)?;
         let installed = self.install_module(&module, assembly_digest)?;
-        let bindings = installed.directory(&module)?.ok_or(Refusal::NoEntry)?;
+        let mut slab = self.loader.0.slab.lock().unwrap();
+        if slab.quarantined.contains(&assembly_digest) {
+            return Err(Refusal::Quarantined);
+        }
+        let cached = slab
+            .places
+            .get(&assembly_digest)
+            .filter(|place| place.recipe == *recipe)
+            .and_then(|place| place.bindings.upgrade());
+        let bindings = match cached {
+            Some(bindings) => bindings,
+            None => {
+                let bindings = Arc::new(installed.directory(&module)?.ok_or(Refusal::NoEntry)?);
+                slab.places.insert(
+                    assembly_digest,
+                    Place {
+                        recipe: recipe.clone(),
+                        class_install: install.text as usize,
+                        bindings: Arc::downgrade(&bindings),
+                    },
+                );
+                bindings
+            }
+        };
+        drop(slab);
         Ok(ServingInstallation {
             root: recipe.root,
             class_install: installed.0.text + install.text as usize,
-            bindings: Arc::new(bindings),
+            bindings,
         })
     }
 }

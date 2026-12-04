@@ -132,7 +132,7 @@ impl PlaceProgram {
                 capture_type: row.capture_type,
             });
         }
-        let handoff = match (self.handoff, installed.bindings().handoff) {
+        let handoff = match (self.handoff, installed.bindings().handoff()) {
             (Some(function), Some(transfer)) => {
                 if self.module.code_identity(function) != transfer.identity {
                     return Err(Refusal::Mismatch("Runner handoff identity"));
