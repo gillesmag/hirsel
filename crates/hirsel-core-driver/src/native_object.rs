@@ -7,6 +7,7 @@
 use crate::store::Bare;
 use crate::{Store, decode, encode};
 use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::encoding::read_fixed_prefix;
 use hirsel_core_ir::source::{NativeDebug, NativeObject};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -20,6 +21,28 @@ struct Root {
     debug: Option<Bare>,
     definitions: Definitions,
 }
+
+/// Native names from a finished LLVM std part. Its record also names the
+/// checked blob these facts describe.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Adjacency {
+    pub defined: Vec<Vec<u8>>,
+    pub referenced: Vec<Vec<u8>>,
+}
+
+impl Adjacency {
+    /// Old std records end after the ordinary blob reference.
+    pub(crate) fn read(suffix: &[u8]) -> io::Result<Option<Self>> {
+        if suffix.is_empty() {
+            return Ok(None);
+        }
+        decode(suffix)
+            .map(Some)
+            .ok_or_else(|| io::Error::other("invalid std object adjacency"))
+    }
+}
+
+pub(crate) type StdObject = (Bare, NativeObject, Option<Adjacency>);
 
 const DEBUG_SCHEMA: u32 = 2;
 /// The name of the coverage map fragment stored with the object whose
@@ -132,6 +155,37 @@ pub(crate) fn publish_parts(
     Ok((object, debug))
 }
 
+/// Publish a std part's object, debug and adjacency with one record write.
+pub(crate) fn publish_std(
+    store: &Store,
+    key: ContentHash,
+    native: &NativeObject,
+    adjacency: &Adjacency,
+) -> io::Result<Bare> {
+    let (object, debug) = put_parts(store, key, native)?;
+    let root = Root {
+        schema: SCHEMA,
+        object,
+        debug,
+        definitions: vec![],
+    };
+    store.put_keyed_value(key, &(root, adjacency))?;
+    Ok(object)
+}
+
+pub(crate) fn load_std(store: &Store, key: ContentHash) -> io::Result<Option<StdObject>> {
+    let Some(payload) = store.get(key)? else {
+        return Ok(None);
+    };
+    let Ok((root, suffix)) = read_fixed_prefix::<Root>(&payload) else {
+        return Ok(None);
+    };
+    let Some((bare, object)) = load_native(store, root)? else {
+        return Ok(None);
+    };
+    Ok(Some((bare, object, Adjacency::read(suffix)?)))
+}
+
 /// The object stored under `key` when every part checks; the link hands its
 /// checked bytes to the linker.
 pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, NativeObject)>> {
@@ -147,7 +201,14 @@ pub(crate) fn load_payload(
     store: &Store,
     payload: &[u8],
 ) -> io::Result<Option<(Bare, NativeObject)>> {
-    let Some((object, debug, _)) = root(store, payload)? else {
+    let Some(root) = decode(payload) else {
+        return Ok(None);
+    };
+    load_native(store, root)
+}
+
+fn load_native(store: &Store, root: Root) -> io::Result<Option<(Bare, NativeObject)>> {
+    let Some((object, debug, _)) = checked_root(store, root)? else {
         return Ok(None);
     };
     let Some(bytes) = store.get_blob(object)? else {
@@ -166,13 +227,13 @@ pub(crate) fn load_payload(
 /// The parts of the record under `key`, which are a function of the key:
 /// the object blob it names and its decoded debug rows, when every part
 /// checks.
-fn root(
+fn checked_root(
     store: &Store,
-    bytes: &[u8],
+    root: Root,
 ) -> io::Result<Option<(Bare, Option<NativeDebug>, Definitions)>> {
-    let Some(root) = decode::<Root>(bytes).filter(|root| root.schema == SCHEMA) else {
+    if root.schema != SCHEMA {
         return Ok(None);
-    };
+    }
     let debug = match root.debug {
         Some(rows) => match load_debug(store, rows)? {
             Some(debug) => Some(debug),
@@ -193,7 +254,10 @@ pub(crate) type Shared = (
 );
 
 pub(crate) fn shared_payload(store: &Store, bytes: &[u8]) -> io::Result<Option<Shared>> {
-    let Some((bare, debug, definitions)) = root(store, bytes)? else {
+    let Some(root) = decode(bytes) else {
+        return Ok(None);
+    };
+    let Some((bare, debug, definitions)) = checked_root(store, root)? else {
         return Ok(None);
     };
     Ok(store.get_blob(bare)?.map(|bytes| {

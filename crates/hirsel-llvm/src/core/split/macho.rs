@@ -2,7 +2,7 @@
 //! object's bytes by <mach-o/loader.h> and <mach-o/nlist.h>, as the rename
 //! writes them. Names are the compiler's: the leading `_` is taken off on read
 //! and put back on write.
-use super::error;
+use super::{NativeNames, error};
 
 const HEADER: usize = 32;
 const NLIST: usize = 16;
@@ -81,21 +81,40 @@ fn names(object: &[u8], keep: impl Fn(&Symbol<'_>) -> bool) -> Result<Vec<Vec<u8
     };
     Ok(symbols(object, command)?
         .iter()
-        .filter(|symbol| !symbol.name.is_empty() && symbol.kind & N_STAB == 0 && keep(symbol))
+        .filter(|symbol| external(symbol) && keep(symbol))
         .map(|symbol| unmangled(symbol.name).to_vec())
         .collect())
+}
+
+fn external(symbol: &Symbol<'_>) -> bool {
+    !symbol.name.is_empty() && symbol.kind & N_STAB == 0 && symbol.kind & N_EXT != 0
 }
 
 /// External definitions in a section that are not weak.
 pub(super) fn strong_definitions(object: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     names(object, |s| {
-        s.kind & N_EXT != 0 && s.kind & N_TYPE == N_SECT && s.desc & N_WEAK_DEF == 0
+        s.kind & N_TYPE == N_SECT && s.desc & N_WEAK_DEF == 0
     })
 }
 
 /// External names the object does not define.
 pub(super) fn undefined_symbols(object: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    names(object, |s| s.kind & N_EXT != 0 && s.kind & N_TYPE == N_UNDF)
+    names(object, |s| s.kind & N_TYPE == N_UNDF)
+}
+
+pub(super) fn native_names(object: &[u8]) -> Result<NativeNames, String> {
+    let mut names = NativeNames::default();
+    if let Some(command) = symtab(object)? {
+        for symbol in symbols(object, command)?.iter().filter(|s| external(s)) {
+            let output = if symbol.kind & N_TYPE == N_UNDF {
+                &mut names.referenced
+            } else {
+                &mut names.defined
+            };
+            output.push(unmangled(symbol.name).to_vec());
+        }
+    }
+    Ok(names)
 }
 
 /// Renames symbols by appending their new names to the string table, which

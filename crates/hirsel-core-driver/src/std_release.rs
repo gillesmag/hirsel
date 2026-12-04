@@ -42,18 +42,24 @@
 use super::recipe_build::Unit;
 use super::*;
 use crate::native::{NativeOptions, NativeStop, ObjectProduct};
+use crate::native_object::{self, Adjacency};
 use crate::store::remote::{self, Remote};
 use hirsel_core_ir::step_contexts::Summary;
 use hirsel_core_ir::{FuncId, Identity, source::NativeObject};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+#[path = "std_release/finish.rs"]
+mod finish;
+use finish::finish;
 #[path = "std_release/held.rs"]
 mod held;
 #[path = "std_release/select.rs"]
 mod select;
 #[path = "std_release/stored.rs"]
 mod stored;
-use stored::{code_name, load_record, part_name, read_prebuilt_object, whole, write_compressed};
+use stored::{
+    code_name, load_record, part_name, read_prebuilt_object, whole, write_prebuilt_object,
+};
 
 const STD_SCHEMA: u32 = 14;
 
@@ -694,7 +700,7 @@ fn lower_module(
             for (j, object) in generated.iter().enumerate() {
                 let i = offset + batch * 256 + j;
                 let part_key = part_name(key, i)?;
-                let object = finish(
+                let (object, adjacency) = finish(
                     crate::native::debug_alias(codes[j]),
                     &record.parts[i],
                     object,
@@ -702,7 +708,7 @@ fn lower_module(
                     &private_names[index],
                 )
                 .map_err(emit)?;
-                write_compressed(store, part_key, &encode(&object)?)?;
+                write_prebuilt_object(store, part_key, &object, &adjacency)?;
             }
         }
     } else {
@@ -779,59 +785,6 @@ fn private_names<'a>(
         }
     }
     names
-}
-
-/// Cut the object, detach its debug rows and put its private definitions and
-/// references under its module's namespace. A named part defines only its
-/// own symbol, when its record marks it strong, and its debug symbol. `alias`
-/// keys the part's ELF debug alias: content the libLLVM file never enters,
-/// unlike the cache key the part's object is stored under.
-fn finish(
-    alias: ContentHash,
-    part: &StdPart,
-    object: &[u8],
-    exports: &BTreeSet<String>,
-    private_names: &BTreeSet<&[u8]>,
-) -> Result<hirsel_core_ir::source::NativeObject, String> {
-    let mut cut =
-        hirsel_llvm_lazy::core::split_native_object(object, &[(&part.name, alias)], true, None)?;
-    let mut object = cut.pop().ok_or("a release std part cuts to no object")?;
-    let strong = hirsel_llvm_lazy::core::strong_definitions(&object.bytes)?;
-    let own: BTreeSet<Vec<u8>> = strong
-        .into_iter()
-        .filter(|name| !std::str::from_utf8(name).is_ok_and(|name| exports.contains(name)))
-        .collect();
-    if !part.name.is_empty() {
-        // Rows name `debug_symbol` on ELF, the function itself on Mach-O.
-        let rows = object.debug.iter().flat_map(|d| &d.sections);
-        let named = (part.strong && !exports.contains(&part.name)).then_some(&part.name);
-        let names = rows.map(|s| &s.symbol).filter(|&s| *s != part.name);
-        let expected: BTreeSet<_> = names.chain(named).map(|s| s.as_bytes().to_vec()).collect();
-        if own != expected {
-            return Err(format!(
-                "release std part {} defines other strong symbols than its record names",
-                part.name
-            ));
-        }
-    }
-    let namespace = namespace(part.module);
-    let is_renamed = |name: &[u8]| private_names.contains(name) || own.contains(name);
-    let rename = |name: &[u8]| {
-        is_renamed(name).then(|| {
-            let mut renamed = name.to_vec();
-            renamed.extend_from_slice(namespace.as_bytes());
-            renamed
-        })
-    };
-    object.bytes = hirsel_llvm_lazy::core::rewrite_std_symbols(&object.bytes, &rename)?;
-    if let Some(debug) = &mut object.debug {
-        for section in &mut debug.sections {
-            if is_renamed(section.symbol.as_bytes()) {
-                section.symbol.push_str(&namespace);
-            }
-        }
-    }
-    Ok(object)
 }
 
 impl StdSide {
@@ -911,14 +864,20 @@ impl StdSide {
                 let object = if parts.prebuilt {
                     read_prebuilt_object(store, key)?
                 } else {
-                    crate::native_object::load(store, key)?
+                    native_object::load_std(store, key)?
                 };
                 match object {
-                    Some((bare, object)) => {
-                        named.extend(
-                            hirsel_llvm_lazy::core::undefined_symbols(&object.bytes)
-                                .map_err(emit)?,
-                        );
+                    Some((bare, object, adjacency)) => {
+                        let referenced = match adjacency {
+                            Some(adjacency) => adjacency.referenced,
+                            None => {
+                                #[cfg(test)]
+                                adjacency_laws::scanned();
+                                hirsel_llvm_lazy::core::undefined_symbols(&object.bytes)
+                                    .map_err(emit)?
+                            }
+                        };
+                        named.extend(referenced);
                         linked.insert(i, (bare, object));
                     }
                     None => missed.push(i),
@@ -946,7 +905,7 @@ impl StdSide {
                     .get_or_insert_with(|| self::private_names(&parts.parts, &parts.exports));
                 for ((&i, object), code) in missed.iter().zip(&generated).zip(&bitcode) {
                     let part = &parts.parts[i];
-                    let object = finish(
+                    let (object, adjacency) = finish(
                         crate::native::debug_alias(code),
                         part,
                         object,
@@ -954,11 +913,13 @@ impl StdSide {
                         &private_names[part.module],
                     )
                     .map_err(emit)?;
-                    named.extend(
-                        hirsel_llvm_lazy::core::undefined_symbols(&object.bytes).map_err(emit)?,
-                    );
-                    let bare =
-                        crate::native_object::publish(store, part_name(self.key, i)?, &object)?;
+                    let bare = native_object::publish_std(
+                        store,
+                        part_name(self.key, i)?,
+                        &object,
+                        &adjacency,
+                    )?;
+                    named.extend(adjacency.referenced);
                     linked.insert(i, (bare, object));
                 }
             }
@@ -974,7 +935,13 @@ impl StdSide {
             let held = (bare, object.bytes.into());
             io::Result::Ok(ObjectProduct::shared(named, store, held, debug, false))
         };
-        Ok(linked.into_iter().map(product).collect::<io::Result<_>>()?)
+        let products = linked
+            .into_iter()
+            .map(product)
+            .collect::<io::Result<Vec<_>>>()?;
+        #[cfg(test)]
+        adjacency_laws::selected(&products);
+        Ok(products)
     }
 
     /// Each part's bitcode, in part order.
@@ -990,3 +957,7 @@ impl StdSide {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "std_release/adjacency_laws.rs"]
+pub(crate) mod adjacency_laws;

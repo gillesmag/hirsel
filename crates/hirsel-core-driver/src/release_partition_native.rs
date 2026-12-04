@@ -345,6 +345,7 @@ fn release_partitions_define_a_shared_descriptor_once() {
 /// on repeat assembly (`compiled == 0`, identical bytes).
 #[test]
 fn tenant_assembly_memory_phases() {
+    use super::std_release::adjacency_laws::capture;
     const MANIFEST: &str = r#"pkg_v1.Package(
     name: "local/hosted_open_place",
     version: "1.0.0",
@@ -498,7 +499,7 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
                 .unwrap()
         })
     };
-    let (cold, cold_samples) = assemble(&options);
+    let ((cold, cold_samples), cold_std) = capture(|| assemble(&options));
     let cold_lowered = super::release::RELEASE_LOWERED.get();
     let cold_peak = super::release::RELEASE_PEAK.get();
 
@@ -508,7 +509,7 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
         ..options.clone()
     };
     super::release::RELEASE_LOWERED.set(0);
-    let (warm, warm_samples) = assemble(&warm_options);
+    let ((warm, warm_samples), warm_std) = capture(|| assemble(&warm_options));
     let warm_lowered = super::release::RELEASE_LOWERED.get();
 
     for samples in [&cold_samples, &warm_samples] {
@@ -569,6 +570,19 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
     assert_eq!(warm_lowered, 0, "warm build must lower 0 partitions");
     assert_eq!(warm.compiled, 0, "warm build must compile 0 parts");
     assert_eq!(warm.reach.std_lowered, 0);
+    assert!(
+        !cold_std.parts.is_empty(),
+        "the module reaches installed std parts"
+    );
+    assert_eq!(cold_std.scanned, 0, "prebuilt std parts carry adjacency");
+    assert_eq!(
+        warm_std.scanned, 0,
+        "warm std selection never rescans covered parts"
+    );
+    assert_eq!(
+        warm_std.parts, cold_std.parts,
+        "the same ordered object and debug bytes"
+    );
 
     let cold_bytes = std::fs::read(&cold.executable).unwrap();
     let warm_bytes = std::fs::read(&warm.executable).unwrap();

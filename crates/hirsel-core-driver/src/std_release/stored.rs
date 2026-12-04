@@ -3,6 +3,7 @@
 //! prebuilt side's objects and every side's lent bodies are each one
 //! Zstandard frame that records its content size.
 use super::*;
+use hirsel_core_ids::encoding::read_fixed_prefix;
 
 /// The level a release std's frames are written at. Reads cost about the
 /// same at every level; higher ones shrink a prebuilt std by a few percent
@@ -40,15 +41,20 @@ pub(super) fn put_lent(store: &Store, lent: &[u8]) -> io::Result<Bare> {
     store.put_blob(&compress(lent)?)
 }
 
-pub(super) fn write_compressed(store: &Store, key: ContentHash, bytes: &[u8]) -> io::Result<()> {
-    store.put_keyed_blob(key, &compress(bytes)?).map(drop)
+pub(super) fn write_prebuilt_object(
+    store: &Store,
+    key: ContentHash,
+    object: &NativeObject,
+    adjacency: &Adjacency,
+) -> io::Result<()> {
+    let blob = store.put_blob(&compress(&encode(object)?)?)?;
+    store.put_keyed_value(key, &(blob, adjacency))
 }
 
-fn read_compressed(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, Vec<u8>)>> {
-    let Some((blob, frame)) = store.get_keyed_blob(key)? else {
-        return Ok(None);
-    };
-    Ok(Some((blob, decompress(&frame)?)))
+#[cfg(test)]
+pub(super) fn write_legacy_object(store: &Store, key: ContentHash, object: &NativeObject) {
+    let frame = compress(&encode(object).unwrap()).unwrap();
+    store.put_keyed_blob(key, &frame).unwrap();
 }
 
 /// A linker input only for a prebuilt part the program actually reaches,
@@ -56,14 +62,24 @@ fn read_compressed(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, 
 pub(super) fn read_prebuilt_object(
     store: &Store,
     key: ContentHash,
-) -> io::Result<Option<(Bare, NativeObject)>> {
-    let Some((blob, payload)) = read_compressed(store, key)? else {
+) -> io::Result<Option<native_object::StdObject>> {
+    let Some(record) = store.get(key)? else {
         return Ok(None);
     };
-    let native: NativeObject =
-        decode(&payload).ok_or_else(|| io::Error::other("invalid prebuilt release std object"))?;
+    let Ok((blob, suffix)) = read_fixed_prefix::<Bare>(&record) else {
+        return Ok(None);
+    };
+    let Some(frame) = store.get_blob(blob)? else {
+        return Ok(None);
+    };
+    let native: NativeObject = decode(&decompress(&frame)?)
+        .ok_or_else(|| io::Error::other("invalid prebuilt release std object"))?;
     let check = crate::store::checksum(&native.bytes);
-    Ok(Some((Bare { check, ..blob }, native)))
+    Ok(Some((
+        Bare { check, ..blob },
+        native,
+        Adjacency::read(suffix)?,
+    )))
 }
 
 /// The record stored under `key` when it decodes, is of `kin` and its own

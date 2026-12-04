@@ -29,6 +29,8 @@ use std::collections::{HashMap, VecDeque};
 mod cut;
 mod debug_rows;
 mod macho;
+mod names;
+pub use names::{NativeNames, native_names};
 mod owned;
 
 use debug_rows::restrict;
@@ -987,24 +989,9 @@ pub fn strong_definitions(object: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 /// its link defines for it.
 pub fn undefined_symbols(object: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     match format(object)? {
-        ObjectFormat::Elf => {}
-        ObjectFormat::MachO => {
-            return macho::undefined_symbols(object);
-        }
+        ObjectFormat::Elf => Ok(names::elf_names(object, false)?.referenced),
+        ObjectFormat::MachO => macho::undefined_symbols(object),
     }
-    let header = Header::parse(object).map_err(error)?;
-    let table = header.sections(LE, object).map_err(error)?;
-    let symbols = table.symbols(LE, object, elf::SHT_SYMTAB).map_err(error)?;
-    let mut names = Vec::new();
-    for symbol in symbols.iter() {
-        if symbol.st_bind().0 != raw::STB_LOCAL
-            && symbol.is_undefined(LE)
-            && symbol.st_name(LE) != 0
-        {
-            names.push(symbols.symbol_name(LE, symbol).map_err(error)?.to_vec());
-        }
-    }
-    Ok(names)
 }
 
 /// Rename a release std object's symbols and omit locals the link never
