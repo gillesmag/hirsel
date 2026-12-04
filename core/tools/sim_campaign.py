@@ -330,8 +330,15 @@ def run_preparation(command, scratch, report, expected, output):
             return {}, {Path(row['primary']['module']).name for row in document['diagnostics']}
         tests = document['tests']
         rows = {row['definition']: row for row in tests}
-        if len(tests) != len(rows) or rows.keys() - expected:
-            raise ValueError('unexpected or duplicate law definitions')
+        if len(tests) != len(rows):
+            raise ValueError('duplicate law definitions')
+        for definition in rows.keys() - expected:
+            row = rows[definition]
+            if (row.get('source') != 'checked' or row.get('refusal') is not True
+                    or row.get('passed') is not True):
+                raise ValueError(f'unexpected or failed check: {definition}')
+            # The compiler can check package refusal fixtures alongside an exact body.
+            del rows[definition]
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f'invalid preparation report; see {report} and {report.with_suffix(".stderr")}') from error
     return rows, set()

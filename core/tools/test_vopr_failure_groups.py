@@ -48,6 +48,27 @@ class ScratchOwner(unittest.TestCase):
             self.assertTrue(unparsed.is_dir())
 
 
+class PreparationReport(unittest.TestCase):
+    def test_exact_preparation_accepts_only_passing_extra_refusal_checks(self):
+        law = 'runner@1/runner/law_trigger_model'
+        body = {'definition': law, 'source': 'executed', 'passed': True}
+        refusal = {'definition': 'refusals/ctx-escape.hirsel', 'source': 'checked',
+                   'refusal': True, 'passed': True}
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            report = scratch / 'prepare.json'
+
+            def read(rows):
+                command = [sys.executable, '-c', f'print({json.dumps(json.dumps({"tests": rows}))})']
+                return prepare.run_preparation(command, scratch, report, {law}, scratch / 'out')
+
+            self.assertEqual(read([body, refusal]), ({law: body}, set()))
+            for extra in (dict(refusal, passed=False), dict(refusal, source='executed'),
+                          dict(refusal, refusal=False), dict(body)):
+                with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'invalid preparation report'):
+                    read([body, extra])
+
+
 class FailureGroups(unittest.TestCase):
     def test_nightly_requires_two_canary_results_in_every_batch(self):
         with tempfile.TemporaryDirectory() as directory:
