@@ -1,0 +1,245 @@
+// The controller owns its durable delivery rows. Both recipients see the
+// controller only over their pinned QUIC connections.
+type SeatFleet {
+    root: TestHost,
+    a: TestHost,
+    b: Option[TestHost],
+    b_key: quic.handshake.Identity,
+    boot_seed: fleet_kernel.roster.Member,
+    catalog: store.Db,
+    roster: store.Cell[fleet_kernel.roster.Roster],
+    control: live.Control,
+    deliveries: live.Deliveries,
+    time: Clock,
+    udp: Net,
+    provider: Task[()]
+}
+
+fn invite_seat_node(mut db: store.Db, roster: store.Cell[fleet_kernel.roster.Roster], node: u64,
+    key: quic.handshake.Identity, address: Addr) waits {
+    let _ = result.unwrap(host_links.commit(mut db, roster, 64, Invite(node,
+        pin: result.unwrap(host_links.identity_pin(key)),
+        listen: fleet_kernel.roster.listen_addr(address), compute_egress_bps: None,
+        compute_ingress_bps: None)))
+}
+
+fn open_seat_fleet(tasks: Tasks, take world: std.sim.world.World, time: Clock, inc_a: u64,
+    inc_b: u64) -> SeatFleet waits {
+    let script = std.sim.world.Script(tail_seed: 9272, streams: list.new())
+    let (udp, take provider) = std.sim.udp.start(tasks, std.sim.udp.defaults(),
+        std.sim.world.plan_from(script, 1), take world, time, list.new(), 1048576)
+    let (take root_socket, root_address) = bind_host(udp, V4(127, 0, 0, 1))
+    let (take a_socket, a_address) = bind_host(udp, V4(127, 0, 0, 2))
+    let (take b_socket, b_address) = bind_host(udp, V4(127, 0, 0, 3))
+    let root_random = provide.random(9300)
+    let a_random = provide.random(9301)
+    let b_random = provide.random(9302)
+    let root_key = cluster_key(root_random)
+    let a_key = cluster_key(a_random)
+    let b_key = cluster_key(b_random)
+    let mut db = result.unwrap(store.memory(time, root_random,
+        store.writer_opening(Memory, 16777216, store.default_settings())))
+    let mut declaration = result.unwrap(store.declare(db, Migrate))
+    let roster = result.unwrap(host_links.declare(mut declaration))
+    let control_tables = result.unwrap(live.control_declare(mut declaration))
+    let delivery_tables = result.unwrap(live.delivery_declare(mut declaration, store.snapshot(db)))
+    let _ = result.unwrap(store.seal(mut db, take declaration))
+    invite_seat_node(mut db, roster, 0, root_key, root_address)
+    invite_seat_node(mut db, roster, 1, a_key, a_address)
+    invite_seat_node(mut db, roster, 2, b_key, b_address)
+    let mut root = test_host(time, root_random, 0, 1, take root_key, take root_socket,
+        result.unwrap(host_links.load(db, roster)))
+    let admission = result.unwrap(host_links.bootstrap(root.hub))
+    let seed = result.unwrap(host_links.admit(mut root.hub, mut db, roster, admission))
+    let mut initial = fleet_kernel.roster.empty()
+    result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
+    let a = test_host(time, a_random, 1, inc_a, take a_key, take a_socket, clone(initial))
+    let b = test_host(time, b_random, 2, inc_b, copy_key(b_key), take b_socket, take initial)
+    let control = result.unwrap(live.control_open(db, 0, take control_tables,
+        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
+        barrier_window_ms: None)))
+    let deliveries = result.unwrap(live.delivery_open(db, control.tables.removals,
+        take delivery_tables, fleet_signer(root_random)))
+    SeatFleet(root: take root, a: take a, b: Some(take b), b_key: take b_key, boot_seed: seed,
+        catalog: take db, roster, control: take control, deliveries: take deliveries, time, udp,
+        provider: take provider)
+}
+
+fn seat_link_round(mut f: SeatFleet) waits {
+    tick(mut f.root, f.time)
+    for event in f.root.incoming {
+        match event {
+            Admission(request) => {
+                let _ = result.unwrap(
+                    host_links.admit(mut f.root.hub, mut f.catalog, f.roster, request))
+            },
+            Message(node: from, incarnation, data, ..) => {
+                result.unwrap(live.control_message(mut f.control, f.deliveries, mut f.catalog,
+                    mut f.root.hub, from, incarnation, data))
+                result.unwrap(live.delivery_message(mut f.deliveries, mut f.control, mut f.catalog,
+                    from, incarnation, data))
+            },
+            _ => (),
+        }
+    }
+    result.unwrap(live.delivery_pump(mut f.deliveries, mut f.catalog, mut f.root.hub, f.time))
+    tick(mut f.a, f.time)
+    if let Some(mut target) = f.b {
+        tick(mut target, f.time)
+    }
+}
+
+fn seat_link_tick(mut f: SeatFleet, mut bound: std.sim.world.Liveness) waits {
+    if let Error(why) = std.sim.world.tick(mut bound) {
+        fail(clone(why))
+    }
+    seat_link_round(mut f)
+    host.sleep_until(f.time, std.clock.deadline_after_ms(host.mono_ns(f.time), 1))
+}
+
+fn place_by_link(mut f: SeatFleet, mut a: platform.Host, b: platform.Host) -> List[
+    platform.launcher.Request] waits {
+    let mut bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bound, "waiting for Fleet placement capacity")
+    let a_slots = platform.status(a).max_places
+    let b_slots = platform.status(b).max_places
+    while !map.contains(f.control.witness, 1) || !map.contains(f.control.witness, 2) ||
+        host_links.health(f.root.hub, 1) != Healthy || host_links.health(f.root.hub, 2) != Healthy {
+        seat_link_tick(mut f, mut bound)
+        if host_links.connected(f.a.hub, 0) {
+            live.send(mut f.a.hub, 0, 0, MoveReport(a_slots, 0))
+        }
+        if let Some(mut target) = f.b {
+            if host_links.connected(target.hub, 0) {
+                live.send(mut target.hub, 0, 0, MoveReport(b_slots, 0))
+            }
+        }
+    }
+    let ordered = result.unwrap(live.place_command(mut f.control, mut f.deliveries, mut f.catalog,
+        f.root.hub, placement(1, CLAIM_PLACE, Some(1), "moving", false)))
+    assert(ordered == (1, platform.host_incarnation(a)))
+    std.sim.world.progress(mut bound, "waiting for signed assignment on A")
+    let mut launches: Option[List[platform.launcher.Request]] = None
+    loop {
+        seat_link_tick(mut f, mut bound)
+        for event in f.a.incoming {
+            let Message(node: peer, data, ..) = event else {
+                continue
+            }
+            let Some((place, order, signature)) = live.assign_order(peer, 0, data) else {
+                continue
+            }
+            assert(place == CLAIM_PLACE && place == order.place)
+            let accepted = result.unwrap(platform.assign(mut a, platform.Assignment(
+                group: clone(order.group), place: order.place, node: order.node,
+                incarnation: order.incarnation, generation: order.generation), signature))
+            if option.is_none(launches) {
+                launches = Some(take accepted)
+            }
+            live.assign_answer(mut f.a.hub, 0, place, order.generation, Taken)
+        }
+        let row = option.unwrap(live.delivery(f.deliveries, CLAIM_PLACE))
+        if row.outcome == Some(Taken) {
+            return option.unwrap(take launches)
+        }
+    }
+}
+
+fn drive_seat_clocks(take job: (std.sim.world.Clocks, Tasks)) waits {
+    let (take clocks, tasks) = take job
+    std.sim.world.drive(take clocks, tasks)
+}
+
+fn move_by_link(mut f: SeatFleet, mut b: platform.Host) -> (List[platform.launcher.Request],
+    Bytes) waits {
+    result.unwrap(live.control_pump(mut f.control, mut f.catalog, mut f.root.hub, f.time))
+    assert(live.route(f.control, CLAIM_PLACE) == Some((1, 1)))
+    let ordered = result.unwrap(live.place_command(mut f.control, mut f.deliveries, mut f.catalog,
+        f.root.hub, placement(2, CLAIM_PLACE, Some(2), "moving", true)))
+    assert(ordered == (2, platform.host_incarnation(b)))
+    let mut bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bound, "waiting for signed move on B")
+    loop {
+        result.unwrap(live.move_pump(mut f.deliveries, f.control, mut f.root.hub, f.time))
+        seat_link_tick(mut f, mut bound)
+        let Some(target) = view f.b else {
+            fail("missing move destination")
+        }
+        for event in target.incoming {
+            let Message(node: peer, data, ..) = event else {
+                continue
+            }
+            let Some((place, order, claim, signature)) = live.move_order(peer, 0, data) else {
+                continue
+            }
+            assert(place == CLAIM_PLACE && place == order.place)
+            let accepted = result.unwrap(platform.assign_move(mut b, platform.Assignment(
+                group: clone(order.group), place: order.place, node: order.node,
+                incarnation: order.incarnation, generation: order.generation), claim, signature))
+            return (take accepted, clone(data))
+        }
+    }
+}
+
+fn cut_incumbent(f: SeatFleet, env: SeatWorld, serving: Addr) waits {
+    let root = V4(127, 0, 0, 1)
+    let incumbent = serving.ip
+    let destination = V4(127, 0, 0, 3)
+    for peer in [root, destination] {
+        result.unwrap(std.sim.udp.link(f.udp, incumbent, peer, Cut))
+        result.unwrap(std.sim.udp.link(f.udp, peer, incumbent, Cut))
+        result.unwrap(std.sim.net.cut(env.network, incumbent, peer, Break))
+        result.unwrap(std.sim.net.cut(env.network, peer, incumbent, Break))
+    }
+    result.unwrap(s3.sim_node.cut(s3.sim.endpoint_network(env.endpoint), std.net.localhost(8081)))
+    if let Error(Reset) = host.connect(env.network, serving, Never) {} else {
+        fail("the outside client's connection to A crossed its partition")
+    }
+}
+
+fn heal_incumbent(f: SeatFleet, env: SeatWorld, incumbent: Ip) waits {
+    for peer in [V4(127, 0, 0, 1), V4(127, 0, 0, 3)] {
+        result.unwrap(std.sim.udp.restore(f.udp, incumbent, peer))
+        result.unwrap(std.sim.udp.restore(f.udp, peer, incumbent))
+        result.unwrap(std.sim.net.restore(env.network, incumbent, peer))
+        result.unwrap(std.sim.net.restore(env.network, peer, incumbent))
+    }
+    result.unwrap(
+        s3.sim_node.restore(s3.sim.endpoint_network(env.endpoint), std.net.localhost(8081)))
+}
+
+fn cut_destination(mut f: SeatFleet) waits {
+    let from = V4(127, 0, 0, 3)
+    let root = V4(127, 0, 0, 1)
+    result.unwrap(std.sim.udp.link(f.udp, root, from, Cut))
+    result.unwrap(std.sim.udp.link(f.udp, from, root, Cut))
+    drop(option.unwrap(replace(mut f.b, None)))
+}
+
+fn rejoin_destination(mut f: SeatFleet, incarnation: u64) waits {
+    let old = option.unwrap(host_links.member(f.root.hub, 2))
+    assert(old.incarnation + 1 == incarnation)
+    let address = fleet_kernel.roster.socket_addr(old.listen)
+    let (take socket, local) = result.unwrap(host.udp_bind(f.udp, address,
+        UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
+    assert(local == address)
+    let mut seed = fleet_kernel.roster.empty()
+    result.unwrap(fleet_kernel.roster.apply(mut seed, f.boot_seed))
+    f.b = Some(test_host(f.time, provide.random(9402), 2, incarnation, copy_key(f.b_key),
+        take socket, take seed))
+    let root = V4(127, 0, 0, 1)
+    result.unwrap(std.sim.udp.restore(f.udp, root, address.ip))
+    result.unwrap(std.sim.udp.restore(f.udp, address.ip, root))
+    let mut bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bound, "waiting for B to rejoin with its recovered incarnation")
+    loop {
+        seat_link_tick(mut f, mut bound)
+        let member = option.unwrap(host_links.member(f.root.hub, 2))
+        if member.incarnation == incarnation && host_links.health(f.root.hub, 2) == Healthy {
+            let committed = result.unwrap(host_links.load(f.catalog, f.roster))
+            assert(fleet_kernel.roster.lookup(committed, 2) == Some(member))
+            assert(member.pin == old.pin && member.listen == old.listen)
+            return
+        }
+    }
+}

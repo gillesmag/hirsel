@@ -16,7 +16,7 @@ fn serving_fields_view(a: Args) -> View[Bytes] in a {
     fail("serving fields require the Runner startup operation")
 }
 
-type ServingFields: codec + shareable + send {
+pub type ServingFields: codec + shareable + send {
     n_place: u64,
     n_place_explicit: bool,
     revision: Bytes,

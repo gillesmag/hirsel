@@ -326,7 +326,7 @@ fn front_opening_window(connections: u64) -> u64 noalloc {
 }
 
 // A supervised group may receive h2 sockets from the host edge.
-fn wire_front_funding(sockets_max: u64, max_frame: u64, edge: bool) -> Result[FrontFunding,
+pub fn wire_front_funding(sockets_max: u64, max_frame: u64, edge: bool) -> Result[FrontFunding,
     Capacity] {
     let maximum = WIRE_OWNER_LIMIT * 2u64 + 1u64
     if sockets_max == 0u64 || sockets_max > maximum {

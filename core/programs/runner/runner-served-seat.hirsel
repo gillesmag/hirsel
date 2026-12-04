@@ -1,0 +1,58 @@
+// The simulator supplies the bucket port, launch rights and the two connected
+// sockets that a native actuator installs in the child.
+pub type ServedSeat: send {
+    endpoint: s3.sim.Endpoint,
+    bucket: s3.Bucket,
+    credentials: std.cred.Credentials
+}
+
+pub type SeatStartup: send {
+    fields: ServingFields,
+    front: Socket,
+    lifecycle: Socket,
+    scratch: Dir,
+    seat: ServedSeat
+}
+
+fn open_served_seat(take source: ServedSeat, take tuning: SeatTuning, opening: store.Opening,
+    tasks: Tasks, clock: Clock, random: Random, take archive: Option[ArchiveWriterGrant]) ->
+    OpenedBacking waits {
+    let ServedSeat(endpoint, bucket: take bucket, credentials: take credentials) = take source
+    let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
+    let client = s3.start_simulated(endpoint, tasks, take bucket, take credentials, clock, random,
+        lanes, std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)) ?=> |problem| Start(
+        Open(Store(Remote(take problem))))
+    let authority = seat_authority(take client, level, op_ms, cache)
+    Ok((open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)?, None))
+}
+
+/// Run the installed Seat startup with a served bucket and the fixture image's registration.
+pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: send](
+    take launch: SeatStartup, take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()]) -> Result[
+    Ended, StartError] waits {
+    let SeatStartup(fields: take fields, front: take front, lifecycle: take lifecycle, scratch,
+        seat: take source) = take launch
+    let startup = ServingStartup(front: take front, lifecycle: LifecycleStartup(
+        stream: take lifecycle, scratch, read_control: code.describe(read_control)),
+        fields: take fields)
+    let mut p = local_place_run(take cfg)
+    if let Seat(_, mut open, _) = p.backing.source {
+        open = SimulatedSeat(box.new(take source), open_served_seat)
+    } else {
+        return Error(NoSeat)
+    }
+    let n_place = if startup.fields.n_place_explicit {
+        startup.fields.n_place
+    } else {
+        p.n_place
+    }
+    let status = status_root() ?=> hosting_shortage
+    let mut image = activate_place(p.place, n_place)
+    let answer = match activation_owners(mut image) {
+        Ok(take owners) => serve_registration(take owners, take startup, take p,
+            Some(InUnit(take stop)), status, None, None),
+        Error(take why) => Error(Open(Place(take why))),
+    }
+    release_activation(take image)
+    take answer
+}

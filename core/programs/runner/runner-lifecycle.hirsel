@@ -864,7 +864,7 @@ fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError
     hosted_exit(take ended, Some(errors))
 }
 
-fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> Result[(),
+pub fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> Result[(),
     Exit] waits {
     let full = Exit(status: 1u8)
     match take ended {

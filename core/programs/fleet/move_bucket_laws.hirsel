@@ -74,8 +74,7 @@ fn claim_marker(mut client: s3.Client, key: String) waits {
     }
 }
 
-// Return the successful claim's PUT occurrence for scheduling the same Store on a fresh bucket.
-fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
+fn claim_bucket_spec(target: Option[u64]) -> s3.bucket.Spec {
     let mut spec = s3.bucket.spec(9272)
     spec.plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 9272, streams: list.new()),
         3)
@@ -87,6 +86,12 @@ fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
         list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: CLAIM_HEAD, from: n + 1, count: 1,
             until: Requested("GET", CLAIM_RELEASE, 1), then: Apply))
     }
+    take spec
+}
+
+// Return the successful claim's PUT occurrence for scheduling the same Store on a fresh bucket.
+fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
+    let spec = claim_bucket_spec(target)
     let bucket = s3.bucket.start(tasks, c, take spec)
     for node in 1u64 .. 3u64 {
         result.unwrap(s3.sim_node.join(bucket.network, std.net.localhost(int.narrow(8080u64 +
@@ -132,7 +137,7 @@ fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     let _ = take observer
     let report = s3.bucket.finish(take bucket)
     let request = check_applied_claim(report, id, prior.pair, actual.pair, auth, before, after,
-        target != None)
+        target != None, None)
     claim_occurrence(report, request, target)
 }
 
@@ -142,23 +147,41 @@ fn claim_peer(report: s3.sim.Report, request: u64) -> Addr {
 
 fn check_applied_claim(report: s3.sim.Report, id: store.StoreId,
     prior: fleet_kernel.move_kernel.HeadPair, actual: fleet_kernel.move_kernel.HeadPair,
-    auth: fleet_kernel.move_kernel.ClaimAuth, before: ReadHead, after: ReadHead, lost: bool) ->
-    u64 {
+    auth: fleet_kernel.move_kernel.ClaimAuth, before: ReadHead, after: ReadHead, lost: bool,
+    recovered: Option[fleet_kernel.move_kernel.HeadView]) -> u64 {
     let mut request: Option[u64] = None
     let mut previous: Option[String] = None
+    let mut last_epoch = prior.epoch
     for write in report.head_writes {
         if write.key != CLAIM_HEAD {
             continue
         }
         let (capture, _) = result.unwrap(store.history.history_decode_head_attach(write.data))
+        assert(capture.head.pair.epoch >= last_epoch)
+        last_epoch = capture.head.pair.epoch
         let holder = if capture.head.pair.epoch == prior.epoch {
             assert(request == None)
             assert(claim_peer(report, write.request) == std.net.localhost(8081))
             prior.holder
         } else {
-            assert(capture.head.pair.epoch == actual.epoch)
             assert(claim_peer(report, write.request) == std.net.localhost(8082))
-            actual.holder
+            if capture.head.pair.epoch == actual.epoch {
+                actual.holder
+            } else {
+                let owned = option.unwrap(recovered)
+                let origin = option.unwrap(owned.origin)
+                let recorded = option.unwrap(capture.head.origin)
+                assert(owned.pair.epoch == capture.head.pair.epoch && recorded.class == 1 &&
+                    recorded.epoch == origin.epoch && recorded.permit_epoch == actual.epoch)
+                let continued = live.head_auth(fleet_kernel.move_kernel.ClaimAuth(
+                    expect: Some(actual), attempt: origin.attempt, class: Continue))
+                let permitted = live.head_auth(auth)
+                for i in 0u64 .. 16u64 {
+                    assert(recorded.attempt[i] == continued.attempt[i] &&
+                        recorded.permit_attempt[i] == permitted.attempt[i])
+                }
+                owned.pair.holder
+            }
         }
         assert(capture.head.pair.holder.hi == holder.hi && capture.head.pair.holder.lo == holder.lo)
         assert(capture.head.store.hi == id.hi && capture.head.store.lo == id.lo)
@@ -187,6 +210,9 @@ fn check_applied_claim(report: s3.sim.Report, id: store.StoreId,
                 request = Some(write.request)
             }
         }
+    }
+    if let Some(head) = recovered {
+        assert(last_epoch == head.pair.epoch)
     }
     option.unwrap(request)
 }

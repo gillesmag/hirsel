@@ -12,6 +12,7 @@ pkg_v1.Package(
         ("runner-place-setup.hirsel", "runner"),
         ("runner-launch.hirsel", "runner"),
         ("runner-startup.hirsel", "runner"),
+        ("runner-served-seat.hirsel", "runner"),
         ("runner-head-triggers.hirsel", "runner"),
         ("runner-local-status.hirsel", "runner"),
         ("runner-live-writer.hirsel", "runner"),

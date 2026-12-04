@@ -101,3 +101,8 @@ scope, fired)` and `Disarm`) on `gates` to freeze the mount before served op
 or `SyncDirs`, covering `rename`, `sync`, and `sync_dir`), replying `Closed`
 to op `after` and later ops, signaling `true` on `fired`, and publishing
 cumulative `GateCounts` to `ops`.
+
+Send `Unmount` and issue a directory operation to wake the port. The server
+returns its image before applying that operation. Old handles see a sealed
+port. Other nodes and their clocks keep running. Apply `crash` to the returned
+image before mounting it again to simulate power loss.

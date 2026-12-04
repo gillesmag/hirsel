@@ -1,0 +1,141 @@
+type SeatDiskJob: send {
+    image: std.sim.fs.Fs,
+    plan: std.sim.world.Plan,
+    time: Clock,
+    ready: Sender[Dir],
+    gates: Receiver[std.sim.fs.ServeGate],
+    receipts: Sender[std.sim.world.Receipt]
+}
+
+fn serve_seat_disk(take j: SeatDiskJob) -> std.sim.fs.Fs waits {
+    let SeatDiskJob(image: take old, plan: take seed, time, ready: take ready, gates: take gates,
+        receipts: take tap) = take j
+    let mut image = take old
+    let mut plan = take seed
+    let (d, port) = provide.dir(bytes 262144)
+    result.unwrap(channel.send(ready, d))
+    let ops = latest.new(
+        arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
+    std.sim.fs.serve_tapped_gated(mut image, mut plan, time, take port, take tap, take gates,
+        take ops)
+    take image
+}
+
+type SeatDisk {
+    root: Dir,
+    gates: Sender[std.sim.fs.ServeGate],
+    receipts: Receiver[std.sim.world.Receipt],
+    server: Task[std.sim.fs.Fs]
+}
+
+fn seat_disk(tasks: Tasks, time: Clock, take image: std.sim.fs.Fs, site: u64) -> SeatDisk waits {
+    let (ready, wait): (Sender[Dir], Receiver[Dir]) = channel.new(1)
+    let (stop, gates): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) = channel.new(
+        1)
+    let (tap, receipts): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
+        channel.new(32)
+    let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 9272, streams: list.new()),
+        site)
+    let server = task.spawn(tasks, bytes 16777216, SeatDiskJob(image: take image, plan: take plan,
+        time, ready: take ready, gates: take gates, receipts: take tap), serve_seat_disk)
+    SeatDisk(root: result.unwrap(channel.receive(wait)), gates: take stop, receipts: take receipts,
+        server: take server)
+}
+
+fn unmount_seat_disk(take disk: SeatDisk) -> std.sim.fs.Fs waits {
+    let SeatDisk(root, gates: take gates, receipts: take receipts, server: take server) = take disk
+    result.unwrap(channel.send(gates, Unmount))
+    if let Error(Closed) = host.stat(root, "MANIFEST") {} else {
+        fail("the old catalog mount still accepted operations")
+    }
+    let image = result.unwrap(task.join(take server))
+    assert(std.sim.fs.receipts_dropped(image) == 0)
+    if let Ok(_) = channel.try_receive(receipts) {
+        fail("unexpected catalog disk fault")
+    }
+    take image
+}
+
+fn seat_directory(tasks: Tasks, directory: Dir, time: Clock, seed: u64, expected: Option[
+    store.StoreId]) -> store.Db waits {
+    let mut opening = store.writer_opening(Directory, 67108864, store.default_settings())
+    opening.settings.pack_bytes = Some(65536)
+    opening.settings.checkpoint_bytes = Some(65536)
+    opening.settings.group_bytes = Some(65536)
+    opening.settings.group_commits = Some(1)
+    opening.settings.create = Some(expected == None)
+    opening.expect = expected
+    result.unwrap(store.open(tasks, directory, time, provide.random(seed), opening))
+}
+
+fn continue_seat(mut h: SeatHost, restarting: List[platform.launcher.Request], env: SeatWorld,
+    applied: fleet_kernel.move_kernel.HeadPair, permit: fleet_kernel.move_kernel.ClaimAuth) ->
+    RunningSeat waits {
+    let probe = start_seat(mut h, restarting, env, 9376)
+    let OpeningSeat(child: take child, input: take input, job: take job, output: take output,
+        front: take front, stop: take stop) = take probe
+    let mut reader = take input
+    let raw = option.unwrap(platform.launcher.read_frame(mut reader, Never))
+    let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
+    let reply = result.unwrap(std.codec.decode(codec, raw))
+    let PlaceDeposed(epoch, holder, Some(origin)) = view reply else {
+        fail("repeated Permit failed to report the head's deposing claim")
+    }
+    let installed = live.head_claim(applied)
+    let issued_auth = live.head_auth(permit)
+    assert(epoch == installed.epoch && holder == installed.holder)
+    assert(origin.epoch == epoch && origin.class == Permit && origin.attempt ==
+        issued_auth.attempt && origin.permit_epoch == epoch && origin.permit_attempt ==
+        issued_auth.attempt)
+    assert(!platform.launcher.routes_to(h.launcher, child))
+    let event = platform.launcher.place_reply(mut h.launcher, child, clone(reply))
+    let requests = seat_event(mut h.catalog, mut h.driver, event, env.time)
+    for req in requests {
+        if let Start(_) = req {
+            fail("retry started before the deposed process exited")
+        }
+        let _ = platform.launcher.handle(mut h.launcher, clone(req))
+    }
+    let outcome = result.unwrap(result.unwrap(task.join(take job)))
+    {
+        let Deposed(pair, evidence) = view outcome else {
+            fail("the deposed probe ended with another outcome")
+        }
+        assert(pair == installed && evidence == Some(clone(origin)))
+    }
+    drop(take output)
+    drop(take front)
+    drop(take stop)
+    let Error(exit) = runner.hosted_exit(Ok(take outcome), None) else {
+        fail("deposed Runner exited successfully")
+    }
+    let ends = platform.launcher.end(mut h.launcher, child, Code(int.widen(exit.status)), None)
+    let mut orders: List[platform.launcher.Request] = list.new()
+    for ended in ends {
+        let more = seat_event(mut h.catalog, mut h.driver, ended, env.time)
+        for req in more {
+            list.push(mut orders, clone(req))
+        }
+    }
+    let mut next: Option[fleet_kernel.move_kernel.ClaimAuth] = None
+    for req in orders {
+        if let Start(launch) = req {
+            let ServingMode(_, serving) = launch.mode else {
+                fail("unexpected role after own-Permit refusal")
+            }
+            let auth = option.unwrap(live.envelope_claim(serving.move_envelope))
+            assert(next == None && auth.class == Continue && auth.expect == Some(applied))
+            next = Some(auth)
+        }
+    }
+    let continuation = option.unwrap(next)
+    let opening = start_seat(mut h, orders, env, 9377)
+    let selected = select_seat(mut h, take opening, env)
+    let lineage = option.unwrap(selected.head.origin)
+    assert(selected.head.pair.epoch == applied.epoch + 1 && selected.head.pair.holder !=
+        applied.holder)
+    assert(lineage.class == Continue && lineage.epoch == selected.head.pair.epoch &&
+        lineage.attempt == continuation.attempt && lineage.permit_epoch == applied.epoch &&
+        lineage.permit_attempt == permit.attempt)
+    take selected
+}

@@ -1359,7 +1359,12 @@ pub type GateScope: send = AllOps | WriteOrBarrier | BarriersAndRenames | SyncDi
 ///   starting from zero; before serving op `after`, freeze the mount (replying
 ///   `Closed` to op `after` and later ops) and send `true` on `fired`.
 /// - `Disarm`: cancel any armed stop without closing the mount.
-pub type ServeGate: send = ArmStop(after: u64, scope: GateScope, fired: Sender[bool]) | Disarm
+/// - `Unmount`: seal this port before its next operation and return the image
+///   to its owner. Other mounts continue serving.
+pub type ServeGate: send =
+    ArmStop(after: u64, scope: GateScope, fired: Sender[bool])
+    | Disarm
+    | Unmount
 
 /// Cumulative served operation counts published by `serve_tapped_gated`.
 pub type GateCounts: send {
@@ -1466,20 +1471,14 @@ fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[
             Released(..) => true,
             _ => false,
         }
-        if stopped {
-            if !is_release {
-                let r: DirReply = match op {
-                    Write(..) => written_error(Closed),
-                    WriteAt(..) => written_error(Closed),
-                    _ => Failed(Closed),
-                }
-                let _ = answer(mut s, take call, r)
-            }
-            continue
-        }
+        let mut unmount = false
         if let Some(gate) = view op_gates {
             while let Ok(take cmd) = channel.try_receive(gate) {
                 match take cmd {
+                    Unmount => {
+                        unmount = true
+                        break
+                    },
                     ArmStop(after, scope, fired: take fired) => {
                         if let Some(take prev) = replace(mut stop_fired, None) {
                             let _ = channel.try_send(prev, false)
@@ -1497,6 +1496,20 @@ fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[
                     },
                 }
             }
+        }
+        if unmount {
+            break
+        }
+        if stopped {
+            if !is_release {
+                let r: DirReply = match op {
+                    Write(..) => written_error(Closed),
+                    WriteAt(..) => written_error(Closed),
+                    _ => Failed(Closed),
+                }
+                let _ = answer(mut s, take call, r)
+            }
+            continue
         }
         if !is_release {
             if let Some((stop_target, scope)) = stop_at {
