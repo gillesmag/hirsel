@@ -307,7 +307,14 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
         error.add_note(f"Serving children: {list(served_children(launcher))}. Catalog health: {observed}")
         raise
     # The two Store ID words immediately follow the manifest seal prefix.
-    stores = {(work / "live/MANIFEST").read_bytes()[32:48] for work in addresses}
+    stores = set()
+    for work in addresses:
+        live = work / "live"
+        slot_a = (live / "MANIFEST.a").read_bytes()[32:48]
+        slot_b = (live / "MANIFEST.b").read_bytes()[32:48]
+        if slot_a != slot_b:
+            raise RuntimeError(f"{work.name} manifest slots disagree on Store ID")
+        stores.add(slot_a)
     if len(stores) != places or any(len(store) != 16 for store in stores):
         raise RuntimeError(f"genesis did not create {places} distinct Stores")
     return addresses, digests.pop()
