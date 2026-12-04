@@ -28,7 +28,20 @@ impl Sockets {
         poller.add(record.watch_fd(&poller)?, tag, owner)?;
         record.home = home;
         record.registered = true;
+        // A Unit which never registered a socket needs no deregistration path.
+        self.retire_registrations = Some(Self::retire_registrations);
         Ok(())
+    }
+
+    fn retire_registrations(&self) {
+        for (index, slot) in self.slots.iter().enumerate() {
+            if let Some(record) = &slot.record
+                && record.registered
+            {
+                let tag = Self::registration_tag(self.shared_unit(), index, slot.generation);
+                let _ = self.unregister(record, tag, record.own_listener);
+            }
+        }
     }
 
     /// Register a socket once and publish this direction's current waiter.
