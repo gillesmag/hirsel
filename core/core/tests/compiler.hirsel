@@ -144,6 +144,7 @@ fn admission(c: Compiler) -> bool waits {
         false
     }
 }
+
 // test-native-only: host-capability: the evaluator has no native compiler input sockets
 // expect: run staged_manifest_refused(compiler) = true
 fn staged_manifest_refused(c: Compiler) -> bool waits {
@@ -151,8 +152,8 @@ fn staged_manifest_refused(c: Compiler) -> bool waits {
         fail("native compiler input pair refused")
     }
     let manifest = compiler.LibraryManifest(head: compiler.LibraryExtent(
-        root: "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
-        length: 1), closure: list.new(), history: list.new())
+        root: "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", length: 1),
+        closure: list.new(), history: list.new())
     let answer = compiler.check_library_input(c, manifest, take receiver)
     let _ = take producer
     if let Error(Rejected(_)) = answer {

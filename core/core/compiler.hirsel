@@ -153,7 +153,8 @@ fn library_input_credit(mut writer: LibraryWriter) -> Result[(), NetError] waits
 }
 
 /// Wait for manifest admission and a worker seat before reading the stage.
-pub fn start_library_input(take producer: LibraryProducer) -> Result[LibraryWriter, NetError] waits {
+pub fn start_library_input(take producer: LibraryProducer) -> Result[LibraryWriter,
+    NetError] waits {
     let LibraryProducer(socket: take socket) = take producer
     let (take input, take output) = net.split(take socket)
     let mut writer = LibraryWriter(input: take input, output: take output,
@@ -162,8 +163,8 @@ pub fn start_library_input(take producer: LibraryProducer) -> Result[LibraryWrit
     Ok(take writer)
 }
 
-fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) ->
-    Result[(), NetError] waits {
+fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) -> Result[(),
+    NetError] waits {
     list.clear(mut writer.header)
     list.put_word_le(mut writer.header, code)
     let mut sent = 0u64
@@ -171,7 +172,8 @@ fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) ->
         let n = if sent < 4 {
             host.send_pair(mut writer.output, list.slice(writer.header, sent, 4), chunk, Never)?
         } else {
-            host.send_pair(mut writer.output, b"", list.slice(chunk, sent - 4, list.len(chunk)), Never)?
+            host.send_pair(mut writer.output, b"", list.slice(chunk, sent - 4, list.len(chunk)),
+                Never)?
         }
         if n == 0 {
             return Error(Reset)
@@ -182,8 +184,7 @@ fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) ->
 }
 
 /// Send one nonempty chunk of at most 64 KiB and wait for its credit.
-pub fn write_library_chunk(mut writer: LibraryWriter, chunk: Bytes) ->
-    Result[(), NetError] waits {
+pub fn write_library_chunk(mut writer: LibraryWriter, chunk: Bytes) -> Result[(), NetError] waits {
     if list.len(chunk) == 0 || list.len(chunk) > 65536 {
         return Error(Oversize(max: 65536))
     }
@@ -492,8 +493,8 @@ pub fn check_library_input(c: Compiler, manifest: LibraryManifest, take input: L
     Result[CheckedLibrary, Refusal] waits {
     let caps = limits(c) ?=> |s| Unavailable(take s)
     let mut total = manifest.head.length
-    if total > caps.raw_bytes || total > caps.total_bytes ||
-        list.len(manifest.closure) >= caps.packages {
+    if total > caps.raw_bytes || total > caps.total_bytes || list.len(manifest.closure) >=
+        caps.packages {
         return Error(Limit(Input))
     }
     for entry in manifest.closure {
@@ -507,8 +508,8 @@ pub fn check_library_input(c: Compiler, manifest: LibraryManifest, take input: L
     if string.byte_len(manifest.head.root) != 64 {
         return Error(Rejected("invalid head digest"))
     }
-    let capacity = 16 + 80 * (1 + list.len(manifest.closure)) + metadata - 4 +
-        52 * list.len(manifest.history)
+    let capacity = 16 + 80 * (1 + list.len(manifest.closure)) + metadata - 4 + 52 * list.len(
+        manifest.history)
     let mut data: Bytes = list.with_capacity(capacity)
     put_text(mut data, manifest.head.root)
     list.put_word_le(mut data, manifest.head.length)
