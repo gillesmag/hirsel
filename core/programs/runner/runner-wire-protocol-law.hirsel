@@ -113,11 +113,15 @@ fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] wait
 }
 
 // What an offer earns: hirsel.11 selected, the neutral hirsel selected and Close 4405, or 400.
-type ProtocolAnswer: key = Current | Revision | BadRequest | FutureBookmark
+type ProtocolAnswer: key = Current | Revision | BadRequest | ResetBookmark(u64, u32, u64)
 
 fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
     offered: Bytes, answer: ProtocolAnswer, bad_call: bool) -> bool waits {
-    let current = answer == Current || answer == FutureBookmark
+    let bookmark = match answer {
+        ResetBookmark(store_hi, branch, version) => Some((store_hi, branch, version)),
+        _ => None,
+    }
+    let current = answer == Current || option.is_some(bookmark)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     if routed {
         config.site = Some(
@@ -149,16 +153,18 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     list.append(mut request, b"\r\n")
     let mut encoder = std.websocket.client_encoder(config.socket.max_frame)
     let mut hello: Bytes = list.with_capacity(28u64)
-    for _ in 0u64 .. 28u64 {
+    // Hello tag, empty wants, and the zero window precede the u32 bookmark tag.
+    for _ in 0u64 .. 24u64 {
         list.push(mut hello, 0u8)
     }
-    if answer == FutureBookmark {
-        // Same store and branch as the fixture's head, but one version ahead.
-        let _ = list.set(mut hello, 28u64, 1u8)
+    if let Some((store_hi, branch, version)) = bookmark {
+        std.codec.put_u32(mut hello, 1u32)
+        std.codec.put_u64(mut hello, store_hi)
         std.codec.put_u64(mut hello, 0u64)
-        std.codec.put_u64(mut hello, 0u64)
+        std.codec.put_u32(mut hello, branch)
+        std.codec.put_u64(mut hello, version)
+    } else {
         std.codec.put_u32(mut hello, 0u32)
-        std.codec.put_u64(mut hello, 1u64)
     }
     result.unwrap(std.websocket.encode_client(mut encoder, mut request, true, 2u8, hello, [1u8, 2u8,
         3u8, 4u8]))
@@ -191,7 +197,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let mut response: Bytes = list.with_capacity(1024u64)
     let complete = list.len(expected) + (if bad_call {
         1024u64
-    } else if answer == FutureBookmark {
+    } else if option.is_some(bookmark) {
         34u64
     } else if current {
         8u64
@@ -226,7 +232,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     if !current {
         return response == expected
     }
-    if answer == FutureBookmark {
+    if option.is_some(bookmark) {
         return time_ok && list.len(response) == complete && list.slice(response, 0u64, at) ==
             expected && list.slice(response, at, complete) ==
             b"\x82\x20\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -284,12 +290,15 @@ fn test_refuse_hirsel_10(d: Dir, tasks: Tasks, clock: Clock, random: Random, net
 @test
 fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), ()] waits {
-    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.11", FutureBookmark,
-        false) {
-        Ok(())
-    } else {
-        Error(())
+    // The head is at store (0, 0), branch 0, version 0. Check each way a bookmark can miss.
+    for bookmark in [ResetBookmark(0u64, 0u32, 1u64), ResetBookmark(0u64, 1u32, 0u64),
+        ResetBookmark(1u64, 0u32, 0u64)] {
+        if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.11", bookmark,
+            false) {
+            return Error(())
+        }
     }
+    Ok(())
 }
 
 @test
