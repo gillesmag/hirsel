@@ -617,11 +617,14 @@ fn shared_tag(unit: u32, index: usize, generation: u32) -> u64 {
     (u64::from(unit) << SHARED_UNIT_SHIFT) | tag(index, generation)
 }
 
+mod library_pipe;
+pub use library_pipe::LibraryInputSocket;
 mod terminal;
 pub use terminal::TerminalMaster;
 
 enum DescriptorKind {
     Socket,
+    LibraryReceiver(Option<library_pipe::ReceiverWatch>),
     Pipe,
     Terminal,
 }
@@ -867,7 +870,10 @@ impl Sockets {
     }
 
     pub fn pipe(&self, key: u64) -> bool {
-        !matches!(self.record(key).kind, DescriptorKind::Socket)
+        matches!(
+            self.record(key).kind,
+            DescriptorKind::Pipe | DescriptorKind::Terminal
+        )
     }
     pub fn reset(&self, key: u64) -> bool {
         self.record(key).reset
@@ -916,27 +922,6 @@ impl Sockets {
             None => tag(index, generation),
         }
     }
-
-    fn register(&mut self, key: u64) -> io::Result<()> {
-        let index = ((key >> 2) as u32) as usize;
-        if self.slots[index].record.as_ref().unwrap().registered {
-            return Ok(());
-        }
-        self.poller()?;
-        // A pool registry registers on the calling thread's slot.
-        let (home, owner) = match &self.shared {
-            Some(shared) => (shared.slots.here)().map_or((0, false), |h| (h.slot, true)),
-            None => (0, true),
-        };
-        let tag = Self::registration_tag(self.shared_unit(), index, self.slots[index].generation);
-        let (poller, _) = self.home(home);
-        let poller = poller.clone();
-        let record = self.slots[index].record.as_mut().unwrap();
-        poller.add(&record.fd, tag, owner)?;
-        record.home = home;
-        record.registered = true;
-        Ok(())
-    }
 }
 
 mod socket_send;
@@ -951,7 +936,12 @@ impl Sockets {
         let r = self.record_mut(key);
         debug_assert!(r.shared.is_none() || key & 3 != 1);
         let direction = key & 3;
-        if direction == 2 && matches!(r.kind, DescriptorKind::Socket) {
+        if direction == 2
+            && matches!(
+                r.kind,
+                DescriptorKind::Socket | DescriptorKind::LibraryReceiver(_)
+            )
+        {
             // SAFETY: the record owns the connected descriptor through final release.
             unsafe { libc::shutdown(r.fd.as_raw_fd(), libc::SHUT_WR) };
         }

@@ -10,6 +10,27 @@ pub(super) struct Edges<'a> {
 }
 
 impl Sockets {
+    pub(super) fn register(&mut self, key: u64) -> io::Result<()> {
+        let index = ((key >> 2) as u32) as usize;
+        if self.slots[index].record.as_ref().unwrap().registered {
+            return Ok(());
+        }
+        self.poller()?;
+        // A pool registry registers on the calling thread's slot.
+        let (home, owner) = match &self.shared {
+            Some(shared) => (shared.slots.here)().map_or((0, false), |h| (h.slot, true)),
+            None => (0, true),
+        };
+        let tag = Self::registration_tag(self.shared_unit(), index, self.slots[index].generation);
+        let (poller, _) = self.home(home);
+        let poller = poller.clone();
+        let record = self.slots[index].record.as_mut().unwrap();
+        poller.add(record.watch_fd(&poller)?, tag, owner)?;
+        record.home = home;
+        record.registered = true;
+        Ok(())
+    }
+
     /// Register a socket once and publish this direction's current waiter.
     /// Only the registry's holder dispatches completions, so readiness
     /// reported before the waiter is published still finds it.

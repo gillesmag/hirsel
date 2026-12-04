@@ -424,10 +424,11 @@ pub use launch_plan::{LaunchParameter, LaunchPlan, launch_rule_rows};
 mod reactor;
 pub mod ready;
 pub use reactor::{
-    FileEntry, FileRequest, Here, Poller, RESERVED_UNIT, Reactor, ReactorPlan, SEND_ZC_ENV,
-    SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SlotPollers, SocketSend, SocketTransfer, Sockets,
-    TerminalMaster, TxSlot, TxState, UdpBackend, UdpMember, UdpSettings, file_ring, imds_ttl_s,
-    reactor, slot_pollers, slot_readiness_pollers, udp_backend, udp_settings,
+    FileEntry, FileRequest, Here, LibraryInputSocket, Poller, RESERVED_UNIT, Reactor, ReactorPlan,
+    SEND_ZC_ENV, SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SlotPollers, SocketSend,
+    SocketTransfer, Sockets, TerminalMaster, TxSlot, TxState, UdpBackend, UdpMember, UdpSettings,
+    file_ring, imds_ttl_s, reactor, slot_pollers, slot_readiness_pollers, udp_backend,
+    udp_settings,
 };
 static XSTATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
