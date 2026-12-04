@@ -2,10 +2,12 @@
 //! Arenas and relative origins are extracted from hirsel-syntax; grammar nodes are new.
 
 mod derive;
+#[cfg(feature = "formatter")]
 mod format;
 mod grammar;
 mod lexer;
 mod literals;
+#[cfg(feature = "formatter")]
 mod package_format;
 mod parser;
 mod symbols;
@@ -13,11 +15,13 @@ mod token;
 pub use derive::{
     Derive, DeriveContext, GeneratedOrigin, codec_context, declaration_of, derive, derived_from,
 };
-pub use format::{format, format_verified};
+#[cfg(feature = "formatter")]
+pub use format::{FormatAnchor, Formatted, format, format_anchored, format_verified};
 pub use lexer::{LexOutput, lex};
 pub use literals::{
     FormatSpec, byte_value, character_value, cooked_into, quoted_bytes, quoted_into,
 };
+#[cfg(feature = "formatter")]
 pub use package_format::{
     FormatAction, FormatRefusal, FormatReport, format_paths, format_sources, source_inputs,
 };

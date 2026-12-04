@@ -7,7 +7,10 @@ fn formatter_wraps_at_syntax_boundaries() {
     let over = "b".repeat(47);
     for (second, call) in [
         (&fits, format!("    call({first}, {fits})")),
-        (&over, format!("    call({first},\n        {over})")),
+        (
+            &over,
+            format!("    call(\n        {first},\n        {over},\n    )"),
+        ),
     ] {
         let input = format!("fn f(){{call({first},{second})}}");
         assert_eq!(
@@ -26,13 +29,13 @@ fn formatter_wraps_at_syntax_boundaries() {
     let input = format!("fn f(){{record({literal},2)}}");
     assert_eq!(
         formatted(&input, ParseMode::Source),
-        format!("fn f() {{\n    record(\n        {literal},\n        2)\n}}\n")
+        format!("fn f() {{\n    record(\n        {literal},\n        2,\n    )\n}}\n")
     );
 
     let input = format!("pub fn f({first}: u64, {over}: u64) -> u64");
     assert_eq!(
         formatted(&input, ParseMode::Foreign),
-        format!("pub fn f({first}: u64,\n    {over}: u64) -> u64\n")
+        format!("pub fn f(\n    {first}: u64,\n    {over}: u64,\n) -> u64\n")
     );
 
     let field = "go: own[send] fn(Tasks, take JobGrant[G], take Caller, take Bytes, take Option[JobReport])";
@@ -42,7 +45,7 @@ fn formatter_wraps_at_syntax_boundaries() {
     assert_eq!(
         formatted(&input, ParseMode::Source),
         format!(
-            "type GrantedLaunch[G: send]: send {{\n    {field} ->\n        Result[Task[Outcome], Capacity]\n}}\n"
+            "type GrantedLaunch[G: send]: send {{\n    go: own[send] fn(\n        Tasks,\n        take JobGrant[G],\n        take Caller,\n        take Bytes,\n        take Option[JobReport],\n    ) -> Result[Task[Outcome], Capacity]\n}}\n"
         )
     );
 }
@@ -54,14 +57,18 @@ fn formatter_wraps_the_enclosing_argument_before_a_nested_call() {
     let input = format!("fn f(){{outer({first}, inner({second}), done())}}");
     assert_eq!(
         formatted(&input, ParseMode::Source),
-        format!("fn f() {{\n    outer({first},\n        inner({second}), done())\n}}\n")
+        format!(
+            "fn f() {{\n    outer(\n        {first},\n        inner({second}),\n        done(),\n    )\n}}\n"
+        )
     );
 
     let long = "x".repeat(94);
     let input = format!("fn f(){{outer(a, inner({long}))}}");
     assert_eq!(
         formatted(&input, ParseMode::Source),
-        format!("fn f() {{\n    outer(a, inner(\n        {long}))\n}}\n")
+        format!(
+            "fn f() {{\n    outer(\n        a,\n        inner(\n            {long},\n        ),\n    )\n}}\n"
+        )
     );
 }
 
@@ -77,26 +84,26 @@ fn formatter_spaces_list_literals_and_attaches_postfix_brackets() {
 }
 
 #[test]
-fn formatter_trailing_commas_break_lists() {
+fn formatter_canonicalizes_optional_commas() {
     for (input, expected, mode) in [
         (
             "fn f(a:u64,b:u64,){g(a,b,);g(\na,b\n)}",
-            "fn f(\n    a: u64,\n    b: u64,\n) {\n    g(\n        a,\n        b,\n    );\n    g(a, b)\n}\n",
+            "fn f(a: u64, b: u64) {\n    g(a, b);\n    g(a, b)\n}\n",
             ParseMode::Source,
         ),
         (
             "pub fn f[T,](a:fn(u64,u64,),b:Box[(T,),],)->(u64,u64,)",
-            "pub fn f[\n    T,\n](\n    a: fn(\n        u64,\n        u64,\n    ),\n    b: Box[\n        (\n            T,\n        ),\n    ],\n) -> (\n    u64,\n    u64,\n)\n",
+            "pub fn f[T](a: fn(u64, u64), b: Box[(T,)]) -> (u64, u64)\n",
             ParseMode::Signatures,
         ),
         (
             "fn f(){g(// first\n(1,2,), // pair\n// next\n[3,4,], // last\n)}",
-            "fn f() {\n    g(\n        // first\n        (\n            1,\n            2,\n        ), // pair\n        // next\n        [\n            3,\n            4,\n        ], // last\n    )\n}\n",
+            "fn f() {\n    g( // first\n        (1, 2), // pair\n        // next\n        [3, 4], // last\n    )\n}\n",
             ParseMode::Source,
         ),
         (
             "type Shape = Point(u64,u64,)\nfn f(s:Shape){match s{Point((x,y,),z,)=>g([x;2],z)}}",
-            "type Shape = Point(\n    u64,\n    u64,\n)\n\nfn f(s: Shape) {\n    match s {\n        Point(\n            (\n                x,\n                y,\n            ),\n            z,\n        ) => g([x; 2], z)\n    }\n}\n",
+            "type Shape = Point(u64, u64)\n\nfn f(s: Shape) {\n    match s {\n        Point((x, y), z) => g([x; 2], z)\n    }\n}\n",
             ParseMode::Source,
         ),
     ] {
@@ -190,7 +197,7 @@ fn formatter_breaks_variant_lists_at_every_variant() {
         ),
         (
             format!("type T = Short | Long({long}: u64, second: u64)"),
-            format!("type T =\n    Short\n    | Long({long}: u64,\n        second: u64)\n"),
+            format!("type T =\n    Short\n    | Long(\n        {long}: u64,\n        second: u64,\n    )\n"),
         ),
     ] {
         assert_eq!(formatted(&input, ParseMode::Source), expected, "{input}");
@@ -254,4 +261,61 @@ fn bound_is_contextual_in_primary_expressions() {
          fn repeat() -> Action { bound(1) }",
         ParseMode::Source,
     );
+}
+
+#[test]
+fn formatter_hugs_an_expanded_sole_argument() {
+    let labels = "name: \"code/tests\", outcome: Fail, label: \"failed\", note: \"verified fail with the submitted executable\"";
+    let input = format!("fn test() {{ if true {{ if false {{ Ok(CheckResult({labels}),) }} }} }}");
+    assert_eq!(
+        formatted(&input, ParseMode::Source),
+        "fn test() {\n    if true {\n        if false {\n            Ok(CheckResult(\n                name: \"code/tests\",\n                outcome: Fail,\n                label: \"failed\",\n                note: \"verified fail with the submitted executable\",\n            ))\n        }\n    }\n}\n"
+    );
+
+    let wrapper = "w".repeat(89);
+    let input = format!("fn test() {{ {wrapper}(CheckResult({labels})) }}");
+    let output = formatted(&input, ParseMode::Source);
+    assert!(output.contains(&format!("    {wrapper}(\n        CheckResult(\n")));
+    assert!(output.ends_with("        ),\n    )\n}\n"));
+}
+
+#[test]
+fn formatter_keeps_doc_gaps_and_line_suffixes() {
+    let source = "/// detached\r\n\r\n\r\n@compact(u32)\r\ntype T { /// opener\r\n/// attached\r\nfirst: u64,\r\n\r\n/// detached field\r\n\r\nsecond: u64 }";
+    assert_eq!(
+        formatted(source, ParseMode::Source),
+        "/// detached\n\n@compact(u32)\ntype T { /// opener\n    /// attached\n    first: u64,\n\n    /// detached field\n\n    second: u64\n}\n"
+    );
+    let result = formatted(
+        "fn f(){ match x { A if f()? => -1, // suffix\n\n-2 => 3 } }",
+        ParseMode::Source,
+    );
+    assert!(result.contains("A if f()? => -1, // suffix\n\n        -2 => 3"));
+    let result = formatted(
+        "fn f(){ call(label: // value\n result, [// opener\n]) }",
+        ParseMode::Source,
+    );
+    assert!(
+        result.contains("label: // value\n            result,\n        [ // opener\n        ],")
+    );
+}
+
+#[test]
+fn formatter_anchors_verbatim_bytes_around_generated_whitespace_and_commas() {
+    let source = "// 🚲\r\nfn f(){f(\"{ 123 }\",\"🚲\",)}";
+    let parsed = parse(source, ParseMode::Source);
+    let formatted = format_anchored(&parsed).unwrap();
+    let mut previous_source = 0;
+    let mut previous_output = 0;
+    for anchor in &formatted.anchors {
+        assert!(anchor.source.start >= previous_source);
+        assert!(anchor.output.start >= previous_output);
+        assert_eq!(
+            &source[anchor.source.start as usize..anchor.source.end as usize],
+            &formatted.text[anchor.output.clone()]
+        );
+        previous_source = anchor.source.end;
+        previous_output = anchor.output.end;
+    }
+    assert!(formatted.text.contains("f(\"{ 123 }\", \"🚲\")"));
 }

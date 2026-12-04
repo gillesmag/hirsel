@@ -72,10 +72,9 @@ fn formatter_canonical_blocks_lists_and_attributes() {
 
 #[test]
 fn formatter_editor_readiness() {
-    use crate::format::take_role_slots_initialized;
     use std::fmt::Write;
 
-    let work = [4_000, 16_000].map(|items| {
+    for items in [4_000, 16_000] {
         let mut source = String::new();
         for i in 0..items {
             writeln!(source, "fn f{i}() {{}}\n").unwrap();
@@ -85,21 +84,18 @@ fn formatter_editor_readiness() {
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         assert_eq!(parsed.syntax.items().count(), items);
 
-        take_role_slots_initialized();
-        assert_eq!(format(&parsed).as_deref(), Some(source.as_str()));
-        let tokens = parsed.syntax.tree.tokens.len();
-        let slots = take_role_slots_initialized();
-        eprintln!(
-            "{items} items, {} bytes, {tokens} tokens, {slots} role slots",
-            source.len()
-        );
-        (items, tokens, slots)
-    });
-    for (items, tokens, slots) in work {
-        assert!(
-            slots <= tokens,
-            "{items} items initialized {slots} role slots for {tokens} tokens"
-        );
+        let result = format_anchored(&parsed).unwrap();
+        assert_eq!(result.text, source);
+        assert_eq!(result.anchors.len() + 1, parsed.syntax.tree.tokens.len());
+        let mut previous = 0;
+        for anchor in result.anchors {
+            assert!(anchor.output.start >= previous);
+            assert_eq!(
+                anchor.output,
+                anchor.source.start as usize..anchor.source.end as usize
+            );
+            previous = anchor.output.end;
+        }
     }
 
     assert_eq!(
@@ -109,7 +105,7 @@ fn formatter_editor_readiness() {
         ),
         concat!(
             "fn f() {\n    let a = [1, 2];\n    a[0]\n}\n\n",
-            "/// g\nfn g() {\n    f(\n        [\n            // open\n",
+            "/// g\nfn g() {\n    f(\n        [ // open\n",
             "            3, // entry\n        ], // close\n    )\n}\n// tail\n",
         ),
     );
@@ -154,7 +150,7 @@ fn formatter_preserves_comments_and_literal_bytes() {
     let text = "// header\n/// doc\nfn f(){// before\nlet x=r##\"a \"#  b\"##; // trailing\n// alone\nx + 1}\n// end";
     assert_eq!(
         formatted(text, ParseMode::Source),
-        "// header\n/// doc\nfn f() {\n    // before\n    let x = r##\"a \"#  b\"##; // trailing\n    // alone\n    x + 1\n}\n// end\n"
+        "// header\n/// doc\nfn f() { // before\n    let x = r##\"a \"#  b\"##; // trailing\n    // alone\n    x + 1\n}\n// end\n"
     );
     assert_eq!(
         formatted("fn f() { a // continues\n + b }", ParseMode::Source),

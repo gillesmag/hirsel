@@ -185,12 +185,20 @@ A `///` run documents the declaration, including its leading attributes, or
 schema field immediately after it. An ordinary comment or blank line breaks
 attachment. The formatter preserves blank lines that detach a documentation run.
 
-A trailing comma in a parenthesized or bracketed list puts each entry on its own
-line, indented one level from the surrounding block or list. The closing
-delimiter returns to the surrounding indentation. This applies to arguments,
-parameters, generic parameters, type arguments, array literals, tuples, and
-constructor payloads and patterns. Lists without a trailing comma stay inline
-where their contents allow it. The formatter keeps the commas as written.
+The formatter tries to fit argument lists, parameters, generic parameters,
+type arguments, array literals, tuples, and constructor payloads and patterns
+on one line, including their closing delimiters and following tokens. Its
+target is 100 Unicode scalars per line. Comments and blank lines can require a
+break even when the tokens fit. Expanded lists put each entry on its own line,
+indented four spaces, and align the closing delimiter with the surrounding
+indentation. A sole positional argument can share its opening and closing line
+with the wrapper when it expands inside its own delimiters.
+
+The formatter removes optional trailing commas on a single line and after a
+sole argument sharing its delimiters with the wrapper. In a vertical
+comma-separated list it writes one final comma where the grammar permits it.
+Singleton tuple commas, statement-final semicolons and brace-entry separators
+keep their original spelling.
 
 ```hirsel
 fn total(a: u64, b: u64) -> u64 {
