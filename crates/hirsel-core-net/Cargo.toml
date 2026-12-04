@@ -26,6 +26,10 @@ zeroize = "=1.9.2"
 rustls = { version = "=0.23.46", default-features = false, features = ["std"] }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+# HSE1 uses EVP_HPKE, which is outside the universal bindings.
+aws-lc-sys = "=0.47.0"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 io-uring = { version = "=0.7.16", default-features = false }
 
