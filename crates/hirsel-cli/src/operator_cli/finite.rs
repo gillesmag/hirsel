@@ -5,7 +5,7 @@ use hirsel_cli_args::{self as cli, HelpOption, OpGetOption, ParseError, Request}
 use hirsel_core_ids::hex;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::fmt::Display;
+use std::fmt::{Display, Write};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Exit {
@@ -252,44 +252,173 @@ impl<'a> Envelope<'a> {
     fn render_output(&self, machine: bool, usage_error: bool) -> i32 {
         if machine {
             println!("{}", serde_json::to_string(self).unwrap());
-        } else if let Some(error) = &self.error {
-            eprintln!("hirsel: {}: {}", error.code, error.detail);
+            return self.exit;
+        }
+        if let Some(error) = &self.error {
+            if !matches!(error.exit, Exit::NeedsFlag) {
+                eprintln!("hirsel: {}: {}", error.code, error.detail);
+            }
             if usage_error {
                 return self.exit;
             }
+        }
+        print!("{}", self.human());
+        self.exit
+    }
+
+    fn human(&self) -> String {
+        let mut out = String::new();
+        let kind = self.outcome["kind"].as_str().unwrap_or("Unknown");
+        let effect = self.outcome["effect"].as_str().unwrap_or("unknown");
+        writeln!(
+            out,
+            "{} {kind} (effect {effect}, exit {})",
+            self.command, self.exit
+        )
+        .unwrap();
+        if self.outcome["phase"] != self.result["phase"] {
+            write_field(&mut out, "phase", &self.outcome["phase"]);
+        }
+        write_field(&mut out, "target", &self.target);
+        write_field(&mut out, "operation", &self.operation);
+        if let Some(error) = &self.error {
+            if matches!(error.exit, Exit::NeedsFlag) {
+                writeln!(out, "consent {}", terminal_text(&error.detail)).unwrap();
+            }
             if let Some(field) = error.field {
-                eprintln!("field {field}");
+                writeln!(out, "field {field}").unwrap();
             }
-            eprintln!(
-                "{} (exit {})  {}\nretry {}",
-                self.command, self.exit, self.outcome, error.retry
-            );
-            if !self.target.is_null() {
-                eprintln!("target {}", self.target);
-            }
-            if !self.result.is_null() {
-                eprintln!("{}", serde_json::to_string_pretty(&self.result).unwrap());
-            }
-            if !self.operation.is_null() {
-                eprintln!("operation {}", self.operation);
-            }
-            for action in &self.next {
-                eprintln!("next {action}");
-            }
-        } else {
-            println!("{} (exit {})  {}", self.command, self.exit, self.outcome);
-            if !self.target.is_null() {
-                println!("target {}\noperation {}", self.target, self.operation);
-            }
-            println!("{}", serde_json::to_string_pretty(&self.result).unwrap());
-            for line in &self.text {
-                println!("{line}");
-            }
-            for action in &self.next {
-                println!("next {action}");
+            if error.retry != "none" {
+                writeln!(out, "retry {}", error.retry).unwrap();
             }
         }
-        self.exit
+        if self.result["action"].is_string() && self.result["plan_digest"].is_string() {
+            write_package_plan(&mut out, &self.result["plan"]);
+            for key in ["committed", "pending", "plan_digest"] {
+                write_field(&mut out, key, &self.result[key]);
+            }
+        } else if let Some(fields) = self.result.as_object() {
+            for (name, value) in fields {
+                write_field(&mut out, name, value);
+            }
+        } else {
+            write_field(&mut out, "result", &self.result);
+        }
+        for line in &self.text {
+            writeln!(out, "{line}").unwrap();
+        }
+        for action in &self.next {
+            if let Some(command) = action["command"].as_str() {
+                writeln!(out, "next {}", terminal_text(command)).unwrap();
+            } else if let (Some(method), Some(operation)) =
+                (action["method"].as_str(), action["operation"].as_str())
+            {
+                if operation == "@RECEIPT.json" {
+                    writeln!(out, "Save the plan with --plan --json before deciding.").unwrap();
+                }
+                writeln!(
+                    out,
+                    "next hirsel {} {}",
+                    terminal_text(method),
+                    terminal_text(operation)
+                )
+                .unwrap();
+            } else {
+                write_field(&mut out, "next", action);
+            }
+        }
+        out
+    }
+}
+
+fn terminal_text(value: &str) -> String {
+    if value.chars().any(char::is_control) {
+        format!("{value:?}")
+    } else {
+        value.to_owned()
+    }
+}
+
+fn leaf(value: &Value) -> Option<String> {
+    match value {
+        Value::String(value) => Some(terminal_text(value)),
+        Value::Bool(value) => Some(value.to_string()),
+        Value::Number(value) => Some(value.to_string()),
+        Value::Array(values) if !values.is_empty() => {
+            let parts = values.iter().map(leaf).collect::<Option<Vec<_>>>()?;
+            Some(parts.join(", "))
+        }
+        _ => None,
+    }
+}
+
+fn row_text(value: &Value) -> String {
+    value.as_object().map_or_else(
+        || leaf(value).unwrap_or_default(),
+        |fields| {
+            fields
+                .iter()
+                .filter_map(|(name, value)| {
+                    let part = match value {
+                        Value::Object(_) => value.get("id").and_then(leaf),
+                        Value::Array(rows) if rows.iter().any(Value::is_object) => {
+                            Some(format!("{} rows", rows.len()))
+                        }
+                        _ => leaf(value),
+                    }?;
+                    Some(format!("{} {part}", terminal_text(name)))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    )
+}
+
+fn write_field(out: &mut String, name: &str, value: &Value) {
+    if let Some(display) = leaf(value).or_else(|| {
+        value
+            .is_object()
+            .then(|| row_text(value))
+            .filter(|s| !s.is_empty())
+    }) {
+        writeln!(out, "{} {display}", terminal_text(name)).unwrap();
+    } else if let Some(rows) = value.as_array().filter(|rows| !rows.is_empty()) {
+        writeln!(out, "{} ({} rows)", terminal_text(name), rows.len()).unwrap();
+        for row in rows {
+            let display = row_text(row);
+            if !display.is_empty() {
+                writeln!(out, "  {display}").unwrap();
+            }
+        }
+    }
+}
+
+fn write_package_plan(out: &mut String, plan: &Value) {
+    if let Some(packages) = plan["exports"].as_object() {
+        for (package, exports) in packages {
+            let Some(changes) = exports.as_object().filter(|changes| !changes.is_empty()) else {
+                continue;
+            };
+            writeln!(out, "{} exports", terminal_text(package)).unwrap();
+            for (path, change) in changes {
+                for (field, sign) in [("before", '-'), ("after", '+')] {
+                    if let Some(signature) = leaf(&change[field]) {
+                        writeln!(out, "  {sign} {}  {signature}", terminal_text(path)).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(packages) = plan["authority"].as_object() {
+        for (package, authority) in packages {
+            let after = leaf(&authority["after"]).unwrap_or_else(|| "unknown".into());
+            let before = leaf(&authority["before"]);
+            let verdict = match before {
+                Some(before) if before != after => format!("{before} -> {after}"),
+                _ => after,
+            };
+            writeln!(out, "{} authority {verdict}", terminal_text(package)).unwrap();
+        }
     }
 }
 
@@ -561,3 +690,7 @@ pub(crate) fn tape_export(req: Request<cli::TapeOption>) -> i32 {
     }
     env.render(json)
 }
+
+#[cfg(test)]
+#[path = "finite_render_tests.rs"]
+mod render_tests;

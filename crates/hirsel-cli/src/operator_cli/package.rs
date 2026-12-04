@@ -210,16 +210,6 @@ impl<'a> EditReceipt<'a> {
         {
             println!("{summary}");
         }
-        if !self.json
-            && let Some(plan) = self
-                .envelope
-                .result
-                .get_mut("plan")
-                .and_then(Value::as_object_mut)
-        {
-            // The human plan already printed the member delta with binding paths.
-            plan.remove("graph_delta");
-        }
         self.envelope.render(self.json)
     }
 }
