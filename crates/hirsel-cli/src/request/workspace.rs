@@ -4,7 +4,7 @@
 //! its own capture ([`hirsel_guard::output`]), which prints in member order.
 use super::*;
 use hirsel_pkg::{package_dir::MANIFEST, package_manifest::Manifest};
-use std::io::Write;
+use std::{collections::BTreeMap, io::Write};
 
 /// A member's thread stack: twice the 8 MiB a lone request's main thread
 /// usually has, for the same check and walk.
@@ -143,7 +143,17 @@ fn run_manifest(
         .chain(workspace.members)
         .collect();
     let test_mode = invocation.command.name == "test";
-    if test_mode && !has_ad_hoc_test_root_limit(&invocation) {
+    let exact = if test_mode {
+        exact_members(&root, &invocation)?
+    } else {
+        BTreeMap::new()
+    };
+    if !exact.is_empty() {
+        members.retain(|member| exact.contains_key(&Path::new(&root).join(member).join(MANIFEST)));
+        if members.len() != exact.len() {
+            return Err("workspace membership changed while selecting tests".into());
+        }
+    } else if test_mode && !has_ad_hoc_test_root_limit(&invocation) {
         members.retain(|member| member_has_tests(&root, member, package.as_ref()));
     }
     if members.is_empty() {
@@ -185,7 +195,11 @@ fn run_manifest(
                 ));
                 sets.fit(retain);
             }
-            let (code, session, printed) = run_member(compiler, &invocation, &root, member);
+            let selectors = exact
+                .get(&Path::new(&root).join(member).join(MANIFEST))
+                .map(Vec::as_slice);
+            let (code, session, printed) =
+                run_member(compiler, &invocation, &root, member, selectors);
             // A test session stays on the thread that built it.
             let _turn = turn.wait(k);
             let mut stdout = std::io::stdout().lock();
@@ -203,7 +217,7 @@ fn run_manifest(
                     {
                         let (retry_code, retry_session, retry_printed) =
                             super::launch::with_damaged_body_repair(|| {
-                                run_member(compiler, &invocation, &root, member)
+                                run_member(compiler, &invocation, &root, member, selectors)
                             });
                         let mut stdout = std::io::stdout().lock();
                         stdout.write_all(&retry_printed.out)?;
@@ -253,6 +267,45 @@ fn run_manifest(
     conclude(Outcome::Exit(code))
 }
 
+/// Route exact paths by the owning workspace package. Each member still resolves
+/// its own paths and applies the request's package and test admission rules.
+fn exact_members<'a>(
+    root: &str,
+    invocation: &'a Request<Opt>,
+) -> Result<BTreeMap<PathBuf, Vec<&'a str>>, Box<dyn std::error::Error>> {
+    let mut selectors = invocation
+        .options
+        .iter()
+        .filter_map(|option| match option {
+            Opt::TestExact(path) => Some(path.as_str()),
+            _ => None,
+        })
+        .peekable();
+    if selectors.peek().is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let workspace = hirsel_pkg::package_workspace::Workspace::discover_for(Path::new(root), false)?
+        .ok_or("--workspace needs a workspace root")?;
+    let manifests: BTreeMap<_, _> = workspace
+        .members
+        .into_iter()
+        .map(|(id, member)| (id.compiler_id(), member.manifest_path))
+        .collect();
+    let mut exact: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for written in selectors {
+        let path = crate::definition_path::parse(written)
+            .ok_or_else(|| crate::definition_path::refusal(written, []))?;
+        let manifest = manifests.get(&path.0.package).ok_or_else(|| {
+            format!(
+                "--exact {written:?}: package {}@{} is outside the workspace",
+                path.0.package.name, path.0.package.version
+            )
+        })?;
+        exact.entry(manifest.clone()).or_default().push(written);
+    }
+    Ok(exact)
+}
+
 fn has_ad_hoc_test_root_limit(invocation: &Request<Opt>) -> bool {
     invocation.options.iter().any(|option| {
         matches!(option, Opt::Setting(setting) if setting.split_once('=').is_some_and(|(key, _)| key == "tests.root_limit"))
@@ -296,16 +349,22 @@ fn run_member(
     invocation: &Request<Opt>,
     root: &str,
     member: &str,
+    selectors: Option<&[&str]>,
 ) -> (
     i32,
     Option<Box<hirsel_test_runner::test_run::TestSession>>,
     hirsel_guard::output::Captured,
 ) {
     let directory = format!("{root}/{member}");
+    let member_option = |option: &Opt| match option {
+        Opt::Workspace => false,
+        Opt::TestExact(path) => selectors.is_none_or(|selected| selected.contains(&path.as_str())),
+        _ => true,
+    };
     let mut options: Vec<Opt> = invocation
         .options
         .iter()
-        .filter(|option| **option != Opt::Workspace)
+        .filter(|option| member_option(option))
         .cloned()
         .collect();
     if invocation.command.name == "build" {
@@ -315,7 +374,7 @@ fn run_member(
     let typed: Vec<_> = invocation
         .typed
         .iter()
-        .filter(|(option, _)| *option != Opt::Workspace)
+        .filter(|(option, _)| member_option(option))
         .cloned()
         .collect();
     let (ran, printed) =
@@ -342,6 +401,10 @@ fn run_member(
     let (code, session) = ran.unwrap_or((101, None));
     (code, session, printed)
 }
+
+#[cfg(test)]
+#[path = "workspace/selector_tests.rs"]
+mod selector_tests;
 
 #[cfg(test)]
 mod tests {

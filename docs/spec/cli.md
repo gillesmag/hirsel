@@ -781,7 +781,7 @@ Its outcome kind is `Published` with effect `committed`, and its `result` is
 
 `hirsel check --workspace [DIR]`, `hirsel build --workspace [DIR]` and
 `hirsel test --workspace [DIR]` run the
-request for every member of the workspace whose root manifest is in DIR, the
+request across the workspace whose root manifest is in DIR, the
 current directory by default, in one compiler session. A DIR without a
 workspace record is refused. The members are the root's `members` in the
 order listed, after the root itself when its manifest also has a package
@@ -795,6 +795,14 @@ number of jobs. The members share the session's exact derivations, so the
 parse, resolution and materialized instances of a package that several
 members supply are made once, and their check, instance walk, code generation
 and link run on the `HIRSEL_JOBS` threads at once.
+
+`hirsel test --workspace --exact DEFINITION` routes each fully qualified definition to
+its workspace member by package name and major version. Repeat `--exact` to select tests
+in one or several members. Repeating a definition selects it once. Members with no
+requested definition are skipped. The command refuses malformed paths, unknown definitions,
+and definitions outside the workspace. `--locked` checks the same workspace lock as a
+package-directory invocation. `--filter` applies to each member and cannot be combined
+with `--exact`. To select one package, pass its directory to `hirsel test`.
 
 The command prints each member's standard output after a line `== MEMBER`,
 and its standard error, in member order. `test` runs each member's tests
