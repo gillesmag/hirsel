@@ -807,7 +807,8 @@ pattern of a `match` arm, an `if let` or a `while let`, a name may be marked `ta
 (`Some(take s)`) or `mut` (`File(mut f)`); `mut x` names the matched place of a writable
 scrutinee rather than binding a value (OWN-15). A `mut` binding that is an arm's whole
 pattern, or that is in a `let`, `let .. else` or `for` pattern, is refused here, at the
-binding.
+binding. A `take mut x` binding makes `x` a writable local owner in a `match` arm,
+an `if let`, a `while let` or a `?=>` mapper arm.
 
 An or-pattern `P1 | P2` tests alternatives from left to right against the same value.
 Its coverage is the union of their coverage. Each alternative must match the scrutinee

@@ -116,3 +116,13 @@ fn sequential(mut s: String) {
     }
     let _ = string.byte_len(v)
 }
+
+fn owning_arm(take payload: Option[String]) -> u64 {
+    match payload {
+        Some(take mut owned) => {
+            let line = lend(mut owned)
+            string.byte_len(line)
+        },
+        None => 0,
+    }
+}

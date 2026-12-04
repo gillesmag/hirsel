@@ -228,7 +228,10 @@ impl<'a> FixContext<'a> {
                     });
                 }
             }
-            NodeKind::BindPattern | NodeKind::TakePattern | NodeKind::MutPattern
+            NodeKind::BindPattern
+            | NodeKind::TakePattern
+            | NodeKind::TakeMutPattern
+            | NodeKind::MutPattern
                 if self.slice(self.node_span(node)) == Some(name) =>
             {
                 return Some(BindingKind::Other);
@@ -523,6 +526,7 @@ impl<'a> FixContext<'a> {
             | NodeKind::BytesParameter
             | NodeKind::StepsParameter
             | NodeKind::TakePattern
+            | NodeKind::TakeMutPattern
             | NodeKind::MutPattern => {
                 if let Some(name) = self.node_token_text(node) {
                     out.insert(name);

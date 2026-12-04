@@ -55,7 +55,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.binder_at.get(&(s.start, s.end)).copied().or_else(|| {
             if matches!(
                 self.kind(n),
-                NodeKind::BindPattern | NodeKind::MutPattern | NodeKind::TakePattern
+                NodeKind::BindPattern
+                    | NodeKind::MutPattern
+                    | NodeKind::TakePattern
+                    | NodeKind::TakeMutPattern
             ) && let Target::Binder(b) = self.resolved(n)?.target
             {
                 Some(b)

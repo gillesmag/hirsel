@@ -1,0 +1,112 @@
+// expect: accept
+// expect: run guarded(true) = 7 trace 7
+// expect: run guarded(false) = 1 trace 1
+// expect: run nested(true) = 52 trace 3,2,5
+// expect: run nested(false) = 25 trace 3,1,5
+// expect: run replace_owner() = 9 trace 4,9
+// expect: run in_loop() = 15 trace 7,8
+// expect: run mapped(true) = 7 trace 7
+// expect: run mapped(false) = 1
+// expect: run whole() = 7 trace 7
+resource type Mark {
+    id: u64,
+} drop(m) {
+    let _ = m.id
+}
+
+fn mark(id: u64) -> Mark {
+    result.unwrap(Mark(id: id))
+}
+
+fn optional(id: u64) -> Option[Mark] {
+    Some(mark(id))
+}
+
+fn set(mut m: Mark, id: u64) {
+    m.id = id
+}
+
+fn guarded(hit: bool) -> u64 {
+    match optional(1) {
+        Some(take mut m) if hit && m.id == 1 => {
+            set(mut m, 7)
+            return m.id
+        },
+        Some(m) => m.id,
+        None => 0,
+    }
+}
+
+fn nested(first: bool) -> u64 {
+    let pair = ((first, mark(1), mark(2)), mark(3))
+    match pair {
+        ((true, take mut m, take peer), _) | ((false, take peer, take mut m), _) => {
+            m.id = 5
+            if first {
+                m.id * 10 + peer.id
+            } else {
+                peer.id * 20 + m.id
+            }
+        },
+    }
+}
+
+fn replace_owner() -> u64 {
+    if let Some(take mut m) = optional(4) && m.id == 4 {
+        let old = replace(mut m, mark(9))
+        drop(take old)
+        m.id
+    } else {
+        0
+    }
+}
+
+fn next(i: u64) -> Option[Mark] {
+    if i < 2 {
+        optional(i)
+    } else {
+        None
+    }
+}
+
+fn in_loop() -> u64 {
+    let mut i = 0u64
+    let mut sum = 0u64
+    while let Some(take mut m) = next(i) {
+        m.id += 7
+        sum += m.id
+        i += 1
+    }
+    sum
+}
+
+fn failing(bad: bool) -> Result[u64, (Mark, u64)] {
+    if bad {
+        Error((mark(1), 7))
+    } else {
+        Ok(1)
+    }
+}
+
+fn map_error(bad: bool) -> Result[u64, u64] {
+    Ok(failing(bad) ?=> |(take mut m, n)| {
+        m.id = n
+        m.id
+    })
+}
+
+fn mapped(bad: bool) -> u64 {
+    match map_error(bad) {
+        Ok(n) => n,
+        Error(n) => n,
+    }
+}
+
+fn whole() -> u64 {
+    match mark(1) {
+        take mut m => {
+            m.id = 7
+            m.id
+        },
+    }
+}

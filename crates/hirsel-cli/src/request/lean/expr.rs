@@ -547,7 +547,9 @@ impl<'a, 'm> Fx<'a, 'm> {
         match s.kind(n) {
             K::OrPattern => self.pattern_names(s.kids(n)[0], names),
             K::BindPattern if matches!(self.m.ctors.get(s.tok(n)), Some((_, Some(0), _))) => {}
-            K::BindPattern | K::TakePattern | K::MutPattern => names.push(mangle(s.tok(n))),
+            K::BindPattern | K::TakePattern | K::TakeMutPattern | K::MutPattern => {
+                names.push(mangle(s.tok(n)))
+            }
             _ => {
                 for &child in s.kids(n) {
                     self.pattern_names(child, names);
@@ -583,7 +585,7 @@ impl<'a, 'm> Fx<'a, 'm> {
                     .collect::<R<Vec<_>>>()?;
                 format!("({})", parts.join(", "))
             }
-            K::BindPattern | K::TakePattern | K::MutPattern => {
+            K::BindPattern | K::TakePattern | K::TakeMutPattern | K::MutPattern => {
                 let name = s.tok(n);
                 match self.m.ctors.get(name) {
                     Some((lean, Some(0), _)) if s.kind(n) == K::BindPattern => lean.clone(),

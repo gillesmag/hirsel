@@ -326,7 +326,7 @@ closure-param = [ "take" | "mut" | "bytes" ], name, [ ":", type ] ;
 
 (* patterns *)
 pattern     = pattern-atom, { "|", pattern-atom } ;
-pattern-atom = "_" | [ "take" | "mut" ], name | scalar, [ "..=", scalar ]
+pattern-atom = "_" | [ "take", [ "mut" ] ], name | "mut", name | scalar, [ "..=", scalar ]
             | "(", ")" | "(", pattern, ",", list(pattern), ")"
             | "(", pattern-atom, "|", pattern-atom, { "|", pattern-atom }, ")"
             | type-path, "(", { pattern-field, "," }, [ pattern-field | "..", [ "," ] ], ")"

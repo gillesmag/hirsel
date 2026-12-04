@@ -58,3 +58,11 @@ fn formatter_preserves_tokens_and_ast_across_the_live_source_corpus() {
     assert!(count > 0);
     eprintln!("{count} source files preserve tokens, AST shape and canonical idempotence");
 }
+
+#[test]
+fn formatter_keeps_take_mut_inside_mapper_pipes() {
+    assert_eq!(
+        formatted("fn f(){ a?=>|Ok( take  mut x)| g(x) }", ParseMode::Source,),
+        "fn f() {\n    a ?=> |Ok(take mut x)| g(x)\n}\n"
+    );
+}

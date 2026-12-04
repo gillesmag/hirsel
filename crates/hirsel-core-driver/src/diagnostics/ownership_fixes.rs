@@ -562,7 +562,7 @@ impl<'a> FixContext<'a> {
                     out.insert(name);
                 }
             }
-            NodeKind::TakePattern | NodeKind::MutPattern => {
+            NodeKind::TakePattern | NodeKind::TakeMutPattern | NodeKind::MutPattern => {
                 if let Some(name) = self.node_token_text(node) {
                     out.insert(name);
                 }

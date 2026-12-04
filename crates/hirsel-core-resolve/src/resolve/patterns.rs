@@ -38,7 +38,7 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
                     self.pattern_binding(n, t, pending);
                 }
             }
-            NodeKind::TakePattern | NodeKind::MutPattern => {
+            NodeKind::TakePattern | NodeKind::TakeMutPattern | NodeKind::MutPattern => {
                 self.pattern_binding(n, token.unwrap(), pending)
             }
             NodeKind::ConstructorPattern => {

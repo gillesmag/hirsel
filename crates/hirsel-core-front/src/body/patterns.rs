@@ -19,7 +19,9 @@ use subjects::SubjectUse;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     View,
-    Take,
+    Take {
+        writable: bool,
+    },
     Mut,
     /// A `take` or `mut` binding already refused: it binds an error.
     Refused,
@@ -62,7 +64,7 @@ pub(super) struct Patterns {
     pub(super) guard: bool,
     in_alternative: bool,
     rebind: bool,
-    /// A guarded arm's first binding: `mut` names bind as views until the guard holds.
+    /// A guarded arm binds views and copies until the guard holds.
     guarding: bool,
     /// The freeze records the current scrutinee's selection made; a loan subsumes them.
     selection: (usize, usize),
@@ -174,11 +176,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.alternative_pattern(n, ty, fields)
             }
             NodeKind::Wildcard => self.pat_push(n, declared, Head::Any, PoolRange::EMPTY),
-            NodeKind::BindPattern | NodeKind::TakePattern | NodeKind::MutPattern
+            NodeKind::BindPattern
+            | NodeKind::TakePattern
+            | NodeKind::TakeMutPattern
+            | NodeKind::MutPattern
                 if self.binder(n).is_some() =>
             {
                 let mode = match self.kind(n) {
-                    NodeKind::TakePattern => Mode::Take,
+                    NodeKind::TakePattern => Mode::Take { writable: false },
+                    NodeKind::TakeMutPattern => Mode::Take { writable: true },
                     NodeKind::MutPattern => Mode::Mut,
                     _ => Mode::View,
                 };
@@ -189,7 +195,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     PoolRange::EMPTY,
                 )
             }
-            NodeKind::TakePattern | NodeKind::MutPattern => self.refused_pattern(n),
+            NodeKind::TakePattern | NodeKind::TakeMutPattern | NodeKind::MutPattern => {
+                self.refused_pattern(n)
+            }
             NodeKind::UnitPattern if ty == UNIT || ty == ERROR => {
                 self.pat_push(n, ty, Head::Product(None), PoolRange::EMPTY)
             }
@@ -563,17 +571,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })
     }
 
-    fn pattern_takes(&self, id: u32) -> bool {
-        if id == 0 {
-            return false;
-        }
-        if matches!(self.pat_head(id), Head::Bind(_, Mode::Take)) {
-            return true;
-        }
-        let fields = self.pat_fields(id);
-        (0..fields.len)
-            .any(|i| self.pattern_takes(self.patterns.fields[(fields.start + i) as usize]))
-    }
     /// The site of the first `mut` binding of pattern `id` and of its first `take`.
     fn pattern_marks(&self, id: u32, lend: &mut Option<NodeId>, take: &mut Option<NodeId>) {
         if id == 0 {
@@ -581,7 +578,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         match self.pat_head(id) {
             Head::Bind(_, Mode::Mut) => *lend = lend.or(Some(self.pat(id).site)),
-            Head::Bind(_, Mode::Take) => *take = take.or(Some(self.pat(id).site)),
+            Head::Bind(_, Mode::Take { .. }) => *take = take.or(Some(self.pat(id).site)),
             _ => {}
         }
         let fields = self.pat_fields(id);
@@ -763,7 +760,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             Head::Bind(b, Mode::Refused) => self.error_binding(b, pat.site),
             Head::Bind(b, mode) => {
-                let take = mode == Mode::Take;
+                let take = matches!(mode, Mode::Take { .. });
                 if take && subject.viewed {
                     if self.vars[b as usize].is_none_or(|v| v.ty != ERROR) {
                         self.refuse("OWN-15", pat.site, "a pattern cannot take through a view");
@@ -798,7 +795,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                     _ => subject.value,
                 };
-                let (binding, origin) = if mutable {
+                let writable_take =
+                    matches!(mode, Mode::Take { writable: true }) && !self.patterns.guarding;
+                if writable_take && subject.owned && subject.place.is_none() {
+                    self.consume(subject.value, pat.site);
+                }
+                let (binding, origin) = if mutable || writable_take {
                     (
                         Binding::Slot(self.slot(ty, value, pat.site)),
                         Origin::LetMut,
@@ -946,21 +948,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.vars[b as usize].as_mut().unwrap().lent =
             PoolRange::push(&mut self.patterns.loans, [(at.place, allowed)]);
     }
-    /// The payload transfer of an owned destructure (OWN-14, OWN-15, T3.7): the bound
-    /// parts are owners now, so the source is consumed whole and the omitted fields
-    /// are dropped in declaration order.
-    fn chosen_pattern(&mut self, id: u32, mut subject: Subject, n: NodeId) -> Subject {
-        if self.pattern_takes(id) && !subject.owned {
-            if !subject.viewed
-                && let Some(at) = subject.place
-            {
-                self.use_place(at, Use::Take, n);
-                subject.owned = true;
-            }
-        }
-        subject
-    }
-
     pub(super) fn for_pattern(
         &mut self,
         pat: NodeId,
@@ -971,6 +958,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) {
         let id = self.pattern(pat, ty);
         self.check_lends(id, false);
+        self.refuse_writable_takes(id);
         let matrix = self.patterns.matrix.len();
         self.patterns.matrix.push(id);
         if let Some(missing) = self.pattern_missing(matrix, ty) {
@@ -1016,6 +1004,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let subject = self.subject(value, how, declared.and_then(expect));
         let id = self.pattern(pat, subject.ty);
         self.check_lends(id, false);
+        self.refuse_writable_takes(id);
         if let Some(other) = other {
             self.let_else(pat, subject, id, other);
         } else {

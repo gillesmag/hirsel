@@ -39,8 +39,13 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             return self.node(s, NodeKind::Wildcard, None, &[]);
         }
         if self.eat(sym::TAKE) {
+            let kind = if self.eat(sym::MUT) {
+                NodeKind::TakeMutPattern
+            } else {
+                NodeKind::TakePattern
+            };
             let n = self.name()?;
-            return self.node(s, NodeKind::TakePattern, Some(n), &[]);
+            return self.node(s, kind, Some(n), &[]);
         }
         if self.eat(sym::MUT) {
             let n = self.name()?;

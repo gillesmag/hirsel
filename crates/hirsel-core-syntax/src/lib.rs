@@ -166,6 +166,7 @@ pub enum NodeKind {
     Binary,
     BindPattern,
     TakePattern,
+    TakeMutPattern,
     MutPattern,
     Wildcard,
     TuplePattern,
@@ -274,6 +275,7 @@ impl ResolutionSize {
                 self.binders += 1;
             }
             NodeKind::TakePattern
+            | NodeKind::TakeMutPattern
             | NodeKind::MutPattern
             | NodeKind::Generic
             | NodeKind::RegionGeneric

@@ -3,6 +3,32 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    fn pattern_takes(&self, id: u32) -> bool {
+        if id == 0 {
+            return false;
+        }
+        if matches!(self.pat_head(id), Head::Bind(_, Mode::Take { .. })) {
+            return true;
+        }
+        let fields = self.pat_fields(id);
+        (0..fields.len)
+            .any(|i| self.pattern_takes(self.patterns.fields[(fields.start + i) as usize]))
+    }
+    /// The payload transfer of an owned destructure (OWN-14, OWN-15, T3.7): the bound
+    /// parts are owners now, so the source is consumed whole and the omitted fields
+    /// are dropped in declaration order.
+    pub(super) fn chosen_pattern(&mut self, id: u32, mut subject: Subject, n: NodeId) -> Subject {
+        if self.pattern_takes(id) && !subject.owned {
+            if !subject.viewed
+                && let Some(at) = subject.place
+            {
+                self.use_place(at, Use::Take, n);
+                subject.owned = true;
+            }
+        }
+        subject
+    }
+
     pub(super) fn pattern_count(&self, pat: Pat) -> u32 {
         if pat.order.len == 0 {
             pat.fields.len
@@ -57,7 +83,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if !c.viewed
                 && matches!(
                     c.head,
-                    Head::Or | Head::Product(_) | Head::Bind(_, Mode::View | Mode::Take)
+                    Head::Or | Head::Product(_) | Head::Bind(_, Mode::View | Mode::Take { .. })
                 )
             {
                 self.temp(c.ty, field.value);

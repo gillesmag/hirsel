@@ -1,0 +1,66 @@
+// expect: refuse LANG-17 at 12:31
+// expect: refuse OWN-15 at 18:17
+// expect: refuse OWN-15 at 25:26
+// expect: refuse OWN-15 at 31:14
+// expect: refuse OWN-12 at 39:13
+// expect: refuse LANG-17 at 45:9
+// expect: refuse LANG-17 at 50:14
+// expect: refuse LANG-17 at 57:10
+// expect: refuse LANG-17 at 64:43
+fn guard_assignment() {
+    match Some(1u64) {
+        Some(take mut x) if { x = 7; true } => (),
+        _ => (),
+    }
+}
+
+fn through_view(o: View[Option[u64]]) {
+    if let Some(take mut x) = o {
+        let _ = x
+    }
+}
+
+fn mix_loan(take pair: (String, String)) {
+    match pair {
+        (take mut owner, mut loan) => {},
+    }
+}
+
+fn through_box(boxed: Box[Option[String]]) {
+    match boxed {
+        Some(take mut owner) => {},
+        None => {},
+    }
+}
+
+fn readonly_sibling(take pair: (String, String)) {
+    match pair {
+        (take mut owner, take sibling) => {
+            sibling = string.new()
+        },
+    }
+}
+
+fn plain_let() {
+    let take mut x = 1u64
+    let _ = x
+}
+
+fn let_else(take o: Option[u64]) {
+    let Some(take mut x) = o else {
+        return
+    }
+    let _ = x
+}
+
+fn for_pattern(xs: List[(u64, u64)]) {
+    for (take mut x, _) in xs {
+        let _ = x
+    }
+}
+
+fn mismatched_alternatives(take t: (bool, String)) {
+    match t {
+        (true, take mut x) | (false, take x) => {},
+    }
+}

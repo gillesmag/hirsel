@@ -632,6 +632,11 @@ are views, and `take` under a view is refused. An arm that reads through a holde
 binds views of the payload, plain or own, and `take` in it is refused here, at the `take`:
 `box.unbox(take b)` moves a payload out.
 
+A `take mut x` binding creates a writable owning slot after the pattern and guard
+succeed. It follows the same whole-scrutinee transfer as `take x`, including for owned
+temporaries. The guard sees the original value through a view. A `take mut` binding
+cannot take through a view or appear alongside a lending `mut` in the same pattern.
+
 A binding written `mut x` under a constructor or tuple pattern of a `match` arm, an `if
 let` or a `while let` names the place it matches in the scrutinee; nothing is moved,
 copied or dropped, and the scrutinee stays its owner. This is the one way to write a variant

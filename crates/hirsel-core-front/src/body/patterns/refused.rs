@@ -90,7 +90,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     fn refused_binders(&self, n: NodeId, binders: &mut Vec<u32>) {
         if matches!(
             self.kind(n),
-            NodeKind::BindPattern | NodeKind::TakePattern | NodeKind::MutPattern
+            NodeKind::BindPattern
+                | NodeKind::TakePattern
+                | NodeKind::TakeMutPattern
+                | NodeKind::MutPattern
         ) && let Some(b) = self.binder(n)
             && !binders.contains(&b)
         {
@@ -121,6 +124,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.scope_slots.push(b);
         }
     }
+    pub(super) fn refuse_writable_takes(&mut self, id: u32) {
+        if let Head::Bind(b, Mode::Take { writable: true }) = self.pat_head(id) {
+            let site = self.pat(id).site;
+            self.refuse(
+                "LANG-17",
+                site,
+                "`take mut` is only allowed in an arm or condition pattern",
+            );
+            self.patterns.pats[id as usize - 1].head = Head::Bind(b, Mode::Refused);
+        }
+        let fields = self.pat_fields(id);
+        for i in 0..fields.len {
+            self.refuse_writable_takes(self.patterns.fields[(fields.start + i) as usize]);
+        }
+    }
+
     /// After a refused lend, the pattern's `mut` bindings (and, when it also takes, its
     /// `take` bindings) bind errors.
     pub(super) fn refuse_marks(&mut self, id: u32, takes: bool) {
@@ -129,7 +148,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let i = id as usize - 1;
         if let Head::Bind(b, mode) = self.patterns.pats[i].head
-            && (mode == Mode::Mut || takes && mode == Mode::Take)
+            && (mode == Mode::Mut || takes && matches!(mode, Mode::Take { .. }))
         {
             self.patterns.pats[i].head = Head::Bind(b, Mode::Refused);
         }
