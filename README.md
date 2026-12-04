@@ -112,7 +112,7 @@ The other 13 reached kinds are each `[]` as well. A reviewer, or an agent choosi
 1. `hirsel check` — 0.14 s for the CLI example, 0.60 s for the Place. Types, ownership and capabilities, checked before anything runs.
 2. `hirsel audit` — 0.25 s for the Decimal example. The authority each locked dependency can reach.
 3. `hirsel test` — 0.26 s for the CLI example, 4.7 s for the Place. Deterministic simulation: a seeded power cut, and a clock that moves only when the test moves it. The Place test itself runs in 0.06 s; the rest builds its test binary.
-4. `hirsel build` / `hirsel deploy` — 0.34 s for the CLI example. `hirsel build --release` gives a native binary to run anywhere. A Place ships through Fleet: `hirsel host` runs an installed platform host, and `hirsel deploy` rolls the release out to a pinned group.
+4. `hirsel build` / `hirsel up` — 0.34 s for the CLI example. `hirsel build --release` gives a native binary to run anywhere. A Place ships through Fleet: `sudo hirsel up` installs and starts the host service on a systemd machine and founds a Fleet, `sudo hirsel up --join <hj1_…>` adds a host to an existing Fleet, and `hirsel deploy` rolls the release out to a pinned group.
 
 > Wall time, median of 7 runs with a source edit before each, hirsel 0.4.4-pre on an AMD Ryzen 9 5950X (16 cores, Linux 7.0, load average about 7, warm shared Hirsel cache), 2026-12-04.
 
