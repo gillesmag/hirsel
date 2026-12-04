@@ -412,6 +412,13 @@ Fields undergo HTTP-4(11). `relay_fields` preserves their order, excluding hop-b
 downstream writer would refuse. Proxy authentication fields apply to the immediate hop
 (RFC 9110 §11.7) and are excluded.
 
+`spec_relay_fixed(req, status, length, room, fields, upstream, idle_ms)` also
+requires the fresh decoder to certify `ContentLength(length)`, including zero.
+The writer sends that length in the downstream head. Successful completion
+requires the upstream decoder to end and the writer to deliver exactly that many
+bytes. The stream retains its two-credit limit and finite lease. An incomplete
+delivery closes the committed response with its declared length unmet.
+
 Refused promotion, pre-head failure or a suppressed HEAD body drops the upstream connection.
 Otherwise the stream hands it to the producer after staging the head. Ending downstream
 cancels that producer and closes upstream. Only a whole upstream body earns a terminating

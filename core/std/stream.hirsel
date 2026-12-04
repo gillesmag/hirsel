@@ -212,6 +212,22 @@ pub fn spec_relay(req: http.Request, response_status: u16, room: Bounds, take he
         Relayed(box.new(take upstream), idle_ms))
 }
 
+/// Relays exactly the validated Content-Length from a fresh upstream response.
+pub fn spec_relay_fixed(req: http.Request, response_status: u16, length: u64, room: Bounds,
+    take head_fields: List[(Bytes, Bytes)], take upstream: http_client.Connection, idle_ms: u64) ->
+    Result[Spec, http.HandlerError] {
+    let mut conn = take upstream
+    let Ok(ContentLength(advertised)) = http_client.limit_response(mut conn, length) else {
+        return Error(InvalidStream)
+    }
+    if advertised != length {
+        return Error(InvalidStream)
+    }
+    let mut offer = spec_relay(req, response_status, room, take head_fields, take conn, idle_ms)?
+    offer.length = Some(length)
+    Ok(take offer)
+}
+
 fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fields: List[(Bytes,
     Bytes)], take source: Source) -> Result[Spec, http.HandlerError] {
     if response_status < 200 || response_status > 599 || response_status == 204 ||
@@ -769,7 +785,12 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
                 }
             },
             Terminal(deadline) => {
-                if chunked && !suppressed {
+                if !suppressed && (match remaining {
+                    Some(n) => n != 0,
+                    None => false
+                }) {
+                    Error(Reset)
+                } else if chunked && !suppressed {
                     match http.write_wire_until(mut socket, string.as_bytes("0\r\n\r\n"),
                         string.as_bytes(""), c, deadline, signal) {
                         Ok(()) => Ok(EndSent),
@@ -1243,9 +1264,9 @@ fn drive_stream[P: send](take job: Transport, take initial: Option[P], run: fn(t
     let Offer(block: take block, head_len, state_at, room, source: take offered_source, chunked,
         length, heartbeat, suppress, request_complete, at, pre_head, expires_at_ms,
         guard: take guard) = take offer
-    let fixed = length != None
-    // A relayed body is whole only when upstream ends it (§2 Ending).
+    // Both relay framings use producer progress and the finite stream lease.
     let relay = relayed(offered_source)
+    let fixed = length != None && !relay
     let mut source = Some(take offered_source)
     let mut context = take initial
     let (tx, rx): (Sender[Delivery], Receiver[Delivery]) = channel.new(6)
@@ -1283,7 +1304,7 @@ fn drive_stream[P: send](take job: Transport, take initial: Option[P], run: fn(t
     let mut end: Option[u64] = None
     let mut draining = false
     let mut expired = false
-    let mut whole = !relay
+    let mut whole = suppress || !relay
     let mut exhausted = false
     let mut source_error: Option[Causes] = None
     while let Ok(take message) = channel.receive_until(rx, idle_until) {

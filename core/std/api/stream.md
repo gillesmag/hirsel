@@ -78,3 +78,10 @@ the owner allows up to `Config.write_ms` for the next item. Each write has its
 own `Config.write_ms` deadline. A timeout, read failure or fence can close
 this response before its advertised length is delivered. `content_length`
 returns the explicit length when one was set.
+
+`spec_relay_fixed(req, status, length, room, take fields, take upstream, idle_ms)`
+accepts a fresh response whose validated framing is exactly `ContentLength(length)`.
+A mismatch returns `InvalidStream` before promotion. It uses the same upstream
+producer, credits and finite lease as `spec_relay`. The client receives one
+Content-Length field. If upstream ends early or a write fails, the connection
+closes with the declared length unmet.
