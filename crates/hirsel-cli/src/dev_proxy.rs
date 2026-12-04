@@ -2,6 +2,7 @@ use hirsel_sdk::Schema;
 use std::{
     io,
     net::{SocketAddr, TcpListener},
+    os::fd::AsRawFd,
     sync::{Arc, atomic::Ordering},
     thread,
 };
@@ -63,6 +64,11 @@ impl Proxy {
                 front: &front,
                 workers: Vec::new(),
             };
+            let mut ready = libc::pollfd {
+                fd: public.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
             while !stopped() {
                 match public.accept() {
                     Ok((stream, _)) => {
@@ -84,7 +90,17 @@ impl Proxy {
                         connections.workers.push(worker);
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(CONTROL_POLL)
+                        // The timeout lets this thread observe stop even with no incoming clients.
+                        // SAFETY: ready borrows the live listener's fd for this poll.
+                        let result = unsafe {
+                            libc::poll(&raw mut ready, 1, CONTROL_POLL.as_millis() as i32)
+                        };
+                        if result < 0 {
+                            let error = io::Error::last_os_error();
+                            if error.kind() != io::ErrorKind::Interrupted {
+                                return Err(error);
+                            }
+                        }
                     }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                     Err(error) => return Err(error),

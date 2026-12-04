@@ -1,5 +1,6 @@
 use crate::call::url::{MESSAGE_LIMIT, MESSAGE_LIMIT_MIB};
-use hirsel_client::live::{UPGRADE_HEAD_LIMIT, random, upgrade_head_end};
+use hirsel_client::live::{UPGRADE_HEAD_LIMIT, upgrade_head_end};
+use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
@@ -226,7 +227,10 @@ impl Sender {
         }
         let mut writer = &self.stream;
         if self.mask {
-            let mask = random::<4>()?;
+            let mut mask = [0; 4];
+            SystemRandom::new()
+                .fill(&mut mask)
+                .map_err(|_| io::Error::other("WebSocket mask entropy unavailable"))?;
             head.extend_from_slice(&mask);
             head.extend(
                 payload
