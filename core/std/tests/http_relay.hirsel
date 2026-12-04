@@ -72,33 +72,59 @@ fn serve_proxy(take job: ProxyJob) waits {
 // One scripted upstream exchange: read the request head, then run the steps.
 type Step: send = Send(Bytes) | Pause(u64) | AwaitClose(u64) | Flood(u64, u64)
 
+type RelayReport: send = Closed(bool) | Paused(u64) | Sent(u64, Inline[u8, 32]) | Followed
+
 type UpstreamJob: send {
     listener: Listener,
     clock: Clock,
     steps: List[Step],
-    report: Sender[u64]
+    report: Sender[RelayReport],
+    followup: bool
 }
 
 fn upstream(take job: UpstreamJob) waits {
-    let UpstreamJob(listener: take held, clock: c, steps: take steps, report: take report) =
-        take job
+    let UpstreamJob(listener: take held, clock: c, steps: take steps, report: take report,
+        followup) = take job
     let mut listener = take held
     let (socket, _) = result.unwrap(host.accept(mut listener, Never))
-    let (r, w) = net.split(take socket)
-    let mut input = take r
-    let mut output = take w
+    upstream_exchange(take socket, c, take steps, report)
+    if followup {
+        let deadline = after_ms(host.mono_ns(c), 4000)
+        let (next_socket, _) = result.unwrap(host.accept(mut listener, At(c, deadline)))
+        let (r, w) = net.split(take next_socket)
+        let mut input = take r
+        let mut output = take w
+        let request = option.unwrap(upstream_request(mut input, c))
+        assert(list.starts_with(request, b"GET /up HTTP/1.1\r\n"))
+        result.unwrap(http.write_wire(mut output, b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n",
+            b"next", c, deadline))
+        result.unwrap(channel.try_send(report, Followed))
+    }
+}
+
+fn upstream_request(mut input: ReadHalf, c: Clock) -> Option[Bytes] waits {
     let mut request: Bytes = list.with_capacity(1024)
+    let deadline = At(c, after_ms(host.mono_ns(c), 1000))
     loop {
         let n = list.len(request)
         if n >= 4 && list.slice(request, n - 4, n) == b"\r\n\r\n" {
-            break
+            return Some(take request)
         }
-        match host.recv_bounded(mut input, mut request, 1024 - n,
-            At(c, after_ms(host.mono_ns(c), 1000))) {
-            Ok(0) => return,
+        match host.recv_bounded(mut input, mut request, 1024 - n, deadline) {
+            Ok(0) => return None,
             Ok(_) => {},
-            Error(_) => return,
+            Error(_) => return None,
         }
+    }
+}
+
+fn upstream_exchange(take socket: Socket, c: Clock, take steps: List[Step], report: Sender[
+    RelayReport]) waits {
+    let (r, w) = net.split(take socket)
+    let mut input = take r
+    let mut output = take w
+    let Some(take request) = upstream_request(mut input, c) else {
+        return
     }
     for step in steps {
         match step {
@@ -116,17 +142,15 @@ fn upstream(take job: UpstreamJob) waits {
                         Error(_) => break true,
                     }
                 }
-                let _ = channel.send(report, if closed {
-                    1
-                } else {
-                    0
-                })
+                let _ = channel.send(report, Closed(closed))
             },
             Flood(total, report_ms) => {
+                assert(list.starts_with(request, b"GET /up HTTP/1.1\r\n"))
                 let report_at = after_ms(host.mono_ns(c), report_ms)
                 let mut block: Bytes = list.with_capacity(64)
                 list.fill(mut block, 64, b'x')
                 let mut accepted = 0u64
+                let mut digest = sha256.start()
                 let mut reported = false
                 while accepted < total {
                     let until = if reported {
@@ -139,6 +163,7 @@ fn upstream(take job: UpstreamJob) waits {
                         until)) {
                         Ok(0) => return,
                         Ok(n) => {
+                            sha256.add(mut digest, block, 0, n)
                             accepted += n
                         },
                         Error(TimedOut) => {
@@ -146,14 +171,15 @@ fn upstream(take job: UpstreamJob) waits {
                                 return
                             }
                             reported = true
-                            let _ = channel.send(report, accepted)
+                            let _ = channel.send(report, Paused(accepted))
                         },
                         Error(_) => return,
                     }
                 }
                 if !reported {
-                    let _ = channel.send(report, accepted)
+                    let _ = channel.send(report, Paused(accepted))
                 }
+                result.unwrap(channel.try_send(report, Sent(accepted, sha256.finish(digest))))
             },
         }
     }
@@ -163,15 +189,20 @@ type Harness {
     proxy: Addr,
     server: Task[()],
     upstream: Task[()],
-    report: Receiver[u64]
+    report: Receiver[RelayReport]
 }
 
 fn harness(n: Net, c: Clock, tasks: Tasks, take steps: List[Step], head_ms: u64) -> Harness waits {
+    harness_with_followup(n, c, tasks, take steps, head_ms, false)
+}
+
+fn harness_with_followup(n: Net, c: Clock, tasks: Tasks, take steps: List[Step], head_ms: u64,
+    followup: bool) -> Harness waits {
     let local = net.localhost(0)
     let (up_listener, up_addr) = result.unwrap(host.listen(n, local, 4))
-    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (tx, rx): (Sender[RelayReport], Receiver[RelayReport]) = channel.new(3)
     let up_job = UpstreamJob(listener: take up_listener, clock: c, steps: take steps,
-        report: take tx)
+        report: take tx, followup)
     let up_task = task.spawn(tasks, bytes 65536, take up_job, upstream)
     let (proxy_listener, proxy_addr) = result.unwrap(host.listen(n, local, 4))
     let state = Relay(net: n, clock: c, upstream: up_addr, head_ms)
@@ -426,13 +457,15 @@ fn http_relay_client_disconnect(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let h = harness(n, c, tasks, take steps, 1000)
     let seen = first_event(n, c, h.proxy)
     let closed = match channel.receive(h.report) {
-        Ok(value) => value == 1,
-        Error(_) => false,
+        Ok(Closed(value)) => value,
+        _ => false,
     }
     finish(take h)
     seen && closed
 }
 
+// Envoy 1b8e895d6df638de16ae9f8d563dbdbffdf02c89,
+// protocol_integration_test.cc: TestEncodeHeadersReturnsStopAllWatermark.
 // A client that reads nothing bounds what the relay takes from upstream. The
 // upstream sends its head, then 4096 body bytes as fast as its socket takes
 // them. The producer reads only against a credit, at most 64 bytes a read,
@@ -440,23 +473,23 @@ fn http_relay_client_disconnect(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // credits exist. Each sim direction queues at most 8 bytes. So while the
 // client stalls, upstream has had accepted at most 8 + 2 * 64 + 8 = 144 body
 // bytes. When the client reads, the whole body arrives with the last chunk.
+// A second request on the same server must take the single returned stream slot.
 // expect: run http_relay_backpressure(network) = true
 fn http_relay_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut steps: List[Step] = list.with_capacity(3)
     list.push(mut steps, Send(http.copy_bytes(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n")))
     list.push(mut steps, Pause(20))
     list.push(mut steps, Flood(4096, 200))
-    let h = harness(n, c, tasks, take steps, 1000)
+    let h = harness_with_followup(n, c, tasks, take steps, 1000, true)
     let (r, w) = net.split(result.unwrap(host.connect(n, h.proxy, Never)))
     let mut input = take r
     let mut output = take w
     send_all(mut output, b"GET /relay HTTP/1.1\r\nHost: a\r\n\r\n",
         At(c, after_ms(host.mono_ns(c), 100)))
-    let accepted = match channel.receive(h.report) {
-        Ok(value) => value,
-        Error(_) => 18446744073709551615,
-    }
     let until = At(c, after_ms(host.mono_ns(c), 4000))
+    let Paused(accepted) = result.unwrap(channel.receive_until(h.report, until)) else {
+        fail("missing upstream pause")
+    }
     let mut wire: Bytes = list.with_capacity(65536)
     loop {
         let room = list.capacity(wire) - list.len(wire)
@@ -466,16 +499,27 @@ fn http_relay_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
             Error(_) => break,
         }
     }
-    finish(take h)
-    let mut head = http1.head()
-    if accepted > 144 || http1.response(wire, mut head) != Complete || head.status != 200 {
-        return false
+    let Sent(length, digest) = result.unwrap(channel.receive_until(h.report, until)) else {
+        fail("missing upstream completion")
     }
-    let mut body: Bytes = list.new()
-    list.reserve(mut body, 4096)
+    let mut head = http1.head()
+    assert(accepted > 0 && accepted <= 144)
+    assert(http1.response(wire, mut head) == Complete && head.status == 200)
+    let mut body: Bytes = list.with_capacity(4096)
+    assert(dechunk(wire, head.end, mut body))
     let mut expected: Bytes = list.with_capacity(4096)
     list.fill(mut expected, 4096, b'x')
-    dechunk(wire, head.end, mut body) && body == expected
+    assert(length == list.len(body) && digest == sha256.hash(body) && body == expected)
+    let following = exchange(n, c, h.proxy, 500)
+    let Followed = result.unwrap(channel.receive_until(h.report, until)) else {
+        fail("follow-up did not reach the upstream")
+    }
+    let Harness(proxy: _, server: take server, upstream: take producer, report: _) = take h
+    result.unwrap(task.join(take producer))
+    let _ = task.cancel_join(take server)
+    list.clear(mut body)
+    http1.response(following, mut head) == Complete && head.status == 200 && dechunk(following,
+        head.end, mut body) && body == b"next"
 }
 
 // S12-F8: RFC 9110 §7.6.1 requires intermediaries to strip all hop-by-hop fields
