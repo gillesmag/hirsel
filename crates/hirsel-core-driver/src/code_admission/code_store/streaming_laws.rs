@@ -283,6 +283,7 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
 /// with the same member table, instead of decoding it. It still reads and
 /// hash-checks durable bytes, still refuses a recipe whose members disagree
 /// with the pack, and keeps its previous frames when an admission fails.
+/// An edited chunk authenticates each member and replays its verified pairs.
 /// Oracle: the non-resident verifier's verdict on the same store and root.
 #[test]
 fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
@@ -296,6 +297,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let mut items: Vec<PackItem> = Vec::new();
     let mut next = None;
     let mut entry = None;
+    let mut leaf = None;
     for i in (0..40).rev() {
         let name = if i == 0 {
             "entry".to_owned()
@@ -332,6 +334,9 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
             hash: ObjectKind::Body.hash(&encoded.bytes),
             len: encoded.bytes.len() as u64,
         };
+        if slots.is_empty() {
+            leaf = Some(body.hash);
+        }
         let annex_ref = ObjectRef {
             hash: ObjectKind::Annex.hash(&annex),
             len: annex.len() as u64,
@@ -356,23 +361,26 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     // Four packs of ten members; exactly one holds the Serve entry.
     let dir = tempfile::tempdir().unwrap();
     let store = CodeStore::new(dir.path());
-    let mut packs = Vec::new();
-    for chunk in items.chunks(10) {
-        let (chunk_packs, _) = pack_bodies(&store, chunk.to_vec()).unwrap();
-        assert_eq!(chunk_packs.len(), 1);
-        packs.push((
-            chunk_packs[0],
-            chunk.iter().map(|item| item.0.hash).collect::<Vec<_>>(),
-        ));
-    }
-    packs.sort_by_key(|(pack, _)| pack.hash);
-    for pair in &mut recipe.bodies {
-        pair.pack = packs
-            .iter()
-            .position(|(_, bodies)| bodies.contains(&pair.body.hash))
-            .map(|idx| idx as u32);
-    }
-    recipe.packs = packs.iter().map(|(pack, _)| *pack).collect();
+    let publish_packs = |recipe: &mut Recipe, items: &[PackItem]| {
+        let mut packs = Vec::new();
+        for chunk in items.chunks(10) {
+            let (chunk_packs, _) = pack_bodies(&store, chunk.to_vec()).unwrap();
+            assert_eq!(chunk_packs.len(), 1);
+            packs.push((
+                chunk_packs[0],
+                chunk.iter().map(|item| item.0.hash).collect::<Vec<_>>(),
+            ));
+        }
+        packs.sort_by_key(|(pack, _)| pack.hash);
+        for pair in &mut recipe.bodies {
+            pair.pack = packs
+                .iter()
+                .position(|(_, bodies)| bodies.contains(&pair.body.hash))
+                .map(|idx| idx as u32);
+        }
+        recipe.packs = packs.iter().map(|(pack, _)| *pack).collect();
+    };
+    publish_packs(&mut recipe, &items);
     let put = |recipe: &hirsel_core_ir::release_recipe::Recipe| {
         store
             .put(ObjectKind::Recipe, &recipe.encode())
@@ -393,12 +401,17 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
             .admit(COMPILER, &store, root)
             .map(|v| v.body_count())
             .map_err(|e| format!("{e:?}"));
-        let work = ["admission packs reused", "admission packs decoded"].map(trace::work);
+        let work = [
+            "admission packs reused",
+            "admission packs decoded",
+            "admission packed pairs replayed",
+        ]
+        .map(trace::work);
         (verdict, work)
     };
 
-    assert_eq!(resident(root), (Ok(40), [0, 4]));
-    assert_eq!(resident(root), (Ok(40), [3, 1]));
+    assert_eq!(resident(root), (Ok(40), [0, 4, 0]));
+    assert_eq!(resident(root), (Ok(40), [3, 1, 9]));
 
     // A member whose annex differs from the pack's row: the table differs, so
     // the pack decodes and refuses exactly as a cold verifier does. The failed
@@ -409,7 +422,54 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let refusal = cold(tampered);
     assert!(refusal.is_err());
     assert_eq!(resident(tampered).0, refusal);
-    assert_eq!(resident(root), (Ok(40), [3, 1]));
+    assert_eq!(resident(root), (Ok(40), [3, 1, 9]));
+
+    let entry_pack = recipe
+        .bodies
+        .iter()
+        .find(|pair| Some(pair.body.hash) == entry)
+        .unwrap()
+        .pack;
+    // Edit a member of a chunk this session replayed whole, so repacking forces
+    // exactly that chunk through decoding while its other nine members keep
+    // their verified pairs. The entry's chunk always decodes, and the leaf has
+    // no call row to edit.
+    let index = items
+        .iter()
+        .position(|item| {
+            Some(item.0.hash) != leaf
+                && recipe
+                    .bodies
+                    .iter()
+                    .any(|pair| pair.body.hash == item.0.hash && pair.pack != entry_pack)
+        })
+        .unwrap();
+    let mut edit = recipe.clone();
+    let mut annex = Annex::read_frame(&items[index].3, 2, &Debit::unlimited()).unwrap();
+    annex.0[0].as_mut().unwrap().cold_calls[0] = true;
+    items[index].3 = annex.encode();
+    let annex_ref = ObjectRef {
+        hash: ObjectKind::Annex.hash(&items[index].3),
+        len: items[index].3.len() as u64,
+    };
+    assert_ne!(items[index].1, annex_ref);
+    items[index].1 = annex_ref;
+    publish_packs(&mut edit, &items);
+
+    // The pair is still claimed under its previous digest. The new pack's
+    // address alone cannot authenticate its individual members.
+    let wrong_member = put(&edit);
+    let refusal = cold(wrong_member);
+    assert!(refusal.is_err());
+    assert_eq!(resident(wrong_member).0, refusal);
+    // The decoded entry chunk and the decoded edited chunk each replay their
+    // nine reusable members; the two untouched chunks replay whole.
+    let work = [2, 2, 18];
+    edit.bodies[index].annex = annex_ref;
+    let edited_root = put(&edit);
+    assert_eq!(cold(edited_root), Ok(40));
+    assert_eq!(resident(edited_root), (Ok(40), work));
+    assert_eq!(resident(root), (Ok(40), work));
 
     // Durable bytes of a replayable pack changed on disk: still refused.
     let entry = recipe

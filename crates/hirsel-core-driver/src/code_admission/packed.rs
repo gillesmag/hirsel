@@ -422,6 +422,10 @@ pub(super) fn stream_verify_bodies(
         }
     }
 
+    crate::meter::trace::count(
+        "admission packed pairs replayed",
+        frames.replayed_packed_pairs,
+    );
     drop(index_scratch);
     Ok(slots
         .into_iter()

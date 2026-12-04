@@ -83,6 +83,7 @@ pub(super) struct Frames<'a> {
     /// store checks each row once per process.
     reread: bool,
     pub(super) next: DevFrames,
+    pub(super) replayed_packed_pairs: u64,
 }
 
 impl<'a> Frames<'a> {
@@ -91,6 +92,7 @@ impl<'a> Frames<'a> {
             previous,
             reread,
             next: DevFrames::default(),
+            replayed_packed_pairs: 0,
         }
     }
 
@@ -223,6 +225,22 @@ impl<'a> Frames<'a> {
             return Err(AdmissionError::Hash(pair.annex.hash));
         }
         check_hash(ObjectKind::Annex.hash(annex_bytes), pair.annex.hash)?;
+        // A repacked member can keep its verified pair. Authenticate its
+        // current bytes before using the facts from its previous pack.
+        if let Some((cached, annex)) = self.reusable(pair, prepared) {
+            drop((body_bytes, wire_scratch));
+            self.replayed_packed_pairs += 1;
+            return self.replay(
+                pair,
+                cached,
+                annex,
+                recipe,
+                budget,
+                supports_tag,
+                seen_tags,
+                first_engine_err,
+            );
+        }
         self.verify_body_payload(
             root,
             idx,

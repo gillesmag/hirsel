@@ -10,6 +10,7 @@ struct VerifiedRange {
     wf_error: Option<AdmissionError>,
     entry: Option<(usize, DecodedBody, Arc<Annex>)>,
     frames: dev_frames::DevFrames,
+    replayed_packed_pairs: u64,
     bytes: usize,
     members: usize,
     edges: usize,
@@ -72,7 +73,7 @@ pub(super) fn verify_chunk(
         |range: &[usize]| {
             let local = DecodeBudget::new(limits);
             let held = local.debit();
-            // A worker decodes every member it is given, so it never rereads.
+            // A worker authenticates every member it is given from the pack.
             let mut frames = dev_frames::Frames::new(previous, false);
             let mut tags = Vec::new();
             // stream_packed_body asks about each distinct tag at most once.
@@ -118,6 +119,7 @@ pub(super) fn verify_chunk(
                 wf_error,
                 entry,
                 frames: frames.next,
+                replayed_packed_pairs: frames.replayed_packed_pairs,
                 bytes: held.held_bytes(),
                 members: local.used_members(),
                 edges: local.used_slots(),
@@ -154,6 +156,7 @@ pub(super) fn verify_chunk(
             *entry = range.entry;
         }
         frames.merge_bodies(range.frames);
+        frames.replayed_packed_pairs += range.replayed_packed_pairs;
         for (idx, summary) in range.summaries {
             slots[idx] = Some(summary);
         }
