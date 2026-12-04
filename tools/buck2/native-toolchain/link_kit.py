@@ -114,8 +114,47 @@ DARWIN_RUNTIME_EXPORTS = (
     "_pthread_rwlock_unlock",
     "_pthread_rwlock_wrlock",
     "_pthread_setspecific",
+    "_recvfrom",
     "_sscanf",
+    "_strpbrk",
     "_strtol",
+    "_strtoul",
+    "_time",
+)
+
+# Both iOS archive variants use these AWS-LC imports. The foreign allowlist
+# remains the audited subset of the macOS foreign list.
+IOS_RUNTIME_EXPORTS = (
+    "___cxa_atexit",
+    "___memcpy_chk",
+    "___memset_chk",
+    "___stdinp",
+    "_bsearch",
+    "_clearerr",
+    "_feof",
+    "_ferror",
+    "_fgets",
+    "_fileno",
+    "_fputc",
+    "_fread",
+    "_fseek",
+    "_ftell",
+    "_pthread_getspecific",
+    "_pthread_key_create",
+    "_pthread_key_delete",
+    "_pthread_rwlock_destroy",
+    "_pthread_rwlock_init",
+    "_pthread_rwlock_rdlock",
+    "_pthread_rwlock_tryrdlock",
+    "_pthread_rwlock_unlock",
+    "_pthread_rwlock_wrlock",
+    "_pthread_setspecific",
+    "_recvfrom",
+    "_sscanf",
+    "_strpbrk",
+    "_strtol",
+    "_strtoul",
+    "_time",
 )
 
 CRT_FLAGS = ["-std=c11", "-O2", "-fPIC", "-DCRT_HAS_INITFINI_ARRAY", "-Wno-pedantic"]
@@ -451,6 +490,8 @@ def darwin_kit(output, allowlists, zig_tbd, apple):
         path = allowlists[library]
         if ios or library == "Security":
             names = symbol_names(path)
+            if ios and library == "libSystem":
+                names = sorted([*names, *IOS_RUNTIME_EXPORTS])
         else:
             row = system_list(path, library, install_name, apple["floor"])
             names = sorted(row["symbols"])

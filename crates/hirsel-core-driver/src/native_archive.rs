@@ -149,17 +149,31 @@ fn object_symbols<'a>(
     Ok((object, referenced))
 }
 
-fn symbols<'a>(members: &'a [Member<'_>]) -> Result<(SymbolSet, Imports<'a>), NativeStop> {
+fn symbols<'a>(
+    members: &'a [Member<'_>],
+    target: Target,
+) -> Result<(SymbolSet, Imports<'a>), NativeStop> {
     let mut definitions = BTreeSet::new();
     let mut imports = BTreeMap::new();
+    let macho_target = match target.object_format() {
+        ObjectFormat::Elf => false,
+        ObjectFormat::MachO => true,
+    };
     for member in members {
         let (object, referenced) = object_symbols(member)?;
+        let runtime_macho =
+            member.runtime && macho_target && object.format() == object::BinaryFormat::MachO;
         for symbol in object.symbols().filter(ObjectSymbol::is_global) {
             let name = symbol.name_bytes().map_err(build_error)?;
             if name.is_empty() {
                 continue;
             }
             if symbol.is_undefined() {
+                // The final Mach-O linker supplies this per-image address for
+                // runtime destructors. Apply the exception before merging referrers.
+                if runtime_macho && name == b"___dso_handle" {
+                    continue;
+                }
                 if referenced.contains(&symbol.index()) && (!member.runtime || !symbol.is_weak()) {
                     imports.entry(name.to_vec()).or_insert(member.name.as_str());
                 }
@@ -435,7 +449,7 @@ pub(super) fn archive(
         inputs.extend(members(label, bytes, false)?);
     }
     inputs.extend(members("runtime", &runtime, true)?);
-    let (defined, imports) = symbols(&inputs)?;
+    let (defined, imports) = symbols(&inputs, target)?;
     for &export in EXPORTS_V2 {
         if !defined.contains(names.source(export).as_bytes()) {
             return Err(build_error(format_args!(
@@ -608,15 +622,30 @@ mod tests {
     #[test]
     #[ignore = "run with the archive laws"]
     fn audit_only_exempts_optional_imports_from_the_runtime() {
-        use object::write::{Object, Relocation, StandardSection, Symbol, SymbolSection};
+        use object::write::{Mangling, Object, Relocation, StandardSection, Symbol, SymbolSection};
         use object::{
             Architecture, BinaryFormat, Endianness, RelocationFlags, SymbolFlags, SymbolKind,
             SymbolScope,
         };
-        let reference = |weak| {
-            let mut object =
-                Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
-            let external = b"hirsel_archive_test_unlisted";
+        let reference = |format, external: &[u8], weak| {
+            let (architecture, flags) = match format {
+                BinaryFormat::MachO => (
+                    Architecture::Aarch64,
+                    RelocationFlags::MachO {
+                        r_type: object::macho::ARM64_RELOC_UNSIGNED,
+                        r_pcrel: false,
+                        r_length: 3,
+                    },
+                ),
+                _ => (
+                    Architecture::X86_64,
+                    RelocationFlags::Elf {
+                        r_type: object::elf::R_X86_64_64,
+                    },
+                ),
+            };
+            let mut object = Object::new(format, architecture, Endianness::Little);
+            object.set_mangling(Mangling::None);
             let data = object.section_id(StandardSection::Data);
             let offset = object.append_section_data(data, &[0; 8], 8);
             let symbol = object.add_symbol(Symbol {
@@ -636,16 +665,15 @@ mod tests {
                         offset,
                         symbol,
                         addend: 0,
-                        flags: RelocationFlags::Elf {
-                            r_type: object::elf::R_X86_64_64,
-                        },
+                        flags,
                     },
                 )
                 .unwrap();
             object.write().unwrap()
         };
-        let weak = reference(true);
-        let strong = reference(false);
+        let unrelated = b"hirsel_archive_test_unlisted";
+        let weak = reference(BinaryFormat::Elf, unrelated, true);
+        let strong = reference(BinaryFormat::Elf, unrelated, false);
         let recipe = LinkRecipe {
             native_foreign: None,
             schema: 0,
@@ -667,30 +695,74 @@ mod tests {
             bytes: &weak,
             runtime: true,
         };
-        let check = |members: &[Member<'_>]| {
-            let (definitions, imports) = symbols(members).unwrap();
+        let check = |members: &[Member<'_>], target| {
+            let (definitions, imports) = symbols(members, target).unwrap();
             audit(&definitions, imports, &recipe, &link).map_err(|e| e.to_string())
         };
+        let linux = Target::X86_64Linux;
         let strong_runtime = Member {
             name: "runtime.o".into(),
             bytes: &strong,
             runtime: true,
         };
         assert!(
-            check(&[strong_runtime])
+            check(&[strong_runtime], linux)
                 .unwrap_err()
                 .contains("UnlistedImport(hirsel_archive_test_unlisted, runtime.o)")
         );
-        assert!(check(std::slice::from_ref(&runtime)).is_ok());
+        assert!(check(std::slice::from_ref(&runtime), linux).is_ok());
         let foreign = Member {
             name: "foreign.o".into(),
             bytes: &weak,
             runtime: false,
         };
         assert!(
-            check(&[runtime, foreign])
+            check(&[runtime, foreign], linux)
                 .unwrap_err()
                 .contains("UnlistedImport(hirsel_archive_test_unlisted, foreign.o)")
         );
+
+        let dso = reference(BinaryFormat::MachO, b"___dso_handle", false);
+        let runtime = Member {
+            name: "runtime.o".into(),
+            bytes: &dso,
+            runtime: true,
+        };
+        let foreign = Member {
+            name: "foreign.o".into(),
+            bytes: &dso,
+            runtime: false,
+        };
+        let error = check(std::slice::from_ref(&runtime), linux).unwrap_err();
+        assert!(
+            error.contains("UnlistedImport(___dso_handle, runtime.o)"),
+            "{error}"
+        );
+
+        let mixed = [runtime, foreign];
+        for target in [
+            Target::Aarch64Darwin,
+            Target::Aarch64Ios,
+            Target::Aarch64IosSim,
+        ] {
+            assert!(check(&mixed[..1], target).is_ok());
+            assert!(
+                check(&mixed, target)
+                    .unwrap_err()
+                    .contains("UnlistedImport(___dso_handle, foreign.o)")
+            );
+            for name in [b"___cxa_atexit".as_slice(), unrelated.as_slice()] {
+                let bytes = reference(BinaryFormat::MachO, name, false);
+                let runtime = Member {
+                    name: "runtime.o".into(),
+                    bytes: &bytes,
+                    runtime: true,
+                };
+                assert!(check(&[runtime], target).unwrap_err().contains(&format!(
+                    "UnlistedImport({}, runtime.o)",
+                    std::str::from_utf8(name).unwrap()
+                )));
+            }
+        }
     }
 }

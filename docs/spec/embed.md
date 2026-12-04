@@ -69,7 +69,10 @@ archiver changes the toolchain identity, and with it every key below.
 target's link kit does not export would only fail later, in the host's link. The driver
 fails it first. Every symbol left undefined across the archive's members, after the
 renaming, must be exported by one of the target's link-kit stubs (EMB-6). A name that no
-stub exports refuses the build with `UnlistedImport(name, member)`. A weak undefined
+stub exports refuses the build with `UnlistedImport(name, member)`, subject to two
+exceptions for the toolchain's own runtime archive. The final Mach-O linker defines
+`___dso_handle` for runtime destructors. Their `___cxa_atexit` reference still requires
+a link-kit export. A weak undefined
 symbol whose only referrers are members of the toolchain's own runtime archive may
 remain undefined. If no library defines it at link time, ELF and Mach-O resolve it to
 null. Rust std's optional probes check for null before they call. A reference from
@@ -654,8 +657,9 @@ The link kit (`tools/native-toolchain/README.md`, "Link kit") supplies a TextAPI
 iOS variant, generated from Hirsel-authored symbol lists, as the macOS rows are. Nothing is
 copied from an Apple SDK, and no Apple file is shipped.
 
-- **Lists.** The two iOS variants use the same symbol allowlist. EMB-7 defines
-  which providers and Security and CoreFoundation imports the allowlist supports.
+- **Lists.** The two iOS variants use the same symbol allowlist. The libSystem stub
+  includes the audited foreign base and the additional imports used by the runtime.
+  EMB-7 defines which providers and Security and CoreFoundation imports the allowlist supports.
 - **Stubs.** The stubs are `libSystem.tbd`, with install name `/usr/lib/libSystem.B.dylib`,
   and `CoreFoundation.tbd` and `Security.tbd`, with their framework install names. Each has
   `targets` `arm64-ios` (device) or `arm64-ios-simulator` (simulator).
@@ -799,7 +803,7 @@ waste:
 | no embed slot for the target in the installation | installation lookup | `MissingRuntime(target, "embed")` |
 | reached `Exec` or Unix operation on iOS (EMB-7) | front, by reach | PROG-6 `target.unsupported(why)` with the reaching path |
 | foreign archive member for the wrong platform or a later floor | FFI-3 admission, before the link or archive | the FFI-3 member diagnostic (EMB-2's `macho_platform` and `floor`) |
-| import that no link-kit stub exports | the import audit (EMB-1), before the archive is written | `UnlistedImport(name, member)` |
+| import that no link-kit stub exports and neither runtime exception permits | the import audit (EMB-1), before the archive is written | `UnlistedImport(name, member)` |
 | bindings whose manifests differ between Apple targets | `hirsel sdk swift`, before output | `TargetDependentEntries(a, b)` |
 | arguments that break ABI v3 (EMB-4 "Validating arguments", including `start_timeout_ms == 0`) | the embed ABI, before any read past `size` or registry reservation | `HIRSEL_ABI_MISMATCH` |
 | `UnsupportedCpu`, grant outside the program's wants, a grant for a capability EMB-7 refuses on the target, a `Net` `Resolve` rule on Linux (whose embedded runtime has no resolver: `TargetCapabilityUnsupported(linux, Net=RULE: ...)`), `DirBase`, `DirSource`, `DirUnavailable`, `SecretSource`, `StoreOverlapsDir`, an unopenable or unrecoverable store, `ClientBytesTooSmall`, `PlaceCapacity(Room)`, `PlaceTimedOut`, `FaultHandlerReplaced`, `ExecHelper(..)` | the embedded launch's `start` | `HIRSEL_REFUSED`, with the reason in the startup diagnostic buffer |

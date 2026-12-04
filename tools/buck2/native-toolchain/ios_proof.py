@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-from link_kit import symbol_names, tbd_exports
+from link_kit import IOS_RUNTIME_EXPORTS, symbol_names, tbd_exports
 
 
 def undefined(nm, obj):
@@ -65,6 +65,7 @@ def main():
     manifest = json.loads((kit / "manifest.json").read_text())["targets"]
     source_lists = {library: set(symbol_names(path)) for library, path in
                     (("libSystem", system), ("CoreFoundation", cf), ("Security", security))}
+    source_lists["libSystem"].update(IOS_RUNTIME_EXPORTS)
 
     nm = llvm / "bin/llvm-nm"
     for target in targets:
