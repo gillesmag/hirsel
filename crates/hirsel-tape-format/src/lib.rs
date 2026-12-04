@@ -21,6 +21,8 @@ mod index;
 pub mod launch;
 pub mod media;
 mod payload;
+#[cfg(test)]
+mod port_tests;
 mod units;
 pub use arguments::Args;
 pub use blocks::{
@@ -40,7 +42,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 26;
+pub const FORMAT: u16 = 27;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -339,7 +341,7 @@ impl Out {
     }
     fn decode(op: u8, c: &mut Cursor) -> Result<(Self, usize), Corrupt> {
         let status = c.u8()?;
-        if status > TIMED_OUT || (op == op::PORT_NEXT && status != OK) {
+        if status > TIMED_OUT {
             return Err(Corrupt);
         }
         let value = c.varint()?;
@@ -416,12 +418,12 @@ impl Out {
         let port_total = (op == op::PORT_NEXT)
             .then(|| usize::try_from(c.varint()?).map_err(|_| Corrupt))
             .transpose()?;
-        // `written` 0 is a `next` answered `None`; 1 is a call whose payload
-        // leads with its nine words.
+        // A cancelled next has no call, even if a caller readied its waiter
+        // before cancellation won. A normal delivery can carry one call.
         if let Some(total) = port_total
-            && match written {
-                0 => value != 0 || total != 0,
-                1 => total < PORT_CALL_WORDS,
+            && match (status, written) {
+                (OK | ABORTED, 0) => value != 0 || total != 0,
+                (OK, 1) => total < PORT_CALL_WORDS,
                 _ => true,
             }
         {

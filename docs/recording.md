@@ -1348,7 +1348,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 26 (`u16`, `0x001a`) and holds the
+root's header block payload starts with the format word 27 (`u16`, `0x001b`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1608,11 +1608,12 @@ A virtual clock's `CLOCK_IDLE` follows a wait for quiescence. Its `OP` outcome
 stores `written` as a presence `varint`: 0 for `None` with `value` 0, or 1 for
 `Some(value)` with the next monotonic deadline. A failed operation has no deadline.
 
-A served port's `PORT_NEXT` is always an `ISSUE` and a `DONE`. Its `DONE` holds status `OK`
-and `written` `varint`: 0 for a `next` answered `None` at quiescence, with `value` 0 and
-total length 0; 1 for a call or a released notice, with the call id as `value` and, as its
-payload, the nine call words as `u64`s then the call's whole payload. Any other `written`,
-or a `written` 1 payload shorter than 72 bytes, is `Corrupt`. `CALL_WORD`, `CALL_PAYLOAD`
+A served port's `PORT_NEXT` is always an `ISSUE` and a `DONE`. A `DONE` at quiescence
+holds status `OK` and zero `value`, `written` and total payload length. A cancelled wait
+holds status `ABORTED` with the same three zeros. Delivery of a call or a released notice
+holds status `OK`, the call id as `value`, and `written` 1. Its payload starts with
+nine `u64` call words, followed by the call's whole payload. Other combinations are
+`Corrupt`. `CALL_WORD`, `CALL_PAYLOAD`
 and `CALL_PAYLOAD_PREFIX` are no frames and are answered from it. `PORT_REPLY` and a port
 fill are `OP`s whose `Args` cover the reply word and bytes. The `PORT_NEXT` payload is its
 total length `varint`, then the first `bytes` chunk, then `DATA` continuations as for a carrier.
@@ -1692,7 +1693,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-19 00                      format version
+1b 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1703,7 +1704,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-a6 4c 2f 22 37 bd bb da    check
+82 8c a6 84 69 e5 c8 68    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
