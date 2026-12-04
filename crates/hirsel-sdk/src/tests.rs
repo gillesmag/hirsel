@@ -402,10 +402,6 @@ fn sdk_place_errors_retain_tiny_allowance_capacity_and_duplicate_identity() {
 }
 #[test]
 fn sdk_describe_result_is_the_complete_returned_codec() {
-    fn blob(out: &mut Vec<u8>, value: &[u8]) {
-        out.extend_from_slice(&(value.len() as u32).to_le_bytes());
-        out.extend_from_slice(value);
-    }
     let e = entry("m", "commit");
     let mut bytes = vec![255, 255, 255, 255, 9, 0, 0, 0];
     blob(&mut bytes, &[]);
@@ -427,9 +423,19 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.push(0);
+    bytes.push(0); // bucket_cutover
+    let sizing_start = bytes.len();
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // sizing: None
+    for end in sizing_start..bytes.len() {
+        assert_eq!(
+            Describe::read(&bytes[..end]).err().unwrap().to_string(),
+            "Malformed: truncated"
+        );
+    }
     let description = Describe::read(&bytes).unwrap();
     assert_eq!(description.revision, [42; 32]);
+    assert!(!description.bucket_cutover);
+    assert!(description.sizing.is_none());
     assert!(matches!(
         description.exported[0].recovery,
         Some(Recovery::Recovered)
@@ -473,9 +479,10 @@ fn sdk_event_entry_contract() {
     blob(&mut wire, &feed.revision);
     wire.extend_from_slice(&0u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
-    // The empty session hook list and fixed backing.
-    wire.extend_from_slice(&0u32.to_le_bytes());
-    wire.push(0);
+    let hooks_start = wire.len();
+    wire.extend_from_slice(&0u32.to_le_bytes()); // no session hooks
+    wire.push(0); // bucket_cutover
+    wire.extend_from_slice(&0u32.to_le_bytes()); // sizing: None
     let description = Describe::read(&wire).unwrap();
     let manifest: serde_json::Value =
         serde_json::from_str(&manifest_json(&description).unwrap()).unwrap();
@@ -489,14 +496,15 @@ fn sdk_event_entry_contract() {
     wire[domain] = b'x';
     assert!(Describe::read(&wire).is_err());
     wire[domain] = b'h';
-    wire.truncate(wire.len() - 5);
+    wire.truncate(hooks_start);
     wire.extend_from_slice(&1u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut wire, b"\x02app@1/main/admit");
     blob(&mut wire, &[1; 32]);
     wire.extend_from_slice(&8192u64.to_le_bytes());
     wire.extend_from_slice(&50u64.to_le_bytes());
-    wire.push(0);
+    wire.push(0); // bucket_cutover
+    wire.extend_from_slice(&0u32.to_le_bytes()); // sizing: None
     let mut extended = Describe::read(&wire).unwrap();
     let files = generate(&extended).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
