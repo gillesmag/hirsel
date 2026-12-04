@@ -335,6 +335,7 @@ type Invocation[S: send]: send {
     head: http1.Head,
     meta: http_connection_fields.RequestHead,
     frame: Framing,
+    body_max: u64,
     normalized: List[String],
     routes: Arc[router.Router[S]],
     index: u64,
@@ -370,7 +371,7 @@ fn handle_in_child[S: send, E: send](take job: Worker[S, E]) -> (E, Result[Answe
 }
 
 fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, HandlerError] waits {
-    let Invocation(input: take input, head, meta, frame, normalized: take normalized,
+    let Invocation(input: take input, head, meta, frame, body_max, normalized: take normalized,
         routes: take routes, index, peer, cfg: take cfg, clock, stop: take stop, deadline,
         control: take control, requests: take requests, replies: take replies) = take job
     let entry = router.registered_entry(routes, index)
@@ -387,10 +388,7 @@ fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, Han
         ContentLength(n) => Some(n),
         Empty => Some(0u64),
         _ => None
-    }, body_max: match entry.route.body_max {
-        Some(n) => n,
-        None => cfg.body_max
-    }, read_control: view control)
+    }, body_max, read_control: view control)
     let handler = entry.route.handler
     let outcome = region scratch {
         handler(req, scratch, mut responder, state)
@@ -535,12 +533,12 @@ fn route_lease[S: send](entry: router.Entry[S]) -> RouteLease noalloc {
     RouteLease(name: arc.share(entry.name), upgrades_max: entry.admission.upgrades_max)
 }
 
-fn handle[S: send, E: send](take wire_body: WireBody, head: http1.Head,
+fn handle[S: send, E: send, P: shareable + send](take wire_body: WireBody, head: http1.Head,
     meta: http_connection_fields.RequestHead, frame: Framing, peer: TransportPeer, mut out: Bytes,
-    cfg: Arc[Config], routes: Arc[router.Router[S]], published: bool, mut state: Option[E],
-    mut cache: http_writer.DateCache, tasks: Tasks, invoke: fn(take Invocation[S], E) -> Result[
-    Answer, HandlerError] waits, notify: fn(fn(S), E), mut note: Option[http_diagnostics.Note]) -> (
-    Step, WireBody) waits {
+    cfg: Arc[Config], routes: Arc[router.Router[S]], body_policy: Option[BodyPolicy[P, S]],
+    plan: Option[Arc[P]], mut state: Option[E], mut cache: http_writer.DateCache, tasks: Tasks,
+    invoke: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits, notify: fn(fn(S), E),
+    mut note: Option[http_diagnostics.Note]) -> (Step, WireBody) waits {
     let mut b = take wire_body
     let mut normalized: List[String] = list.new()
     let decoded = bound bytes cfg.handler_bytes {
@@ -566,12 +564,6 @@ fn handle[S: send, E: send](take wire_body: WireBody, head: http1.Head,
         Some(router.Entry(route: router.Route(body_max: Some(max), ..), ..)) => max,
         _ => cfg.body_max,
     }
-    if let ContentLength(n) = frame {
-        if n > limit {
-            return (reject(mut b, 413), take b)
-        }
-    }
-    b.decoder.body_max = limit
     // The normalized target outlives its parsing scope. Its storage continues
     // to charge this connection while dispatch (or an Allow response) runs.
     let mut used = list.capacity(normalized) * bytes[String]
@@ -579,6 +571,58 @@ fn handle[S: send, E: send](take wire_body: WireBody, head: http1.Head,
         used += (list.capacity(string.as_bytes(segment)) + 7) / 8 * 8
     }
     let bytes_left = int.saturating_sub(cfg.handler_bytes, used)
+    let mut effective = limit
+    if let (Some(policy), Some(entry)) = (body_policy, selected) {
+        let Some(generation) = plan else {
+            fail("missing head plan")
+        }
+        let guarded = isolate(fn() -> Result[Result[BodyDecision, OutOfTime], Capacity] {
+            bound bytes bytes_left {
+                bound steps policy.steps {
+                    let canonical = canonical_target(backing, head, meta, normalized)
+                    let origin = match view canonical {
+                        Some(s) => Some(view s),
+                        None => None,
+                    }
+                    let authority = match meta.authority {
+                        Some(span) => Some(part(backing, span)),
+                        None => None,
+                    }
+                    (policy.decide)(generation, AdmissionHead(method: verb, authority,
+                        origin_target: origin, framing: frame, entry: view entry))
+                }
+            }
+        })
+        let decision = match take guarded {
+            Ok(Ok(value)) => value,
+            Error(c) => return (BudgetRefused(TargetBytes(c)), take b),
+            Ok(Error(take causes)) => {
+                for cause in causes {
+                    if let Capacity(c) = cause.kind {
+                        return (BudgetRefused(TargetBytes(c)), take b)
+                    }
+                }
+                note = Some(
+                    Selected(arc.share(entry.name), entry.route.steps, Trapped(take causes)))
+                return (reject(mut b, 500), take b)
+            },
+        }
+        match decision {
+            Ok(Ok(KeepCap)) => {},
+            Ok(Ok(LowerCap(n))) => {
+                effective = order.min(limit, n)
+            },
+            Ok(Ok(RefuseBody)) => return (reject(mut b, 413), take b),
+            Error(c) => return (BudgetRefused(TargetBytes(c)), take b),
+            Ok(Error(_)) => return (reject(mut b, 503), take b),
+        }
+    }
+    if let ContentLength(n) = frame {
+        if n > effective {
+            return (reject(mut b, 413), take b)
+        }
+    }
+    b.decoder.body_max = effective
     let Some(entry) = selected else {
         if meta.connect {
             return (reject(mut b, 501), take b)
@@ -595,7 +639,7 @@ fn handle[S: send, E: send](take wire_body: WireBody, head: http1.Head,
             cfg, mut cache, no_finish, state, notify, None), take b)
     }
     let index = entry.index
-    if published || option.is_some(entry.admission.requests_max) {
+    if option.is_some(plan) || option.is_some(entry.admission.requests_max) {
         if !claim_route(b.read_control, arc.share(entry.name), entry.admission.requests_max) {
             return (reject(mut b, 503), take b)
         }
@@ -603,7 +647,7 @@ fn handle[S: send, E: send](take wire_body: WireBody, head: http1.Head,
     }
     let (requests, commands): (Sender[Demand], Receiver[Demand]) = channel.new(1)
     let (answers, replies): (Sender[Pull], Receiver[Pull]) = channel.new(1)
-    let invocation = Invocation(input: arc.share(b.input), head, meta, frame,
+    let invocation = Invocation(input: arc.share(b.input), head, meta, frame, body_max: effective,
         normalized: take normalized, routes: arc.share(routes), index, peer, cfg: arc.share(cfg),
         clock: b.clock, stop: share_signal(b.stop), deadline: b.handler_deadline,
         control: ReadControl(inbox: channel.sender(b.read_control.inbox),

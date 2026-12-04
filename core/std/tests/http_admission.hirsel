@@ -250,8 +250,60 @@ fn plan_stream(req: http.Request, _scratch: Region, mut body: http.Responder,
         stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192))?))
 }
 
+fn admission_cap(plan: TestPlan, head: http.AdmissionHead[TestStatus]) -> http.BodyDecision {
+    if head.entry.tag != 17 {
+        return KeepCap
+    }
+    let Some(target) = head.origin_target else {
+        return RefuseBody
+    }
+    let Some(host) = head.authority else {
+        return RefuseBody
+    }
+    if head.method != b"POST" || host != b"origin.test" {
+        return RefuseBody
+    }
+    if target == "/p/budget" {
+        let allocation: Bytes = list.with_capacity(1048576)
+        return LowerCap(list.capacity(allocation))
+    }
+    if target == "/p/wide" {
+        return LowerCap(9000)
+    }
+    if target != "/p/metadata.json?version=1" {
+        return RefuseBody
+    }
+    match head.framing {
+        ContentLength(_) => {},
+        Chunked => {},
+        _ => return RefuseBody,
+    }
+    LowerCap(if plan.status.code == 201 {
+        2u64
+    } else {
+        1u64
+    })
+}
+
+fn cap_body(req: http.Request, _scratch: Region, mut body: http.Responder, state: TestStatus) ->
+    Result[http.Outcome, http.HandlerError] waits {
+    if http.field(req, b"expect") != None {
+        return http.empty_reply(409, true)
+    }
+    let mut decoded: Bytes = list.new()
+    if let Error(e) = http.read_body(mut body, mut decoded) {
+        return http.empty_reply(e.status, true)
+    }
+    assert(list.capacity(decoded) <= 32)
+    assert(decoded == b"x" || decoded == b"xy")
+    http.empty_reply(state.code, false)
+}
+
 fn test_plan(code: u16, first: bool) -> Arc[TestPlan] {
     let mut builder: router.Builder[TestStatus] = router.builder()
+    let mut cap = router.raw(cap_body)
+    cap.body_max = Some(4096)
+    result.unwrap(router.add_tagged(mut builder, "POST", "/p/{path...}", 17, take cap))
     if first {
         result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
     }
@@ -316,8 +368,10 @@ fn run_plans(take job: PlannedServer) waits {
     let cfg = plan_config()
     let (err, _) = provide.stderr(bytes 0, None)
     let serving: http.PlanServing[TestPlan, TestStatus, StreamWitness, ()] = http.PlanServing(
-        routes: selected_router, state: selected_state, stream_bytes: 0, make_stream: fn(plan: Arc[
-        TestPlan]) -> Option[StreamWitness] {
+        routes: selected_router,
+        body_policy: Some(http.BodyPolicy(steps: 65536, decide: admission_cap)),
+        state: selected_state, stream_bytes: 0, make_stream: fn(plan: Arc[TestPlan]) -> Option[
+        StreamWitness] {
         Some(StreamWitness(epoch: plan.status.code, entered: channel.sender(entered)))
     }, drive: witness_driver, retired: Some(scoped fn() {
         result.unwrap(channel.try_send(retired, ()))
@@ -326,10 +380,8 @@ fn run_plans(take job: PlannedServer) waits {
         take plans, serving, Some(take stop)))
 }
 
-// expect: run published_plan_spans_head_and_promotion(network) = true
-fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let old = test_plan(201, true)
-    let root = latest.new(arc.share(old))
+fn launch_plans(n: Net, c: Clock, tasks: Tasks, take plans: Latest[TestPlan]) -> (Task[()], Addr,
+    Receiver[(u16, Sender[()])], Receiver[()], Sender[u64]) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (entered, observed): (Sender[(u16, Sender[()])], Receiver[(u16, Sender[()])]) = channel.new(
         1)
@@ -338,8 +390,17 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
     let funding = option.unwrap(
         http.planned_supervisor_bytes(plan_config(), 1, 0, None, Some(131072)))
     let server = task.spawn(tasks, bytes funding, PlannedServer(listener: take listener, c, tasks,
-        plans: latest.handle(root), entered: take entered, retired: take retired, stop: take stop),
+        plans: take plans, entered: take entered, retired: take retired, stop: take stop),
         run_plans)
+    (take server, addr, take observed, take joined, take halt)
+}
+
+// expect: run published_plan_spans_head_and_promotion(network) = true
+fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let old = test_plan(201, true)
+    let root = latest.new(arc.share(old))
+    let (take server, addr, take observed, take joined, take halt) = launch_plans(n, c, tasks,
+        latest.handle(root))
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take left, take to_left) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut client = take left
@@ -381,6 +442,53 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
         Ok(plan) => plan.status.code == 201u16,
         Error(_) => false,
     })
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    true
+}
+
+fn cap_status(n: Net, addr: Addr, raw: Bytes, until: Until) -> u16 waits {
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output, raw, until)
+    status(mut input, until)
+}
+
+// expect: run head_policy_refines_fixed_and_chunked_admission(network) = true
+fn head_policy_refines_fixed_and_chunked_admission(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let root = latest.new(test_plan(201, true))
+    let (take server, addr, take _observed, take _joined, take halt) = launch_plans(n, c, tasks,
+        latest.handle(root))
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output,
+        b"POST http://origin.test/p/met%61data.json?version=1 HTTP/1.1\r\nHost: ignored.test\r\nContent-Length: 2\r\n\r\nxy",
+        until)
+    assert(status(mut input, until) == 201)
+    latest.publish(root, test_plan(202, false))
+    send_request(mut output,
+        b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n",
+        until)
+    assert(status(mut input, until) == 202)
+    send_request(mut output,
+        b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n",
+        until)
+    assert(status(mut input, until) == 413)
+    assert(cap_status(n, addr,
+        b"POST /p/budget HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+        until) == 503)
+    assert(cap_status(n, addr,
+        b"POST /p/deny HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+        until) == 413)
+    assert(cap_status(n, addr,
+        b"POST /p/wide HTTP/1.1\r\nHost: origin.test\r\nContent-Length: 4097\r\nExpect: 100-continue\r\n\r\n",
+        until) == 413)
+    assert(cap_status(n, addr,
+        b"POST /p/metadata.json?version=1 HTTP/1.1\r\nHost: origin.test\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n1\r\ny\r\n0\r\n\r\n",
+        until) == 413)
     result.unwrap(channel.send(halt, host.mono_ns(c)))
     result.unwrap(task.join(take server))
     true

@@ -208,24 +208,24 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](take ingress: Ingress, 
 
 type HeadRouting[S: send, P: shareable + send]: send =
     Fixed(Arc[router.Router[S]])
-    | Published(Latest[P], fn(P) -> Arc[router.Router[S]] noalloc)
+    | Published(Latest[P], fn(P) -> Arc[router.Router[S]] noalloc, Option[BodyPolicy[P, S]])
 
 fn share_routing[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> HeadRouting[S,
     P] noalloc {
     match routing {
         Fixed(routes) => Fixed(arc.share(routes)),
-        Published(plans, routes) => Published(latest.handle(plans), routes),
+        Published(plans, routes, policy) => Published(latest.handle(plans), routes, policy),
     }
 }
 
 fn bind_routes[S: send, P: shareable + send](routing: HeadRouting[S, P]) -> (Arc[router.Router[S]],
-    Option[Arc[P]]) noalloc {
+    Option[Arc[P]], Option[BodyPolicy[P, S]]) noalloc {
     match routing {
-        Fixed(routes) => (arc.share(routes), None),
-        Published(plans, routes) => {
+        Fixed(routes) => (arc.share(routes), None, None),
+        Published(plans, routes, policy) => {
             let plan = latest.read(plans)
             let selected = routes(plan)
-            (take selected, Some(take plan))
+            (take selected, Some(take plan), policy)
         },
     }
 }
@@ -258,9 +258,26 @@ fn promotion_snapshot[P: shareable + send](context: Option[Receiver[Arc[P]]]) ->
     Some(result.unwrap(channel.try_receive(inbox)))
 }
 
+/// Metadata available to pre-body admission after the router has selected an entry.
+pub scoped type AdmissionHead[S: send] {
+    method: View[Bytes],
+    authority: Option[View[Bytes]],
+    origin_target: Option[View[String]],
+    framing: Framing,
+    entry: View[router.Entry[S]]
+}
+
+pub type BodyDecision: key + send = KeepCap | LowerCap(u64) | RefuseBody
+
+pub type BodyPolicy[P: shareable + send, S: send]: send {
+    steps: u64,
+    decide: fn(P, AdmissionHead[S]) -> BodyDecision
+}
+
 /// Views and promotion factories for an application-defined immutable head plan.
 pub scoped type PlanServing[P: shareable + send, S: shareable + send, Q: send, U: send] {
     routes: fn(P) -> Arc[router.Router[S]] noalloc,
+    body_policy: Option[BodyPolicy[P, S]],
     state: fn(P) -> Arc[S] noalloc,
     stream_bytes: u64,
     make_stream: scoped[view] fn(Arc[P]) -> Option[Q],
@@ -313,6 +330,7 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send]
     let hooks: StreamHooks[Q, Receiver[Arc[P]], P] = StreamHooks(snapshot: promotion_snapshot,
         make: subscription, drive: serving.drive, retired: cleanup)
     let run: fn(take ConnectionStart[S, P], take HeadState[P, Arc[S]]) waits = planned_connection
-    serve_internal(take ingress, c, tasks, err, take cfg, Published(take plans, serving.routes),
-        make, run, hooks, session, None, no_connection_retirement, ignore_retirement, take incoming)
+    serve_internal(take ingress, c, tasks, err, take cfg,
+        Published(take plans, serving.routes, serving.body_policy), make, run, hooks, session, None,
+        no_connection_retirement, ignore_retirement, take incoming)
 }

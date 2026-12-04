@@ -398,7 +398,7 @@ fn run_connection[S: send, E: send, P: shareable + send](take r: ReadHalf, take 
         }
         // HTTP-11: each head binds the current router once, before attribution or
         // route selection, and keeps it through dispatch and any promotion.
-        let (take selected_routes, take plan) = bind_routes(routes)
+        let (take selected_routes, take plan, body_policy) = bind_routes(routes)
         if let Some(head_state) = binding {
             let Some(snapshot) = view plan else {
                 fail("missing head plan")
@@ -483,7 +483,7 @@ fn run_connection[S: send, E: send, P: shareable + send](take r: ReadHalf, take 
                 committed: false, route_claimed: false, abandoned_upload: false,
                 output_failed: false)
             let (take decision, take restored) = handle(take wire_body, head, policy, frame, peer,
-                mut out, cfg, selected_routes, option.is_some(plan), mut state, mut date, tasks,
+                mut out, cfg, selected_routes, body_policy, plan, mut state, mut date, tasks,
                 invoke, finish_route, mut note)
             let mut body = take restored
             let step = match take decision {
@@ -1328,7 +1328,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
             Some(take policy)
         },
         Exchanges(take publication, take exchanges, take policy) => {
-            let (take current, _) = bind_routes(routing)
+            let (take current, _, _) = bind_routes(routing)
             let published = router.published_routes(current)
             if let Error(_) = channel.send(publication, take published) {
                 return Error(Configuration)

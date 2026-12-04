@@ -116,6 +116,16 @@ uses the next publication for its next head. Listener configuration, source reso
 and pre-head reservations belong to the ingress. Size its supervisor with
 `planned_supervisor_bytes`. The publisher funds the root and all live generations.
 
+A planned server can supply a `body_policy` with a step allowance and a
+non-waiting `decide(plan, head)` function. After lookup, the function borrows the
+captured plan and selected entry. The head supplies the method, effective authority,
+canonical origin target and validated framing. Return `KeepCap` to accept the
+registered limit, `LowerCap(n)` to use the smaller limit, or `RefuseBody` to send
+413 and close. A step or allocation refusal closes with 503. Temporary allocations
+use the remaining handler byte budget. Admission checks a known length before
+dispatch or Continue and applies the same cap to streaming reads. With
+`body_policy: None`, the entry's static limit applies.
+
 Build `routes` with [router](router.md). A raw handler receives an anchored
 `Request`, a scratch `Region`, a mutable `Responder` and a read-only
 view of shared state. The region's allocations

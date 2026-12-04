@@ -332,21 +332,26 @@ pub fn request_framing(r: Request) -> Framing noalloc {
 /// scheme and authority and an empty path becomes `/`. A query follows its `?`. `*`
 /// stays `*`. A CONNECT request has no origin form and gives None.
 pub fn origin_target(r: Request) -> Option[String] {
-    if r.meta.connect {
+    canonical_target(r.input, r.head, r.meta, r.segments)
+}
+
+fn canonical_target(input: Bytes, head: http1.Head, meta: http_connection_fields.RequestHead,
+    normalized: List[String]) -> Option[String] {
+    if meta.connect {
         return None
     }
-    if target(r) == b"*" {
+    if part(input, head.target) == b"*" {
         return Some(string.from("*"))
     }
     let mut out = string.from("/")
-    for i in 0u64 .. list.len(r.segments) {
+    for i in 0u64 .. list.len(normalized) {
         if i != 0 {
             let _ = string.push(mut out, "/")
         }
-        uri.encode(mut out, string.as_bytes(r.segments[i]), Segment)
+        uri.encode(mut out, string.as_bytes(normalized[i]), Segment)
     }
-    if r.meta.path.end < r.head.target.end {
-        let Some(raw_query) = string.view_utf8(query(r)) else {
+    if meta.path.end < head.target.end {
+        let Some(raw_query) = string.view_utf8(part(input, meta.query)) else {
             return None
         }
         let _ = string.push(mut out, "?")
