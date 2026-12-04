@@ -271,18 +271,15 @@ fn native_host_file_child() {
         assert!(track.sentinel.as_ref().unwrap().metadata().is_ok());
     }
 }
-fn child(root: &std::path::Path, mode: &str) -> std::process::Output {
-    hirsel_test_platform::process::command()
-        .args([
-            "--exact",
-            "host_file_tests::native_host_file_child",
-            "--ignored",
-            "--nocapture",
-        ])
+const NATIVE_HOST_FILE_CHILD: &str = "host_file_tests::native_host_file_child";
+
+fn child(root: &std::path::Path, mode: &str) -> std::process::Command {
+    let mut child = hirsel_test_platform::process::command();
+    child
+        .args(["--ignored", "--nocapture"])
         .env("HIRSEL_HOST_FILE_ROOT", root)
-        .env("HIRSEL_HOST_FILE_MODE", mode)
-        .output()
-        .unwrap()
+        .env("HIRSEL_HOST_FILE_MODE", mode);
+    child
 }
 #[test]
 fn native_host_file_exit_paths_close_once_and_open_admits_nothing() {
@@ -298,13 +295,9 @@ fn native_host_file_exit_paths_close_once_and_open_admits_nothing() {
         "refusal",
     ] {
         let root = tempfile::tempdir().unwrap();
-        let out = child(root.path(), mode);
-        assert!(
-            out.status.success(),
-            "{mode}: {:?}\n{}\n{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+        hirsel_test_platform::process::run_exactly(
+            child(root.path(), mode),
+            NATIVE_HOST_FILE_CHILD,
         );
     }
 }
@@ -312,7 +305,10 @@ fn native_host_file_exit_paths_close_once_and_open_admits_nothing() {
 fn run_stop_skips_host_file_cleanup_and_kernel_releases_the_descriptor() {
     crate::openat2_required::require();
     let root = tempfile::tempdir().unwrap();
-    let out = child(root.path(), "stop");
+    let out = child(root.path(), "stop")
+        .args(["--exact", NATIVE_HOST_FILE_CHILD])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(102));
     assert_eq!(
         out.stderr,
@@ -337,17 +333,9 @@ fn isolated_file_child(case: &str) -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", case])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.env(CHILD, "1");
+    hirsel_test_platform::process::run_exactly(child, case);
     false
 }
 

@@ -620,8 +620,10 @@ fn l36_submodules_and_lfs_pointers() {
             "git:https://alpha.test/r5#{R5}/wrap/hirsel.hcfg: sources: \"ext/x.hirsel\" reaches submodule \"ext\", and hirsel does not fetch submodules"
         ),
     );
+    let requests = server.log();
+    assert!(!requests.is_empty(), "no requests to the first repository");
     assert!(
-        server.log().iter().all(|entry| entry.contains("/r5/")),
+        requests.iter().all(|entry| entry.contains("/r5/")),
         "a second repository"
     );
     PackageLaw::refuse(

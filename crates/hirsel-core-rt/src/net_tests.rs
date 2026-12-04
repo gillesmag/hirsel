@@ -3,6 +3,7 @@ use hirsel_rt_kernel::{
     Context, causes, channel::*, context, entry, host::sys, process, provider::*, tasks,
     tasks::clock, tasks::continuations::task_waits_for_provider, tasks::layout::*,
 };
+use hirsel_test_platform::process as test_process;
 use std::{
     fs::File,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -12,18 +13,12 @@ use std::{
 pub(crate) fn fds() -> usize {
     std::fs::read_dir(sys::FD_DIR).unwrap().count()
 }
+const NET_LAWS_CHILD: &str = "net_tests::net_laws_child";
+
 pub(crate) fn isolated(law: &str) {
-    let output = hirsel_test_platform::process::command()
-        .args(["--exact", "net_tests::net_laws_child", "--nocapture"])
-        .env("WIRE_W1A_LAW", law)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let mut child = test_process::command();
+    child.arg("--nocapture").env("WIRE_W1A_LAW", law);
+    test_process::run_exactly(child, NET_LAWS_CHILD);
 }
 #[test]
 fn net_denied_no_syscall() {
@@ -342,7 +337,7 @@ fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process:
     use std::{os::fd::AsRawFd, os::unix::process::CommandExt, process::Command};
     use sys::ACTIVATION_PID_SHELL as PID;
     let fd = listener.as_raw_fd();
-    let executable = hirsel_test_platform::process::command();
+    let executable = test_process::command();
     let mut child = Command::new("sh");
     child
         .args([
@@ -352,13 +347,7 @@ fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process:
         ])
         .arg(executable.get_program())
         .args(executable.get_args())
-        .args([
-            "--exact",
-            "net_tests::net_laws_child",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
+        .args(["--nocapture", "--test-threads", "1"])
         .env("WIRE_W1A_LAW", law)
         .env("LISTEN_FDNAMES", "listener")
         .env("LISTEN_PIDFDID", "1")
@@ -384,13 +373,14 @@ fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process:
 #[test]
 fn net_inherited_listener_keeps_queued_connection() {
     use std::{
-        io::{BufRead, BufReader, Write},
+        io::{BufRead, BufReader, Read, Write},
         net::{TcpListener, TcpStream},
         process::Stdio,
     };
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut old = inherited_child(&listener, "inherited_hold")
+        .args(["--exact", NET_LAWS_CHILD, "--format=terse"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -412,27 +402,21 @@ fn net_inherited_listener_keeps_queued_connection() {
         Ok(None)
     })();
     drop(old.stdin.take());
-    std::io::copy(&mut output, &mut std::io::sink()).unwrap();
-    assert!(
-        old.wait().unwrap().success(),
-        "old process failed to close its listener"
-    );
+    let mut stdout = Vec::new();
+    output.read_to_end(&mut stdout).unwrap();
+    let mut verdict = old.wait_with_output().unwrap();
+    verdict.stdout = stdout;
+    test_process::assert_exact_pass(NET_LAWS_CHILD, &verdict);
+
     let queued = result
         .unwrap()
         .expect("old process never held the listener");
-    let output = inherited_child(&listener, "inherited_accept")
-        .env(
-            "HIRSEL_TEST_CLIENT_PORT",
-            queued.local_addr().unwrap().port().to_string(),
-        )
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let mut child = inherited_child(&listener, "inherited_accept");
+    child.env(
+        "HIRSEL_TEST_CLIENT_PORT",
+        queued.local_addr().unwrap().port().to_string(),
     );
+    test_process::run_exactly(child, NET_LAWS_CHILD);
 }
 
 #[test]
@@ -442,15 +426,8 @@ fn net_inherited_listener_checks_bound_address() {
     let listener = std::net::TcpListener::bind("127.0.0.2:0")
         .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
         .unwrap();
-    let output = inherited_child(&listener, "inherited_denied")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let child = inherited_child(&listener, "inherited_denied");
+    test_process::run_exactly(child, NET_LAWS_CHILD);
 }
 
 pub(crate) fn carrier(bytes: &mut [u8], len: usize) -> Buffer {

@@ -28,3 +28,4 @@ hirsel-code = { path = "../hirsel-code" }
 
 [dev-dependencies]
 hirsel-guard = { path = "../hirsel-guard" }
+hirsel-test-platform = { path = "../hirsel-test-platform" }

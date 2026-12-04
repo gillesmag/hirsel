@@ -1,6 +1,9 @@
 //! Reexecute native libtest children: directly on the host's own architecture,
 //! and through the explicitly selected ARM runner for aarch64 Linux under QEMU.
-use std::{ffi::OsStr, process::Command};
+use std::{
+    ffi::OsStr,
+    process::{Command, Output},
+};
 
 pub fn command() -> Command {
     command_for(std::env::current_exe().unwrap().as_os_str())
@@ -42,6 +45,11 @@ pub fn run_exactly(mut child: Command, test: &str) {
         .args(["--exact", test, "--format=terse"])
         .output()
         .unwrap();
+    assert_exact_pass(test, &output);
+}
+
+/// Require the exact-test verdict after a parent has finished driving a child.
+pub fn assert_exact_pass(test: &str, output: &Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("test result: ok. 1 passed;"),

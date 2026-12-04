@@ -1,22 +1,15 @@
 use crate as eval;
 use hirsel_core_ir::{FuncId, text, wf};
+use hirsel_test_platform::process;
 use std::os::{fd::OwnedFd, unix::net::UnixStream};
 fn fds() -> usize {
     std::fs::read_dir("/dev/fd").unwrap().count()
 }
 const SOURCE: &str = include_str!("../../hirsel-core-ir/samples/net.core");
 fn isolate(law: &str) {
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "net_tests::wire_eval_child", "--nocapture"])
-        .env("WIRE_EVAL_LAW", law)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.arg("--nocapture").env("WIRE_EVAL_LAW", law);
+    process::run_exactly(child, "net_tests::wire_eval_child");
 }
 #[test]
 fn wire_eval_denied_no_syscall() {
