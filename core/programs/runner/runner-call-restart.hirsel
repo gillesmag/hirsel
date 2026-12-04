@@ -218,9 +218,10 @@ fn frame_place(mut r: Calls) -> Result[(), runner.RegisterError] {
         runner.DEFAULT_STEPS)
 }
 
-// The largest Bytes argument one Call frame carries, from the spec constants: a 262,144 B
-// frame less the 12 B Call header, the 36 B recovered item header and the 4 B count.
-const FRAME_ARG_MAX: u64 = 262092
+// The largest Bytes value a Call frame carries after its frame header, recovered item
+// header (including the absent trace tag), and the Bytes codec's 4 B length prefix.
+const FRAME_ARG_MAX: u64 = 262144u64 - runner.CALL_FRAME_HEADER_BYTES -
+    runner.CALL_ITEM_HEADER_BYTES - 4u64
 
 // The entry allowance holds one decoded copy of that argument and not two.
 const FRAME_ARG_N: u64 = 393216
@@ -229,7 +230,7 @@ const FRAME_ARG_N: u64 = 393216
 /// before decoding it, so a frame-sized argument fails with `OutOfBytes` under an allowance that
 /// holds it once; and a client reports an item over the frame as a closed connection.
 /// oracle: RUNNER-SPEC §1.1 rule 4 and §3.1: the body decodes from the call record's bytes, so
-/// 262,092 B returns under n = 393,216; one byte more is a 262,133 B item against the largest
+/// 262,088 B returns under n = 393,216; one byte more is a 262,133 B item against the largest
 /// item 262,144 − 12 = 262,132, refused before sending with the connection still open.
 pub fn law_frame_argument_decodes_once(clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> bool waits {
