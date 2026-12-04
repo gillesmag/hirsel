@@ -619,8 +619,10 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         24))?
     let empty = scratch_result(
         failure_result_from_rep(manifest.disk_read_paged_file(scratch, "PREPARED", 1048576)))?
-    // The 72-byte HEADER and the 16-byte frame head precede the 284-byte 0x0081 payload.
-    if list.len(empty) != 372 {
+    // The 72-byte HEADER and the 16-byte frame head precede the 320-byte
+    // 0x0081 payload, including the export stamp's 32-byte binding.
+    if list.len(empty) != 408 || format.read_le(empty, 72, 2) != 0x0081 || format.read_le(empty, 76,
+        4) != 320 {
         fail("L51(e″): preparation without rewrites has a suffix")
     }
     rewrite_law_append(scratch, empty, exported_rows, (3u64, None), false)?
