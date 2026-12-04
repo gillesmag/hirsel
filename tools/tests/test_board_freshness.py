@@ -514,11 +514,11 @@ class PerfScheduleLaw(unittest.TestCase):
             late, _ = claimed(now + 3801)
             self.assertEqual(set(late), {("structures", "i9-p-core")})
 
-    def test_law_queue_keeps_consumers_and_omits_the_shared_directory(self):
+    def test_law_queue_omits_members_with_separately_owned_tests(self):
         sys.path.insert(0, str(TOOLS))
         from perf_board.check_jobs import law_queue
 
-        members = ["fleet", "jwtbind", "lease_directory", "runner", "new_package"]
+        members = ["fleet", "jwtbind", "lease_directory", "runner", "new_package", "wire"]
         law_board = SimpleNamespace(
             WORKSPACE=Path("core/programs"),
             hcfg=SimpleNamespace(projected=lambda *_: {"value": {"members": members}}),
