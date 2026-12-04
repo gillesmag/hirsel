@@ -1,10 +1,6 @@
-//! Warm coverage feedback's host mechanisms: Darwin has neither yet, so a
-//! warm worker refuses before it greets and the driver runs fresh children.
+//! Darwin does not implement the warm coverage worker's process counters.
 
-#[inline]
-pub fn main_entry() -> Option<usize> {
-    None
-}
+pub const SUPPORTED: bool = false;
 
 #[inline]
 pub fn counters() -> [u64; 6] {

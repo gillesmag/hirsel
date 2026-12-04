@@ -392,7 +392,7 @@ The runtime writes one raw file for each process whose environment names one. Th
 the interface between a coverage executable and every reader, including
 `core/tools/sim_campaign.py`, which runs executables directly.
 
-**Startup.** A coverage executable's entry calls `hirsel_core_coverage_open(start, length)`
+**Startup.** A coverage executable's entry calls `hirsel_core_coverage_open(start, length, main)`
 before user code and before any thread starts. The function reads `HIRSEL_COVERAGE` and
 removes it from the environment. If the variable named a path, the function:
 

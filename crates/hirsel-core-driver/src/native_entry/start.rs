@@ -57,7 +57,7 @@ pub(super) fn emit(
         f.void_call("hirsel_core_stack_reserve", &[bytes])?;
     }
     if plan.coverage {
-        coverage_open(&mut f, target.object_format())?;
+        coverage_open(&mut f, target.object_format(), main)?;
     }
     if let Some(symbol) = &plan.store_teardown_fn {
         let sig = signature(f.object, &[I64, I64, I64], Some(I8));
@@ -427,7 +427,11 @@ pub(super) fn emit(
 /// thread starts. The entry's own eight zero bytes are a record-free padding
 /// word, so the section and its linker-defined bounds exist in every coverage
 /// executable, also one whose bodies have no sites.
-fn coverage_open(f: &mut Code<'_, '_>, format: hirsel_core_layout::ObjectFormat) -> Result<()> {
+fn coverage_open(
+    f: &mut Code<'_, '_>,
+    format: hirsel_core_layout::ObjectFormat,
+    main: FuncId,
+) -> Result<()> {
     let mut padding = DataDescription::new();
     padding.define(vec![0; 8].into_boxed_slice());
     hirsel_cranelift::core::place_coverage_record(&mut padding, format);
@@ -447,7 +451,9 @@ fn coverage_open(f: &mut Code<'_, '_>, format: hirsel_core_layout::ObjectFormat)
     let start = bound(start)?;
     let stop = bound(stop)?;
     let length = f.b.ins().isub(stop, start);
-    f.void_call("hirsel_core_coverage_open", &[start, length])
+    let main = f.object.declare_func_in_func(main, f.b.func);
+    let entry = f.b.ins().func_addr(I64, main);
+    f.void_call("hirsel_core_coverage_open", &[start, length, entry])
 }
 
 fn argv(f: &mut Code<'_, '_>, argv: Value, args: Value, n: Value) -> Result<()> {

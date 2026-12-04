@@ -37,14 +37,16 @@ pub(crate) fn exiting(status: i32) {
     }
 }
 
+type Main = unsafe extern "C" fn(i32, *const *const std::ffi::c_char) -> i32;
+
 /// Open the raw file named by `HIRSEL_COVERAGE` over the flag section
 /// `start..start + length`, and remove the variable from the environment.
 ///
 /// # Safety
 /// The entry calls this once, single-threaded, before user code, with the
-/// linker-defined bounds of the `hirsel_cov` section.
+/// linker-defined bounds of the `hirsel_cov` section and its own C entry point.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_coverage_open(start: *mut u8, length: u64) {
+pub unsafe extern "C" fn hirsel_core_coverage_open(start: *mut u8, length: u64, main: Main) {
     let path = std::env::var_os("HIRSEL_COVERAGE");
     // SAFETY: the entry calls this at single-threaded process entry.
     unsafe { std::env::remove_var("HIRSEL_COVERAGE") };
@@ -74,7 +76,7 @@ pub unsafe extern "C" fn hirsel_core_coverage_open(start: *mut u8, length: u64) 
             warm::refuse(b"the raw file did not open");
         };
         // SAFETY: the section is mapped over `fd`, and no thread has started.
-        unsafe { warm::serve(fd, start, length as usize, &warm) };
+        unsafe { warm::serve(fd, start, length as usize, &warm, main) };
     }
     if let Some(fd) = opened {
         FILE.store(fd, Ordering::Relaxed);
@@ -263,8 +265,6 @@ mod warm {
     /// A case's environment entries, at most.
     const CASE_LIMIT: usize = 1 << 20;
 
-    type Main = unsafe extern "C" fn(i32, *const *const c_char) -> i32;
-
     struct Record {
         identity: [u8; 32],
         flags: usize,
@@ -275,16 +275,20 @@ mod warm {
     ///
     /// # Safety
     /// `start..start + length` is the flag section, mapped over the raw
-    /// file `file`; no other thread runs.
-    pub(super) unsafe fn serve(file: i32, start: *mut u8, length: usize, descriptors: &OsStr) -> ! {
+    /// file `file`; no other thread runs. `main` is the generated C entry.
+    pub(super) unsafe fn serve(
+        file: i32,
+        start: *mut u8,
+        length: usize,
+        descriptors: &OsStr,
+        main: super::Main,
+    ) -> ! {
         let Some((input, output)) = pair(descriptors) else {
             refuse(b"HIRSEL_COVERAGE_WARM is not two descriptors R,W");
         };
-        let Some(main) = hirsel_rt_kernel::host::warm::main_entry() else {
-            refuse(b"this executable's `main` is not found on this host");
-        };
-        // SAFETY: the address of this executable's own `main`.
-        let main = unsafe { std::mem::transmute::<usize, Main>(main) };
+        if !hirsel_rt_kernel::host::warm::SUPPORTED {
+            refuse(b"warm coverage counters are unavailable on this host");
+        }
         // SAFETY: the caller's section is mapped and readable.
         let Some(records) = (unsafe { records(start, length) }) else {
             refuse(b"the flag section holds a malformed record");
