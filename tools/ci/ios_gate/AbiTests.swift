@@ -390,7 +390,7 @@ final class AbiTests: XCTestCase {
         let runtime = try EmbeddedPlace.start(grants: baseGrants)
         defer { _ = try? runtime.stop() }
         let opened = expectation(description: "local pipe opens without a wire Hello")
-        var transport: LocalTransport? = try LocalTransport(runtime.handle, opened: { _ in
+        var transport: LocalTransport? = try LocalTransport(runtime.handle, token: fixtureCredential, opened: { _ in
             opened.fulfill()
         }, failed: { _ in })
         weak var owner = transport
