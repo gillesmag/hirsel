@@ -692,6 +692,8 @@ flags. They are display only and never refuse a release:
 - `new-kind`: the release reaches a kind that the highest lower version of its identity did not.
 - `young-scope`: the release reaches `Exec`, `Foreign` or `Cred` and was published less than 30
   days after its scope's genesis.
+  The page shows a release in the project's own `hirsel.ai` scope with an Official badge in place
+  of this note. The `flags` tool still reports it.
 - `confusable`: the scope's skeleton (remove `-` and `_`, map `1` to `l`, `0` to `o`, then `rn`
   to `m`) equals that of another scope with more than ten times its dependents.
 
