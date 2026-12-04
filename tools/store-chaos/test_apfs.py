@@ -2,47 +2,90 @@
 
 from contextlib import redirect_stderr
 import io
+import plistlib
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
-from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, check_cut, image_command, publication_trace
+from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, check_cut, create_image, detach, publication_trace
 
 
 class ApfsImageCommands(unittest.TestCase):
-    def test_create_and_detach_retry_only_the_busy_operation(self):
-        for operation, status, message in (
-            ('create', 1, b'hdiutil: create failed - Resource busy\n'),
-            ('detach', 16, b'hdiutil: couldn\'t eject "disk7" - Resource busy\n'),
-        ):
-            with self.subTest(operation=operation):
-                args = ('hdiutil', operation, Path('fixture'))
-                busy = subprocess.CalledProcessError(status, args, stderr=message)
-                with (patch('apfs.command', side_effect=[busy, b'completed']) as command,
-                      patch('apfs.time.sleep') as sleep,
-                      redirect_stderr(io.StringIO()) as stderr):
-                    self.assertEqual(image_command(*args[1:]), b'completed')
-                self.assertEqual(command.call_count, 2)
-                command.assert_called_with(*args, stderr=subprocess.PIPE)
-                sleep.assert_called_once_with(0.25)
-                self.assertEqual(stderr.getvalue().encode(), message)
+    image = Path('/private/tmp/apfs-case/scratch.sparseimage')
+    device = '/dev/disk7'
+    info = call('hdiutil', 'info', '-plist')
+    eject = call('hdiutil', 'detach', device, stderr=subprocess.PIPE)
 
-    def test_non_busy_failure_and_persistent_busy_remain_errors(self):
-        args = ('hdiutil', 'detach', Path('fixture'))
+    def registry(self, **images):
+        return plistlib.dumps({'images': [
+            {'image-path': image, 'system-entities': [{'dev-entry': device}]}
+            for image, device in images.items()
+        ]})
+
+    def test_create_retries_a_transient_busy_error(self):
+        message = b'hdiutil: create failed - Resource busy\n'
+        busy = subprocess.CalledProcessError(1, ('hdiutil', 'create'), stderr=message)
+        with (patch('apfs.command', side_effect=[busy, b'completed']) as command,
+              patch('apfs.time.sleep') as sleep, redirect_stderr(io.StringIO())):
+            create_image(self.image, 'scratch')
+        self.assertEqual(command.call_count, 2)
+        sleep.assert_called_once_with(0.25)
+
+    def test_busy_detach_retries_by_device_after_the_mountpoint_disappears(self):
+        attached = self.registry(**{str(self.image): self.device})
+        busy = subprocess.CalledProcessError(16, self.eject.args, stderr=b'hdiutil: detach failed - Resource busy')
+        with (patch('apfs.command', side_effect=[attached, busy, attached, attached, b'', self.registry()]) as command,
+              patch('apfs.time.sleep'), redirect_stderr(io.StringIO())):
+            detach(self.image, self.device)
+        self.assertEqual(command.call_args_list, [self.info, self.eject, self.info, self.info, self.eject, self.info])
+
+    def test_detach_never_retries_a_device_reused_by_another_image(self):
+        attached = self.registry(**{str(self.image): self.device})
+        replaced = self.registry(**{'/private/tmp/some-other-image.dmg': self.device})
+        missing = b'hdiutil: detach failed - No such file or directory'
+        busy = b'hdiutil: detach failed - Resource busy'
+        for message in (busy, missing):
+            with self.subTest(message=message):
+                error = subprocess.CalledProcessError(1, self.eject.args, stderr=message)
+                with (patch('apfs.command', side_effect=[attached, error, replaced]) as command,
+                      redirect_stderr(io.StringIO())):
+                    detach(self.image, self.device)
+                self.assertEqual(command.call_args_list, [self.info, self.eject, self.info])
+
+    def test_detach_refuses_identity_mismatch_and_unconfirmed_ejection(self):
+        attached = self.registry(**{str(self.image): self.device})
+        rebound = self.registry(**{str(self.image): '/dev/disk9', '/another.dmg': self.device})
+        with (patch('apfs.command', return_value=rebound) as command,
+              self.assertRaisesRegex(ValueError, 'no longer bound')):
+            detach(self.image, self.device)
+        self.assertEqual(command.call_args_list, [self.info])
+        with (patch('apfs.command', side_effect=[attached, b'', attached]) as command,
+              self.assertRaisesRegex(ValueError, 'still attached')):
+            detach(self.image, self.device)
+        self.assertEqual(command.call_args_list, [self.info, self.eject, self.info])
+
+    def test_detach_keeps_failing_if_the_image_remains_attached(self):
+        attached = self.registry(**{str(self.image): self.device})
         for message, attempts in ((b'hdiutil: detach failed - Permission denied', 1),
+                                  (b'hdiutil: detach failed - No such file or directory', 1),
                                   (b'hdiutil: detach failed - Resource busy', 5)):
             with self.subTest(message=message):
-                failure = subprocess.CalledProcessError(16, args, stderr=message)
-                with (patch('apfs.command', side_effect=failure) as command,
-                      patch('apfs.time.sleep') as sleep,
-                      redirect_stderr(io.StringIO()),
+                failure = subprocess.CalledProcessError(16, self.eject.args, stderr=message)
+
+                def backend(*args, **kwargs):
+                    if args == self.info.args:
+                        return attached
+                    raise failure
+
+                with (patch('apfs.command', side_effect=backend) as command,
+                      patch('apfs.time.sleep') as sleep, redirect_stderr(io.StringIO()),
                       self.assertRaises(subprocess.CalledProcessError) as raised):
-                    image_command(*args[1:])
+                    detach(self.image, self.device)
                 self.assertIs(raised.exception, failure)
-                self.assertEqual(command.call_count, attempts)
+                self.assertEqual(command.call_args_list.count(self.eject), attempts)
                 self.assertEqual(sleep.call_count, attempts - 1)
 
 

@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,37 +23,88 @@ CASES = ('mirrored', *CUTS, 'enospc')
 FILE_SYNC = 'FULLFSYNC MANIFEST.tmp file 0 0'
 DIR_SYNC = 'FULLFSYNC . directory 0 0'
 MINUTES = {'qualification': (0,), 'weekly': (75,), 'deep': (180, 180, 180)}
+BUSY_DELAYS = (0.25, 0.5, 1, 2, None)
 
 
 def command(*args, **kwargs):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, **kwargs).stdout
 
 
-def image_command(*args):
-    # DiskImages may briefly report a busy image during create or detach.
-    for delay in (0.25, 0.5, 1, 2, None):
+def image_error(error):
+    diagnostic = error.stderr.decode(errors='replace').rstrip()
+    print(diagnostic, file=sys.stderr, flush=True)
+    return diagnostic
+
+
+def image_busy(error, diagnostic):
+    return (error.returncode in (1, errno.EBUSY)
+            and any(line.startswith('hdiutil: ') and line.endswith(' - Resource busy')
+                    for line in diagnostic.splitlines()))
+
+
+def create_image(image, name):
+    for delay in BUSY_DELAYS:
         try:
-            return command('hdiutil', *args, stderr=subprocess.PIPE)
+            command('hdiutil', 'create', '-size', '96m', '-type', 'SPARSE', '-fs', 'APFS',
+                    '-volname', name, image, stderr=subprocess.PIPE)
+            return
         except subprocess.CalledProcessError as error:
-            diagnostic = error.stderr.decode(errors='replace').rstrip()
-            print(diagnostic, file=sys.stderr, flush=True)
-            busy = (error.returncode in (1, errno.EBUSY)
-                    and any(line.startswith('hdiutil: ') and line.endswith(' - Resource busy')
-                            for line in diagnostic.splitlines()))
-            if delay is None or not busy:
+            if not image_busy(error, image_error(error)) or delay is None:
                 raise
             time.sleep(delay)
 
 
+def image_attached(image, device):
+    info = plistlib.loads(command('hdiutil', 'info', '-plist'))
+    records = [row for row in info['images'] if Path(row['image-path']).resolve() == image]
+    if not records:
+        return False
+    require(len(records) == 1 and
+            records[0]['system-entities'][0].get('dev-entry') == device,
+            f'{image} is no longer bound to its attached device {device}')
+    return True
+
+
+def detach(image, device):
+    require(image_attached(image, device), f'{image} disappeared before detach of {device}')
+    for delay in BUSY_DELAYS:
+        try:
+            command('hdiutil', 'detach', device, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            diagnostic = image_error(error)
+            busy = image_busy(error, diagnostic)
+            missing = diagnostic == 'hdiutil: detach failed - No such file or directory'
+            if not (busy or missing):
+                raise
+            if not image_attached(image, device):
+                return
+            if not busy or delay is None:
+                raise
+            time.sleep(delay)
+            if not image_attached(image, device):
+                return
+        else:
+            require(not image_attached(image, device), f'{image} is still attached at {device}')
+            return
+
+
 def attach(image, volume):
-    command('hdiutil', 'attach', '-nobrowse', '-mountpoint', volume, image)
+    attachment = plistlib.loads(command('hdiutil', 'attach', '-plist', '-nobrowse', '-mountpoint',
+                                        volume, image))['system-entities']
+    device = attachment[0]['dev-entry']
+    require(re.fullmatch(r'/dev/disk[0-9]+', device), f'invalid backing disk for {image}: {device}')
+    require(image_attached(image, device), f'attachment of {image} to {device} was not registered')
     try:
         info = plistlib.loads(command('diskutil', 'info', '-plist', volume))
-        require(info['FilesystemType'] == 'apfs' and Path(info['MountPoint']).resolve() == volume,
+        mounted = [row['dev-entry'] for row in attachment
+                   if 'mount-point' in row and Path(row['mount-point']).resolve() == volume]
+        require(info['FilesystemType'] == 'apfs' and Path(info['MountPoint']).resolve() == volume
+                and mounted == [info['DeviceNode']],
                 f'expected a mounted APFS image at {volume}')
     except Exception:
-        image_command('detach', volume)
+        detach(image, device)
         raise
+    return device
 
 
 @contextmanager
@@ -59,14 +112,20 @@ def scratch_image(root):
     image = root / 'scratch.sparseimage'
     volume = root / 'volume'
     volume.mkdir()
-    image_command('create', '-size', '96m', '-type', 'SPARSE', '-fs', 'APFS',
-                  '-volname', f'Hirsel APFS {root.name}', image)
-    attach(image, volume)
+    create_image(image, f'Hirsel APFS {root.name}')
+    device = attach(image, volume)
+
+    def remount():
+        nonlocal device
+        previous, device = device, None
+        detach(image, previous)
+        device = attach(image, volume)
+
     try:
-        yield image, volume
+        yield volume, remount
     finally:
-        if os.path.ismount(volume):
-            image_command('detach', volume)
+        if device is not None:
+            detach(image, device)
 
 
 def fixture(image, witness, store, mode, data=b'', **settings):
@@ -153,7 +212,7 @@ def record_ack(history, op, reply):
 
 
 def recovery_case(executable, witness, root, case, op):
-    with scratch_image(root) as (image, volume):
+    with scratch_image(root) as (volume, remount):
         store = volume / 'store'
         store.mkdir()
         reply = fixture(executable, witness, store, 'init')
@@ -204,8 +263,7 @@ def recovery_case(executable, witness, root, case, op):
                 if offset == 0 and case == 'mirrored':
                     last = current
 
-        image_command('detach', volume)
-        attach(image, volume)
+        remount()
         cold = manifests(store)
         if case == 'enospc':
             require(all(cold[name] == initial[name] for name in SLOTS),
@@ -238,9 +296,11 @@ def run(executable, output, mode, shard):
         with (output / 'cases.ndjson').open('x') as receipts:
             while True:
                 for case in CASES:
-                    with tempfile.TemporaryDirectory(dir=scratch) as root:
-                        row = recovery_case(executable, witness, Path(root), case,
-                                            1 + (shard * 73 + cycles * 11) % 234)
+                    # Preserve a failed cell so recursive cleanup cannot cross a live mount.
+                    root = Path(tempfile.mkdtemp(prefix='hirsel-apfs-case-')).resolve()
+                    row = recovery_case(executable, witness, root, case,
+                                        1 + (shard * 73 + cycles * 11) % 234)
+                    shutil.rmtree(root)
                     print(json.dumps(dict(cycle=cycles, **row)), file=receipts, flush=True)
                 cycles += 1
                 elapsed = time.monotonic() - started

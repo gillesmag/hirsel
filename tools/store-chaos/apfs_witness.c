@@ -80,40 +80,53 @@ static bool pressure_target(int fd) {
     return fill && *fill && name && !strcmp(name, "MANIFEST.tmp");
 }
 
-static void fill_image(void) {
+static size_t fill_until_full(int fd, const char *block, size_t size) {
+    size_t total = 0;
+    ssize_t n;
+    while ((n = write(fd, block, size)) > 0) total += (size_t)n;
+    if (n != -1 || errno != ENOSPC) _exit(91);
+    return total;
+}
+
+static int fill_image(size_t write_size) {
     static bool filled;
-    if (filled) return;
+    if (filled) return -1;
     filled = true;
     int fd = open(getenv("CHAOS_FILL"), O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) _exit(90);
     static const char block[1024 * 1024] = {1};
-    size_t total = 0;
-    for (size_t size = sizeof(block); size >= 4096; size /= 16) {
-        ssize_t n;
-        while ((n = write(fd, block, size)) > 0) total += (size_t)n;
-        if (n != -1 || errno != ENOSPC) _exit(91);
+    size_t total = fill_until_full(fd, block, sizeof(block));
+    if (fcntl(fd, F_FULLFSYNC) < 0) {
+        dprintf(2, "APFS filler F_FULLFSYNC failed: %d\n", errno);
+        _exit(92);
     }
-    if (close(fd) < 0) _exit(92);
+    total += fill_until_full(fd, block, 64 * 1024);
+    total += fill_until_full(fd, block, 4096);
+    // APFS can admit a manifest-sized write after refusing the bulk allocation.
+    if (write_size > 0 && write_size < 4096)
+        total += fill_until_full(fd, block, write_size);
     dprintf(2, "APFS FILL %zu %d\n", total, ENOSPC);
+    return fd;
 }
 
-static ssize_t note_write(bool pressure, ssize_t rc) {
+static ssize_t note_write(bool pressure, int filler, ssize_t rc) {
     int saved = errno;
     if (pressure) dprintf(2, "APFS WRITE MANIFEST.tmp %zd %d\n", rc, rc < 0 ? saved : 0);
+    if (filler >= 0 && close(filler) < 0) _exit(92);
     errno = saved;
     return rc;
 }
 
 static ssize_t apfs_write(int fd, const void *buf, size_t count) {
     bool pressure = pressure_target(fd);
-    if (pressure) fill_image();
-    return note_write(pressure, write(fd, buf, count));
+    int filler = pressure ? fill_image(count) : -1;
+    return note_write(pressure, filler, write(fd, buf, count));
 }
 
 static ssize_t apfs_pwrite(int fd, const void *buf, size_t count, off_t offset) {
     bool pressure = pressure_target(fd);
-    if (pressure) fill_image();
-    return note_write(pressure, pwrite(fd, buf, count, offset));
+    int filler = pressure ? fill_image(count) : -1;
+    return note_write(pressure, filler, pwrite(fd, buf, count, offset));
 }
 
 __attribute__((used, section("__DATA,__interpose")))
