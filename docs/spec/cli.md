@@ -1744,8 +1744,12 @@ A local `hirsel test --fixture NAME=DIR` makes an existing directory available
 to a test's `Dir` parameter named `NAME`, with read-only authority. A manifest's
 `ReadOnlyDir("NAME")` can also refer to the binding. A relative `DIR` resolves
 from the invoking directory. A workspace test passes explicit `--grant Exec=…`
-and `--grant Foreign=…` options to each member. Contained foreign bindings in a
-member's test manifest use the FFI-14 approval rule.
+and `--grant Foreign=…` options to each selected member. A `Foreign[I]` parameter
+needs a test binding for its exact interface. A manifest's `Foreign("DEFINITION")`
+grant supplies that binding. An external native interface also requires explicit host
+approval. Pass `--grant Foreign=DEFINITION` to supply approval and, when needed,
+the test binding. A contained interface can use its manifest binding on its own
+under [FFI-14](foreign.md#ffi-14-determinism-traps-and-replay).
 
 ## Registry publication and routing
 

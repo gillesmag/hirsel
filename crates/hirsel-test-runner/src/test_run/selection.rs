@@ -95,15 +95,24 @@ pub(super) fn configure(
                 }
             }
             for interface in decl.parameters.iter().filter_map(|p| p.foreign_interface()) {
-                let refusal = format!(
-                    "not granted: Foreign[{interface}]: pass --grant Foreign={interface} to hirsel test"
-                );
+                let bound = test_options.foreign_grants.contains(interface);
                 // A contained interface needs no command-line approval (FFI-14).
                 let approved = options.foreign_grants.contains(interface)
                     || product.contains_foreign_module(interface);
-                if (!test_options.foreign_grants.contains(interface) || !approved)
-                    && !refusals.contains(&refusal)
-                {
+                let reason = match (bound, approved) {
+                    (true, true) => continue,
+                    (true, false) => format!(
+                        "the test configuration binds this external native interface. Pass --grant Foreign={interface} to approve it on this host."
+                    ),
+                    (false, true) => format!(
+                        "missing test binding. Add Foreign({interface:?}) to the test grants or pass --grant Foreign={interface}."
+                    ),
+                    (false, false) => format!(
+                        "this external native interface needs a test binding and explicit host approval. Pass --grant Foreign={interface} to supply both."
+                    ),
+                };
+                let refusal = format!("not granted: Foreign[{interface}]: {reason}");
+                if !refusals.contains(&refusal) {
                     refusals.push(refusal);
                 }
             }

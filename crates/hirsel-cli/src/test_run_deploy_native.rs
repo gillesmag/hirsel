@@ -388,3 +388,156 @@ fn explicit_exec(e: Exec) -> Result[(), ()] { Ok(()) }
         "{stdout}"
     );
 }
+
+#[test]
+fn foreign_test_bindings_and_host_approvals() {
+    use hirsel_pkg::package_content::archive_digest;
+    use std::fs;
+
+    let law = PackageLaw::new();
+    let target = hirsel_core_driver::host::HOST_TARGET.triple();
+    let Link::Driver(cc) = hirsel_core_driver::test_fixtures::test_link() else {
+        unreachable!();
+    };
+    law.write(
+        "host/host.c",
+        r#"
+#ifdef __APPLE__
+#define ABI_SECTION "__TEXT,__hirsel_abi"
+#else
+#define ABI_SECTION ".hirsel_abi"
+#endif
+#define ABI_TEXT "hgt_read stack () -> i32\n"
+static const char abi[sizeof(ABI_TEXT) - 1] __attribute__((used, section(ABI_SECTION))) = ABI_TEXT;
+int hgt_read(void) { return 73; }
+"#,
+    );
+    for (program, args) in [
+        (
+            &cc,
+            vec!["-target", target, "-fPIC", "-c", "host.c", "-o", "host.o"],
+        ),
+        (
+            &cc.with_file_name("llvm-ar"),
+            vec!["rcs", "host.a", "host.o"],
+        ),
+    ] {
+        let output = Command::new(program)
+            .args(args)
+            .current_dir(law.path("host"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let pin =
+        hirsel_core_ids::hex::encode(&archive_digest(&fs::read(law.path("host/host.a")).unwrap()));
+    law.write(
+        "hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["app", "host"])"#,
+    );
+    law.manifest(
+        "host",
+        "fixture.test/host",
+        "1.0.0",
+        &format!(
+            r#"
+        sources: [("laws.hirsel", "laws"), ("exports.hirsel", "exports"), ("host.hirsel", "host")],
+        dependencies: [],
+        foreign: Some([("exports", Native(symbols: "hgt_", archives: [
+            ArchiveFile(target: {target:?}, file: "host.a", sha256: {pin:?}),
+        ]))]),
+    "#
+        ),
+    );
+    law.write("host/laws.hirsel", "pub opaque type Host {}\n");
+    law.write(
+        "host/exports.hirsel",
+        "pub fn read(f: Foreign[laws.Host]) -> i32\n",
+    );
+    law.write(
+        "host/host.hirsel",
+        "pub fn probe(f: Foreign[laws.Host]) -> i32 { exports.read(f) }\n",
+    );
+    law.write("app/laws.hirsel", "pub opaque type Box {}\n");
+    law.write(
+        "app/native.hirsel",
+        "pub fn straight(f: Foreign[laws.Box]) -> i32\n",
+    );
+    law.write(
+        "app/box.wasm",
+        fs::read(law.libraries.join("programs/wasm_laws/box.wasm")).unwrap(),
+    );
+    law.write(
+        "app/tests.hirsel",
+        r#"
+@test
+fn contained(f: Foreign[laws.Box]) -> Result[(), ()] {
+    if native.straight(f) == 2000i32 { Ok(()) } else { Error(()) }
+}
+
+@test
+fn external(f: Foreign[host.laws.Host]) -> Result[(), ()] {
+    if host.probe(f) == 73i32 { Ok(()) } else { Error(()) }
+}
+"#,
+    );
+
+    for (name, interface) in [
+        ("contained", "local/app@1/laws/Box"),
+        ("external", "fixture.test/host@1/laws/Host"),
+    ] {
+        for binding in [false, true] {
+            let grants = if binding {
+                format!("Foreign({interface:?})")
+            } else {
+                String::new()
+            };
+            law.manifest("app", "local/app", "1.0.0", &format!(r#"
+                sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")],
+                dependencies: [("host", Path(package: "fixture.test/host", major: 1, path: "../host", authority: [Foreign]))],
+                foreign: Some([("native", Contained(symbols: "hwl_", file: "box.wasm",
+                    sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7"))]),
+                tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
+                    grants: [{grants}], runs: [])),
+            "#));
+            for approval in [false, true] {
+                let exact = format!("local/app@1/tests/{name}");
+                let grant = format!("Foreign={interface}");
+                let mut args = vec!["test", "app", "--exact", &exact, "--rerun", "-j1"];
+                if approval {
+                    args.extend(["--grant", &grant]);
+                }
+                let (status, out, err) = law.run(&args);
+                let accepted = approval || name == "contained" && binding;
+                assert_eq!(
+                    status,
+                    Some(if accepted { 0 } else { 1 }),
+                    "{args:?}\n{out}{err}"
+                );
+                if accepted {
+                    assert_eq!(
+                        out.lines()
+                            .filter(|line| line.starts_with(&format!("pass executed {exact} ")))
+                            .count(),
+                        1,
+                        "{out}{err}"
+                    );
+                } else {
+                    let reason = match (name, binding) {
+                        ("contained", _) => "missing test binding",
+                        (_, true) => "the test configuration binds this external native interface",
+                        (_, false) => "needs a test binding and explicit host approval",
+                    };
+                    assert!(
+                        out.contains(&format!("not granted: Foreign[{interface}]")),
+                        "{out}{err}"
+                    );
+                    assert!(
+                        out.contains(reason) && out.contains(&format!("--grant {grant}")),
+                        "{out}{err}"
+                    );
+                }
+            }
+        }
+    }
+}
