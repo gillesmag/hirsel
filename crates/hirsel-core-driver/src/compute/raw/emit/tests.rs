@@ -31,9 +31,14 @@ b1:
         &frames,
     )
     .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "unavailable compute host operation NetPermitsConnect"
+    let message = err.to_string();
+    assert!(
+        message.starts_with("tests@1/net/permits"),
+        "refusal does not name the connect instance: {message}"
+    );
+    assert!(
+        message.ends_with("unavailable compute host operation NetPermitsConnect"),
+        "refusal does not report the unavailable host operation: {message}"
     );
 }
 
