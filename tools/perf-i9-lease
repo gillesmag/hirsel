@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Acquire one nightly performance pair under bazelbox-04 operator custody."""
+
+import argparse
+import fcntl
+from hashlib import sha256
+from ipaddress import IPv4Address
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+from lib.atomic import atomic_write_json, utc_now
+from perf_board import wire
+from perf_board.nightly import LEASE_SECONDS
+
+ROOT = Path(__file__).resolve().parents[1]
+ACQUIRE = ROOT / "bench/awfy/perf_pair.py"
+UNIT = "kiln-executor.service"
+HOST = "bazelbox-04"
+PREFIX = f"kiln-{HOST}-"
+TLS = Path("/etc/kiln-executor/tls")
+ACQUISITION_SECONDS = 1030
+WATCHDOG_SECONDS = 1100
+
+
+def call(*args, timeout=7):
+    return subprocess.check_output(args, timeout=timeout, text=True)
+
+
+def scheduler_address():
+    return str(IPv4Address(os.environ.get("HIRSEL_I9_SCHEDULER_ADDRESS", "")))
+
+
+def admin(path, *, post=False):
+    flags = ["-X", "POST"] if post else []
+    scheduler = f"https://{scheduler_address()}:8444/admin/scheduler/MAIN_SCHEDULER"
+    return call("sudo", "-n", "curl", "--max-time", "4", "-fsS", "--cacert", str(TLS / "ca.crt"),
+                "--cert", str(TLS / f"worker-{HOST}.crt"), "--key", str(TLS / f"worker-{HOST}.key"),
+                *flags, scheduler + path)
+
+
+def set_drain(worker_id, *, drained):
+    response = admin(f"/set_drain_worker/{worker_id}/{int(drained)}", post=True).strip()
+    if response != f"Draining worker {worker_id}":
+        raise ValueError("ambiguous scheduler drain response")
+
+
+def find_worker():
+    matching = [worker for worker in json.loads(admin("/workers")) if worker["id"].startswith(PREFIX)]
+    if len(matching) != 1:
+        raise ValueError(f"{HOST}: expected one executor registration, got {len(matching)}")
+    worker = matching[0]
+    if re.fullmatch(PREFIX + r"[0-9a-f-]{36}", worker["id"]) is None:
+        raise ValueError("unexpected executor registration identity")
+    return worker
+
+
+def mainpid():
+    if call("systemctl", "is-active", UNIT).strip() != "active":
+        raise ValueError("Kiln executor is inactive")
+    pid = int(call("systemctl", "show", "-p", "MainPID", "--value", UNIT))
+    sockets = call("sudo", "-n", "ss", "-Htnp", "state", "established", "( dport = :8444 )")
+    endpoint = f"{scheduler_address()}:8444"
+    if pid <= 0 or not any(f"pid={pid}," in line and endpoint in line.split() for line in sockets.splitlines()):
+        raise ValueError("executor has no established connection to kiln-cache")
+    journal = call("sudo", "-n", "journalctl", "-u", UNIT, f"_PID={pid}", "-g",
+                   "Worker registered with scheduler", "-n", "1", "--no-pager", "-o", "cat")
+    seen = re.findall(PREFIX + r"[0-9a-f-]{36}", journal)
+    if len(seen) != 1:
+        raise ValueError("current executor process does not identify its scheduler registration")
+    return pid, seen[0]
+
+
+def verify(owner, *, drained):
+    worker = find_worker()
+    pid, worker_id = mainpid()
+    if (worker_id != worker["id"] or {"pid": pid, "id": worker_id} != owner
+            or worker["is_draining"] is not drained or worker["is_paused"]):
+        raise ValueError("executor registration, connection or admission state changed")
+    return worker
+
+
+def measure_unit(lease):
+    return "hirsel-perf-i9-" + wire.uuid(lease, "pair lease")
+
+
+def restore(marker):
+    with marker.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            lease = wire.decode(marker.read_bytes())
+        except FileNotFoundError:
+            return
+        owner = lease["owner"]
+        unit = measure_unit(lease["id"])
+        pair = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=5)
+        if pair.stdout.strip() not in ("inactive", "failed"):
+            call("sudo", "-n", "systemctl", "stop", unit, timeout=22)
+        pid, worker_id = mainpid()
+        if {"pid": pid, "id": worker_id} != owner:
+            raise ValueError("executor changed before restoration")
+        try:
+            set_drain(worker_id, drained=False)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Restore response was ambiguous: {error}", file=sys.stderr, flush=True)
+        worker = verify(owner, drained=False)
+        wire.require(time.monotonic() <= lease["deadline"], "executor restored after the 20-minute lease")
+        atomic_write_json(marker.parent / "restoration.json", {
+            "lease": lease["id"], "host": HOST, "restored_at": utc_now(), "released": True,
+            "worker_id": worker["id"],
+        })
+        marker.unlink()
+        print(f"Executor active and connected, undrained registration {worker['id']}", flush=True)
+
+def load1():
+    return float(Path("/proc/loadavg").read_text().split()[0])
+
+
+class CapacityDeferred(ValueError):
+    pass
+
+
+def idle(worker):
+    if type(worker["running_actions"]) is not int or worker["running_actions"] != 0 or load1() >= 1:
+        raise CapacityDeferred("executor has actions or host load1 is at least 1")
+
+
+def interrupted(signum, _frame):
+    raise InterruptedError(f"interrupted by signal {signum}")
+
+
+def lease_pair(plan, destination, expected_plan=None):
+    raw = plan.read_bytes()
+    plan_hash = sha256(raw).hexdigest()
+    if expected_plan is not None:
+        wire.require(expected_plan == plan_hash, "pair plan changed after nightly preflight")
+    request = wire.decode(raw)
+    lease = wire.uuid(request["lease"], "pair lease")
+    unit = measure_unit(lease)
+    with Path("/workspace/tmp/box.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pid, worker_id = mainpid()
+        owner = {"pid": pid, "id": worker_id}
+        idle(verify(owner, drained=False))
+        destination.mkdir()
+        acquisition = destination / "acquisition"
+        marker = destination / "lease-owned.json"
+        print(call(sys.executable, ACQUIRE, "pair", plan, acquisition, "--preflight",
+                   "--plan-sha256", plan_hash).strip(), flush=True)
+        idle(verify(owner, drained=False))
+        started = time.monotonic()
+        started_at = utc_now()
+        # The watchdog retries restoration if the caller or its SSH session disappears.
+        # It runs only if the exclusive lease created an ownership record.
+        call("sudo", "-n", "systemd-run", "--quiet", f"--unit={unit}-restore", f"--on-active={WATCHDOG_SECONDS}s",
+             "--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=85s", f"--uid={os.getuid()}",
+             f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}",
+             "--working-directory=" + str(ROOT), sys.executable, str(Path(__file__)), "--restore-owned", marker)
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, interrupted)
+        try:
+            atomic_write_json(marker, {"owner": owner, "id": lease, "deadline": started + LEASE_SECONDS})
+            set_drain(worker_id, drained=True)
+            idle(verify(owner, drained=True))
+            remaining = ACQUISITION_SECONDS - int(time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError("lease expired before measurement")
+            command = (
+                "sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+                f"--unit={unit}", "--slice=hirsel_perf.slice",
+                "--property=AllowedCPUs=4-7,12-15", "--property=CPUAffinity=4-7,12-15",
+                "--property=MemoryMax=8G", "--property=MemorySwapMax=0", "--property=Delegate=yes",
+                "--property=DelegateSubgroup=guest", "--property=AmbientCapabilities=CAP_PERFMON",
+                "--property=NoNewPrivileges=yes", "--property=TimeoutStopSec=15s",
+                f"--property=RuntimeMaxSec={remaining}s", "--setenv=PYTHONDONTWRITEBYTECODE=1",
+                f"--uid={os.getuid()}", f"--working-directory={ROOT}", sys.executable, ACQUIRE, "pair",
+                plan, acquisition, "--lease-start", started_at, "--plan-sha256", plan_hash,
+            )
+            try:
+                subprocess.run(command, timeout=remaining + 25, check=True)
+            except subprocess.CalledProcessError:
+                if time.monotonic() - started >= ACQUISITION_SECONDS - 1:
+                    raise TimeoutError("measurement exceeded its acquisition budget") from None
+                raise
+            verify(owner, drained=True)
+        finally:
+            # Do not let a second signal prevent bounded restoration. The timer
+            # remains armed until the ownership record is removed after readback.
+            for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                signal.signal(sig, signal.SIG_IGN)
+            restore(marker)
+            elapsed = time.monotonic() - started
+            print(f"Lease including restoration took {elapsed:.3f}s", flush=True)
+            if elapsed > LEASE_SECONDS:
+                raise TimeoutError("lease exceeded 20 minutes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--plan-sha256")
+    parser.add_argument("--restore-owned", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("plan", type=Path, nargs="?")
+    parser.add_argument("evidence", type=Path, nargs="?")
+    args = parser.parse_args()
+    if socket.gethostname() != HOST:
+        raise SystemExit(f"lease is reserved for {HOST}")
+    try:
+        if args.preflight:
+            pid, worker_id = mainpid()
+            worker = verify({"id": worker_id, "pid": pid}, drained=False)
+            print(json.dumps({"worker_id": worker_id, "pid": pid, "draining": worker["is_draining"],
+                              "running_actions": worker["running_actions"], "load1": load1()}, sort_keys=True))
+        elif args.restore_owned:
+            # The normal path may still own box.lock. The watchdog serializes
+            # restoration on this lease's own marker lock.
+            restore(args.restore_owned)
+        elif args.plan and args.evidence:
+            lease_pair(args.plan.resolve(), args.evidence.resolve(), args.plan_sha256)
+        else:
+            parser.error("supply the staged plan and a new evidence directory")
+    except (CapacityDeferred, BlockingIOError) as error:
+        print(f"perf-i9-lease: {error}", file=sys.stderr)
+        sys.exit(os.EX_TEMPFAIL)
+    except (TimeoutError, subprocess.TimeoutExpired) as error:
+        print(f"perf-i9-lease: {error}", file=sys.stderr)
+        sys.exit(124)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"perf-i9-lease: {error}", file=sys.stderr)
+        sys.exit(1)

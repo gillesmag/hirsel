@@ -545,6 +545,13 @@ class PerfBoardPageTest(unittest.TestCase):
             self.assertIn("11/12 admitted rows measured · admitted a week ago 13", path.read_text())
             self.assertEqual(path.read_text().count("Correctness ·"), 1)
             self.assertEqual(path.read_text().count("Nightly ·"), 1)
+            (stage / "latest.json").write_text(json.dumps({
+                "head": "b" * 40, "outcome": "deferred-capacity", "measured": 0,
+                "admitted": 0, "admitted_week_ago": None,
+            }))
+            publish(feed.store, feed.catalog, path)
+            line = "Nightly · deferred-capacity at bbbbbbbbbbbb · 0 rows admitted · admitted a week ago unavailable"
+            self.assertIn(line, path.read_text().splitlines())
 
     def test_submit_publishes_only_dirty_updates_and_never_blocks_on_renderer_lock(self):
         """12-01 Boat relay timeouts (#1593/#1594): perf-board submit ran a 10 s publish_live

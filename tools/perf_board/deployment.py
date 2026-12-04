@@ -103,6 +103,12 @@ def check_plan(settings, manifest):
 def compose(settings):
     hosts = settings["hosts"]
     manifest = json.loads(subprocess.check_output([ROOT / "tools/perf-check-worker", "--manifest"]))
+    checks = {}
+    for suite, spec in manifest["catalog"]["suites"].items():
+        shards = {name: policy for name, policy in spec["shards"].items() if policy["kind"] == "check"}
+        if shards:
+            checks[suite] = spec | {"shards": shards}
+    manifest["catalog"]["suites"] = checks
     suites, jobs = {}, []
 
     for suite, shard, owner, policy, job in check_plan(settings, manifest):

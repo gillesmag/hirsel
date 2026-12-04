@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from uuid import uuid4
+from unittest.mock import patch
 
 import comparison_units
 import receipt

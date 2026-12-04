@@ -55,13 +55,14 @@ def nightly(state):
         return "Nightly · 0 rows admitted · awaiting the first qualified run"
     admitted = wire.count(report["admitted"], "admitted rows")
     measured = wire.count(report["measured"], "measured rows")
-    previous = wire.count(report["admitted_week_ago"], "previously admitted rows")
+    previous = report["admitted_week_ago"]
+    previous = "unavailable" if previous is None else wire.count(previous, "previously admitted rows")
     commit = wire.digest(report["head"], "nightly head", (40,))
     wire.require(report["outcome"] in ("complete", "deferred-capacity", "infrastructure",
                                        "timeout", "invalid-input"), "invalid nightly outcome")
     wire.require(measured <= admitted, "nightly measured count exceeds admission")
-    return (f"Nightly · {report['outcome']} at {commit[:12]} · {measured}/{admitted} admitted rows measured "
-            f"· admitted a week ago {previous}")
+    coverage = f"{measured}/{admitted} admitted rows measured" if admitted else "0 rows admitted"
+    return f"Nightly · {report['outcome']} at {commit[:12]} · {coverage} · admitted a week ago {previous}"
 
 
 def publish(store, catalog, destination, *, wait=True):

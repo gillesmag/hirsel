@@ -205,3 +205,37 @@ output identities. The directory must come from the operator's qualified
 producer namespace. The tool reads staged data and does not request builds,
 launch Boat or write to a remote cache. A missing original or output leaves
 the range unresolved.
+
+## Nightly i9 pairs
+
+Use `bench/awfy/perf_pair.py prepare` with pinned fixture checkouts and
+already staged release toolchain inputs to construct Hirsel-only kits.
+Prepare them outside the measurement lease. A pair plan names its UUID,
+`base` and `head` commits, `base/head` or `head/base` order, and the
+existing CPU 4 reservation. Each arm pins the two kit locations, source
+commits, action and output tree digests, original executions and kit manifest
+SHA-256s. Run `perf_pair.py pair ... --preflight` before proposing a window.
+
+`tools/perf-i9-lease PLAN EVIDENCE` uses the approved operator path on the
+reserved i9 host. Set `HIRSEL_I9_SCHEDULER_ADDRESS` to the operator-configured
+scheduler address. The wrapper verifies the exact idle executor registration under
+`box.lock`, arms restoration and pauses task admission. The timed scope
+follows the existing slice and 2 GiB process limit. The wrapper verifies
+that task admission resumed before publishing the restoration receipt.
+The host owner coordinates live windows.
+
+`tools/perf-nightly seal` joins acquisition and restoration receipts
+from one lease. Three independent same-commit A/A pairs under the same
+method and noise bound qualify a row via `admit`. For a completed night,
+`record` takes five independent windows with alternating AB and BA order.
+A completed night with a failed admitted row advances its failure streak.
+Capacity deferral or an incomplete night preserves that streak. The third
+failed completed night evicts the row until a new A/A qualification.
+`PERF.md` reads the latest nightly receipt. Suspects are retained with
+their paired ratios for independent confirmation.
+Use `tools/perf-nightly run STATE NIGHT BASE HEAD EVIDENCE PLAN1 … PLAN5`
+on the reserved i9 host after the host owner authorizes the windows. The runner
+checks all five plans before the first lease and records a deferral if the
+box is busy. `STATE` is the nightly ledger. If the controller uses a separate
+state directory, publish the verified latest receipt to its `nightly/latest.json`
+atomically. The controller's next tick renders the status line.
