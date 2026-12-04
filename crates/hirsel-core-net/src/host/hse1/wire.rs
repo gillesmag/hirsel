@@ -15,7 +15,7 @@ use ring::{digest, hmac};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-const CHUNK: usize = 65_536;
+pub(super) const CHUNK: usize = 65_536;
 const MAX_PAYLOAD: usize = CHUNK * 1024;
 const MAX_POLICY: usize = 4096;
 const MAX_HEADER: usize = 8192;
@@ -147,7 +147,7 @@ pub(super) fn valid_header_tag(
 #[derive(Clone, Copy)]
 pub(super) struct ChunkPlan {
     plain: usize,
-    count: usize,
+    pub(super) count: usize,
 }
 
 impl ChunkPlan {
@@ -162,19 +162,48 @@ impl ChunkPlan {
         self.plain + self.count * TAG_LEN
     }
 
+    pub(super) fn chunk_len(self, index: usize) -> Option<usize> {
+        (index < self.count).then(|| (self.plain - index * CHUNK).min(CHUNK))
+    }
+
+    fn chunk(self, header: &Digest, index: usize, len: usize) -> ([u8; 12], [u8; 61]) {
+        let number = (index as u64).to_be_bytes();
+        let mut nonce = [0; 12];
+        nonce[4..].copy_from_slice(&number);
+        let mut aad = [0; 61];
+        aad[..48].copy_from_slice(header);
+        aad[48..56].copy_from_slice(&number);
+        aad[56..60].copy_from_slice(&(len as u32).to_be_bytes());
+        aad[60] = u8::from(index + 1 == self.count);
+        (nonce, aad)
+    }
+
     fn chunks(self, header: &Digest) -> impl Iterator<Item = (usize, [u8; 12], [u8; 61])> {
         (0..self.count).map(move |index| {
-            let len = (self.plain - index * CHUNK).min(CHUNK);
-            let number = (index as u64).to_be_bytes();
-            let mut nonce = [0; 12];
-            nonce[4..].copy_from_slice(&number);
-            let mut aad = [0; 61];
-            aad[..48].copy_from_slice(header);
-            aad[48..56].copy_from_slice(&number);
-            aad[56..60].copy_from_slice(&(len as u32).to_be_bytes());
-            aad[60] = u8::from(index + 1 == self.count);
+            let len = self.chunk_len(index).expect("index in payload");
+            let (nonce, aad) = self.chunk(header, index, len);
             (len, nonce, aad)
         })
+    }
+
+    pub(super) fn decrypt_chunk(
+        self,
+        dek: &[u8; DEK_LEN],
+        header: &Digest,
+        index: usize,
+        body: &[u8],
+        tag: &[u8; TAG_LEN],
+    ) -> Result<PrivateBytes, KeyFailure> {
+        let mut work = PrivateBytes::new(Vec::new());
+        work.try_reserve_exact(body.len())
+            .map_err(|_| KeyFailure::Provider("HSE1 range memory"))?;
+        work.extend_from_slice(body);
+        let (nonce, aad) = self.chunk(header, index, body.len());
+        Self::key(dek, header)
+            .get()
+            .open(nonce, &aad, &mut work, tag)
+            .map_err(|_| KeyFailure::Tampered)?;
+        Ok(work)
     }
 
     fn key(dek: &[u8; DEK_LEN], header: &Digest) -> Wiped<PacketCipher> {
@@ -246,8 +275,8 @@ pub(super) struct Parsed<'a> {
     pub wrapped: &'a [u8; WRAP_LEN],
     pub recipients: &'a [u8],
     pub tag: &'a Digest,
-    pub payload: &'a [u8],
-    pub commitment: Commitment,
+    pub authenticated_header: &'a [u8],
+    pub header: Digest,
 }
 
 impl<'a> Parsed<'a> {
@@ -256,7 +285,7 @@ impl<'a> Parsed<'a> {
         binding: &ObjectBinding<'_>,
         epoch: u64,
         recipient: &RecipientId,
-    ) -> Option<Self> {
+    ) -> Option<(Self, &'a [u8])> {
         // Match the canonical trusted prefix directly. Only nonce and length
         // come from the packet. Its identifiers and policy need no allocation.
         let prefix = header_prefix(binding).ok()?;
@@ -274,9 +303,7 @@ impl<'a> Parsed<'a> {
         }
         let (count, mut entries) = entries.split_first_chunk::<2>()?;
         let count = usize::from(u16::from_be_bytes(*count));
-        if !(1..=MAX_RECIPIENTS).contains(&count)
-            || rest.len() != recipient_bytes(count) + plan.wire_len()
-        {
+        if !(1..=MAX_RECIPIENTS).contains(&count) || rest.len() < recipient_bytes(count) {
             return None;
         }
         let mut selected = None;
@@ -299,22 +326,18 @@ impl<'a> Parsed<'a> {
         let header = header_digest(&packet[..prefix.len() + HEADER_TAIL]);
         let recipients = &rest[..rest.len() - entries.len()];
         let authenticated_header = &rest[..rest.len() - payload.len()];
-        let commitment = commitment(
-            header,
-            authenticated_header,
+        Some((
+            Self {
+                plan,
+                enc,
+                wrapped,
+                recipients,
+                tag,
+                authenticated_header,
+                header,
+            },
             payload,
-            binding.generation,
-            epoch,
-        );
-        Some(Self {
-            plan,
-            enc,
-            wrapped,
-            recipients,
-            tag,
-            payload,
-            commitment,
-        })
+        ))
     }
 }
 

@@ -1,4 +1,4 @@
-//! Buffered HSE1 custody for trusted host code. The writer record, expected
+//! HSE1 custody for trusted host code. The writer record, expected
 //! object and recipient authority come from custody state outside the packet.
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
@@ -9,11 +9,13 @@ use wire::{ChunkPlan, Parsed};
 use zeroize::Zeroizing;
 
 mod hpke;
+mod range;
 #[cfg(test)]
 mod tests;
 mod wire;
 
 pub use hpke::Opener;
+pub use range::{ExpectedRange, RangeBinding, RangeCommitment, open_range};
 
 /// EnvelopeLevel5_1. Every recipient uses ML-KEM-1024 HPKE Base with
 /// HKDF-SHA384 and AES-256-GCM. This is the only supported HSE1 suite.
@@ -213,23 +215,42 @@ pub fn open(
     {
         return Err(KeyFailure::Denied);
     }
-    let parsed = Parsed::read(packet, &grant.binding, grant.epoch, &grant.recipient)
+    let (parsed, payload) = Parsed::read(packet, &grant.binding, grant.epoch, &grant.recipient)
         .ok_or(KeyFailure::Tampered)?;
-    if parsed.commitment != *grant.writer {
-        return Err(KeyFailure::Denied);
-    }
-    let header = &parsed.commitment.header;
-    let attempt = attempts.reserve(*header, MAX_OPEN_FAILURES)?;
-    let (info, aad) = wire::wrap_binding(header, &grant.recipient, grant.epoch);
-    let mut dek = Zeroizing::new([0; DEK_LEN]);
-    key.unwrap_into(parsed.enc, parsed.wrapped, &info, &aad, &mut dek)?;
-    if !wire::valid_header_tag(&dek, header, parsed.recipients, parsed.tag) {
+    if payload.len() != parsed.plan.wire_len() {
         return Err(KeyFailure::Tampered);
     }
-    let value = parsed.plan.decrypt(&dek, header, parsed.payload)?;
+    let commitment = wire::commitment(
+        parsed.header,
+        parsed.authenticated_header,
+        payload,
+        grant.binding.generation,
+        grant.epoch,
+    );
+    if commitment != *grant.writer {
+        return Err(KeyFailure::Denied);
+    }
+    let attempt = attempts.reserve(parsed.header, MAX_OPEN_FAILURES)?;
+    let dek = unwrap_dek(&parsed, key, &grant.recipient, grant.epoch)?;
+    let value = parsed.plan.decrypt(&dek, &parsed.header, payload)?;
     attempt.authenticated()?;
     Ok(Opened {
         value,
         policy: grant.requested_uses.clone(),
     })
+}
+
+fn unwrap_dek(
+    parsed: &Parsed<'_>,
+    key: &Opener,
+    recipient: &RecipientId,
+    epoch: u64,
+) -> Result<Zeroizing<[u8; DEK_LEN]>, KeyFailure> {
+    let (info, aad) = wire::wrap_binding(&parsed.header, recipient, epoch);
+    let mut dek = Zeroizing::new([0; DEK_LEN]);
+    key.unwrap_into(parsed.enc, parsed.wrapped, &info, &aad, &mut dek)?;
+    if !wire::valid_header_tag(&dek, &parsed.header, parsed.recipients, parsed.tag) {
+        return Err(KeyFailure::Tampered);
+    }
+    Ok(dek)
 }

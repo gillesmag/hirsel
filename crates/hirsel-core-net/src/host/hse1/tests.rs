@@ -3,6 +3,9 @@ use hirsel_core_ids::hex;
 use ring::{digest, hmac};
 use std::collections::BTreeMap;
 
+#[path = "range_law.rs"]
+mod range_law;
+
 const CHUNK: usize = 65_536;
 const EPOCH: u64 = 13;
 const GENERATION: u64 = 9;
