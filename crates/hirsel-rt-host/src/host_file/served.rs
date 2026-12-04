@@ -3,14 +3,31 @@ use super::*;
 
 #[cfg(feature = "record")]
 impl Registry {
-    /// Move a served end to its home stream so further server waits and the
-    /// drop go through that stream. Its registry ownership stays the same.
+    /// Each published File or Entries of the port, by its source handle.
+    pub fn served_file_keys(&self, port: &Provider) -> BTreeMap<u64, u64> {
+        let Some(owned) = self.owned.existing() else {
+            return BTreeMap::new();
+        };
+        let Some(live) = &owned.live else {
+            return BTreeMap::new();
+        };
+        live.files
+            .owned()
+            .filter_map(|(key, file)| {
+                (file.close_op == RELEASE && file.provider.state == port.state)
+                    .then_some((file.handle, key))
+            })
+            .collect()
+    }
+
+    /// Move a served end, file or listing to its home tape. The carrier
+    /// keeps its original mode, restriction, generation and drop operation.
     pub fn retarget_served(&self, key: u64, provider: Provider, handle: u64) {
         let Some(mut owned) = self.owned.existing() else {
             return;
         };
         if let Some(file) = owned.live.as_mut().and_then(|live| live.files.get_mut(key)) {
-            debug_assert_eq!(file.close_op, CLOSE_SERVED);
+            debug_assert!(matches!(file.close_op, CLOSE_SERVED | RELEASE));
             file.provider = provider;
             file.handle = handle;
         }

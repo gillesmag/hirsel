@@ -70,6 +70,34 @@ unsafe extern "C" fn next(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     }
 }
 
+unsafe extern "C" fn open_first(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    // SAFETY: the home pins the Served key until this task joins.
+    unsafe {
+        let served = input.cast::<u64>().read();
+        let taken = hirsel_core_port_next(context, served, 43);
+        assert_eq!((taken.status, taken.written), (0, 1));
+        assert_eq!(hirsel_core_call_word(context, taken.value, 0, 43).value, 0);
+        let reply = hirsel_core_port_reply(
+            context,
+            served,
+            taken.value,
+            hirsel_core_ids::dir_port::reply::FILE,
+            17,
+            0,
+            0,
+            0,
+            0,
+            0,
+            43,
+        );
+        assert_eq!(
+            (reply.status, reply.error, reply.value),
+            (0, IoError::OK, 0)
+        );
+        reply.status
+    }
+}
+
 fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
     let mut store = Store::default();
     let mut capture = header(REVISION);
@@ -89,6 +117,32 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                 let (other_source, other_root) = registry.resolve(other.written);
                 assert!(parked_dir_nexts(&other_source, other_root, grant.mount).is_none());
                 assert!(parked_dir_nexts(&source, other_root, grant.mount).is_none());
+                let lock = if rename {
+                    let mut served = port.written;
+                    let task = hirsel_core_spawn(
+                        context,
+                        0,
+                        4096,
+                        (&raw mut served).cast(),
+                        open_first,
+                        layout::<u64, ()>(0),
+                        0,
+                    )
+                    .task;
+                    assert!(!task.is_null());
+                    let mut request = request(OPEN, 3, root, b"lock", empty_buffer());
+                    let outcome = hirsel_rt_host::host_file::hirsel_core_host_file_open(
+                        context,
+                        &source,
+                        &mut request,
+                    );
+                    assert_eq!((outcome.status, outcome.error), (0, IoError::OK));
+                    let joined = hirsel_core_join(context, task, ptr::null_mut(), 0);
+                    assert_eq!((joined.kind, joined.status), (0, 0));
+                    Some(outcome.value)
+                } else {
+                    None
+                };
                 let mut servers = std::array::from_fn::<_, 2, _>(|_| Server {
                     served: port.written,
                     outcome: Outcome {
@@ -172,6 +226,9 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                         .unwrap()
                         .is_empty()
                 );
+                if let Some(lock) = lock {
+                    hirsel_rt_host::host_file::hirsel_core_hostfile_drop(context, lock);
+                }
                 tape.end(&Ending::returned(&[])).unwrap();
             }
         });
@@ -185,7 +242,7 @@ fn promoted_dir_next_records_both_rename_fields_after_a_cancelled_wait() {
     let deliveries: Vec<_> = frames
         .iter()
         .filter_map(|frame| match frame {
-            Frame::Done { task, out, .. } if matches!(task, 1 | 2) => Some((*task, out)),
+            Frame::Done { task, out, .. } if matches!(task, 2 | 3) => Some((*task, out)),
             _ => None,
         })
         .collect();
@@ -199,11 +256,21 @@ fn promoted_dir_next_records_both_rename_fields_after_a_cancelled_wait() {
         ..Out::default()
     };
     let taken = Out {
+        value: 1,
         written: 1,
         payload,
         ..Out::default()
     };
-    assert_eq!(deliveries, [(1, &cancelled), (2, &taken)]);
+    assert_eq!(deliveries, [(2, &cancelled), (3, &taken)]);
+    assert!(frames.iter().any(|frame| matches!(
+        frame,
+        Frame::Op {
+            task: 0,
+            op: RELEASE,
+            object: 3,
+            ..
+        }
+    )));
 }
 
 #[test]

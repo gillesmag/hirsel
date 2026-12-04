@@ -137,9 +137,31 @@ pub(crate) fn parked_dir_nexts(
 #[cfg(feature = "record")]
 pub(crate) fn dir_crossable(provider: &Provider, root: u64) -> bool {
     with_dir_mount(provider, root, |port, _| {
-        port.handles.len() == 1 && port.calls.iter().next().is_none()
+        port.calls.iter().next().is_none() && dir_files(port).is_some()
     })
     .unwrap_or(false)
+}
+
+/// Source file keys sorted by the port's logical handle ids. Numeric
+/// registry keys belong to this execution and never enter the tape.
+#[cfg(feature = "record")]
+fn dir_files(port: &Port) -> Option<Vec<u64>> {
+    let mut files: Vec<_> = port
+        .keys
+        .iter()
+        .map(|(&key, &id)| {
+            let handle = port.handles.get(&id)?;
+            (handle.state == State::Live && matches!(handle.kind, Kind::File | Kind::Entries))
+                .then_some((id, key))
+        })
+        .collect::<Option<_>>()?;
+    files.sort_unstable_by_key(|&(id, _)| id);
+    Some(files.into_iter().map(|(_, key)| key).collect())
+}
+
+#[cfg(feature = "record")]
+pub(crate) fn dir_file_keys(provider: &Provider, root: u64) -> Option<Vec<u64>> {
+    with_dir_mount(provider, root, |port, _| dir_files(port))?
 }
 
 impl Cells {

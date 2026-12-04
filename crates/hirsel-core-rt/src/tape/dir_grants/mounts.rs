@@ -85,10 +85,36 @@ pub(in crate::tape) fn crossed(
         let Some(tokens) =
             crate::provide::parked_dir_nexts(&local.source.provider, local.source.handle, mount)
         else {
-            crossing_failed(group);
+            crossing_failed(
+                group,
+                "a served Dir crossed with a wait that could not be promoted",
+            );
+            return;
+        };
+        // The pre-crossing server ran locally in both modes. Resolve the
+        // published carriers in its handle order, before retargeting any.
+        let context = tasks::current_context();
+        // SAFETY: the active home task owns its live file registry.
+        let registry = unsafe { &mut (*hirsel_rt_host::host_file::files(context)).registry };
+        let keys = registry.served_file_keys(&local.source.provider);
+        let Some(files) =
+            crate::provide::dir_file_keys(&local.source.provider, local.source.handle).and_then(
+                |files| {
+                    files
+                        .into_iter()
+                        .map(|source| Some((source, *keys.get(&source)?)))
+                        .collect::<Option<Vec<_>>>()
+                },
+            )
+        else {
+            crossing_failed(
+                group,
+                "a served Dir crossed with a file or listing still being delivered",
+            );
             return;
         };
         let mut bound = None;
+        let mut carried = Vec::new();
         // SAFETY: the home is running on its scheduler and tokens came from
         // this exact root in port order. The closure only checks/writes tape.
         let promoted = unsafe {
@@ -107,6 +133,18 @@ pub(in crate::tape) fn crossed(
                             };
                             let source = (live.mode == Mode::Record).then_some(local.source);
                             bind(live, mount, binding, source);
+                            for &(source_handle, key) in &files {
+                                let object = live.unit_object() as usize;
+                                live.takes.dir_objects.insert(object);
+                                live.objects[object - 1] = Object {
+                                    inner: source.map(|source| Inner {
+                                        handle: source_handle,
+                                        ..source
+                                    }),
+                                    open_resource: true,
+                                };
+                                carried.push((key, handle(group.generation, object)));
+                            }
                             let args = Args::Literal(Vec::new());
                             for (wait, &token) in waits.iter().zip(&tokens) {
                                 let frame = Frame::Issue {
@@ -160,26 +198,25 @@ pub(in crate::tape) fn crossed(
             )
         };
         let Some(h) = bound.filter(|_| promoted) else {
-            crossing_failed(group);
+            crossing_failed(
+                group,
+                "a served Dir crossed with a wait that could not be promoted",
+            );
             return;
         };
-        let context = tasks::current_context();
-        // SAFETY: the active home task owns its live file registry.
-        unsafe {
-            let registry = &mut (*hirsel_rt_host::host_file::files(context)).registry;
-            registry.designate_in_unit(local.word, &group.cell().provider, h);
-            registry.retarget_served(local.served, group.cell().provider, h);
+        let provider = &group.cell().provider;
+        registry.designate_in_unit(local.word, provider, h);
+        registry.retarget_served(local.served, *provider, h);
+        for (key, handle) in carried {
+            registry.retarget_served(key, *provider, handle);
         }
     }
 }
 
-fn crossing_failed(group: hirsel_rt_kernel::recording::group::Group) {
+fn crossing_failed(group: hirsel_rt_kernel::recording::group::Group, reason: &'static str) {
     group.with(|live| {
         if live.mode == Mode::Record {
-            live.recorder
-                .as_mut()
-                .unwrap()
-                .cut("a served Dir crossed with a wait that could not be promoted");
+            live.recorder.as_mut().unwrap().cut(reason);
         } else if live.fault.is_none() {
             live.schedule_fault(None);
         }

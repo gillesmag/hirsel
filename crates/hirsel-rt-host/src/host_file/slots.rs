@@ -62,6 +62,14 @@ impl Slots {
     }
 
     #[cfg(feature = "record")]
+    pub(super) fn owned(&self) -> impl Iterator<Item = (u64, File)> + '_ {
+        self.slots.iter().enumerate().filter_map(|(index, slot)| {
+            slot.file
+                .map(|file| (Self::key(index as u32, slot.generation), file))
+        })
+    }
+
+    #[cfg(feature = "record")]
     pub(super) fn get_mut(&mut self, key: u64) -> Option<&mut File> {
         let index = self.slot(key)?;
         self.slots[index].file.as_mut()
