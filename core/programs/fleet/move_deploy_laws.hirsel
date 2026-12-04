@@ -121,8 +121,8 @@ fn prepare_seat_deploy(mut h: SeatHost, mut serving: RunningSeat, env: SeatWorld
                 attempt = Some(a)
                 let summary = platform.launcher.Summary(root_limit: SEAT_TASK_BYTES,
                     old_root_limit: SEAT_TASK_BYTES, grants: platform.launcher.no_grants(),
-                    target: "x86_64-unknown-linux-gnu", n_place: SEAT_BYTES, gate: None,
-                    sizing: None)
+                    bindings: list.new(), target: "x86_64-unknown-linux-gnu", n_place: SEAT_BYTES,
+                    gate: None, sizing: None)
                 list.push(mut events, Admitted(a, seat_hash(8u8), take summary, ""))
             },
             Assemble(a) => {
