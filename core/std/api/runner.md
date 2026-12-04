@@ -616,6 +616,38 @@ keeps the error result and rolls back the callback's writes. A park uses this
 form to commit its state and a fresh `At(T)` trigger, then returns from the
 process.
 
+#### Inspecting trigger and schedule history
+
+Use [`hirsel store rows`](../../../docs/spec/cli.md#store-commands) with the
+Place's Store as `SOURCE`. For a generic trigger, look up its key in
+`store.triggers.pending` for the current due time, attempt number, state, hold
+and cancel flag. Runner updates this row in place. At terminal settlement it
+deletes the pending row and writes the outcome under the same key in
+`store.triggers.outcomes`. Place code can make the same lookup by trigger ID with
+`triggers.pending_at` and `triggers.outcome` on a snapshot, or
+`triggers.fetch_pending` and `triggers.fetch_outcome` in a transaction.
+
+Runs using `steps` retain their cap in `store.steps.caps` and their step rows
+in `store.steps.rows` after terminal settlement. The step rows retain started
+requests and finished results, including callback errors. With the step ID and
+the callback's result and error types, `steps.recorded` reads a finished result.
+
+For a named schedule, read `runner.schedules` with `--key NAME`, or call
+`schedule.status` in a Place transaction. The schedule keeps its next anchor,
+alarm ID, last business run ID, and recent events. `Ran(anchor, id)` records
+that the alarm enqueued a business run. Look up `id` in the trigger outcomes
+to see how that run finished. `Skipped(anchor)` records that the previous run
+was still unsettled. Each settled tick trims the oldest events under
+[`entry.schedule.history`](../../../docs/operator-settings.md#entry-schedule-history).
+At zero, the schedule still keeps its next alarm and last run ID.
+
+For fire attempts, search the host's configured OTLP collector for
+`trigger.fire` spans. The `hirsel.record` attribute carries the fire result,
+entry ordinal, attempt number, lateness and retry delay. Export depends on the
+[host telemetry settings](../../../docs/spec/launch.md#the-telemetry-unit) and
+sampling. The spans are diagnostic telemetry outside the Store, so they cannot
+serve as a durable record of every trigger transition.
+
 ### Claimed work
 
 A queue family hands trigger rows to clients (RUNNER-SPEC §12.6).
