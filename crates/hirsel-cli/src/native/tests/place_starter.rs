@@ -486,6 +486,14 @@ fn generated_place_serves_authenticated_rows() {
     let command = starter(&law);
     assert!(!law.path("app/web/dist/sdk").exists());
 
+    // Let the UI observe a real credential expiry within the test's wait.
+    let policy = law.path("app/auth.hirsel");
+    let source = fs::read_to_string(&policy).unwrap();
+    let lifetime = "    issuer.max_life_s = LOCAL_CREDENTIAL_MAX_LIFE_S";
+    assert_eq!(source.matches(lifetime).count(), 1);
+    let source = source.replace(lifetime, &format!("{lifetime}\n    issuer.leeway_s = 0u64"));
+    fs::write(&policy, &source).unwrap();
+
     let node = workspace
         .join(std::env::var_os("HIRSEL_PLACE_TEST_NODE").unwrap())
         .canonicalize()
@@ -568,8 +576,6 @@ fn generated_place_serves_authenticated_rows() {
     checked(&mut exercise(&dev, &origin).env("HIRSEL_PLACE_LINK_URL", format!("http://{link}")));
     dev.stop();
 
-    let policy = law.path("app/auth.hirsel");
-    let source = fs::read_to_string(&policy).unwrap();
     let strict = "caller.subject == b\"local\"";
     assert!(source.contains(strict));
     fs::write(

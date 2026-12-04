@@ -367,3 +367,98 @@ async function checkExplicitlyAdmittedSubject() {
     await admitted.client.close();
   }
 }
+
+if (linkOrigin) {
+  // Run the fetched starter app and its real SDK against the Place. Supply the
+  // DOM operations used by this page so the law can inspect its controls.
+  assert.match(html, /<p id="notes-status" role="status">/);
+  assert.match(html, /<button disabled>Save note<\/button>/);
+  const checks = new Set();
+  const element = () => ({
+    children: [], hidden: false, value: '', disabled: false,
+    set textContent(text) {
+      this.text = text;
+      for (const check of checks) check();
+    },
+    get textContent() { return this.text ?? ''; },
+    querySelector() { return this.button ??= element(); },
+    replaceChildren(...children) {
+      this.children = children;
+      for (const check of checks) check();
+    },
+    addEventListener(name, callback) { this[name] = callback; },
+  });
+  const ids = ['status', 'login', 'workspace', 'token', 'notes', 'notes-status', 'edit', 'number', 'note'];
+  const dom = Object.fromEntries(ids.map(id => [id, element()]));
+  dom.workspace.hidden = true;
+  dom.edit.querySelector('button').disabled = true;
+  const untilDom = (predicate, what) => {
+    const {resolve, promise} = Promise.withResolvers();
+    const check = () => {
+      if (!predicate()) return;
+      checks.delete(check);
+      resolve();
+    };
+    checks.add(check);
+    check();
+    return within(promise, what);
+  };
+  globalThis.document = {getElementById: id => dom[id], createElement: element};
+  globalThis.location = new URL(linkOrigin);
+  const event = {preventDefault() {}};
+  try {
+    await app.evaluate();
+    dom.token.value = 'invalid';
+    await dom.login.submit(event);
+    assert.match(dom.status.textContent, /Sign-in unavailable.*Unbound/);
+    assert.equal(dom.notes.children.length, 0);
+    assert.equal(dom.workspace.hidden, true);
+    assert.equal(dom.edit.querySelector('button').disabled, true);
+
+    const sentSubscription = Promise.withResolvers();
+    beforeSend = bytes => {
+      if (Frame.decode(new Uint8Array(bytes)).tag !== 'Subscribe') return;
+      beforeSend = undefined;
+      hold('in');
+      sentSubscription.resolve();
+    };
+    dom.token.value = login('--lifetime', '10');
+    await dom.login.submit(event);
+    await within(sentSubscription.promise, 'the starter subscribed for notes');
+    assert.match(dom['notes-status'].textContent, /Waiting for notes/);
+    assert.equal(dom.notes.children.length, 0);
+    open();
+    await untilDom(() => dom.notes.children.length > 0, 'starter rendered authenticated notes');
+
+    const text = 'starter pending save';
+    const sentSave = Promise.withResolvers();
+    beforeSend = bytes => {
+      if (!bytes.includes(text)) return;
+      beforeSend = undefined;
+      hold('in');
+      sentSave.resolve();
+    };
+    dom.number.valueAsNumber = 44;
+    dom.note.value = text;
+    const completion = dom.edit.submit(event);
+    await within(sentSave.promise, 'starter sent the save');
+    assert.equal(dom.edit.querySelector('button').disabled, true);
+    assert.equal(dom.status.textContent, 'Saving note 44...');
+    open();
+    await within(completion, 'starter confirmed the save');
+    assert.equal(dom.status.textContent, 'Saved note 44.');
+    assert.equal(dom.edit.querySelector('button').disabled, false);
+    await untilDom(() => dom.notes.children.some(row => row.textContent.includes(text)),
+      'starter rendered the saved row');
+    await untilDom(() => /Sign in again/.test(dom.status.textContent), 'local credential expired');
+    assert.equal(dom.notes.children.length, 0);
+    assert.equal(dom.workspace.hidden, true);
+    assert.equal(dom.login.hidden, false);
+    assert.equal(dom.edit.querySelector('button').disabled, true);
+  } finally {
+    beforeSend = undefined;
+    open();
+    delete globalThis.document;
+    delete globalThis.location;
+  }
+}

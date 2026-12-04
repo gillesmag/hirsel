@@ -21,11 +21,12 @@
 <div id="workspace" hidden>
   <section>
     <h2>Live notes</h2>
+    <p id="notes-status" role="status"></p>
     <ul id="notes"></ul>
     <form id="edit">
       <label>Note number <input id="number" type="number" min="1" max="64" value="1" required></label>
       <label>Note <input id="note" maxlength="512" required></label>
-      <button>Save note</button>
+      <button disabled>Save note</button>
     </form>
   </section>
 </div>
