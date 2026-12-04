@@ -1,15 +1,17 @@
 //! The resident transaction and external inputs for an incremental link.
-use crate::native::{NativeStop, direct_link, direct_link_collecting};
+use crate::native::{NativeStop, direct_link, direct_link_collecting, key};
+use crate::reach::StandaloneLink;
 use hirsel_core_ids::ContentHash;
 use hirsel_native_link::incremental_link::{Incremental, Slot};
 use std::{
+    cell::Cell,
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
 /// The entry and checked members in the order of the full link.
-pub(crate) fn slots<'a>(
+fn slots<'a>(
     entry: &'a [u8],
     keys: &[(ContentHash, u64)],
     members: &'a [Arc<[u8]>],
@@ -19,6 +21,35 @@ pub(crate) fn slots<'a>(
         .zip(members)
         .map(|(&key, bytes)| Slot::Keyed(key, bytes));
     std::iter::once(Slot::Bytes(entry)).chain(keyed).collect()
+}
+
+pub(crate) fn frame<'a>(
+    entry: &'a [u8],
+    keys: &[(ContentHash, u64)],
+    members: &'a [Arc<[u8]>],
+    recipe: &crate::tool_inputs::LinkRecipe,
+    archive_pins: &[ContentHash],
+    options: &crate::NativeOptions,
+) -> io::Result<(ContentHash, Vec<Slot<'a>>)> {
+    let frame = key(
+        "hirsel.incremental-link-frame.v3",
+        &(
+            &recipe.identity,
+            &recipe.linker.path,
+            &recipe.args,
+            archive_pins,
+            &options.runtime,
+            &options.target,
+            options.output_kind,
+        ),
+    )?;
+    Ok((frame, slots(entry, keys, members)))
+}
+
+/// The phase trace's full LLD arm skips the patch and collection report.
+pub(crate) fn trace_full() -> bool {
+    std::env::var_os("HIRSEL_TRACE_LINK_FULL").is_some_and(|value| value == "1")
+        && crate::meter::trace::enabled()
 }
 
 /// The inputs outside the slots of a link whose inputs after the entry
@@ -56,14 +87,25 @@ pub(crate) fn patch(
     after_entry: &[PathBuf],
     recipe: &crate::tool_inputs::LinkRecipe,
     format: hirsel_core_layout::ObjectFormat,
-) -> io::Result<Option<Arc<Vec<u8>>>> {
-    RESIDENT
+    route: &Cell<StandaloneLink>,
+) -> Option<Arc<Vec<u8>>> {
+    let _phase = crate::meter::trace::span("link patch");
+    match RESIDENT
         .previous_or_default()
         .lock()
         .unwrap()
         .patch(frame, objects, &|defined| {
             visit_outside(after_entry, recipe, format, defined)
-        })
+        }) {
+        Ok(image) => {
+            route.set(StandaloneLink::Patch);
+            Some(image)
+        }
+        Err(reason) => {
+            route.set(StandaloneLink::FullAfterDecline(reason));
+            None
+        }
+    }
 }
 
 /// The full link of `inputs` with the bundle `bundle` (`native::link`).

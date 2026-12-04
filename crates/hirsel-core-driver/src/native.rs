@@ -1106,11 +1106,14 @@ fn link_objects(
         .map(Arc::new);
     use crate::native_debug::detached::{NativeImage, slots};
     use crate::native_entry::live_site_words;
+    use crate::reach::StandaloneLink;
+    let standalone = options.standalone && !entry_plan.is_place();
     let cached = match options.link_slots() {
         Some(cas) if !already_missed => slots::load(cas, slot_key)?,
         _ => None,
     };
     let (binary, linked) = if let Some(binary) = cached {
+        counters = counters.image_hit(standalone);
         (binary, false)
     } else if let Some(prefix) = &slab {
         let _phase = crate::meter::trace::span("executable link");
@@ -1279,13 +1282,12 @@ fn link_objects(
             std::fs::write(&debug_path, debug)?;
             inputs.push(debug_path);
         }
-        // A resident compiler patches its last link's executable when it can
-        // (crate::resident_link); its frames omit the coverage switch.
         let incremental = !options.optimize
             && !options.debug_lines
             && options.coverage.is_none()
-            && crate::working_sets::serving();
-        let patched = std::cell::Cell::new(false);
+            && crate::working_sets::serving()
+            && !(standalone && crate::resident_link::trace_full());
+        let route = std::cell::Cell::new(StandaloneLink::Full);
         let link = |recipe: &crate::tool_inputs::LinkRecipe| {
             let run = |live_sites: Option<&BTreeSet<u64>>, emit_relocations| {
                 let entry_bytes = incremental.then_some(write_entry(live_sites)?);
@@ -1299,31 +1301,28 @@ fn link_objects(
                 inputs.push(options.runtime.clone());
                 let incremental = entry_bytes
                     .as_deref()
-                    .map(|entry_bytes| {
-                        let objects = crate::resident_link::slots(entry_bytes, &keys, &members);
-                        key(
-                            "hirsel.incremental-link-frame.v3",
-                            &(
-                                &recipe.identity,
-                                &recipe.linker.path,
-                                &recipe.args,
-                                &archive_pins,
-                                &options.runtime,
-                                &options.target,
-                                options.output_kind,
-                            ),
+                    .map(|entry| {
+                        crate::resident_link::frame(
+                            entry,
+                            &keys,
+                            &members,
+                            recipe,
+                            &archive_pins,
+                            options,
                         )
-                        .map(|frame| (frame, objects))
                     })
                     .transpose()?;
-                if let Some((frame, objects)) = &incremental {
-                    let _phase = crate::meter::trace::span("link patch");
-                    if let Some(image) =
-                        crate::resident_link::patch(*frame, objects, &inputs[1..], recipe, format)?
-                    {
-                        patched.set(true);
-                        return Ok(Some(image));
-                    }
+                if let Some((frame, objects)) = &incremental
+                    && let Some(image) = crate::resident_link::patch(
+                        *frame,
+                        objects,
+                        &inputs[1..],
+                        recipe,
+                        format,
+                        &route,
+                    )
+                {
+                    return Ok(Some(image));
                 }
                 let _phase = crate::meter::trace::span("full link");
                 let bundle = members.bundle()?.path()?;
@@ -1359,7 +1358,8 @@ fn link_objects(
                 link(&recapture()?)?
             }
         };
-        counters.link_patched = u64::from(patched.get());
+        counters.link_patched = u64::from(route.get() == StandaloneLink::Patch);
+        counters.standalone_link = standalone.then(|| route.get());
         drop(members);
         let bytes = match bytes {
             Some(patched) => patched,

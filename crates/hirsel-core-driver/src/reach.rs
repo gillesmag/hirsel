@@ -621,6 +621,35 @@ impl Reach {
     }
 }
 
+/// The link route for a standalone executable, recorded in the request trace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StandaloneLink {
+    ImageHit,
+    Full,
+    Patch,
+    FullAfterDecline(hirsel_native_link::incremental_link::Decline),
+}
+
+impl StandaloneLink {
+    pub fn route(self) -> &'static str {
+        use hirsel_native_link::incremental_link::Decline;
+        match self {
+            Self::ImageHit => "image_hit",
+            Self::Full => "full",
+            Self::Patch => "patch",
+            Self::FullAfterDecline(Decline::NoPredecessor) => "first_full",
+            Self::FullAfterDecline(_) => "fallback",
+        }
+    }
+
+    pub fn decline(self) -> Option<&'static str> {
+        match self {
+            Self::FullAfterDecline(reason) => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+}
+
 /// The work counters of one request's walk and link, in the stage meter.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct ReachCounters {
@@ -642,9 +671,18 @@ pub struct ReachCounters {
     /// One when a resident compiler linked this build by patching its last
     /// executable in place (`incremental_link`), zero when lld linked it.
     pub link_patched: u64,
+    #[serde(skip)]
+    pub standalone_link: Option<StandaloneLink>,
     /// One when a resident compiler made this build's source map by
     /// rebasing its last one (`source_delta`), zero otherwise.
     pub source_map_rebased: u64,
+}
+
+impl ReachCounters {
+    pub(crate) fn image_hit(mut self, standalone: bool) -> Self {
+        self.standalone_link = standalone.then_some(StandaloneLink::ImageHit);
+        self
+    }
 }
 
 /// The program-index view the walk reads through.

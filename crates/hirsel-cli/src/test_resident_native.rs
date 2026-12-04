@@ -437,7 +437,17 @@ fn resident_server_keeps_the_served_set_over_its_memory_cap() {
         &["--set", "host.compiler.resident.budget=1"],
         shared,
     );
+    let route = |stderr: &str| {
+        stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("hirsel-build-work "))
+            .map(|work| serde_json::from_str::<serde_json::Value>(work).unwrap())
+            .find_map(|work| work.get("native").cloned())
+            .unwrap_or_else(|| panic!("missing build trace: {stderr}"))
+    };
     let (_, _, ran, stderr) = build();
+    assert_eq!(route(&stderr)["link_route"], "first_full", "{stderr}");
+    assert_eq!(route(&stderr)["link_decline"], "no_predecessor", "{stderr}");
     assert_eq!(ran, b"one\n", "{stderr}");
     let mut served = Vec::new();
     for text in ["two", "six"] {
@@ -448,6 +458,7 @@ fn resident_server_keeps_the_served_set_over_its_memory_cap() {
             "{text} was not served: {stderr}"
         );
         assert_eq!(patched, Some(1), "{text} was not patched: {stderr}");
+        assert_eq!(route(&stderr)["link_route"], "patch", "{stderr}");
         assert_eq!(ran, format!("{text}\n").into_bytes(), "{stderr}");
         assert!(
             server.try_wait().unwrap().is_none(),
@@ -459,6 +470,7 @@ fn resident_server_keeps_the_served_set_over_its_memory_cap() {
     // The one-shot build of the last edit makes the patched program.
     let (_, program, _, stderr) = build();
     assert!(!stderr.contains("hirsel-request-phases"), "{stderr}");
+    assert_eq!(route(&stderr)["link_route"], "image_hit", "{stderr}");
     assert_eq!(
         served.pop().unwrap(),
         program,

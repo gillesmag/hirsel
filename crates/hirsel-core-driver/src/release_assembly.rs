@@ -604,7 +604,7 @@ impl Publication {
                     address,
                     Some(assembly.identity),
                     link::Work {
-                        reach: counters,
+                        reach: counters.image_hit(options.standalone && !is_place),
                         ..Default::default()
                     },
                 )?;

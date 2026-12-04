@@ -104,12 +104,12 @@ fn a_patched_link_is_the_lld_link_of_the_edited_objects() {
             Slot::Keyed((ContentHash::of_bytes(&unit), 0), &member),
         ];
         let want = lld(dir, &[&main, &unit]);
-        match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
-            Some(image) => {
+        match linker.patch(frame, &objects, &|_| Some(())) {
+            Ok(image) => {
                 assert!(patches, "{name}: patched an edit lld must link");
                 assert!(*image == want, "{name}: the patched image is not lld's");
             }
-            None => {
+            Err(_) => {
                 assert!(
                     !patches,
                     "{name}: an edit the patch places fell back to lld"
@@ -166,7 +166,7 @@ fn an_edited_static_patches_beside_another_members_static_of_its_index() {
             Slot::Keyed((ContentHash::of_bytes(right), 0), &members[1]),
         ];
         let want = Arc::new(lld(dir, &[&start, &left, right]));
-        let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
+        let patched = linker.patch(frame, &objects, &|_| Some(())).ok();
         if patched.is_none() {
             linker
                 .remember(frame, &objects, &want, Collection::default())
@@ -202,15 +202,15 @@ fn a_function_body_edit_patches_the_weak_definition_lld_kept() {
             Slot::Keyed((ContentHash::of_bytes(&right), 0), &members[1]),
         ];
         let want = Arc::new(lld(dir, &[&start, &left, &right]));
-        match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
-            Some(image) => {
+        match linker.patch(frame, &objects, &|_| Some(())) {
+            Ok(image) => {
                 assert!(
                     *image == *want,
                     "const {value}: the patched image is not lld's"
                 );
                 patched += 1;
             }
-            None => linker
+            Err(_) => linker
                 .remember(frame, &objects, &want, Collection::default())
                 .unwrap(),
         }
@@ -266,20 +266,18 @@ fn an_edited_weak_copy_lld_did_not_keep_falls_back() {
             let mut inputs = vec![main.as_slice(), &units[0], &units[1]];
             inputs.extend(outside.iter().map(|(bytes, _)| bytes.as_slice()));
             let want = Arc::new(lld(dir, &inputs));
-            let patched = linker
-                .patch(frame, &objects, &|defined| {
-                    for path in &paths {
-                        let bytes = std::fs::read(path).ok()?;
-                        crate::input_definitions(&bytes, &mut |name| {
-                            Ok::<_, std::convert::Infallible>(defined(name))
-                        })?
-                        .ok()?;
-                    }
-                    Some(())
-                })
-                .unwrap();
+            let patched = linker.patch(frame, &objects, &|defined| {
+                for path in &paths {
+                    let bytes = std::fs::read(path).ok()?;
+                    crate::input_definitions(&bytes, &mut |name| {
+                        Ok::<_, std::convert::Infallible>(defined(name))
+                    })?
+                    .ok()?;
+                }
+                Some(())
+            });
             assert!(
-                patched.is_none(),
+                patched.is_err(),
                 "{name}: patched a weak copy lld did not keep"
             );
             linker
@@ -379,12 +377,12 @@ fn an_edit_in_a_section_lld_collected_patches() {
             Slot::Keyed((ContentHash::of_bytes(&unit), 0), &member),
         ];
         let (want, collection) = collecting_lld(dir, &[&main, &unit], "rooted_a");
-        match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
-            Some(image) => {
+        match linker.patch(frame, &objects, &|_| Some(())) {
+            Ok(image) => {
                 assert!(patches, "{name}: patched an edit lld must link");
                 assert!(*image == want, "{name}: the patched image is not lld's");
             }
-            None => {
+            Err(_) => {
                 assert!(
                     !patches,
                     "{name}: an edit the patch places fell back to lld"

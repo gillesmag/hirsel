@@ -268,6 +268,26 @@ enum Format {
 #[derive(Default)]
 pub struct Incremental(Option<Previous>);
 
+/// Why an incremental link needs a full link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Decline {
+    NoPredecessor,
+    FrameChanged,
+    UnplaceableEdit,
+    ConflictingRenames,
+}
+
+impl Decline {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoPredecessor => "no_predecessor",
+            Self::FrameChanged => "frame_changed",
+            Self::UnplaceableEdit => "unplaceable_edit",
+            Self::ConflictingRenames => "conflicting_renames",
+        }
+    }
+}
+
 impl Incremental {
     pub fn retained_bytes(&self) -> u128 {
         self.0.as_ref().map_or(0, |previous| {
@@ -288,12 +308,12 @@ impl Incremental {
         frame: ContentHash,
         objects: &[Slot<'_>],
         outside: Outside<'_>,
-    ) -> io::Result<Option<Arc<Vec<u8>>>> {
+    ) -> Result<Arc<Vec<u8>>, Decline> {
         let Some(previous) = self.0.as_mut() else {
-            return Ok(None);
+            return Err(Decline::NoPredecessor);
         };
         if previous.frame != frame || previous.objects.len() != objects.len() {
-            return Ok(None);
+            return Err(Decline::FrameChanged);
         }
         let mut changed = Vec::new();
         for (n, (slot, old)) in objects.iter().zip(&previous.objects).enumerate() {
@@ -323,10 +343,7 @@ impl Incremental {
                 }
                 Format::MachO(resident) => resident.edit(&previous.image, old, new, &kept),
             };
-            match more {
-                Some(more) => edits.extend(more),
-                None => return Ok(None),
-            }
+            edits.extend(more.ok_or(Decline::UnplaceableEdit)?);
         }
         // Two renames to one name would make one symbol of two.
         let mut renamed = rustc_hash::FxHashSet::default();
@@ -334,7 +351,7 @@ impl Incremental {
             if let Edit::Rename(old, new) = edit
                 && !(renamed.insert(old.clone()) && renamed.insert(new.clone()))
             {
-                return Ok(None);
+                return Err(Decline::ConflictingRenames);
             }
         }
         if !edits.is_empty() {
@@ -373,7 +390,7 @@ impl Incremental {
             };
             previous.objects[n] = Remembered { key, bytes: new };
         }
-        Ok(Some(Arc::clone(&previous.image)))
+        Ok(Arc::clone(&previous.image))
     }
 
     /// Remember the executable lld made of `objects` under `frame`, and

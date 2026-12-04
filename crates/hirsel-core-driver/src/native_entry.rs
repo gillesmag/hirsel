@@ -475,6 +475,10 @@ impl<'a> Plan<'a> {
         })
     }
 
+    pub(super) fn is_place(&self) -> bool {
+        self.place || self.activation.is_some()
+    }
+
     /// Whether the program runs in a slab host (Gavel CS-3, part 1): nothing it
     /// links is foreign or contained code, its entry maps no coverage file, and it
     /// hosts no Runner launch protocol, whose launcher checks the running

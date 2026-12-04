@@ -378,6 +378,8 @@ pub(super) fn finish(
             serde_json::json!({
                 "linked": build.linked,
                 "link_patched": build.reach.link_patched,
+                "link_route": build.reach.standalone_link.map(|link| link.route()),
+                "link_decline": build.reach.standalone_link.and_then(|link| link.decline()),
                 "objects_compiled": build.compiled,
                 "single_pass_functions": single_pass,
                 "backtracking_fallbacks": fallbacks,
