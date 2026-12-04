@@ -18,9 +18,12 @@ pub use grants::{ExecutionGrants, ExecutionRefusal, ExecutionScope, PrepareScope
 #[path = "entry_foreign.rs"]
 mod foreign;
 pub use foreign::{hirsel_core_os_run_foreign_with_sources, hirsel_core_os_run_foreign_with_units};
+#[path = "entry_output.rs"]
+mod output;
 #[path = "entry_scope.rs"]
 mod scope;
 pub(crate) use scope::Scope;
+use scope::run_with_sources_and_probe;
 #[path = "entry_startup.rs"]
 pub(crate) mod startup;
 pub(crate) use launch_options::{LaunchChannels, receive_resolver_launch};
@@ -303,13 +306,18 @@ impl OsProcess {
     /// # Safety
     /// The record's tables are pinned with exact extents through this call.
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
-    pub(crate) unsafe fn open(
+    pub(crate) unsafe fn open<const OUTPUT_ONLY: bool>(
         input: &OsConfig,
         scope: Scope<'_>,
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
     ) -> Result<Box<Self>, StartupError> {
         // SAFETY: the caller pins the record's tables.
         unsafe {
+            let ops = if OUTPUT_ONLY {
+                &OsConfig::default()
+            } else {
+                input
+            };
             let Scope {
                 args,
                 skip,
@@ -339,11 +347,11 @@ impl OsProcess {
             let isolated_store = isolated_store.as_deref();
             let program_args = &args[skip..];
             let requirements = startup::requirements(input, describe_mode)?;
-            let net_ops = input.socket_activation.as_ref();
-            let rows = if input.net_rules_len == 0 {
+            let net_ops = ops.socket_activation.as_ref();
+            let rows = if ops.net_rules_len == 0 {
                 &[][..]
             } else {
-                std::slice::from_raw_parts(input.net_rules, input.net_rules_len)
+                std::slice::from_raw_parts(ops.net_rules, ops.net_rules_len)
             };
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
             os.resolver = broker;
@@ -353,7 +361,7 @@ impl OsProcess {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
                 *os.inherited_unix.get_mut().unwrap() = operator;
             }
-            let directory_ops = input.directory_ops.as_ref();
+            let directory_ops = ops.directory_ops.as_ref();
             let denied = || io::Error::from_raw_os_error(libc::EACCES);
             let dirs = match directory_ops {
                 Some(ops) if isolated_store.is_some() || !describe_mode => {
@@ -382,7 +390,7 @@ impl OsProcess {
                     capacity: 0,
                 })
                 .collect::<Vec<_>>();
-            let net_granted = input.grant_mask & (1 << NET) != 0;
+            let net_granted = ops.grant_mask & (1 << NET) != 0;
             // Install and prepare launches resolve no names; they get no resolver.
             let isolated = isolated_store.is_some() || install;
             let net_rules = if describe_mode {
@@ -394,7 +402,7 @@ impl OsProcess {
                 } else {
                     None
                 }
-            } else if input.net_rules_len != 0 {
+            } else if ops.net_rules_len != 0 {
                 let ops = net_ops.ok_or(StartupError::NetRules)?;
                 let rules = (ops.rules)(rows).ok_or(StartupError::NetRules)?;
                 (ops.unix_roots)(&mut os, rows)?;
@@ -404,16 +412,16 @@ impl OsProcess {
             } else {
                 None
             };
-            let compiler_ops = input.compiler_ops.as_ref();
+            let compiler_ops = ops.compiler_ops.as_ref();
             let provider = Box::new(os.provider_with(
                 directory_ops,
                 compiler_ops,
-                input.stdin_secret_ops.as_ref(),
+                ops.stdin_secret_ops.as_ref(),
             ));
             let provider_pointer = &*provider as *const Provider;
-            let stop = if let Some(operations) = input.process_ops.as_ref()
+            let stop = if let Some(operations) = ops.process_ops.as_ref()
                 && !describe_mode
-                && input.grant_mask & (1 << PROCESS) != 0
+                && ops.grant_mask & (1 << PROCESS) != 0
                 && requirements.iter().any(|req| req.kind == PROCESS)
             {
                 Some(Box::new((operations.install)()?))
@@ -428,7 +436,7 @@ impl OsProcess {
                 .transpose()?;
             // Only the installed places operations receive a stream.
             let places = places
-                .map(|stream| (input.places_ops.as_ref().unwrap().start)(stream, requirements))
+                .map(|stream| (ops.places_ops.as_ref().unwrap().start)(stream, requirements))
                 .transpose()
                 .map_err(|detail| {
                     StartupError::Malformed(startup::LauncherService::Places, detail)
@@ -437,7 +445,7 @@ impl OsProcess {
             let mut secrets = Bindings::default();
             let mut creds = Bindings::default();
             let mut unread = Vec::new();
-            if !describe_mode {
+            if !OUTPUT_ONLY && !describe_mode {
                 unread = startup::Services {
                     resolver: os.resolver.present(),
                     resolves: !isolated && net_granted && rows.iter().any(|row| row.is_resolve()),
@@ -472,7 +480,7 @@ impl OsProcess {
                         terminal: false,
                     });
                 }
-                if let Some(loaders) = input.loaders.as_ref() {
+                if let Some(loaders) = ops.loaders.as_ref() {
                     for i in 0..loaders.len {
                         let handle = (loaders.resolve)(*loaders.names.add(i));
                         metadata.push(Grant {
@@ -542,7 +550,7 @@ impl OsProcess {
                         terminal: false,
                     }));
                 }
-                if input.grant_mask & (1 << FOREIGN) != 0 {
+                if ops.grant_mask & (1 << FOREIGN) != 0 {
                     metadata.extend(requirements.iter().filter(|r| r.kind == FOREIGN).map(|r| {
                         Grant {
                             kind: FOREIGN,
@@ -915,7 +923,7 @@ unsafe fn run_sourced<'a>(
             sources,
             entry,
             launch_metadata,
-            |views| launch_options::parse(views, input),
+            |views| launch_options::parse::<false>(views, input),
             run,
         )
     }
@@ -933,7 +941,7 @@ unsafe fn run_sourced_with_options<'a>(
     // SAFETY: the launch pins the operation, name and source tables.
     unsafe {
         let operations = input.directory_ops.as_ref();
-        run_with_sources_and_probe(
+        run_with_sources_and_probe::<false>(
             input,
             parameter_names,
             sources,
@@ -955,41 +963,15 @@ pub unsafe fn run_with_probe(
     // SAFETY: original entry supplies no source table.
     unsafe {
         let input = &input.with_default_operations();
-        run_with_sources_and_probe(
+        run_with_sources_and_probe::<false>(
             input,
             names,
             std::ptr::null(),
             entry,
             probe,
             hirsel_rt_kernel::host::native_metadata,
-            |views| launch_options::parse(views, input),
+            |views| launch_options::parse::<false>(views, input),
             |config, entry| launch(config, entry),
         )
-    }
-}
-#[cfg_attr(hirsel_runtime_size, optimize(size))]
-unsafe fn run_with_sources_and_probe<'a>(
-    input: &'a OsConfig,
-    names: *const View,
-    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: hirsel_rt_kernel::process::Entry,
-    probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
-    launch_metadata: fn(&str, u64, bool) -> Metadata,
-    options: impl FnOnce(&'a [View]) -> Result<launch_options::LaunchOptions<'a>, StartupError>,
-    run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
-) -> u8 {
-    // SAFETY: input tables are borrowed from the OS entry's configuration.
-    match unsafe { OsProcess::new_with_options(input, probe, launch_metadata, options) } {
-        Ok(mut process) => {
-            input.note_image_slot(&process._launch);
-            // SAFETY: table is borrowed until this call completes reporting.
-            unsafe { crate::abi_sites::hirsel_core_os_process_set_sources(&mut *process, sources) };
-            // The Box pins Config and all grants through run and cleanup.
-            run(&process.config, entry)
-        }
-        Err(error) => {
-            unsafe { report_startup(error, input.stderr_fd, names) };
-            hirsel_rt_kernel::process::NOT_STARTED
-        }
     }
 }

@@ -205,7 +205,7 @@ fn configure_place(
     args: &[Vec<u8>],
 ) -> io::Result<Metadata> {
     if words.prepare.is_some() {
-        let fates = prepare_hex_bytes(&args[4])?;
+        let fates = hex_pairs(&args[4])?.collect::<io::Result<Vec<_>>>()?;
         launch = launch.with_prepare(prepare_hex(&args[2])?, prepare_hex(&args[3])?, fates);
     }
     if let Some(op) = &words.store_op {
@@ -215,7 +215,7 @@ fn configure_place(
 }
 
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
-pub(super) unsafe fn parse<'a>(
+pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
     views: &'a [super::View],
     config: &OsConfig,
 ) -> Result<LaunchOptions<'a>, StartupError> {
@@ -237,10 +237,9 @@ pub(super) unsafe fn parse<'a>(
     let mut witness = None;
     let mut prefix = 0;
     use hirsel_core_ids::foreign_settings::{ForeignSettings, HELPER_STACK, WASM_STACK, WIDTH};
-    let mut width = None;
-    let mut helper_stack = None;
-    let mut wasm_stack = None;
-    let compiler_worker = (config.grant_mask & (1 << super::COMPILER) != 0
+    let mut foreign = [None; 3];
+    let compiler_worker = (!OUTPUT_ONLY
+        && config.grant_mask & (1 << super::COMPILER) != 0
         && !config.compiler_ops.is_null())
     .then(|| std::env::var_os(hirsel_core_ids::launch::COMPILER_WORKER_ENV))
     .flatten()
@@ -263,15 +262,11 @@ pub(super) unsafe fn parse<'a>(
             let (key, value) = text
                 .split_once('=')
                 .ok_or_else(|| io::Error::other("expected qualified setting=value"))?;
-            let (field, slot) = if key == WIDTH.key {
-                (WIDTH, &mut width)
-            } else if key == HELPER_STACK.key {
-                (HELPER_STACK, &mut helper_stack)
-            } else if key == WASM_STACK.key {
-                (WASM_STACK, &mut wasm_stack)
-            } else {
-                return Err(io::Error::other(format!("unknown native host setting {key}")).into());
-            };
+            let (field, slot) = [WIDTH, HELPER_STACK, WASM_STACK]
+                .into_iter()
+                .zip(&mut foreign)
+                .find(|(field, _)| field.key == key)
+                .ok_or_else(|| io::Error::other(format!("unknown native host setting {key}")))?;
             let parsed = value
                 .parse()
                 .map_err(|_| io::Error::other(format!("{key} requires a u64")))?;
@@ -312,7 +307,13 @@ pub(super) unsafe fn parse<'a>(
             {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
-            move_envelope = Some(prepare_hex_bytes(value)?);
+            let mut digits = hex_pairs(value)?;
+            move_envelope = Some(if OUTPUT_ONLY {
+                digits.try_for_each(|byte| byte.map(drop))?;
+                Vec::new()
+            } else {
+                digits.collect::<io::Result<Vec<_>>>()?
+            });
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-install-child=") {
             install_child = Some(
                 std::str::from_utf8(value)
@@ -404,6 +405,7 @@ pub(super) unsafe fn parse<'a>(
         return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
     }
     let allowance = launch_allowance.or(image_allowance);
+    let [width, helper_stack, wasm_stack] = foreign;
     Ok(LaunchOptions {
         foreign: ForeignSettings {
             helper_width: width.unwrap_or(WIDTH.default),
@@ -522,7 +524,9 @@ pub fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     let mut out = [0u8; N];
-    out.copy_from_slice(&prepare_hex_bytes(text)?);
+    for (slot, byte) in out.iter_mut().zip(hex_pairs(text)?) {
+        *slot = byte?;
+    }
     Ok(out)
 }
 
@@ -622,20 +626,20 @@ fn connected_stream(slot: i32) -> io::Result<OwnedFd> {
 
 /// Hex of any even length, as the prepare launch passes its fates.
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
-fn prepare_hex_bytes(text: &[u8]) -> io::Result<Vec<u8>> {
+fn hex_pairs(text: &[u8]) -> io::Result<impl Iterator<Item = io::Result<u8>>> {
     let invalid = || io::Error::from_raw_os_error(libc::EINVAL);
     if text.len() % 2 != 0 {
         return Err(invalid());
     }
-    let digit = |c: u8| match c {
+    let digit = move |c: u8| match c {
         b'0'..=b'9' => Ok(c - b'0'),
         b'a'..=b'f' => Ok(c - b'a' + 10),
         b'A'..=b'F' => Ok(c - b'A' + 10),
         _ => Err(invalid()),
     };
-    text.chunks_exact(2)
-        .map(|pair| Ok(digit(pair[0])? * 16 + digit(pair[1])?))
-        .collect()
+    Ok(text
+        .chunks_exact(2)
+        .map(move |pair| Ok(digit(pair[0])? * 16 + digit(pair[1])?)))
 }
 
 pub(super) unsafe fn load_env(

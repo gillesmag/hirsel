@@ -4,6 +4,21 @@ use hirsel_core_layout::ObjectFormat;
 use hirsel_launch::{ELF_SECTION, MACHO_SEGMENT_SECTION, Services};
 
 impl Plan<'_> {
+    /// Only these capability kinds use the standalone output-stream startup.
+    /// Both grants and requirements matter: an unbound requirement must still
+    /// take the normal launcher-service refusal path.
+    pub(super) fn output_streams_only(&self) -> bool {
+        let kinds = ["Args", "Stdout", "Stderr"].map(|name| grant_kind(name).unwrap());
+        let mask = kinds.iter().fold(0u64, |mask, kind| mask | (1 << kind));
+        self.net_rules.is_empty()
+            && self.unix_roots.is_empty()
+            && self.grant_mask & !mask == 0
+            && self
+                .parameters
+                .iter()
+                .all(|param| kinds.contains(&param.kind))
+    }
+
     pub(super) fn designates_compiler(&self) -> bool {
         self.replay.is_none() && designates_compiler(self.grant_mask, self.parameters)
     }

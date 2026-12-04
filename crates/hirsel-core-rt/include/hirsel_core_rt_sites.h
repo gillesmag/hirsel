@@ -30,6 +30,9 @@ uint8_t hirsel_core_os_run_config_with_units(const HirselCoreOsConfig *, const H
 /* Native linker entry for a closed executable with no executable digest reader. */
 uint8_t hirsel_core_os_run_without_digest(const HirselCoreOsConfig *, const HirselCoreView *,
                                          const HirselCoreSourceTable *, HirselCoreEntry);
+/* Digest-free standalone entry whose grant and parameter kinds are Args, Stdout or Stderr. */
+uint8_t hirsel_core_os_run_output_streams(const HirselCoreOsConfig *, const HirselCoreView *,
+                                         const HirselCoreSourceTable *, HirselCoreEntry);
 /* The recording runtime's launcher entries. Paths and code identity are
    NUL-terminated generated strings. Replay mode is 1 for replay or 2 for diagnose.
    `build` is the driver's digest of the build without its launch policy. */

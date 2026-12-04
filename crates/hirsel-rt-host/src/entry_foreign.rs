@@ -58,7 +58,7 @@ unsafe fn run_os_foreign<const UNITS: bool>(
     use hirsel_rt_kernel::{foreign, process, units};
     // SAFETY: the OS entry supplies the declared extent of each table.
     unsafe {
-        let options = match launch_options::parse(input_views(input), input) {
+        let options = match launch_options::parse::<false>(input_views(input), input) {
             Ok(options) => options,
             Err(error) => {
                 report_startup(error, input.stderr_fd, names);

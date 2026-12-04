@@ -111,132 +111,64 @@ pub(super) fn emit(
     let target_data = data::bytes(f.object, None, triple.as_bytes().to_vec(), 1)?;
     let target_address = f.address(target_data);
     let target_len = f.constant(triple.len() as u64);
-    // A managed Place or recording can receive the launcher's scratch
-    // directory even when the program declares no directory grants.
-    let directory_ops = if plan.directories.is_empty() && !plan.place && !plan.recording {
-        f.constant(0)
-    } else {
+    let mut has_startup_table = false;
+    let mut table = |needed: bool, symbol: &str| -> Result<Value> {
+        if !needed {
+            return Ok(f.constant(0));
+        }
+        has_startup_table = true;
         let operations = f
             .object
-            .declare_data(
-                "hirsel_core_os_directory_ops",
-                Linkage::Import,
-                false,
-                false,
-            )
+            .declare_data(symbol, Linkage::Import, false, false)
             .map_err(error)?;
-        f.address(operations)
+        Ok(f.address(operations))
     };
+    // A managed Place or recording can receive the launcher's scratch directory.
+    let directory_ops = table(
+        !plan.directories.is_empty() || plan.place || plan.recording,
+        "hirsel_core_os_directory_ops",
+    )?;
     let process_kind = grant_kind("Process").unwrap();
-    let process_ops = if plan.replay.is_none()
-        && plan.grant_mask & (1 << process_kind) != 0
-        && plan
-            .parameters
-            .iter()
-            .any(|requirement| requirement.kind == process_kind)
-    {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_process_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
-    let net_kind = grant_kind("Net").unwrap();
+    let process_ops = table(
+        plan.replay.is_none()
+            && plan.grant_mask & (1 << process_kind) != 0
+            && plan.parameters.iter().any(|r| r.kind == process_kind),
+        "hirsel_core_os_process_ops",
+    )?;
     // A seat's Net and resolver arrive on private launcher descriptors.
-    let socket_activation =
-        if plan.replay.is_none() && (plan.grant_mask & (1 << net_kind) != 0 || uses.reads_seat) {
-            let activation = f
-                .object
-                .declare_data(
-                    "hirsel_core_os_socket_activation",
-                    Linkage::Import,
-                    false,
-                    false,
-                )
-                .map_err(error)?;
-            f.address(activation)
-        } else {
-            f.constant(0)
-        };
-    let secret_ops = if plan.replay.is_none() && !plan.secret_grants.is_empty() {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_secret_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
-    let cred_ops = if plan.cred_grants.iter().any(Option::is_some) {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_cred_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
-    let env_ops =
-        if plan.replay.is_none() && plan.grant_mask & (1 << grant_kind("Env").unwrap()) != 0 {
-            let operations = f
-                .object
-                .declare_data("hirsel_core_os_env_ops", Linkage::Import, false, false)
-                .map_err(error)?;
-            f.address(operations)
-        } else {
-            f.constant(0)
-        };
-    let exec_ops = if plan.exec.is_empty() {
-        f.constant(0)
-    } else {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_exec_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    };
-    let compiler_ops = if plan.designates_compiler() {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_compiler_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
-    let stdin_secret_ops = if plan.replay.is_none()
-        && uses.reads_secret
-        && plan.grant_mask & (1 << grant_kind("Stdin").unwrap()) != 0
-    {
-        let operations = f
-            .object
-            .declare_data(
-                "hirsel_core_os_stdin_secret_ops",
-                Linkage::Import,
-                false,
-                false,
-            )
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
+    let net_kind = grant_kind("Net").unwrap();
+    let socket_activation = table(
+        plan.replay.is_none() && (plan.grant_mask & (1 << net_kind) != 0 || uses.reads_seat),
+        "hirsel_core_os_socket_activation",
+    )?;
+    let secret_ops = table(
+        plan.replay.is_none() && !plan.secret_grants.is_empty(),
+        "hirsel_core_os_secret_ops",
+    )?;
+    let cred_ops = table(
+        plan.cred_grants.iter().any(Option::is_some),
+        "hirsel_core_os_cred_ops",
+    )?;
+    let env_ops = table(
+        plan.replay.is_none() && plan.grant_mask & (1 << grant_kind("Env").unwrap()) != 0,
+        "hirsel_core_os_env_ops",
+    )?;
+    let exec_ops = table(!plan.exec.is_empty(), "hirsel_core_os_exec_ops")?;
+    let compiler_ops = table(plan.designates_compiler(), "hirsel_core_os_compiler_ops")?;
+    let stdin_secret_ops = table(
+        plan.replay.is_none()
+            && uses.reads_secret
+            && plan.grant_mask & (1 << grant_kind("Stdin").unwrap()) != 0,
+        "hirsel_core_os_stdin_secret_ops",
+    )?;
     let places_kinds = [grant_kind("Places").unwrap(), grant_kind("Seed").unwrap()];
-    let places_ops = if plan
-        .parameters
-        .iter()
-        .any(|requirement| places_kinds.contains(&requirement.kind))
-    {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_places_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
+    let places_ops = table(
+        plan.parameters
+            .iter()
+            .any(|r| places_kinds.contains(&r.kind)),
+        "hirsel_core_os_places_ops",
+    )?;
+    let place_ops = table(plan.place, "hirsel_core_os_place_ops")?;
     let revision = f
         .object
         .declare_data("hirsel_code_revision", Linkage::Import, false, false)
@@ -244,15 +176,6 @@ pub(super) fn emit(
     let revision = f.address(revision);
     let launch_word = f.address(launch);
     let place = f.load(I64, launch_word, 0);
-    let place_ops = if plan.place {
-        let operations = f
-            .object
-            .declare_data("hirsel_core_os_place_ops", Linkage::Import, false, false)
-            .map_err(error)?;
-        f.address(operations)
-    } else {
-        f.constant(0)
-    };
     let loaders = match data.loaders {
         Some(table) => f.address(table),
         None => f.constant(0),
@@ -400,7 +323,13 @@ pub(super) fn emit(
             &[config, names, sources, entry, omit_digest],
         )?
     } else {
-        let runner = if plan.launch_digest_unused {
+        let runner = if plan.launch_digest_unused
+            && !has_startup_table
+            && data.loaders.is_none()
+            && plan.output_streams_only()
+        {
+            "hirsel_core_os_run_output_streams"
+        } else if plan.launch_digest_unused {
             "hirsel_core_os_run_without_digest"
         } else {
             "hirsel_core_os_run_with_sources"

@@ -265,7 +265,7 @@ impl ExecutionGrants {
             .transpose()
             .map_err(startup)?;
         // SAFETY: `record` and the plan pin every table the launch record names.
-        match unsafe { OsProcess::open(&input, scope, OsProvider::probe_directory) } {
+        match unsafe { OsProcess::open::<false>(&input, scope, OsProvider::probe_directory) } {
             Ok(process) => Ok(Self {
                 process,
                 _record: record,

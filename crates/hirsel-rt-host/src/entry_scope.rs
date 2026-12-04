@@ -2,9 +2,9 @@
 //! from its argv, environment and inherited descriptors. A host that runs an
 //! Execution in its own process states each part.
 use super::{
-    ENV, LaunchChannels, Metadata, NET, OsConfig, OsProcess, OsProvider, STDERR, STDIN, STDOUT,
-    StartupError, View, arguments, bytes, duplicate, duplicate_stream, input_views, launch_options,
-    startup, take_inherited,
+    Config, ENV, LaunchChannels, Metadata, NET, OsConfig, OsProcess, OsProvider, STDERR, STDIN,
+    STDOUT, StartupError, View, arguments, bytes, duplicate, duplicate_stream, input_views,
+    launch_options, report_startup, startup, take_inherited,
 };
 use hirsel_rt_kernel::units::{HostCall, off_slot};
 use std::{
@@ -66,14 +66,14 @@ impl OsProcess {
     ) -> Result<Box<Self>, StartupError> {
         // SAFETY: forwarded caller contract.
         unsafe {
-            Self::new_with_options(input, probe, launch_metadata, |views| {
-                launch_options::parse(views, input)
+            Self::new_with_options::<false>(input, probe, launch_metadata, |views| {
+                launch_options::parse::<false>(views, input)
             })
         }
     }
 
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
-    pub(super) unsafe fn new_with_options<'a>(
+    pub(super) unsafe fn new_with_options<'a, const OUTPUT_ONLY: bool>(
         input: &'a OsConfig,
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
         launch_metadata: fn(&str, u64, bool) -> Metadata,
@@ -82,8 +82,13 @@ impl OsProcess {
         // SAFETY: copy launcher input before acquiring any program grant.
         unsafe {
             let views = input_views(input);
+            let ops = if OUTPUT_ONLY {
+                &OsConfig::default()
+            } else {
+                input
+            };
             let argv = arguments(views);
-            if let Some(ops) = input.exec_ops.as_ref() {
+            if let Some(ops) = ops.exec_ops.as_ref() {
                 ops.enter_supervisor(argv.clone());
             }
             startup::prepare_host()?;
@@ -97,12 +102,12 @@ impl OsProcess {
             for value in argv.skip(options.prefix) {
                 args.push(value.to_vec());
             }
-            let place = match input.place_ops.as_ref() {
+            let place = match ops.place_ops.as_ref() {
                 Some(ops) => (ops.words)(&options, &args, input.directories_len)?,
                 None => launch_options::PlaceWords::default(),
             };
             let preparing = place.preparing();
-            options.check(preparing, input.directories_len)?;
+            options.check(preparing, ops.directories_len)?;
             let isolated_store = place.isolated_store().map(Path::to_owned);
             let dry_run = place.store_op();
             let installing = options.installing();
@@ -132,14 +137,14 @@ impl OsProcess {
             } else {
                 None
             };
-            let places = match input.places_ops.as_ref() {
+            let places = match ops.places_ops.as_ref() {
                 _ if describe_mode => None,
                 Some(ops) => (ops.receive)(startup::requirements(input, true)?)?,
                 None => startup::refuse_unused_places()?,
             };
             let digest = crate::host::inherited::receive_launch_image()?;
-            let env = if input.grant_mask & (1 << ENV) != 0 {
-                let operations = input.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;
+            let env = if ops.grant_mask & (1 << ENV) != 0 {
+                let operations = ops.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;
                 (operations.load)(input, describe_mode)?
             } else {
                 None
@@ -156,13 +161,15 @@ impl OsProcess {
             if let Some(generation) = options.generation {
                 launch = launch.with_serving_generation(generation);
             }
-            launch.foreign = options.foreign;
+            if !OUTPUT_ONLY {
+                launch.foreign = options.foreign;
+            }
             if wake {
                 launch = launch
                     .with_wake(idle_ms.unwrap_or_default())
                     .with_witness(witness);
             }
-            if let Some(ops) = input.place_ops.as_ref() {
+            if let Some(ops) = ops.place_ops.as_ref() {
                 launch = (ops.configure)(launch, &place, &args)?;
             }
             if let Some(predecessor) = install_predecessor {
@@ -176,22 +183,29 @@ impl OsProcess {
                 let input = std::fs::File::from(duplicate(libc::STDIN_FILENO)?);
                 let mut old = Vec::new();
                 let limit = n_place.saturating_add(1);
-                off_slot(HostCall::PeerWait, || {
-                    input.take(limit).read_to_end(&mut old)
+                let count = off_slot(HostCall::PeerWait, || {
+                    let mut input = input.take(limit);
+                    if OUTPUT_ONLY {
+                        // Preview still consumes stdin and refuses excess bytes. Only
+                        // a launch-word reader needs to retain them after admission.
+                        io::copy(&mut input, &mut io::sink())
+                    } else {
+                        input.read_to_end(&mut old).map(|count| count as u64)
+                    }
                 })?;
-                if old.len() as u64 > n_place {
+                if count > n_place {
                     return Err(io::Error::from_raw_os_error(libc::EFBIG).into());
                 }
                 launch = launch.with_preview(old);
             }
             let launch = Box::new(launch);
             // Receive before the first dup/open can reuse a missing activation fd.
-            let net_ops = input.socket_activation.as_ref();
+            let net_ops = ops.socket_activation.as_ref();
             let (listener, operator) = if let Some(activation) = net_ops
                 && !installing
                 && !dry_run
             {
-                let received = if input.grant_mask & (1 << NET) != 0 {
+                let received = if ops.grant_mask & (1 << NET) != 0 {
                     ((activation.receive)()?, (activation.operator)()?)
                 } else {
                     (None, None)
@@ -202,11 +216,11 @@ impl OsProcess {
             } else {
                 (None, None)
             };
-            let receiver = input
+            let receiver = ops
                 .secret_ops
                 .as_ref()
                 .map(|ops| ops.receive_rights)
-                .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_rights))
+                .or_else(|| ops.cred_ops.as_ref().map(|ops| ops.receive_rights))
                 .or_else(|| {
                     net_ops
                         .filter(|_| !installing && !dry_run)
@@ -218,7 +232,7 @@ impl OsProcess {
             };
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
-                .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))
+                .or_else(|| ops.cred_ops.as_ref().map(|ops| ops.receive_launch))
                 .unwrap_or(launch_options::receive_plain_launch);
             let LaunchChannels {
                 resolver: broker,
@@ -228,18 +242,18 @@ impl OsProcess {
             if host_control.is_some() && (describe_mode || dry_run || installing) {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
-            let rows = if input.net_rules_len == 0 {
+            let rows = if ops.net_rules_len == 0 {
                 &[][..]
             } else {
-                std::slice::from_raw_parts(input.net_rules, input.net_rules_len)
+                std::slice::from_raw_parts(ops.net_rules, ops.net_rules_len)
             };
             let unix = !describe_mode
                 && !installing
                 && isolated_store.is_none()
-                && input.grant_mask & (1 << NET) != 0
+                && ops.grant_mask & (1 << NET) != 0
                 && rows.iter().any(|row| row.is_unix());
-            let exec = if input.exec_bindings_len != 0 {
-                let ops = input
+            let exec = if ops.exec_bindings_len != 0 {
+                let ops = ops
                     .exec_ops
                     .as_ref()
                     .ok_or_else(|| StartupError::Exec("no Exec startup operations".into()))?;
@@ -259,7 +273,7 @@ impl OsProcess {
             .map(|(fd, kind)| {
                 !describe_mode && input.grant_mask & (1 << kind) != 0 && libc::isatty(fd) == 1
             });
-            let stdin = (!describe_mode && input.grant_mask & (1 << STDIN) != 0)
+            let stdin = (!describe_mode && ops.grant_mask & (1 << STDIN) != 0)
                 .then(|| Box::new(crate::stdin::Stream::new(duplicate(libc::STDIN_FILENO))));
             let stdout = if !describe_mode
                 && !installing
@@ -280,7 +294,7 @@ impl OsProcess {
                 .as_ref()
                 .and_then(|_| std::env::var_os("HIRSEL_SCRATCH"))
                 .map(PathBuf::from);
-            Self::open(
+            Self::open::<OUTPUT_ONLY>(
                 input,
                 Scope {
                     args,
@@ -311,6 +325,35 @@ impl OsProcess {
                 },
                 probe,
             )
+        }
+    }
+}
+
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub(super) unsafe fn run_with_sources_and_probe<'a, const OUTPUT_ONLY: bool>(
+    input: &'a OsConfig,
+    names: *const View,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
+    entry: hirsel_rt_kernel::process::Entry,
+    probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
+    launch_metadata: fn(&str, u64, bool) -> Metadata,
+    options: impl FnOnce(&'a [View]) -> Result<launch_options::LaunchOptions<'a>, StartupError>,
+    run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
+) -> u8 {
+    // SAFETY: input tables are borrowed from the OS entry's configuration.
+    match unsafe {
+        OsProcess::new_with_options::<OUTPUT_ONLY>(input, probe, launch_metadata, options)
+    } {
+        Ok(mut process) => {
+            input.note_image_slot(&process._launch);
+            // SAFETY: table is borrowed until this call completes reporting.
+            unsafe { crate::abi_sites::hirsel_core_os_process_set_sources(&mut *process, sources) };
+            // The Box pins Config and all grants through run and cleanup.
+            run(&process.config, entry)
+        }
+        Err(error) => {
+            unsafe { report_startup(error, input.stderr_fd, names) };
+            hirsel_rt_kernel::process::NOT_STARTED
         }
     }
 }
