@@ -4,12 +4,18 @@
 #   fences-std   as fences, each fence starting from `hirsel new`, which declares std
 #   commands     each `hirsel ...` command taught in code spans and shell fences parses
 #                against crates/hirsel-cli-args (spec_tests.rs)
+#   recipe=NAME  execute a recipe from a rendered site Markdown alternate
 #   max-bytes=N  the file is at most N bytes: agents read it whole, so growth costs context
 #   exempt: WHY  not gated, for the reason given
 #
 # tools/doc_gate.py fails when a tracked Markdown file with a `hirsel` or untagged fence is
 # not listed, and when an entry is stale. docs/spec/*.md and core/std/api/*.md are gated
 # as directories (spec_tests.rs, core/tools/check_std_api_recipes.py), so they are not listed.
+# Rendered paths are relative to the site build output. Run tools/doc_gate.py
+# --recipes OUT --fixture-toolchain PREFIX --site-revision SHA --hirsel-revision SHA.
+rendered:docs/install.md recipe=first-project
+rendered:primer.md recipe=grant-repair
+rendered:docs/packages.md recipe=offline-pack
 README.md fences
 docs/PRIMER.md fences-std commands max-bytes=26000
 docs/FIRST-DAY.md commands
