@@ -19,8 +19,8 @@ pkg_v1.Package(
         authority: [])), ("media_container", Published(package: "hirsel.ai/media_container",
         major: 1, root: "sha256:69ad5de8cb6267e8f9d765918322f50babc35403ce13db0da8fb5b81178b60cf",
         locator: Git(url: "https://github.com/hirsel-lang/realtime",
-        rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c", reference: None, dir: Some(
-        "media_container")), authority: [Dir])), ("media_record", Published(
+        rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c", reference: None,
+        dir: Some("media_container")), authority: [Dir])), ("media_record", Published(
         package: "hirsel.ai/media_record", major: 1,
         root: "sha256:1664d29f155fb54e825fb9c245389811b59fca4ec6c8aaa44722c74d467bd41d",
         locator: Git(url: "https://github.com/hirsel-lang/realtime",
@@ -32,9 +32,9 @@ pkg_v1.Package(
         authority: [])), ("quic", Published(package: "hirsel.ai/quic", major: 1,
         root: "sha256:08321d11a7a3ecc90bc1de68fb8f3f52bb65d59b145b16ef5ebf17fbe86e023e",
         locator: Git(url: "https://github.com/hirsel-lang/quic",
-        rev: "6f3e03d223fe1dbeea0f658f9e8814af57f6f5e1", reference: None, dir: None),
-        authority: [Net, Clock, Random, Secret])), ("rtp", Published(package: "hirsel.ai/rtp",
-        major: 1, root: "sha256:daea3a71b68d6c984a95f18dea24306a947e7f4afb4142fa22aea0e92a59e617",
+        rev: "6f3e03d223fe1dbeea0f658f9e8814af57f6f5e1", reference: None, dir: None), authority: [
+        Net, Clock, Random, Secret])), ("rtp", Published(package: "hirsel.ai/rtp", major: 1,
+        root: "sha256:daea3a71b68d6c984a95f18dea24306a947e7f4afb4142fa22aea0e92a59e617",
         locator: Git(url: "https://github.com/hirsel-lang/realtime",
         rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c", reference: None, dir: Some("rtp")),
         authority: [])), ("rtp_jitter", Published(package: "hirsel.ai/rtp_jitter", major: 1,

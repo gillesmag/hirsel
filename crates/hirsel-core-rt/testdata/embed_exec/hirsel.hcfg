@@ -6,12 +6,14 @@ pkg_v1.Package(
     sources: [("embed_exec.hirsel", "main")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
+            Telemetry, Tasks])),
         ("runner", Path(
             package: "runner",
             major: 1,
             path: "../runner",
-            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret,
+                Cred],
         )),
     ],
 )

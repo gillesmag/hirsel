@@ -8,7 +8,8 @@ pkg_v1.Package(
         ("unit.hirsel", "exporter"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
-    tests: Some(Tests(sources: [("laws.hirsel", "laws")], root_limit: Some(67108864), grants: [], runs: [])),
+    tests: Some(
+        Tests(sources: [("laws.hirsel", "laws")], root_limit: Some(67108864), grants: [], runs: [])),
     // The launcher derives the Net and Secret grants from host.telemetry and builds this
     // package with them (launch.md "The Telemetry Unit"). TelemetrySource is supplied to
     // this entry alone (CAP-11) and is never declared.

@@ -6,6 +6,7 @@ pkg_v1.Package(
     sources: [("session.hirsel", "session")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     compute_state: Some("session.Session"),
-    compute_exports: Some(["session.start", "session.advance", "session.seed", "session.exhaust", "session.finish"]),
+    compute_exports: Some(["session.start", "session.advance", "session.seed", "session.exhaust",
+        "session.finish"]),
     compute: Some(Compute(memory_pages: 32, stack_bytes: 65536)),
 )
