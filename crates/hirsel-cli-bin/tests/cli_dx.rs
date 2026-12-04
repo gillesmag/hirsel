@@ -472,9 +472,15 @@ fn hirsel_inspect_std_module_json_and_filter_return_docs_and_examples() {
     assert!(json_out.status.success(), "stderr:\n{}", stderr(&json_out));
     let parsed: Value = serde_json::from_str(&stdout(&json_out)).unwrap();
     let modules = parsed["modules"].as_array().unwrap();
-    assert_eq!(modules.len(), 2);
-    assert_eq!(modules[0]["path"], serde_json::json!(["json"]));
-    assert_eq!(modules[1]["path"], serde_json::json!(["json", "glyphs"]));
+    let paths: Vec<_> = modules.iter().map(|module| &module["path"]).collect();
+    assert_eq!(
+        paths,
+        [
+            &serde_json::json!(["json"]),
+            &serde_json::json!(["json", "budget"]),
+            &serde_json::json!(["json", "glyphs"]),
+        ]
+    );
     let items = modules[0]["items"].as_array().unwrap();
     let parse_item = items.iter().find(|i| i["name"] == "parse").unwrap();
     let parse_doc = parse_item["doc"].as_str().unwrap();
@@ -687,12 +693,33 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
         );
     }
 
+    let missing_source = run(
+        &[
+            "store", "restore", "--target", "latest", "--to", "child", "--json",
+        ],
+        2,
+    );
+    assert_eq!(missing_source["command"], "store restore");
+    assert_eq!(missing_source["exit"], 2);
+    assert_eq!(
+        missing_source["error"],
+        json!({
+            "code":"InvalidInput", "field":"from", "detail":"required", "retry":"none",
+        })
+    );
+
     for selector in [
         "boundary:a",
         "version:4294967296,0",
         "at:main,18446744073709551616",
     ] {
-        let result = run(&["store", "restore", "--target", selector, "--json"], 2);
+        let result = run(
+            &[
+                "store", "restore", "--from", "backup", "--target", selector, "--to", "child",
+                "--json",
+            ],
+            2,
+        );
         assert_eq!(result["command"], "store restore");
         assert_eq!(result["exit"], 2);
         assert_eq!(
