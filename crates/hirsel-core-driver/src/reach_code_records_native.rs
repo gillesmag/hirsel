@@ -136,7 +136,7 @@ fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
         },
     );
     assert!(
-        same_records(&options.cas, &fresh_store.join("cas")),
+        same_records(Backend::Cranelift, &options.cas, &fresh_store.join("cas")),
         "the output failure kept the fresh record"
     );
     let (built, bytes, status) = reach_build(&product, &options);
@@ -213,7 +213,7 @@ fn reach_writer_crash_after_each_rename_then_builds_fresh() {
             "crash after {k} renames: a fresh store's executable"
         );
         assert!(
-            same_records(&options.cas, &fresh_store.join("cas")),
+            same_records(Backend::Cranelift, &options.cas, &fresh_store.join("cas")),
             "crash after {k} renames: the fresh record"
         );
         if left > 0 {

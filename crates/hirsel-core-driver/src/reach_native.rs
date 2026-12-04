@@ -48,7 +48,7 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
         );
         // A record written from a prior one (patched) is the fresh record.
         assert!(
-            same_records(&options.cas, &fresh_store.join("cas")),
+            same_records(backend, &options.cas, &fresh_store.join("cas")),
             "{name} step {n}: the primed store's reach record is a fresh store's"
         );
         if let Some((compiled, path)) = step.work {
@@ -83,7 +83,7 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
             "{name} step {n}: a build without a record"
         );
         assert!(
-            same_records(&options.cas, &fresh_store.join("cas")),
+            same_records(backend, &options.cas, &fresh_store.join("cas")),
             "{name} step {n}: a record written without a prior is a fresh store's"
         );
     }
@@ -470,13 +470,15 @@ fn reach_records(root: &Path) -> Vec<(ContentHash, Vec<u8>)> {
     records.sort();
     records
 }
-/// Each reach record of the `fresh` store is in `primed` under its name,
-/// byte for byte.
-fn same_records(primed: &Path, fresh: &Path) -> bool {
-    let primed = reach_records(primed);
-    reach_records(fresh)
-        .iter()
-        .all(|record| primed.contains(record))
+/// A fresh Cranelift build publishes one reach record. The primed store can
+/// also hold records from earlier builds. LLVM uses no reach records.
+fn same_records(backend: Backend, primed: &Path, fresh: &Path) -> bool {
+    let records = reach_records(fresh);
+    match (backend, records.as_slice()) {
+        (Backend::Cranelift, [record]) => reach_records(primed).contains(record),
+        (Backend::Llvm, []) => reach_records(primed).is_empty(),
+        _ => panic!("{backend:?}: {} fresh reach records", records.len()),
+    }
 }
 const REACH_APP: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 5u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
 
