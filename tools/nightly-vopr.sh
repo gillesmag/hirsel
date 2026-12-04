@@ -74,13 +74,14 @@ for target in sys.argv[1:]:
 build_log="$run/build.log"
 : > "$build_log"
 python3 tools/buck2/prepare.py 2>&1 | tee -a "$build_log"
-driver=hirsel-cli-bin-hirsel
+# Pinned workspaces can bind toolchain packages such as replay@1.
+toolchain=hirsel-toolchain
 runtime=core-driver-runtime-pic
 recording=core-driver-record-runtime-pic
 build_stdout="$run_tmp/build.stdout"
 build_stderr="$run_tmp/build.stderr"
 if .buck2/bin/buck2 build -j4 --show-json-output \
-  "//:$driver" "//:$runtime" "//:$recording" >"$build_stdout" 2>"$build_stderr"; then
+  "//:$toolchain" "//:$runtime" "//:$recording" >"$build_stdout" 2>"$build_stderr"; then
   build_status=0
 else
   build_status=$?
@@ -94,8 +95,9 @@ if (( build_status != 0 )); then
   exit "$build_status"
 fi
 outputs=$(cat "$build_stdout")
-resolved=$(resolve_outputs "$driver" "$runtime" "$recording" <<<"$outputs" 2>>"$build_log")
+resolved=$(resolve_outputs "$toolchain" "$runtime" "$recording" <<<"$outputs" 2>>"$build_log")
 readarray -t paths <<<"$resolved"
+compiler="${paths[0]}/hirsel"
 export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
 export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 phase=inventory
@@ -103,7 +105,7 @@ phase=inventory
 # inventory and the preparation read the pinset of this commit. Their fetched
 # manifests have no RE projection, so the built compiler reads them.
 external=(--external-workspace core/programs/realtime_cohort)
-python3 core/tools/sim_campaign.py --list --compiler "${paths[0]}" --nightly-results "$run" \
+python3 core/tools/sim_campaign.py --list --compiler "$compiler" --nightly-results "$run" \
   "${external[@]}" "${law_filter[@]}" > "$run/inventory"
 status=0
 seed_budget=()
@@ -111,7 +113,7 @@ if [[ -n ${HIRSEL_VOPR_SEEDS:-} ]]; then
   seed_budget=(--seeds "$HIRSEL_VOPR_SEEDS")
 fi
 phase=prepare
-python3 core/tools/sim_campaign.py --compiler "${paths[0]}" \
+python3 core/tools/sim_campaign.py --compiler "$compiler" \
   --runtime "${paths[1]}" --recording-runtime "${paths[2]}" --work "$scratch/prepared" \
   --nightly-results "$run" "${external[@]}" "${seed_budget[@]}" "${law_filter[@]}" || exit "$?"
 if [[ ! -s $manifest ]]; then
@@ -132,12 +134,12 @@ if (( ${#law_filter[@]} == 0 )); then
     readarray -t crash <<<"$crash_paths"
     crash_flags=(--bridge "${crash[0]}" --crash-runtime "${crash[1]}")
   fi
-  python3 core/tools/vopr_nightly_negative.py "${paths[0]}" "${paths[1]}" \
+  python3 core/tools/vopr_nightly_negative.py "$compiler" "${paths[1]}" \
     "$manifest" "$scratch/negative" "$run/negative.jsonl" "${crash_flags[@]}" || status=$?
   phase=cross-build
   if (( ${#crash_flags[@]} )); then
     python3 core/tools/store_cross_build.py reopen \
-      --compiler "${paths[0]}" --runtime "${crash[1]}" --bridge "${crash[0]}" \
+      --compiler "$compiler" --runtime "${crash[1]}" --bridge "${crash[0]}" \
       --stage-bins "$scratch/w2-bins" \
       --saved "$briefs/vopr/nightly/last-green-w2" \
       --output "$run/cross-build.jsonl" || status=$?
@@ -149,13 +151,13 @@ if (( ${#law_filter[@]} == 0 )); then
     fi
     phase=ace
     python3 core/tools/store_ace_tests.py \
-      --compiler "${paths[0]}" --runtime "${crash[1]}" --bridge "${crash[0]}" \
+      --compiler "$compiler" --runtime "${crash[1]}" --bridge "${crash[0]}" \
       --max-len 3 --workers 4 --report "$run/ace.json" || status=$?
   fi
   phase=second-witness
-  python3 core/tools/vopr_second_witness.py "${paths[0]}" "${paths[2]}" \
+  python3 core/tools/vopr_second_witness.py "$compiler" "${paths[2]}" \
     "$scratch/second-witness" "$run/second-witness.jsonl" || status=$?
-  python3 core/tools/vopr_second_witness.py "${paths[0]}" "${paths[2]}" \
+  python3 core/tools/vopr_second_witness.py "$compiler" "${paths[2]}" \
     "$scratch/runner-events-witness" "$run/runner-events-witness.jsonl" --runner-events || status=$?
 fi
 

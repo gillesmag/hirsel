@@ -506,15 +506,22 @@ sys.exit(2)
             self.assertEqual((stub_receipt["phase"], stub_receipt["status"]), ("build", 3))
             self.assertIn("simulated buck2 build failure on stderr", stub_receipt["log"])
 
-            artifacts = {f"root//:{name}": "tools/nightly-vopr.sh" for name in (
-                "hirsel-cli-bin-hirsel", "core-driver-runtime-pic", "core-driver-record-runtime-pic",
-            )}
+            toolchain = fake_repo / "toolchain"
+            toolchain.mkdir()
+            compiler = toolchain / "hirsel"
+            compiler.touch()
+            artifacts = {
+                "root//:hirsel-toolchain": str(toolchain),
+                "root//:core-driver-runtime-pic": "tools/nightly-vopr.sh",
+                "root//:core-driver-record-runtime-pic": "tools/nightly-vopr.sh",
+            }
             (fake_repo / ".buck2/bin/buck2").write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(artifacts)}\nEOF\n")
             for contents, status, expected in (("[]", 17, 17), (None, 0, 2), ("", 0, 2)):
                 with self.subTest(contents=contents, status=status):
                     (fake_repo / "core/tools/sim_campaign.py").write_text(
                         "from pathlib import Path\n"
                         "import sys\n"
+                        f"assert Path(sys.argv[sys.argv.index('--compiler') + 1]) == Path({str(compiler)!r})\n"
                         "if '--list' not in sys.argv:\n"
                         "    work = Path(sys.argv[sys.argv.index('--work') + 1])\n"
                         "    work.mkdir()\n"
