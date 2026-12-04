@@ -831,12 +831,31 @@ pub fn answers(take lane: Lane, profile: policy.Bound, frame_read: scoped fn(Str
             Readiness => true,
             _ => false,
         }
+        let machine = match view job.request {
+            MachineIndex(_) => true,
+            _ => false,
+        }
         let prepared = directory_service.answer(profile, lane.reader, pin.snapshot, pin.tables,
             job.request, frame_read, extract, denials)
-        let answer = directory_service.fenced(lane.reader, pin.snapshot, pin.tables, take prepared,
+        let guarded = directory_service.fenced(lane.reader, pin.snapshot, pin.tables, take prepared,
             scoped fn() -> HeadResult waits {
             fresh(job.deadline)
         }, refresh_needed)
+        let successful = match guarded {
+            Data(Ok(_)) => true,
+            _ => false,
+        }
+        let answer = if machine && successful {
+            match release_check(job.deadline) {
+                Ok(head) if head == pin.head => take guarded,
+                _ => {
+                    refresh_needed()
+                    Data(Error(Temporary("release checkpoint unavailable or changed")))
+                },
+            }
+        } else {
+            take guarded
+        }
         if let Some(mut trace) = stamps {
             trace.checkpoint = Some(host.mono_ns(lane.clock))
         }

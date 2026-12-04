@@ -1,0 +1,190 @@
+fn index_rows(mut tx: store.Tx, tables: directory.Tables) -> Result[(), store.Error] {
+    let mut synopsis = string.new()
+    for _ in 0u64 .. 1000u64 {
+        string.push(mut synopsis, "x")
+    }
+    for i in 0u64 .. 102u64 {
+        let identity = user_identity(i)
+        let doc = web_doc(identity, "1.0.0", i, Active, synopsis)
+        let root = pending.sha256_hex(string.as_bytes(identity))
+        store.put(mut tx, tables.docs, clone(root), take doc)?
+        store.put(mut tx, tables.graph.current, clone(identity),
+            directory_graph.Link(identity: take identity, version: "1.0.0", root: take root))?
+    }
+    Ok(())
+}
+
+fn machine_set_head(mut tx: store.Tx, env: (directory.Tables, checkpoint.LogKind,
+    directory_graph.Head)) -> Result[(), store.Error] {
+    store.put(mut tx, env.0.heads, env.1, clone(env.2))
+}
+
+fn index_answers(take lane: discovery.Lane) waits {
+    discovery.answers(take lane, policy.defaults(), scoped fn(_root: String) -> Result[Bytes,
+        String] {
+        Error("index must not fetch a package frame")
+    }, fixture_extract, no_deny_rows, scoped fn(_deadline: u64) -> Result[directory_graph.Head,
+        String] {
+        Ok(directory_graph.empty_head())
+    }, scoped fn(_deadline: u64) -> Result[directory_graph.Head, String] {
+        Ok(directory_graph.empty_head())
+    }, scoped fn() {})
+}
+
+fn index_dispatch(take job: (Receiver[directory_service.Call], Clock, Tasks)) waits {
+    let (take calls, clock, tasks) = take job
+    discovery.dispatch(take calls, clock, 1, None, scoped fn(take lane: discovery.Lane) -> Task[
+        ()] {
+        task.spawn(tasks, bytes 50331648, take lane, index_answers)
+    })
+}
+
+fn machine_projection(w: WebDb, slots: u64) -> directory_service.Ready waits {
+    let mut ready = web_projection(w, slots)
+    let reader = result.unwrap(store.reader(w.db, 0))
+    ready.pin.head = result.unwrap(
+        directory_service.release_head(reader, ready.pin.snapshot, w.tables))
+    take ready
+}
+
+fn machine_http(client: std.http_client.Client, base: String, clock: Clock, path: String,
+    want: u16) -> Result[Bytes, String] waits {
+    let mut headers: List[(String, String)] = list.new()
+    list.push(mut headers, ("If-None-Match", "*"))
+    let (status, cache, etag, _, body) = http_get_headers(client, base, path, headers,
+        std.clock.deadline_after_ms(host.mono_ns(clock), 7000))?
+    require(status == want, "unexpected status \(status) for \(path)")?
+    require(cache == "no-store" && etag == None, "machine GET supplied a cache validator")?
+    Ok(take body)
+}
+
+fn index_json(client: std.http_client.Client, base: String, clock: Clock, path: String,
+    want: u16) -> Result[mcp.rpc.Fields, String] waits {
+    let body = machine_http(client, base, clock, path, want)?
+    require(list.len(body) <= 65536, "index response exceeded 64 KiB")?
+    directory_facts.object(string.from_utf8(take body) ?=> |_| "invalid index UTF-8")
+}
+
+fn index_path(limit: u64, after: String) -> String {
+    let mut path = string.from("/index.json?limit=\(limit)&after=")
+    std.uri.encode(mut path, string.as_bytes(after), QueryPart)
+    take path
+}
+
+fn machine_page(client: std.http_client.Client, base: String, clock: Clock, limit: u64) -> Result[
+    (), String] waits {
+    let mut next = string.from("")
+    let mut found: Map[String, String] = map.new()
+    for _ in 0u64 .. 103u64 {
+        let path = if next == "" {
+            "/index.json?limit=\(limit)"
+        } else {
+            index_path(limit, next)
+        }
+        let page = index_json(client, base, clock, path, 200)?
+        let rows = directory_facts.array(directory_facts.member(page, "packages")?)?
+        require(list.len(rows) > 0 && list.len(rows) <= limit, "index row bound failed")?
+        let mut previous = string.new()
+        for row in rows {
+            let item = directory_facts.object(row)?
+            let identity = directory_facts.text(item, "identity")?
+            let version = directory_facts.text(item, "version")?
+            let root = directory_facts.text(item, "root")?
+            require(previous == "" || order.compare(previous, identity) == Less,
+                "index rows are out of order")?
+            require(!map.contains(found, identity), "index repeated a package")?
+            map.insert(mut found, clone(identity), take root)
+            previous = take identity
+            require(version == "1.0.0", "index returned the wrong version")?
+        }
+        let wire = directory_facts.member(page, "next")?
+        if wire == "null" {
+            require(map.len(found) == 102, "index omitted a package")?
+            for i in 0u64 .. 102u64 {
+                let identity = user_identity(i)
+                let root = map.get(found, identity) ?=> |_| "index omitted a package"
+                require(root == pending.sha256_hex(string.as_bytes(identity)),
+                    "index returned the wrong package root")?
+            }
+            return Ok(())
+        }
+        next = directory_facts.text(page, "next")?
+    }
+    Error("index never ended")
+}
+
+fn check_machine_index(client: std.http_client.Client, base: String, clock: Clock, calls: Sender[
+    directory_service.Call], mut w: WebDb) -> Result[(), String] waits {
+    for invalid in ["/index.json?limit=0", "/index.json?limit=101", "/index.json?limit=1&limit=2",
+        "/index.json?after=", "/index.json?unknown=1"] {
+        let bad = index_json(client, base, clock, invalid, 400)?
+        require(directory_facts.text(bad, "error")? == "invalid_query", "accepted invalid query")?
+    }
+    let one = index_json(client, base, clock, "/index.json?limit=1", 200)?
+    let after = directory_facts.text(one, "next")?
+    let rows = directory_facts.array(directory_facts.member(one, "packages")?)?
+    require(list.len(rows) == 1, "limit one returned multiple packages")?
+    let first = directory_facts.object(rows[0])?
+    require(directory_facts.text(first, "identity")? == "acme.dev/user_00@1", "wrong first row")?
+    let two = index_json(client, base, clock, index_path(1, after), 200)?
+    let two_rows = directory_facts.array(directory_facts.member(two, "packages")?)?
+    require(list.len(two_rows) == 1, "cursor ignored the requested page size")?
+    require(directory_facts.text(directory_facts.object(two_rows[0])?, "identity")? ==
+        "acme.dev/user_01@1", "cursor repeated or skipped a row")?
+    let wide = index_json(client, base, clock, "/index.json?limit=100", 200)?
+    let wide_rows = directory_facts.array(directory_facts.member(wide, "packages")?)?
+    require(list.len(wide_rows) < 100 && list.len(wide_rows) >= 50,
+        "index did not apply byte bound")?
+    machine_page(client, base, clock, 100)?
+    let initial = directory_graph.empty_head()
+    let logs: Inline[checkpoint.LogKind, 2] = [Release, Status]
+    for changed in logs {
+        let (kind, head): (checkpoint.LogKind, directory_graph.Head) = match changed {
+            Release => (Release, directory_graph.Head(size: initial.size,
+                hash: pending.sha256_hex(b"changed release"))),
+            Status => (Status, directory_graph.Head(size: initial.size + 1,
+                hash: clone(initial.hash))),
+        }
+        directory.commit_value(store.run(mut w.db, None, (store.copy_env(w.tables), kind,
+            take head), machine_set_head), "index head update")?
+        result.unwrap(channel.send(calls, Projection(machine_projection(w, 0))))
+        let stale = index_json(client, base, clock, index_path(1, after), 409)?
+        require(directory_facts.text(stale, "error")? == "stale_cursor",
+            "stale cursor was accepted")?
+        let refused = index_json(client, base, clock, "/index.json", 503)?
+        require(directory_facts.text(refused, "error")? == "temporarily_unavailable",
+            "mismatched signed head served a page")?
+        directory.commit_value(store.run(mut w.db, None,
+            (store.copy_env(w.tables), kind, clone(initial)), machine_set_head),
+            "index head reset")?
+    }
+    Ok(())
+}
+
+/// A GET uses exclusive continuation and a pinned head pair, even under a smaller byte budget
+/// than its requested row count. Changing either head refuses the old cursor.
+@test
+fn machine_index_http(parent: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks) -> Result[
+    (), String] waits {
+    let mut w = web_db(parent, clock, random, tasks, list.new())
+    directory.commit_value(store.run(mut w.db, None, store.copy_env(w.tables), index_rows),
+        "index fixture rows")?
+    let (listener, addr) = result.unwrap(host.listen(net, std.net.localhost(0), 8))
+    let (to, from): (Sender[directory_service.Call], Receiver[directory_service.Call]) =
+        channel.new(8)
+    let worker = task.spawn(tasks, bytes 67108864, (take from, clock, tasks), index_dispatch)
+    let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(tasks, bytes 67108864, (take listener, channel.sender(to),
+        take stopping, clock, tasks, web_site()), serve_install)
+    result.unwrap(channel.send(to, Projection(machine_projection(w, 1))))
+    let pool = result.unwrap(
+        std.http_client.pool(net, clock, tasks, System, std.http_client.limits(1048576)))
+    let verdict = check_machine_index(std.http_client.handle(pool), loopback(addr), clock, to,
+        mut w)
+    let _ = channel.try_send(stop, 1u64)
+    let _ = task.join(take server)
+    let _ = channel.send(to, ClosedListener)
+    let _ = task.join(take worker)
+    web_close(parent, take w)
+    verdict
+}

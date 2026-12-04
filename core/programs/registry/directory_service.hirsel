@@ -5,6 +5,7 @@ pub type Request: send =
     | JsonTool(String, String)
     | Page(directory_web.Page, directory_web.Site)
     | Fragment(directory_web.Page, directory_web.Site)
+    | MachineIndex(directory_machine.Index)
 
 pub type Answer: send = Data(Result[String, mcp_hub.Error]) | View(directory_html.Html)
 
@@ -147,6 +148,16 @@ pub fn answer(profile: policy.Bound, reader: store.Reader, snapshot: store.Snaps
     String] waits, extract: mcp_hub.SourceExtractor, denials: DenialReader) -> Answer waits {
     match request {
         Readiness => Data(Ok("true")),
+        MachineIndex(page) => {
+            let read = read_snapshot(reader, snapshot, scoped fn() -> (directory.Tables,
+                directory_machine.Index) {
+                (store.copy_env(tables), store.copy_env(page))
+            }, directory_machine.index)
+            Data(match take read {
+                Ok(value) => result.map_err(take value, mcp_hub.machine_error),
+                Error(e) => Error(take e),
+            })
+        },
         Tool(query) => {
             if let Error(take reason) = directory_query.validate(query) {
                 return Data(Error(Request(take reason)))
