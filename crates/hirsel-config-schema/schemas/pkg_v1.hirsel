@@ -1054,14 +1054,27 @@ fn stack_problem(s: Stack) -> Option[String] {
                 if let Some(child_program) = other.package.program {
                     if let Some(grants) = child_program.grants {
                         for grant in grants {
-                            let allowed = match grant {
-                                Clock => true,
-                                Random => true,
-                                Tasks => true,
-                                _ => false,
+                            let unsupported = match grant {
+                                Clock | Random | Tasks => None,
+                                Dir(_) => Some("Dir"),
+                                ScopedDir(..) => Some("ScopedDir"),
+                                ReadOnlyDir(_) => Some("ReadOnlyDir"),
+                                Compiler => Some("Compiler"),
+                                Stdin => Some("Stdin"),
+                                Stdout => Some("Stdout"),
+                                Stderr => Some("Stderr"),
+                                Process => Some("Process"),
+                                Net(_) => Some("Net"),
+                                Env(_) => Some("Env"),
+                                Secret(..) => Some("Secret"),
+                                Cred(..) => Some("Cred"),
+                                Foreign(_) => Some("Foreign"),
+                                Exec(..) => Some("Exec"),
+                                Loader(_) => Some("Loader"),
+                                Telemetry => Some("Telemetry"),
                             }
-                            if !allowed {
-                                return Some("open class template requests an unsupported grant")
+                            if let Some(kind) = unsupported {
+                                return Some("open class template \(id) requests unsupported grant \(kind)")
                             }
                         }
                     }

@@ -145,6 +145,62 @@ fn terminal_and_document_choose_identical_wire_bytes() {
 }
 
 #[test]
+fn open_class_declaration_refuses_net_before_registration() {
+    use super::config;
+    use crate::operator::{Class, ClassTemplate, OpenKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = temp.path().join("hirsel.hcfg");
+    let state = temp.path().join("state");
+    let member = |name, role, recipe, grant, places| {
+        format!(
+            r#"("{name}", StackMember(role: {role}, recipe: "{recipe}", package: Package(
+    name: "local/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
+    sources: [("main.hirsel", "main")], dependencies: [],
+    program: Some(Program(grants: Some([{grant}]))), deploy: Some(Deploy(places: [{places}])),
+)))"#
+        )
+    };
+    let hub = member(
+        "hub",
+        "Root",
+        "a".repeat(64),
+        "Clock",
+        r#"Open(param: "child", templates: 1, children: 1, retire: Delete)"#,
+    );
+    let write = |grant| {
+        let child = member("child", "Template", "b".repeat(64), grant, "");
+        std::fs::write(
+            &manifest,
+            format!("pkg_v1.Stack(members: [{hub}, {child}])"),
+        )
+        .unwrap();
+    };
+
+    write("Clock");
+    let plan = config::group(&manifest, Some("hub"), &state, &[]).unwrap();
+    let [class] = plan.registration.classes.as_slice() else {
+        panic!("expected one open class");
+    };
+    let ClassTemplate::Open(line) = &class.template else {
+        panic!("expected an open class");
+    };
+    assert_eq!(line.kinds, [OpenKind::Clock]);
+
+    write(r#"Net(Connect(cidr: "127.0.0.0/8", first_port: 443, last_port: 443))"#);
+    let Err(refusal) = config::group(&manifest, Some("hub"), &state, &[]) else {
+        panic!("an Open class with a Net grant produced a registration");
+    };
+    assert!(matches!(refusal.restore_refusal(), Class::Invalid));
+    let detail = refusal.to_string();
+    assert!(
+        detail.contains("open class template child requests unsupported grant Net"),
+        "{detail}"
+    );
+    assert!(!state.exists());
+}
+
+#[test]
 fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     use super::{config, finite::Envelope, submit};
     use hirsel_cli_args::{Action, Invocation, parse};
