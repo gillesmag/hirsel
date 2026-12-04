@@ -180,10 +180,10 @@ pkg_v1.Package(
         ("h3", Published(
             package: "hirsel.ai/h3",
             major: 1,
-            root: "sha256:4cf022d6bc44bbaec429ef76714ad97cec177fe67131ede5eb8fa081a98c98e1",
+            root: "sha256:d23bd32550e979418cad229b2780c409e5df9c271059cacdb98a1998da31957f",
             locator: Git(
                 url: "https://github.com/hirsel-lang/h3",
-                rev: "cfef517538825d125bf5ee0d426ca150b7748fcd",
+                rev: "005b7082c5caec025074cef683dbf8f30ec879aa",
                 reference: None,
                 dir: None,
             ),
@@ -192,10 +192,10 @@ pkg_v1.Package(
         ("quic", Published(
             package: "hirsel.ai/quic",
             major: 1,
-            root: "sha256:867cecb88a269fa23518eccd210e664dd8b4a27ac8ec6731a55644300b85d0b4",
+            root: "sha256:08321d11a7a3ecc90bc1de68fb8f3f52bb65d59b145b16ef5ebf17fbe86e023e",
             locator: Git(
                 url: "https://github.com/hirsel-lang/quic",
-                rev: "aa80186af7819452587de4dad439f247be3e1602",
+                rev: "6f3e03d223fe1dbeea0f658f9e8814af57f6f5e1",
                 reference: None,
                 dir: None,
             ),
