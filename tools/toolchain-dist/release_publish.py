@@ -11,7 +11,7 @@ import time
 from urllib.request import Request, urlopen
 
 import linux_cut
-from release_queue import write_bytes
+from release_queue import read_json, sync_directory, sync_files, write_bytes
 from release_record import check, checksums, encode, sha
 
 TOOLS = Path(__file__).resolve().parent
@@ -83,6 +83,55 @@ def github_inventory(metadata, expected):
     return uploaded
 
 
+def prepare_darwin(directory, request, run):
+    target = directory / "darwin"
+    if receipt := read_json(target / "receipt.json"):
+        check(receipt["run"] == run, "Darwin assets are already bound to another workflow run")
+        return receipt
+    check(not (directory / "github-notes.md").exists(), "stage Darwin before creating the GitHub draft")
+    with TemporaryDirectory(prefix="darwin-", dir=directory) as work:
+        staging = Path(work) / "darwin"
+        staging.mkdir()
+        receipt = output(TOOLS / "sign-release", "prepare-macos", "--tag", request["tag"],
+                         "--commit", request["commit"], "--run", str(run), "--assets", staging / "assets")
+        write_bytes(staging / "receipt.json", receipt.encode())
+        sync_files(staging)
+        staging.replace(target)
+        sync_directory(directory)
+    return read_json(target / "receipt.json")
+
+
+def darwin_inventory(directory, record):
+    tree = directory / "darwin"
+    if not (proof := read_json(tree / "receipt.json")):
+        return None, {}
+    check(proof["tag"] == record["tag"] and proof["commit"] == record["commit"],
+          "Darwin receipt names another candidate")
+    check([host["host"] for host in proof["hosts"]] == ["aarch64-apple-darwin"],
+          "Darwin receipt must bind exactly the Apple Silicon host")
+    assets = tree / "assets"
+    sums = assets / "SHA256SUMS-macos"
+    body = sums.read_bytes()
+    check(hashlib.sha256(body).hexdigest() == proof["sums_sha256"], "Darwin checksum inventory changed")
+    expected = checksums(body) | {sums.name: proof["sums_sha256"]}
+    check({path.name for path in assets.iterdir()} == expected.keys(), "Darwin assets differ from their inventory")
+    for host in proof["hosts"]:
+        for asset in (host, *host["assets"]):
+            check(expected[asset["name"]] == asset["sha256"], "Darwin receipt differs from the archive or worker")
+    return proof, {name: (assets / name, digest) for name, digest in expected.items()}
+
+
+def prerelease_payload(directory, ready):
+    record = ready["candidate"]
+    proof, assets = darwin_inventory(directory, record)
+    if proof is None:
+        return record
+    archive = directory / "release/SHA256SUMS"
+    sums = archive.read_bytes() + assets["SHA256SUMS-macos"][0].read_bytes()
+    return dict(record, sums_sha256=hashlib.sha256(sums).hexdigest(),
+                hosts=sorted([*record["hosts"], *proof["hosts"]], key=lambda row: row["host"]))
+
+
 def github_stage(queue, directory, request, ready):
     tag, commit = request["tag"], request["commit"]
     check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} points to a different commit")
@@ -90,12 +139,14 @@ def github_stage(queue, directory, request, ready):
     sums_path = release / "SHA256SUMS"
     sums = checksums(sums_path.read_bytes()) | {"SHA256SUMS": ready["candidate"]["sums_sha256"]}
     check({path.name for path in release.iterdir()} == sums.keys(), "release differs from its sealed inventory")
+    _, darwin = darwin_inventory(directory, ready["candidate"])
+    check(sums.keys().isdisjoint(darwin), "Darwin assets would replace a Linux asset")
+    sources = {name: (release / name, digest) for name, digest in sums.items()} | darwin
     expected = {}
-    for name, digest in sums.items():
-        path = release / name
+    for name, (path, digest) in sources.items():
         check(not path.is_symlink() and path.is_file() and sha(path) == digest, f"changed release asset {name}")
         expected[name] = path.stat().st_size, digest
-    marker = f"<!-- hirsel-candidate-sha256 {sums['SHA256SUMS']} -->"
+    marker = f"<!-- hirsel-candidate-sha256 {prerelease_payload(directory, ready)['sums_sha256']} -->"
     metadata = github_metadata(tag)
     if metadata is None:
         notes = queue.git("show", f"{commit}:docs/releases/{tag}.md")
@@ -118,7 +169,7 @@ def github_stage(queue, directory, request, ready):
         if missing:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 transfers = [pool.submit(invoke, "gh", "release", "upload", tag, "--repo", REPOSITORY,
-                                         "--", release / name) for name in sorted(missing)]
+                                         "--", sources[name][0]) for name in sorted(missing)]
                 for transfer in transfers:
                     transfer.result()
         metadata = github_metadata(tag)
@@ -158,6 +209,7 @@ def stage_assets(queue, directory, request, ready):
 def publish(queue, directory, request, ready, key):
     tag = request["tag"]
     envelope = directory / "record.json"
+    expected = ready["candidate"] if request["kind"] == "canary" else prerelease_payload(directory, ready)
     if not envelope.is_file():
         with TemporaryDirectory(prefix="record-", dir=directory) as raw:
             pending = Path(raw) / "record.json"
@@ -166,7 +218,7 @@ def publish(queue, directory, request, ready, key):
                        "--key", key, "--output", pending)
             else:
                 published = github_publish(queue, directory, request, ready)
-                fields = dict(ready["candidate"], published_at=published)
+                fields = dict(expected, published_at=published)
                 payload = Path(raw) / "payload.json"
                 payload.write_bytes(encode(fields))
                 with pending.open("wb") as stream:
@@ -176,7 +228,6 @@ def publish(queue, directory, request, ready, key):
     # Retry uses the exact verified envelope. Catalog CAS preserves a newer selection.
     verified = json.loads(output(signer(directory), "inspect-record", TRUST / "root.pub", TRUST / "keys.json",
                                  tag, envelope))
-    expected = ready["candidate"]
     check(dict(verified["record"], published_at=expected["published_at"]) == expected,
           "signed envelope differs from the prepared candidate")
     if request["kind"] == "canary":

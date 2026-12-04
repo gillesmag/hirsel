@@ -100,7 +100,7 @@ def begin_promotion(directory, received_at):
     return progress
 
 
-def promote(queue, directory, request, key, received_at, *, prepare_missing=False):
+def promote(queue, directory, request, key, received_at, *, prepare_missing=False, all_hosts=False):
     if not prepare_missing:
         release_prepare.evidence(directory, request)
     with queue.lock("queue"):
@@ -111,6 +111,8 @@ def promote(queue, directory, request, key, received_at, *, prepare_missing=Fals
         path = directory / "promotion.json"
         progress = read_json(path)
         ready = release_prepare.evidence(directory, request)
+        if all_hosts:
+            require_darwin(directory, request, ready)
         with queue.lock("queue"):
             heads = queue.fetch(request["kind"], request["tag"])
             queue.validate(request["kind"], request["commit"], request["tag"], heads)
@@ -130,6 +132,11 @@ def promote(queue, directory, request, key, received_at, *, prepare_missing=Fals
         display(dict(candidate=request, publication=progress))
 
 
+def require_darwin(directory, request, ready):
+    check(request["kind"] == "pre" and release_publish.darwin_inventory(directory, ready["candidate"])[0],
+          "host-complete publication requires the exact qualified Darwin attachment")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=STATE, help="private state and retained builder worktrees")
@@ -143,18 +150,24 @@ def parse_args():
     promotion = commands.add_parser("promote", help="publish a ready candidate and verify public installs")
     promotion.add_argument("tag")
     promotion.add_argument("--key", type=Path, required=True)
+    promotion.add_argument("--all-hosts", action="store_true", help="require the qualified Darwin attachment")
     for kind in ("canary", "pre"):
         cut = commands.add_parser(kind, help=f"select and manually publish a {kind} candidate")
         if kind == "pre":
             cut.add_argument("tag")
+            cut.add_argument("--all-hosts", action="store_true", help="require the qualified Darwin attachment")
         else:
-            cut.set_defaults(tag=None)
+            cut.set_defaults(tag=None, all_hosts=False)
         cut.add_argument("--commit", help="require this exact source commit")
         cut.add_argument("--key", type=Path, required=True)
     probe = commands.add_parser("probe", help="time fresh installs from a local ready candidate")
     probe.add_argument("tag")
     staging = commands.add_parser("stage-assets", help="pre-upload ready assets without publishing a release")
     staging.add_argument("tag")
+    staging.add_argument("--all-hosts", action="store_true", help="require the qualified Darwin attachment")
+    darwin = commands.add_parser("stage-darwin", help="retain the exact qualified Darwin prerelease attachment")
+    darwin.add_argument("tag")
+    darwin.add_argument("run", type=int, help="successful artifact-only release-macos workflow run")
     status = commands.add_parser("status", help="show exact request, qualification and promotion state")
     status.add_argument("tag")
     return parser.parse_args()
@@ -181,14 +194,21 @@ def main():
     if args.command in ("canary", "pre"):
         key = args.key.resolve(strict=True)
         directory, request = select(queue, args.command, args.commit, args.tag, args.verifier)
-        promote(queue, directory, request, key, received_at, prepare_missing=True)
+        promote(queue, directory, request, key, received_at, prepare_missing=True, all_hosts=args.all_hosts)
         return
     directory, request = queue.get(args.tag)
     if args.command == "promote":
-        promote(queue, directory, request, args.key.resolve(strict=True), received_at)
+        promote(queue, directory, request, args.key.resolve(strict=True), received_at, all_hosts=args.all_hosts)
+    elif args.command == "stage-darwin":
+        check(request["kind"] == "pre", "Darwin staging requires a prerelease")
+        release_prepare.evidence(directory, request)
+        with queue.lock("promote"):
+            display(release_publish.prepare_darwin(directory, request, args.run))
     elif args.command == "stage-assets":
         with queue.lock("promote"):
             ready = release_prepare.evidence(directory, request)
+            if args.all_hosts:
+                require_darwin(directory, request, ready)
             release_publish.stage_assets(queue, directory, request, ready)
     elif args.command == "probe":
         ready = release_prepare.evidence(directory, request)
@@ -199,6 +219,7 @@ def main():
     else:
         display(dict(candidate=request, preparation=read_json(directory / "preparation.json"),
                      evidence=read_json(directory / "ready.json"),
+                     darwin=read_json(directory / "darwin/receipt.json"),
                      local_install=read_json(directory / "local-install.json"),
                      publication=read_json(directory / "promotion.json")))
 

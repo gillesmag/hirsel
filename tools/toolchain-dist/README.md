@@ -194,6 +194,14 @@ records request-to-install and commit-to-install elapsed time.
 `cut probe TAG` measures the local sealed candidate through the same
 clean installer, without publication.
 
+For a host-complete prerelease, prepare the exact Darwin artifacts alongside
+Linux. Import the successful artifact-only workflow with
+`cut stage-darwin TAG RUN`, then use `cut stage-assets TAG --all-hosts` to
+create an unpublished draft. The draft's identity covers the two Linux
+archives and the Darwin archive, including their split checksum inventories.
+Use `cut pre TAG --all-hosts --key KEY` or
+`cut promote TAG --all-hosts --key KEY` when the all-host release is approved.
+
 Dispatch `release-macos.yml` for an existing tag, or dispatch it with
 `candidate_tag` and `candidate_commit` on an exact source ref while Linux
 builds. Apple Silicon qualification can finish before Linux publication.

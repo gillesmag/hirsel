@@ -247,6 +247,43 @@ def macos_run_ref(run, tag, commit):
     return f"refs/heads/{branch}"
 
 
+def verify_macos(tag, commit, run_id, mac):
+    """Retrieve the exact installed macOS assets from the successful APFS-gated job."""
+    run = api(f"actions/runs/{run_id}")
+    source_ref = macos_run_ref(run, tag, commit)
+    jobs = attempt_jobs(run)
+    for name in ("build-darwin", "test / Strict Mac CI result"):
+        check(any(job["name"] == name and job["head_sha"] == commit and job["conclusion"] == "success" for job in jobs),
+              f"missing successful job {name}")
+    subprocess.run(["gh", "run", "download", str(run_id), "--repo", REPO,
+                    "--name", f"macos-attachment-attempt-{run['run_attempt']}", "--dir", mac], check=True)
+    mac_sums = (mac / "SHA256SUMS-macos").read_bytes()
+    attachment = checksums(mac_sums)
+    check({item.name for item in mac.iterdir()} == attachment.keys() | {"SHA256SUMS-macos"},
+          "macOS assets differ from their inventory")
+    check(all(sha(mac / name) == digest for name, digest in attachment.items()),
+          "macOS asset differs from its qualified digest")
+    attested(sorted(mac.iterdir()), MAC_WORKFLOW, source_ref, commit)
+    qualified, used = hosts(tag, commit, mac, attachment, {MAC: attachment[f"hirsel-{tag}-{MAC}.tar.gz"]})
+    check(used | {"install-macos.sh"} == attachment.keys(), "unexpected macOS attachment inventory")
+    return mac_sums, qualified
+
+
+def prepare_macos(argv):
+    parser = argparse.ArgumentParser(description="Retain exact attested Darwin prerelease assets.")
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--run", type=int, required=True)
+    parser.add_argument("--assets", type=Path, required=True)
+    args = parser.parse_args(argv)
+    check(re.fullmatch(TAG, args.tag) and tag_class(args.tag) == "pre"
+          and re.fullmatch(r"[a-f0-9]{40}", args.commit) and args.run > 0
+          and not args.assets.exists(), "expected an exact prerelease identity and fresh asset directory")
+    sums, hosts = verify_macos(args.tag, args.commit, args.run, args.assets)
+    print(json.dumps(dict(tag=args.tag, commit=args.commit, run=args.run,
+                          sums_sha256=hashlib.sha256(sums).hexdigest(), hosts=hosts)))
+
+
 def attach_macos(argv):
     """Sign the verified macOS attachment to an existing Linux release."""
     parser = argparse.ArgumentParser(description=attach_macos.__doc__)
@@ -260,12 +297,6 @@ def attach_macos(argv):
           "expected an exact tagged release and positive run ID")
     ref = f"refs/tags/{tag}"
     commit = api(f"commits/{quote(ref, safe='')}")["sha"]
-    run = api(f"actions/runs/{args.run}")
-    source_ref = macos_run_ref(run, tag, commit)
-    jobs = attempt_jobs(run)
-    for name in ("build-darwin", "test / Strict Mac CI result"):
-        check(any(job["name"] == name and job["head_sha"] == commit and job["conclusion"] == "success" for job in jobs),
-              f"missing successful job {name}")
     release = api(f"releases/tags/{quote(tag, safe='')}")
     check(release["tag_name"] == tag and not release["draft"], "unpublished Linux release")
     with tempfile.TemporaryDirectory(prefix="hirsel-macos-attachment-") as raw:
@@ -291,18 +322,8 @@ def attach_macos(argv):
         check(all(published.get(name) == f"sha256:{digest}" for name, digest in checks.items()),
               "GitHub Linux assets differ from the signed inventory")
         mac = directory / "macos"
-        subprocess.run(["gh", "run", "download", str(args.run), "--repo", REPO,
-                        "--name", f"macos-attachment-attempt-{run['run_attempt']}", "--dir", mac], check=True)
-        mac_sums = (mac / "SHA256SUMS-macos").read_bytes()
-        attachment = checksums(mac_sums)
-        check({item.name for item in mac.iterdir()} == attachment.keys() | {"SHA256SUMS-macos"},
-              "macOS assets differ from their inventory")
-        check(not checks.keys() & attachment.keys(), "macOS assets would replace published Linux assets")
-        check(all(sha(mac / name) == digest for name, digest in attachment.items()),
-              "macOS asset differs from its qualified digest")
-        attested(sorted(mac.iterdir()), MAC_WORKFLOW, source_ref, commit)
-        qualified, used = hosts(tag, commit, mac, attachment, {MAC: attachment[f"hirsel-{tag}-{MAC}.tar.gz"]})
-        check(used | {"install-macos.sh"} == attachment.keys(), "unexpected macOS attachment inventory")
+        mac_sums, qualified = verify_macos(tag, commit, args.run, mac)
+        check(not checks.keys() & checksums(mac_sums).keys(), "macOS assets would replace published Linux assets")
         for path in sorted(mac.iterdir()):
             digest = sha(path)
             if path.name in published:
@@ -399,6 +420,8 @@ if __name__ == "__main__":
             canary_mode(sys.argv[2:])
         elif sys.argv[1:2] == ["check-stable"]:
             check_stable(sys.argv[2:])
+        elif sys.argv[1:2] == ["prepare-macos"]:
+            prepare_macos(sys.argv[2:])
         elif sys.argv[1:2] == ["attach-macos"]:
             attach_macos(sys.argv[2:])
         else:

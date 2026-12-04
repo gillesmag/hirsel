@@ -223,6 +223,43 @@ class ReadyCutTest(unittest.TestCase):
         self.assertEqual(publish.call_count, 1)
         self.assertEqual(read_json(directory / "promotion.json")["request_to_install_seconds"], 2)
 
+    def test_host_complete_payload_requires_the_sealed_darwin_receipt(self):
+        tag = "v0.4.5-pre"
+        self.git("tag", "-a", tag, "-m", tag)
+        record = {"tag": tag, "commit": self.first, "class": "pre", "hosts": []}
+        request = dict(kind="pre", tag=tag, commit=self.first)
+        release = self.root / "release"
+        release.mkdir()
+        linux = release / "install.sh"
+        linux.write_bytes(b"Linux installer")
+        (release / "SHA256SUMS").write_text(f"{sha(linux)}  {linux.name}\n")
+        record["sums_sha256"] = sha(release / "SHA256SUMS")
+        ready = {"candidate": record}
+        require_darwin = self.controller["require_darwin"]
+        with self.assertRaisesRegex(ValueError, "exact qualified Darwin"):
+            require_darwin(self.root, request, ready)
+
+        def prepare(*args):
+            assets = Path(args[-1])
+            assets.mkdir()
+            archive = assets / f"hirsel-{tag}-aarch64-apple-darwin.tar.gz"
+            archive.write_bytes(b"Darwin archive")
+            sums = assets / "SHA256SUMS-macos"
+            sums.write_text(f"{sha(archive)}  {archive.name}\n")
+            return json.dumps(dict(tag=tag, commit=self.first, run=8, sums_sha256=sha(sums),
+                                   hosts=[dict(host="aarch64-apple-darwin", name=archive.name,
+                                               sha256=sha(archive), assets=[])]))
+
+        with patch.object(release_publish, "output", prepare):
+            receipt = release_publish.prepare_darwin(self.root, request, 8)
+            self.assertEqual(release_publish.prepare_darwin(self.root, request, 8), receipt)
+            with self.assertRaisesRegex(ValueError, "another workflow run"):
+                release_publish.prepare_darwin(self.root, request, 9)
+        require_darwin(self.root, request, ready)
+        combined = release_publish.prerelease_payload(self.root, ready)
+        self.assertNotEqual(combined["sums_sha256"], record["sums_sha256"])
+        self.assertEqual(combined["hosts"], receipt["hosts"])
+
     def test_github_draft_resumes_after_an_upload_succeeds_before_disconnect(self):
         tag = "v0.4.5-pre"
         self.git("tag", "-a", tag, "-m", tag)
