@@ -466,6 +466,16 @@ class PkgNginxEdgeTests(unittest.TestCase):
                 length = 0 if method == 'POST' else None
                 self.assertEqual(raw_status(self.origin, target, method=method, length=length), expected)
 
+    def test_preview_banner_does_not_make_discovery_ready(self):
+        status, _, body = raw_response(self.origin, '/')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'single-operator signed-log wipeable preview (quorum 0), unwitnessed\n')
+        for endpoint, unavailable in ((self.origin, 503), (self.container, 502)):
+            status, headers, body = raw_response(endpoint, '/v1/discovery/ready')
+            self.assertEqual(status, unavailable)
+            self.assertEqual(headers.get('cache-control'), 'no-store')
+            self.assertNotEqual(body, b'true')
+
     def test_submit_budget_is_per_client_and_discovery_has_its_own_budget(self):
         for _ in range(7):
             self.assertEqual(raw_status(self.origin, '/v1/submit', 'POST', 0, '192.0.2.1'), 502)
