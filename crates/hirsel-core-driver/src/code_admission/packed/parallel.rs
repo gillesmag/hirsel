@@ -32,7 +32,7 @@ pub(super) fn verify_chunk(
     entry: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
     slots: &mut [Option<BodySummary>],
 ) -> Result<bool, AdmissionError> {
-    if !matches!(verifier, VerifyCore::Admission | VerifyCore::Dev(_)) || members.len() < 2 {
+    if !matches!(verifier, VerifyCore::Admission | VerifyCore::Dev { .. }) || members.len() < 2 {
         return Ok(false);
     }
     let jobs = hirsel_guard::jobs();
@@ -72,7 +72,8 @@ pub(super) fn verify_chunk(
         |range: &[usize]| {
             let local = DecodeBudget::new(limits);
             let held = local.debit();
-            let mut frames = dev_frames::Frames::new(previous);
+            // A worker decodes every member it is given, so it never rereads.
+            let mut frames = dev_frames::Frames::new(previous, false);
             let mut tags = Vec::new();
             // stream_packed_body asks about each distinct tag at most once.
             let scratch = held.scratch();

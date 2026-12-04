@@ -49,7 +49,7 @@ impl Publication {
     ) -> Result<BuildProduct, NativeStop> {
         let root = self.root();
         drop(self);
-        let verified = match retained.as_deref_mut().filter(|_| store.is_cache()) {
+        let verified = match retained.as_deref_mut() {
             Some(link) => link.admission.admit(options.compiler, store, root)?,
             None => admit_local(
                 options.compiler,

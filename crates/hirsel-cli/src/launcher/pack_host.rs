@@ -53,6 +53,7 @@ impl super::Image {
         identity: hirsel_core_ids::CompilerIdentity,
         code: PathBuf,
         module: PathBuf,
+        frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
     ) -> Result<(Self, Vec<u8>, String), String> {
         let bytes = std::fs::read(&module).map_err(|e| format!("module: {e}"))?;
         let root = hirsel_mod::Module::parse(&bytes)
@@ -60,7 +61,7 @@ impl super::Image {
             .header
             .coreir;
         let (release, plan) =
-            admit_packed(identity, &code, root).map_err(|error| error.to_string())?;
+            admit_packed(identity, &code, root, frames).map_err(|error| error.to_string())?;
         let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
         if let Some(why) = dev_pack_service_refusal(&services) {
             return Err(why.into());
@@ -417,20 +418,20 @@ impl Held {
 }
 
 /// Admit the release at `root` from the code store at `code` and take its launch plan,
-/// for a release whose launch plan a pool Execution can serve.
+/// for a release whose launch plan a pool Execution can serve. Dev's supervisor
+/// passes the `frames` of its last admitted release, so unchanged bodies replay.
 pub(super) fn admit_packed(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
     root: ContentHash,
+    frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
 ) -> Result<(VerifiedRelease, LaunchPlan), Error> {
     let store = CodeStore::new(code);
-    let release = admit_local_serving(
-        compiler,
-        &store,
-        root,
-        &local_admission_limits(),
-        &NativeSemantics,
-    )?;
+    let limits = local_admission_limits();
+    let release = match frames {
+        Some(frames) => frames.admit_serving(compiler, &store, root, &limits)?,
+        None => admit_local_serving(compiler, &store, root, &limits, &NativeSemantics)?,
+    };
     // The plan takes every grant field from the admitted recipe.
     let plan = release
         .launch_plan(&NativeOptions::development(

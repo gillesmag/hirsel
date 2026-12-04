@@ -82,9 +82,14 @@ impl Image {
         code: &Path,
         number: u64,
         root_limit: u64,
+        frames: &mut hirsel_core_driver::code_admission::DevFrames,
     ) -> Result<Self, String> {
-        let (image, revision, target) =
-            crate::launcher::Image::packed(compiler, code.to_path_buf(), path.to_path_buf())?;
+        let (image, revision, target) = crate::launcher::Image::packed(
+            compiler,
+            code.to_path_buf(),
+            path.to_path_buf(),
+            Some(frames),
+        )?;
         let packed = Stageable {
             digest: image.digest,
             revision,
@@ -130,6 +135,7 @@ impl Supervisor<'_> {
             &self.directory.code(),
             number,
             root_limit,
+            &mut self.admission.borrow_mut(),
         )?)
     }
 
@@ -146,6 +152,7 @@ impl Supervisor<'_> {
             &self.directory.code(),
             image.reference.number,
             image.reference.root_limit,
+            &mut self.admission.borrow_mut(),
         )?;
         let found = found.packed.take().and_then(|found| found.host);
         found.ok_or_else(|| "the Place module was not admitted".into())
@@ -203,6 +210,7 @@ impl Supervisor<'_> {
                 &self.directory.code(),
                 image.reference.number,
                 image.reference.root_limit,
+                &mut self.admission.borrow_mut(),
             )?;
             let host = found
                 .packed
@@ -332,13 +340,15 @@ impl Supervisor<'_> {
         let executable = hirsel_launch::is_executable(&file) || hirsel_launch::is_place(&file);
         drop(file);
         if !executable {
-            match Image::module(
+            let module = Image::module(
                 self.options.compiler,
                 path,
                 &self.directory.code(),
                 number,
                 root_limit,
-            ) {
+                &mut self.admission.borrow_mut(),
+            );
+            match module {
                 Ok(mut image) => {
                     image.reference.build = build;
                     return Ok(image);

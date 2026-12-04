@@ -269,6 +269,24 @@ pub(super) fn stream_verify_bodies(
     charge_rows::<BodySummary>(budget, recipe.bodies.len())
         .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Body), None))?;
     let mut slots: Vec<Option<BodySummary>> = vec![None; recipe.bodies.len()];
+    // Recipe decoding bounds every pack index by `recipe.packs`.
+    let index_scratch = budget.scratch();
+    charge_rows::<Vec<usize>>(&index_scratch, recipe.packs.len())
+        .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Body), None))?;
+    let mut by_pack = vec![Vec::new(); recipe.packs.len()];
+    for (idx, pair) in recipe.bodies.iter().enumerate() {
+        if let Some(pack) = pair.pack {
+            let members = &mut by_pack[pack as usize];
+            index_scratch.reserve(members, 1).map_err(|e| {
+                AdmissionError::from(e).with_limit_context(
+                    Some(root),
+                    Some(ObjectKind::Body),
+                    Some(recipe.packs[pack as usize].hash),
+                )
+            })?;
+            members.push(idx);
+        }
+    }
 
     for (idx, pair) in recipe.bodies.iter().enumerate() {
         if pair.pack.is_some() {
@@ -300,7 +318,7 @@ pub(super) fn stream_verify_bodies(
         slots[idx] = Some(summary);
     }
 
-    for (pack_idx, pack_ref) in recipe.packs.iter().enumerate() {
+    for (pack_ref, members) in recipe.packs.iter().zip(by_pack) {
         budget.check().map_err(|e| {
             AdmissionError::from(e).with_limit_context(
                 Some(root),
@@ -308,6 +326,27 @@ pub(super) fn stream_verify_bodies(
                 Some(pack_ref.hash),
             )
         })?;
+        let table = frames.pack_table(recipe, &members);
+        if let Some(table) = &table
+            && frames.replay_pack(
+                root,
+                pack_ref,
+                table,
+                &members,
+                recipe,
+                budget,
+                &mut supports_tag,
+                prepared,
+                &mut seen_tags,
+                first_engine_err,
+                &mut slots,
+                &mut *load,
+            )?
+        {
+            continue;
+        }
+        crate::meter::trace::count("admission packs decoded", 1);
+        crate::meter::trace::count("admission pairs decoded", members.len() as u64);
         let chunk_scratch = budget.scratch();
         let compressed = load(ObjectKind::Body, pack_ref, &chunk_scratch).map_err(|e| {
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pack_ref.hash))
@@ -316,13 +355,6 @@ pub(super) fn stream_verify_bodies(
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pack_ref.hash))
         })?;
         drop(compressed);
-        let mut members = Vec::new();
-        for (idx, pair) in recipe.bodies.iter().enumerate() {
-            if pair.pack == Some(pack_idx as u32) {
-                chunk_scratch.reserve(&mut members, 1)?;
-                members.push(idx);
-            }
-        }
         let parallel = parallel::verify_chunk(
             root,
             recipe,
@@ -385,8 +417,12 @@ pub(super) fn stream_verify_bodies(
             }
         }
         drop((pack, chunk_scratch));
+        if let Some(table) = table {
+            frames.record_pack(pack_ref, table);
+        }
     }
 
+    drop(index_scratch);
     Ok(slots
         .into_iter()
         .map(|slot| slot.expect("every recipe body verified"))

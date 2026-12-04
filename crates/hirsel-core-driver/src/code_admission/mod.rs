@@ -4,7 +4,7 @@ mod archives;
 mod bundle;
 mod closure;
 mod dev_frames;
-pub(crate) use dev_frames::DevFrames;
+pub use dev_frames::DevFrames;
 pub(crate) mod engine;
 pub use closure::read_stored_recipe;
 #[cfg(test)]
@@ -376,10 +376,10 @@ fn verify_release<const ASSEMBLY: bool>(
     };
     let mut closure = ExactClosure::new(listing.keys().copied().chain([root_key]));
     closure.require(root_key);
-    let mut frames = dev_frames::Frames::new(match &verify_core {
-        VerifyCore::Dev(prior) => Some(prior),
-        _ => None,
-    });
+    let mut frames = match &verify_core {
+        VerifyCore::Dev { frames, reread } => dev_frames::Frames::new(Some(frames), *reread),
+        _ => dev_frames::Frames::new(None, false),
+    };
     let loose_groups = decode_rows(&recipe.groups, budget, |object, budget| {
         frames
             .group(object, budget, || {
@@ -395,7 +395,7 @@ fn verify_release<const ASSEMBLY: bool>(
         packed::merge_groups(root, &recipe, loose_groups, budget)?;
     let decode = crate::meter::trace::span("admission stream-verify bodies and contracts");
     let trusted = match verify_core {
-        VerifyCore::Admission | VerifyCore::Dev(_) => prepared,
+        VerifyCore::Admission | VerifyCore::Dev { .. } => prepared,
         #[cfg(test)]
         VerifyCore::Strict => None,
     };
@@ -502,7 +502,7 @@ fn verify_release<const ASSEMBLY: bool>(
         .check()
         .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
     let next = frames.next;
-    if let VerifyCore::Dev(prior) = verify_core {
+    if let VerifyCore::Dev { frames: prior, .. } = verify_core {
         *prior = next;
     }
     let (entry_idx, entry_decoded, entry_annex) =

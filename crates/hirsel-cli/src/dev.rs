@@ -154,6 +154,9 @@ struct Supervisor<'a> {
     link: Option<SocketAddr>,
     /// The session's `places` harness, started for the first image that needs it.
     places: std::cell::OnceCell<hirsel_launch::places::Harness>,
+    /// Verified facts of the last admitted Place release, so the next generation's
+    /// admission replays its unchanged bodies and packs.
+    admission: std::cell::RefCell<hirsel_core_driver::code_admission::DevFrames>,
 }
 
 impl Supervisor<'_> {
@@ -864,6 +867,7 @@ fn serve_place(
         link: link_address,
         sdk_image: None,
         places: std::cell::OnceCell::new(),
+        admission: Default::default(),
     };
     let mut result = watch(&mut dev, discovery);
     if let Err(error) = dev.stop_place()

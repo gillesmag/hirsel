@@ -81,7 +81,7 @@ fn release(work: &Path, compiler: &Path, name: &str) -> Release {
     assert!(recipes.next().is_none());
     let root =
         hirsel_core_driver::native::recipe_build::parse_root(root.to_str().unwrap()).unwrap();
-    let (release, plan) = admit_packed(hirsel_compiler_id::IDENTITY, &code, root).unwrap();
+    let (release, plan) = admit_packed(hirsel_compiler_id::IDENTITY, &code, root, None).unwrap();
     let recipe = release.serving_recipe().unwrap().unwrap();
     Release {
         code,

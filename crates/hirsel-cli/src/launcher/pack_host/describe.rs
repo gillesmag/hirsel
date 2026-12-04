@@ -70,7 +70,7 @@ fn inspect_packed_inner(
     n_place: u64,
     preview: bool,
 ) -> Result<hirsel_core_driver::test_eval::Evaluated, Error> {
-    let (release, plan) = admit_packed(compiler, code, root)?;
+    let (release, plan) = admit_packed(compiler, code, root, None)?;
     let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
     let bytes = std::fs::read(module)?;
     let digest = hirsel_mod::digest(&bytes);

@@ -56,7 +56,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
     let export = Path::new(export);
     let export_arg = export.to_str().ok_or("invalid Prepare export path")?;
 
-    let (release, plan) = admit_packed(compiler, Path::new(code), root)?;
+    let (release, plan) = admit_packed(compiler, Path::new(code), root, None)?;
     let prepare_recipe = release.prepare_recipe()?.ok_or("the release is no Place")?;
     if allowance != release.recipe().launch.n_place {
         return Err("Prepare allowance differs from admitted recipe".into());

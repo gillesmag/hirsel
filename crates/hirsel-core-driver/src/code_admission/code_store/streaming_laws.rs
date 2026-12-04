@@ -279,6 +279,157 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
     assert_eq!((warm, warm_assignment, encoded), (after, assignment, 1));
 }
 
+/// A resident verifier replays a pack whose exact object it verified before,
+/// with the same member table, instead of decoding it. It still reads and
+/// hash-checks durable bytes, still refuses a recipe whose members disagree
+/// with the pack, and keeps its previous frames when an admission fails.
+/// Oracle: the non-resident verifier's verdict on the same store and root.
+#[test]
+fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
+    use crate::code_admission::DevFrames;
+    use crate::code_admission::packed::{PackItem, pack_bodies};
+    use crate::meter::trace;
+    use hirsel_core_ir::address::{Group, Member};
+    use hirsel_core_ir::release_recipe::InlineGroup;
+
+    let mut recipe = Fixture::new("entry").recipe;
+    let mut items: Vec<PackItem> = Vec::new();
+    let mut next = None;
+    let mut entry = None;
+    for i in (0..40).rev() {
+        let name = if i == 0 {
+            "entry".to_owned()
+        } else {
+            format!("step_{i}")
+        };
+        let mut src = format!("core v1\nsig g0 = () -> ()\ninst n0 = app@1/main/{name} [] []\n");
+        let slots = if let Some(next) = next {
+            writeln!(src, "inst n1 = app@1/main/step_{} [] []", i + 1).unwrap();
+            writeln!(src, "fn f0 = n0 g0 {{\nb0:\n  call f1 g0 ()\n  return\n}}").unwrap();
+            writeln!(src, "fn f1 = n1 g0 extern").unwrap();
+            vec![Binding::External(next)]
+        } else {
+            writeln!(src, "fn f0 = n0 g0 {{\nb0:\n  return\n}}").unwrap();
+            vec![]
+        };
+        let module = hirsel_core_ir::text::parse(&src).unwrap();
+        let sources = hirsel_core_ir::source::SourceMap::default();
+        let (encoded, mut annex) =
+            hirsel_core_ir::normal::encode_with_annex(&module, FuncId(0), &sources.positions());
+        if i == 0 {
+            annex.1 = Some(Vec::new());
+            annex.2 = Some(vec![0, 0, 0, 0, 1, 6]);
+            let mut decoded =
+                hirsel_core_ir::normal::decode(&encoded.bytes, &Debit::unlimited()).unwrap();
+            recipe.exports[0].identity = decoded.identity(FuncId(0), &Debit::unlimited()).unwrap();
+            recipe.exports[0].signature =
+                decoded.signature(FuncId(0), &Debit::unlimited()).unwrap();
+            recipe.launch.exit_status = false;
+            entry = Some(ObjectKind::Body.hash(&encoded.bytes));
+        }
+        let annex = annex.encode();
+        let body = ObjectRef {
+            hash: ObjectKind::Body.hash(&encoded.bytes),
+            len: encoded.bytes.len() as u64,
+        };
+        let annex_ref = ObjectRef {
+            hash: ObjectKind::Annex.hash(&annex),
+            len: annex.len() as u64,
+        };
+        let group = Group {
+            members: vec![Member {
+                body: body.hash,
+                slots,
+            }],
+        };
+        let inline = InlineGroup::from_group(Group::hash(&group.encode()), &group).unwrap();
+        next = Some(Group::member_address(inline.hash, 0));
+        recipe.inline_groups.push(inline);
+        recipe.bodies.push(BodyRef::loose(body, annex_ref));
+        items.push((body, annex_ref, encoded.bytes.into(), annex));
+    }
+    recipe.exports[0].address = next.unwrap();
+    recipe.inline_groups.sort_by_key(|g| g.hash);
+    recipe.bodies.sort_by_key(|b| b.body.hash);
+    items.sort_by_key(|item| item.0.hash);
+
+    // Four packs of ten members; exactly one holds the Serve entry.
+    let dir = tempfile::tempdir().unwrap();
+    let store = CodeStore::new(dir.path());
+    let mut packs = Vec::new();
+    for chunk in items.chunks(10) {
+        let (chunk_packs, _) = pack_bodies(&store, chunk.to_vec()).unwrap();
+        assert_eq!(chunk_packs.len(), 1);
+        packs.push((
+            chunk_packs[0],
+            chunk.iter().map(|item| item.0.hash).collect::<Vec<_>>(),
+        ));
+    }
+    packs.sort_by_key(|(pack, _)| pack.hash);
+    for pair in &mut recipe.bodies {
+        pair.pack = packs
+            .iter()
+            .position(|(_, bodies)| bodies.contains(&pair.body.hash))
+            .map(|idx| idx as u32);
+    }
+    recipe.packs = packs.iter().map(|(pack, _)| *pack).collect();
+    let put = |recipe: &hirsel_core_ir::release_recipe::Recipe| {
+        store
+            .put(ObjectKind::Recipe, &recipe.encode())
+            .unwrap()
+            .hash
+    };
+    let root = put(&recipe);
+    let limits = crate::code_admission::limits::local_admission_limits();
+    let cold = |root| {
+        admit_local(COMPILER, &store, root, &limits, &NativeSemantics)
+            .map(|v| v.body_count())
+            .map_err(|e| format!("{e:?}"))
+    };
+    let mut frames = DevFrames::default();
+    let mut resident = |root| {
+        trace::begin();
+        let verdict = frames
+            .admit(COMPILER, &store, root)
+            .map(|v| v.body_count())
+            .map_err(|e| format!("{e:?}"));
+        let work = ["admission packs reused", "admission packs decoded"].map(trace::work);
+        (verdict, work)
+    };
+
+    assert_eq!(resident(root), (Ok(40), [0, 4]));
+    assert_eq!(resident(root), (Ok(40), [3, 1]));
+
+    // A member whose annex differs from the pack's row: the table differs, so
+    // the pack decodes and refuses exactly as a cold verifier does. The failed
+    // admission keeps the previous frames.
+    let mut tampered = recipe.clone();
+    tampered.bodies[0].annex.hash.0[0] ^= 1;
+    let tampered = put(&tampered);
+    let refusal = cold(tampered);
+    assert!(refusal.is_err());
+    assert_eq!(resident(tampered).0, refusal);
+    assert_eq!(resident(root), (Ok(40), [3, 1]));
+
+    // Durable bytes of a replayable pack changed on disk: still refused.
+    let entry = recipe
+        .bodies
+        .iter()
+        .find(|pair| Some(pair.body.hash) == entry)
+        .unwrap();
+    let reused = (0..recipe.packs.len() as u32)
+        .find(|&idx| Some(idx) != entry.pack)
+        .unwrap();
+    let path = store.path(ObjectKind::Body, recipe.packs[reused as usize].hash);
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let refusal = cold(root);
+    assert!(refusal.is_err());
+    assert_eq!(resident(root).0, refusal);
+}
+
 #[test]
 fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusals() {
     use hirsel_core_ir::address::{Group, Member};

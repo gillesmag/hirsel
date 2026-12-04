@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type Key = (ContentHash, u64);
+type PairKey = (Key, Key);
 
 fn key(object: &ObjectRef) -> Key {
     (object.hash, object.len)
@@ -31,25 +32,64 @@ struct CachedBody {
     function_count: usize,
     engine_row: [u8; engine::ROW],
     wf_ok: bool,
+    /// Prepared coverage of the pair when these facts were checked: a covered
+    /// annex is read as a frame and a covered body skips WF, so the facts hold
+    /// only while the same coverage does.
+    coverage: Coverage,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Coverage {
+    body: bool,
+    pair: bool,
+}
+
+impl Coverage {
+    fn of(pair: &BodyRef, prepared: Option<&PreparedObjects>) -> Self {
+        Self {
+            body: prepared.is_some_and(|p| p.covers(pair)),
+            pair: prepared.is_some_and(|p| p.covers_pair(pair)),
+        }
+    }
+}
+
+impl CachedBody {
+    /// Facts checked without coverage were checked in full; covered facts
+    /// replay only under the same coverage.
+    fn holds(&self, pair: &BodyRef, prepared: Option<&PreparedObjects>) -> bool {
+        let uncovered = Coverage {
+            body: false,
+            pair: false,
+        };
+        self.coverage == uncovered || self.coverage == Coverage::of(pair, prepared)
+    }
+}
+
+/// Verified facts retained between builds or serving admissions in one dev session.
 #[derive(Default)]
-pub(crate) struct DevFrames {
+pub struct DevFrames {
     groups: BTreeMap<Key, Group>,
     bodies: BTreeMap<Key, CachedBody>,
     annexes: BTreeMap<(Key, Key), AnnexSummary>,
     values: BTreeMap<Key, (ContentHash, ContentHash, StaticValue)>,
+    /// The exact recipe member table of each pack object whose chunk verified.
+    packs: BTreeMap<Key, Arc<[PairKey]>>,
 }
 
 pub(super) struct Frames<'a> {
     previous: Option<&'a DevFrames>,
+    /// Read and hash-check a remembered object again before replaying its
+    /// facts. A durable store's files can change between requests; a cache
+    /// store checks each row once per process.
+    reread: bool,
     pub(super) next: DevFrames,
 }
 
 impl<'a> Frames<'a> {
-    pub(super) fn new(previous: Option<&'a DevFrames>) -> Self {
+    pub(super) fn new(previous: Option<&'a DevFrames>, reread: bool) -> Self {
         Self {
             previous,
+            reread,
             next: DevFrames::default(),
         }
     }
@@ -71,7 +111,12 @@ impl<'a> Frames<'a> {
     ) -> Result<Group, AdmissionError> {
         let k = key(object);
         let group = match self.previous.and_then(|prior| prior.groups.get(&k)) {
-            Some(group) => group.clone(),
+            Some(group) => {
+                if self.reread {
+                    load()?;
+                }
+                group.clone()
+            }
             None => Group::decode(&load()?, budget)?,
         };
         if self.previous.is_some() {
@@ -98,56 +143,29 @@ impl<'a> Frames<'a> {
         entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
         mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
     ) -> Result<BodySummary, AdmissionError> {
-        let core_key = key(&pair.body);
-        let annex_key = key(&pair.annex);
-        let pair_key = (core_key, annex_key);
-
-        let mut check_requirement = |req: engine::Requirement,
-                                     identity: &Identity,
-                                     seen_tags: &mut [u8; engine::ROW],
-                                     first_engine_err: &mut Option<AdmissionError>|
-         -> Result<(), AdmissionError> {
-            budget.check()?;
-            if let engine::Requirement::Tag(_) = req {
-                if !engine::insert_tag(seen_tags, req) {
-                    return Ok(());
-                }
+        if let Some((cached, annex)) = self.reusable(pair, prepared) {
+            if self.reread {
+                let wire_scratch = budget.scratch();
+                load(ObjectKind::Body, &pair.body, &wire_scratch).map_err(|e| {
+                    e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
+                })?;
+                load(ObjectKind::Annex, &pair.annex, &wire_scratch).map_err(|e| {
+                    e.with_limit_context(Some(root), Some(ObjectKind::Annex), Some(pair.annex.hash))
+                })?;
             }
-            if first_engine_err.is_none()
-                && let Err(err) = req.check(identity, recipe, supports_tag)
-            {
-                *first_engine_err = Some(err);
-            }
-            Ok(())
-        };
-
-        // Fast path for incremental dev rebuilds: reuse verified summary for unchanged
-        // non-entry bodies without decoding `Module` or `Annex`.
-        if let Some(prior) = self.previous
-            && let Some(cached) = prior.bodies.get(&core_key)
-            && let Some(annex_summary) = prior.annexes.get(&pair_key)
-            && cached.constant_slots.is_empty()
-            && !annex_summary.has_entry_params
-            && cached.wf_ok
-        {
-            engine::visit_installed(&cached.engine_row, |req| {
-                check_requirement(req, &cached.identity, seen_tags, first_engine_err)
-            })?;
-            self.next.bodies.insert(core_key, cached.clone());
-            self.next.annexes.insert(pair_key, annex_summary.clone());
-            return Ok(BodySummary {
-                identity: cached.identity.clone(),
-                signature: cached.signature,
-                slots: cached.slots.clone(),
-                constant_slots: cached.constant_slots.clone(),
-                pack_export: cached.pack_export,
-                function_count: cached.function_count,
-                has_entry_params: annex_summary.has_entry_params,
-                has_error_desc: annex_summary.has_error_desc,
-                export_decl: annex_summary.export_decl.clone(),
-                values: Vec::new(),
-            });
+            crate::meter::trace::count("admission pairs reused", 1);
+            return self.replay(
+                pair,
+                cached,
+                annex,
+                recipe,
+                budget,
+                supports_tag,
+                seen_tags,
+                first_engine_err,
+            );
         }
+        crate::meter::trace::count("admission pairs decoded", 1);
 
         // Stream-verify this body under a per-body scratch debit. Everything except the
         // compact summary (and the single Serve entry) is dropped and refunded on exit.
@@ -249,24 +267,21 @@ impl<'a> Frames<'a> {
         let annex_key = key(&pair.annex);
         let pair_key = (core_key, annex_key);
 
-        let mut check_requirement = |req: engine::Requirement,
-                                     identity: &Identity,
-                                     seen_tags: &mut [u8; engine::ROW],
-                                     first_engine_err: &mut Option<AdmissionError>|
-         -> Result<(), AdmissionError> {
-            budget.check()?;
-            if let engine::Requirement::Tag(_) = req {
-                if !engine::insert_tag(seen_tags, req) {
-                    return Ok(());
-                }
-            }
-            if first_engine_err.is_none()
-                && let Err(err) = req.check(identity, recipe, supports_tag)
-            {
-                *first_engine_err = Some(err);
-            }
-            Ok(())
-        };
+        let mut check_requirement =
+            |req: engine::Requirement,
+             identity: &Identity,
+             seen_tags: &mut [u8; engine::ROW],
+             first_engine_err: &mut Option<AdmissionError>| {
+                check_requirement(
+                    req,
+                    identity,
+                    recipe,
+                    budget,
+                    supports_tag,
+                    seen_tags,
+                    first_engine_err,
+                )
+            };
 
         let body_scratch = budget.scratch();
         let mut decoded = normal::decode(&bytes, &body_scratch).map_err(|e| {
@@ -355,7 +370,7 @@ impl<'a> Frames<'a> {
         }
 
         let mut wf_ok = true;
-        if constant_slots.is_empty() && !self.verified_core(&pair.body) {
+        if constant_slots.is_empty() && !self.verified_core(pair, prepared) {
             let wf_scratch = budget.scratch();
             match verify_core.check(pair, &decoded, prepared, &wf_scratch) {
                 Ok(()) => {}
@@ -393,6 +408,7 @@ impl<'a> Frames<'a> {
                     function_count,
                     engine_row,
                     wf_ok,
+                    coverage: Coverage::of(pair, prepared),
                 },
             );
             self.next.annexes.insert(
@@ -419,10 +435,160 @@ impl<'a> Frames<'a> {
         })
     }
 
-    pub(super) fn verified_core(&self, object: &ObjectRef) -> bool {
+    fn verified_core(&self, pair: &BodyRef, prepared: Option<&PreparedObjects>) -> bool {
         self.previous
-            .and_then(|prior| prior.bodies.get(&key(object)))
-            .is_some_and(|body| body.wf_ok)
+            .and_then(|prior| prior.bodies.get(&key(&pair.body)))
+            .is_some_and(|body| body.wf_ok && body.holds(pair, prepared))
+    }
+
+    /// The previous facts for `pair` when they replay without decoding: an
+    /// unchanged body and annex that passed WF under coverage that still
+    /// holds. The Serve entry and constant-slot bodies take the full path.
+    fn reusable(
+        &self,
+        pair: &BodyRef,
+        prepared: Option<&PreparedObjects>,
+    ) -> Option<(&'a CachedBody, &'a AnnexSummary)> {
+        let prior = self.previous?;
+        let core_key = key(&pair.body);
+        let cached = prior.bodies.get(&core_key)?;
+        let annex = prior.annexes.get(&(core_key, key(&pair.annex)))?;
+        (cached.constant_slots.is_empty()
+            && !annex.has_entry_params
+            && cached.wf_ok
+            && cached.holds(pair, prepared))
+        .then_some((cached, annex))
+    }
+
+    /// Ask the engine the remembered questions of `pair` in body order and
+    /// carry its facts into the next frames.
+    #[allow(clippy::too_many_arguments)]
+    fn replay(
+        &mut self,
+        pair: &BodyRef,
+        cached: &CachedBody,
+        annex: &AnnexSummary,
+        recipe: &Recipe,
+        budget: &Debit<'_>,
+        supports_tag: &mut impl FnMut(EngineTag) -> bool,
+        seen_tags: &mut [u8; engine::ROW],
+        first_engine_err: &mut Option<AdmissionError>,
+    ) -> Result<BodySummary, AdmissionError> {
+        engine::visit_installed(&cached.engine_row, |req| {
+            check_requirement(
+                req,
+                &cached.identity,
+                recipe,
+                budget,
+                supports_tag,
+                seen_tags,
+                first_engine_err,
+            )
+        })?;
+        let core_key = key(&pair.body);
+        self.next.bodies.insert(core_key, cached.clone());
+        self.next
+            .annexes
+            .insert((core_key, key(&pair.annex)), annex.clone());
+        Ok(BodySummary {
+            identity: cached.identity.clone(),
+            signature: cached.signature,
+            slots: cached.slots.clone(),
+            constant_slots: cached.constant_slots.clone(),
+            pack_export: cached.pack_export,
+            function_count: cached.function_count,
+            has_entry_params: annex.has_entry_params,
+            has_error_desc: annex.has_error_desc,
+            export_decl: annex.export_decl.clone(),
+            values: Vec::new(),
+        })
+    }
+
+    /// The member table of a pack whose `members` are recipe body indices, when
+    /// these frames retain facts.
+    pub(super) fn pack_table(&self, recipe: &Recipe, members: &[usize]) -> Option<Arc<[PairKey]>> {
+        self.previous?;
+        Some(
+            members
+                .iter()
+                .map(|&idx| {
+                    (
+                        key(&recipe.bodies[idx].body),
+                        key(&recipe.bodies[idx].annex),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// Replay every member of `pack` when the previous frames verified this
+    /// exact object with this exact member table and every member replays.
+    /// Equal pack bytes decode to the same rows, so Extra, Missing and annex
+    /// hash refusals cannot differ from the verified chunk's. A durable pack is
+    /// read and hash-checked first. Returns None to take the full path.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn replay_pack(
+        &mut self,
+        root: ContentHash,
+        pack: &ObjectRef,
+        table: &Arc<[PairKey]>,
+        members: &[usize],
+        recipe: &Recipe,
+        budget: &Debit<'_>,
+        supports_tag: &mut impl FnMut(EngineTag) -> bool,
+        prepared: Option<&PreparedObjects>,
+        seen_tags: &mut [u8; engine::ROW],
+        first_engine_err: &mut Option<AdmissionError>,
+        slots: &mut [Option<BodySummary>],
+        load: &mut impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
+    ) -> Result<bool, AdmissionError> {
+        let Some(prior) = self.previous else {
+            return Ok(false);
+        };
+        if prior.packs.get(&key(pack)) != Some(table)
+            || !members
+                .iter()
+                .all(|&idx| self.reusable(&recipe.bodies[idx], prepared).is_some())
+        {
+            return Ok(false);
+        }
+        if self.reread {
+            load(ObjectKind::Body, pack, &budget.scratch()).map_err(|e| {
+                e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pack.hash))
+            })?;
+        }
+        for &idx in members {
+            let pair = &recipe.bodies[idx];
+            budget.check().map_err(|e| {
+                AdmissionError::from(e).with_limit_context(
+                    Some(root),
+                    Some(ObjectKind::Body),
+                    Some(pair.body.hash),
+                )
+            })?;
+            let (cached, annex) = self
+                .reusable(pair, prepared)
+                .expect("checked above against unchanged previous frames");
+            slots[idx] = Some(self.replay(
+                pair,
+                cached,
+                annex,
+                recipe,
+                budget,
+                supports_tag,
+                seen_tags,
+                first_engine_err,
+            )?);
+        }
+        self.record_pack(pack, table.clone());
+        crate::meter::trace::count("admission packs reused", 1);
+        crate::meter::trace::count("admission pairs reused", members.len() as u64);
+        Ok(true)
+    }
+
+    /// Remember the member table of a pack whose chunk verified.
+    pub(super) fn record_pack(&mut self, pack: &ObjectRef, table: Arc<[PairKey]>) {
+        self.next.packs.insert(key(pack), table);
     }
 
     pub(super) fn value(
@@ -433,7 +599,12 @@ impl<'a> Frames<'a> {
     ) -> Result<(ContentHash, ContentHash, StaticValue), AdmissionError> {
         let k = key(object);
         let value = match self.previous.and_then(|prior| prior.values.get(&k)) {
-            Some(value) => value.clone(),
+            Some(value) => {
+                if self.reread {
+                    load()?;
+                }
+                value.clone()
+            }
             None => {
                 let (hash, value) =
                     hirsel_core_ir::static_data::decode_value_object(&load()?, budget)?;
@@ -447,7 +618,52 @@ impl<'a> Frames<'a> {
     }
 }
 
+fn check_requirement(
+    req: engine::Requirement,
+    identity: &Identity,
+    recipe: &Recipe,
+    budget: &Debit<'_>,
+    supports_tag: &mut impl FnMut(EngineTag) -> bool,
+    seen_tags: &mut [u8; engine::ROW],
+    first_engine_err: &mut Option<AdmissionError>,
+) -> Result<(), AdmissionError> {
+    budget.check()?;
+    if let engine::Requirement::Tag(_) = req
+        && !engine::insert_tag(seen_tags, req)
+    {
+        return Ok(());
+    }
+    if first_engine_err.is_none()
+        && let Err(err) = req.check(identity, recipe, supports_tag)
+    {
+        *first_engine_err = Some(err);
+    }
+    Ok(())
+}
+
 impl DevFrames {
+    /// Verify a serving closure using this session's previous facts.
+    /// The serving verifier still refuses foreign input before resolving it.
+    pub fn admit_serving(
+        &mut self,
+        compiler: CompilerIdentity,
+        store: &CodeStore,
+        root: ContentHash,
+        limits: &super::AdmissionLimits,
+    ) -> Result<VerifiedRelease, AdmissionError> {
+        super::prepared::admit_local_with_verifier::<false>(
+            store,
+            root,
+            limits,
+            &NativeSemantics,
+            HostInstallation::Current(compiler),
+            VerifyCore::Dev {
+                frames: self,
+                reread: !store.is_cache(),
+            },
+        )
+    }
+
     pub(crate) fn admit(
         &mut self,
         compiler: CompilerIdentity,
@@ -460,7 +676,10 @@ impl DevFrames {
             &limits::local_admission_limits(),
             &NativeSemantics,
             HostInstallation::Current(compiler),
-            VerifyCore::Dev(self),
+            VerifyCore::Dev {
+                frames: self,
+                reread: !store.is_cache(),
+            },
         )
     }
 }

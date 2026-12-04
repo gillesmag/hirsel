@@ -50,7 +50,10 @@ impl HostInstallation<'_> {
 }
 
 pub(super) enum VerifyCore<'a> {
-    Dev(&'a mut DevFrames),
+    Dev {
+        frames: &'a mut DevFrames,
+        reread: bool,
+    },
     Admission,
     #[cfg(test)]
     Strict,
@@ -65,13 +68,13 @@ impl VerifyCore<'_> {
         budget: &Debit<'_>,
     ) -> Result<(), AdmissionError> {
         match self {
-            Self::Admission | Self::Dev(_)
+            Self::Admission | Self::Dev { .. }
                 if body.constant_slots.is_empty()
                     && prepared.is_some_and(|library| library.covers(code)) =>
             {
                 Ok(())
             }
-            Self::Admission | Self::Dev(_) => Ok(hirsel_core_ir::wf::metering_with_budget(
+            Self::Admission | Self::Dev { .. } => Ok(hirsel_core_ir::wf::metering_with_budget(
                 &body.module,
                 budget,
             )?),
