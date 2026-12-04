@@ -1,6 +1,7 @@
 type Monitor[E: send]: send {
     half: ReadHalf,
     remaining: u64,
+    request_complete: bool,
     inbox: Sender[E],
     notify: fn(take stream.Delivery) -> E
 }
@@ -15,13 +16,15 @@ type Alarm[E: send]: send {
 }
 
 fn monitor[E: send](take job: Monitor[E]) -> ReadHalf waits {
-    let Monitor(half: take half, remaining: limit, inbox: take inbox, notify) = take job
+    let Monitor(half: take half, remaining: limit, request_complete, inbox: take inbox, notify) =
+        take job
     let mut reader = take half
     let mut buffer: Bytes = list.with_capacity(64)
     let mut remaining = limit
     loop {
         list.clear(mut buffer)
         match host.recv_bounded(mut reader, mut buffer, 64, Never) {
+            Ok(0) if request_complete => return take reader,
             Ok(n) => {
                 if n == 0 || n > remaining {
                     break
@@ -56,11 +59,12 @@ fn alarm[E: send](take job: Alarm[E]) waits {
     }
 }
 
-pub fn spawn_monitor[E: send](tasks: Tasks, take half: ReadHalf, remaining: u64, take inbox: Sender[
-    E], notify: fn(take stream.Delivery) -> E) -> Task[ReadHalf] {
+pub fn spawn_monitor[E: send](tasks: Tasks, take half: ReadHalf, remaining: u64,
+    request_complete: bool, take inbox: Sender[E], notify: fn(take stream.Delivery) -> E) -> Task[
+    ReadHalf] {
     let run: fn(take Monitor[E]) -> ReadHalf waits = monitor
-    task.spawn(tasks, bytes 64u64, Monitor(half: take half, remaining, inbox: take inbox, notify),
-        run)
+    task.spawn(tasks, bytes 64u64,
+        Monitor(half: take half, remaining, request_complete, inbox: take inbox, notify), run)
 }
 
 pub fn spawn_alarm[E: send](tasks: Tasks, c: Clock, start: u64, period: u64, pre_head: u64,

@@ -713,7 +713,7 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
             Ok(reject(mut b, e.status))
         } else {
             match stream.prepare(mut out, take spec, b.clock, head.version, suppress, at,
-                b.handler_deadline, mut cache) {
+                b.handler_deadline, b.decoder.state == Finished, mut cache) {
                 Ok(take offer) => {
                     let required = stream.reservation(offer, cfg.out_cap)
                     Ok(if required > max {

@@ -1,6 +1,6 @@
 # Stream monitors
 
-`spawn_monitor` watches the read half for disconnect or excess pipelined input.
+`spawn_monitor` reports read failure, premature EOF, or excess pipelined input. After a complete request, clean EOF ends only the reader. Response writes and the stream lease continue.
 `spawn_alarm` wakes the stream owner for promotion deadlines and heartbeats.
 The owner cancels and joins both tasks when the stream ends.
 

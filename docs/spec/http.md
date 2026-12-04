@@ -389,6 +389,8 @@ handover block. The group owns the socket before any head byte is written. The p
 decodes P under its own limit. Stream promotion discards the connection's pipelined tail.
 HTTP-15 accounts for blocks that survive promotion.
 
+After the request decoder finishes, clean input EOF leaves the promoted response running. A read fault, excess input, a failed write, and the stream deadline still settle their respective owners.
+
 **Relaying a response.** The handler uses `std.http_client` to dial, send and read the
 upstream head under the earlier of its own and the handler deadline. It owns the connection
 and chooses the downstream status and fields. Before an upstream head, `gateway_status` maps
