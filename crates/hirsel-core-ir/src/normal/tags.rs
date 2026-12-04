@@ -733,6 +733,8 @@ tags!(HostOp {
     238 => TlsAcceptWithTickets,
     239 => RenameDir,
     240 => DirWindowsBacked,
+    241 => CompilerLibraryPipe,
+    242 => CompilerCheckLibraryInput,
     243 => NetPermitsConnect,
 });
 

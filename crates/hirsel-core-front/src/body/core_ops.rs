@@ -259,7 +259,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .map(|v| v[0]),
             Kernel::Host(op) => self.runtime_host(op, f, vals, result, n),
             Kernel::ReadOnlyDir => self.runtime_read_only_dir(vals[0]?, n),
-            Kernel::Service(op) => self.runtime_service(op, vals, n),
+            Kernel::Service(op) => self.runtime_service(op, vals, result, n),
             Kernel::Net(op) => self.runtime_net(op, f, vals, result, n),
             Kernel::Media(op) => self.runtime_media(op, f, vals, result, n),
             Kernel::SecretSeal => self.runtime_secret_seal(f, vals, result, n),

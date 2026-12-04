@@ -63,6 +63,8 @@ impl HostOp {
             HostOp::Connect => "host_connect",
             HostOp::Resolve => "host_resolve",
             HostOp::CheckLibrary => "check_library",
+            HostOp::CompilerLibraryPipe => "compiler_library_pipe",
+            HostOp::CompilerCheckLibraryInput => "compiler_check_library_input",
             HostOp::AdmitModule => "admit_module",
             HostOp::CompileModule => "compile_module",
             HostOp::PlacesCall => "places_call",

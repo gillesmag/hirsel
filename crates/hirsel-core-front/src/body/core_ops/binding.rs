@@ -605,6 +605,8 @@ operations! {
     ("compiler", "compile", Lane::Runtime(Kernel::Service(HostOp::CompileModule)), "B", "pack3-compiler-service", true),
     ("compiler", "run_guest", Lane::Runtime(Kernel::Service(HostOp::CompilerEvaluate)), "B", "pack3-compiler-service", true),
     ("compiler", "check", Lane::Runtime(Kernel::Service(HostOp::CheckLibrary)), "B", "registry-2", true),
+    ("compiler", "open_library_input", Lane::Runtime(Kernel::Service(HostOp::CompilerLibraryPipe)), "B", "registry-2", true),
+    ("compiler", "check_input", Lane::Runtime(Kernel::Service(HostOp::CompilerCheckLibraryInput)), "B", "registry-2", true),
     ("compiler", "read_archive", Lane::Runtime(Kernel::Service(HostOp::CompilerReadSource)), "B", "registry-2", true),
     ("places", "call", Lane::Runtime(Kernel::Service(HostOp::PlacesCall)), "B", "place-class-service-3960", true),
     ("places", "narrow", Lane::Runtime(Kernel::Service(HostOp::PlacesNarrow)), "B", "place-class-service-3960", true),

@@ -312,6 +312,9 @@ impl Machine<'_> {
             | HostOp::StdinSecret => {
                 unreachable!()
             }
+            // Native compiler input sockets do not exist in the evaluator.
+            HostOp::CompilerLibraryPipe => vec![0, 8, 0, 0],
+            HostOp::CompilerCheckLibraryInput => vec![9, 0, 0, 0],
             // The evaluator has no native loader pool.
             HostOp::AdmitModule => vec![9, 0, 0, 0],
             HostOp::CompileModule

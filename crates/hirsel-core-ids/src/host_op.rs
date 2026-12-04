@@ -218,6 +218,8 @@ host_ops! {
     /// Portable atomic directory move-to-absent beneath one Dir.
     RENAME_DIR = 214,
     DIR_WINDOWS_BACKED = 215,
+    COMPILER_LIBRARY_PIPE = 216,
+    COMPILER_CHECK_LIBRARY_INPUT = 217,
     NET_PERMITS_CONNECT = 218,
 }
 

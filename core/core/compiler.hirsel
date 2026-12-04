@@ -1,3 +1,30 @@
+/// The authenticated root and exact expanded length of one staged library.
+pub type LibraryExtent {
+    root: String,
+    length: u64,
+}
+
+pub type LibraryManifest {
+    head: LibraryExtent,
+    closure: List[LibraryExtent],
+    history: List[HistoryRow],
+}
+
+pub opaque type LibraryProducer: send {
+    socket: Socket,
+}
+
+pub opaque type LibraryInput: send {
+    socket: Socket,
+}
+
+pub opaque type LibraryWriter: send {
+    input: ReadHalf,
+    output: WriteHalf,
+    header: Bytes,
+    credit: Bytes,
+}
+
 /// Registry admission checks canonical library bytes in a confined compiler worker.
 /// Roots are the 64 lowercase hexadecimal digits of a Phase 0 library digest.
 pub type LibraryEntry {
@@ -103,6 +130,79 @@ pub type Refusal =
 // This private row receives only component lengths and bytes. It writes one
 // complete reply to the empty owned carrier before returning its refusal tag.
 fn check(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
+
+fn open_library_input(c: Compiler) -> Result[(Socket, Socket), ()] waits
+
+fn check_input(c: Compiler, take receiver: Socket, manifest: Bytes, mut reply: Bytes) -> u64 waits
+
+/// Create the endpoints for one staged admission.
+pub fn library_input(c: Compiler) -> Result[(LibraryProducer, LibraryInput), Refusal] waits {
+    let Ok((take producer, take receiver)) = open_library_input(c) else {
+        return Error(Unavailable("compiler library input unavailable"))
+    }
+    Ok((LibraryProducer(socket: take producer), LibraryInput(socket: take receiver)))
+}
+
+fn library_input_credit(mut writer: LibraryWriter) -> Result[(), NetError] waits {
+    list.clear(mut writer.credit)
+    let count = host.recv_bounded(mut writer.input, mut writer.credit, 1, Never)?
+    if count == 0 || writer.credit[0u64] != 1 {
+        return Error(Reset)
+    }
+    Ok(())
+}
+
+/// Wait for manifest admission and a worker seat before reading the stage.
+pub fn start_library_input(take producer: LibraryProducer) -> Result[LibraryWriter, NetError] waits {
+    let LibraryProducer(socket: take socket) = take producer
+    let (take input, take output) = net.split(take socket)
+    let mut writer = LibraryWriter(input: take input, output: take output,
+        header: list.with_capacity(4), credit: list.with_capacity(1))
+    library_input_credit(mut writer)?
+    Ok(take writer)
+}
+
+fn send_library_frame(mut writer: LibraryWriter, code: u32, chunk: Bytes) ->
+    Result[(), NetError] waits {
+    list.clear(mut writer.header)
+    list.put_word_le(mut writer.header, code)
+    let mut sent = 0u64
+    while sent < 4 + list.len(chunk) {
+        let n = if sent < 4 {
+            host.send_pair(mut writer.output, list.slice(writer.header, sent, 4), chunk, Never)?
+        } else {
+            host.send_pair(mut writer.output, b"", list.slice(chunk, sent - 4, list.len(chunk)), Never)?
+        }
+        if n == 0 {
+            return Error(Reset)
+        }
+        sent += n
+    }
+    Ok(())
+}
+
+/// Send one nonempty chunk of at most 64 KiB and wait for its credit.
+pub fn write_library_chunk(mut writer: LibraryWriter, chunk: Bytes) ->
+    Result[(), NetError] waits {
+    if list.len(chunk) == 0 || list.len(chunk) > 65536 {
+        return Error(Oversize(65536))
+    }
+    let size: u32 = int.narrow(list.len(chunk))
+    send_library_frame(mut writer, size, chunk)?
+    library_input_credit(mut writer)
+}
+
+/// Call after the producer verifies the current extent through EOF.
+pub fn end_library_entry(mut writer: LibraryWriter) -> Result[(), NetError] waits {
+    send_library_frame(mut writer, 0, b"")?
+    library_input_credit(mut writer)
+}
+
+/// Certify the end of the last verified extent and close the producer.
+pub fn finish_library_input(take writer: LibraryWriter) -> Result[(), NetError] waits {
+    let mut active = take writer
+    send_library_frame(mut active, 4294967295, b"")
+}
 
 pub type IndexLimit = Files | LibraryBytes | FileBytes | LineBytes | Lines | Exports
 
@@ -355,6 +455,79 @@ pub fn limits(c: Compiler) -> Result[Limits, String] waits {
         evaluate_bytes: list.word_le(record, 96)))
 }
 
+fn history_size(history: List[HistoryRow], limit: u64) -> Result[u64, Refusal] {
+    let mut metadata: u64 = 4
+    if limit < metadata {
+        return Error(Limit(Input))
+    }
+    for row in history {
+        work_steps(0, 1)
+        let row_size = 44 + string.byte_len(row.origin) + string.byte_len(row.identity) +
+            string.byte_len(row.version)
+        if row_size > limit - metadata {
+            return Error(Limit(Input))
+        }
+        metadata += row_size
+    }
+    Ok(metadata)
+}
+
+fn put_history(mut out: Bytes, history: List[HistoryRow]) -> Result[(), Refusal] {
+    list.put_word_le(mut out, list.len(history))
+    for row in history {
+        work_steps(0, 1)
+        if string.byte_len(row.root) != 64 {
+            return Error(Rejected("invalid history digest"))
+        }
+        put_text(mut out, row.origin)
+        put_text(mut out, row.identity)
+        put_text(mut out, row.version)
+        put_text(mut out, row.root)
+    }
+    Ok(())
+}
+
+/// Check an ordered staged closure under the designated compiler's existing limits.
+pub fn check_library_input(c: Compiler, manifest: LibraryManifest, take input: LibraryInput) ->
+    Result[CheckedLibrary, Refusal] waits {
+    let caps = limits(c) ?=> |s| Unavailable(take s)
+    let mut total = manifest.head.length
+    if total > caps.raw_bytes || total > caps.total_bytes ||
+        list.len(manifest.closure) >= caps.packages {
+        return Error(Limit(Input))
+    }
+    for entry in manifest.closure {
+        work_steps(0, 1)
+        if entry.length > caps.raw_bytes || entry.length > caps.total_bytes - total {
+            return Error(Limit(Input))
+        }
+        total += entry.length
+    }
+    let metadata = history_size(manifest.history, caps.history_bytes)?
+    if string.byte_len(manifest.head.root) != 64 {
+        return Error(Rejected("invalid head digest"))
+    }
+    let capacity = 16 + 80 * (1 + list.len(manifest.closure)) + metadata - 4 +
+        52 * list.len(manifest.history)
+    let mut data: Bytes = list.with_capacity(capacity)
+    put_text(mut data, manifest.head.root)
+    list.put_word_le(mut data, manifest.head.length)
+    list.put_word_le(mut data, list.len(manifest.closure))
+    for entry in manifest.closure {
+        work_steps(0, 1)
+        if string.byte_len(entry.root) != 64 {
+            return Error(Rejected("invalid closure digest"))
+        }
+        put_text(mut data, entry.root)
+        list.put_word_le(mut data, entry.length)
+    }
+    put_history(mut data, manifest.history)?
+    let LibraryInput(socket: take socket) = take input
+    let mut reply: Bytes = list.new()
+    let tag = check_input(c, take socket, data, mut reply)
+    check_reply(tag, take reply)
+}
+
 pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrary, Refusal] waits {
     let caps = limits(c) ?=> |s| Unavailable(take s)
     let mut total = list.len(request.content)
@@ -369,16 +542,7 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
         }
         total = total + size
     }
-    let mut metadata: u64 = 4
-    for row in request.history {
-        work_steps(0, 1)
-        let row_size = 44 + string.byte_len(row.origin) + string.byte_len(row.identity) +
-            string.byte_len(row.version)
-        if row_size > caps.history_bytes - metadata {
-            return Error(Limit(Input))
-        }
-        metadata = metadata + row_size
-    }
+    let metadata = history_size(request.history, caps.history_bytes)?
     if string.byte_len(request.root) != 64 {
         return Error(Rejected("invalid head digest"))
     }
@@ -398,19 +562,13 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
         put_text(mut input, entry.root)
         put_bytes(mut input, entry.content)
     }
-    list.put_word_le(mut input, list.len(request.history))
-    for row in request.history {
-        work_steps(0, 1)
-        if string.byte_len(row.root) != 64 {
-            return Error(Rejected("invalid history digest"))
-        }
-        put_text(mut input, row.origin)
-        put_text(mut input, row.identity)
-        put_text(mut input, row.version)
-        put_text(mut input, row.root)
-    }
+    put_history(mut input, request.history)?
     let mut reply: Bytes = list.new()
     let tag = check(c, input, mut reply)
+    check_reply(tag, take reply)
+}
+
+fn check_reply(tag: u64, take reply: Bytes) -> Result[CheckedLibrary, Refusal] {
     if tag == 0 {
         let mut at: u64 = 0
         return Ok(read_library(reply, mut at))

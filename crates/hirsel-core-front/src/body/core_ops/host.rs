@@ -23,14 +23,38 @@ impl Cx<'_, '_, '_> {
         &mut self,
         op: HostOp,
         vals: &[Option<ValueId>],
+        result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let args: Vec<_> = vals
+        let mut args: Vec<_> = vals
             .iter()
             .map(|value| value.map(Arg::Value))
             .collect::<Option<_>>()?;
+        if op == HostOp::CompilerCheckLibraryInput {
+            let receiver = vals[1]?;
+            args[1] = Arg::Value(self.runtime_key(receiver, n));
+            self.consume(Some(receiver), n);
+        }
         let [value, error, _, available] = self.runtime_row(RtOp::Host(op), &args, n)?;
         let fits = self.runtime_compare(Ty::Scalar(Scalar::U8), error, 0, n)?;
+        if op == HostOp::CompilerLibraryPipe {
+            let word = Ty::Scalar(Scalar::U64);
+            return self.runtime_result(
+                result,
+                fits,
+                n,
+                |cx, to, ty| {
+                    let Some(pair) =
+                        cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
+                    else {
+                        return;
+                    };
+                    cx.runtime_store(pair, &[Step::Field(0)], word, value, n);
+                    cx.runtime_store(pair, &[Step::Field(1)], word, available, n);
+                },
+                |_, _, _| {},
+            );
+        }
         self.raise_unless(fits, value, available, n);
         Some(value)
     }

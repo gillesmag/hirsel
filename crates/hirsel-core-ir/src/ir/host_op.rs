@@ -210,6 +210,8 @@ pub enum HostOp {
     StderrTerminal = 257,
     StderrSize = 258,
     CheckLibrary = hirsel_core_ids::host_op::CHECK_LIBRARY as isize,
+    CompilerLibraryPipe = hirsel_core_ids::host_op::COMPILER_LIBRARY_PIPE as isize,
+    CompilerCheckLibraryInput = hirsel_core_ids::host_op::COMPILER_CHECK_LIBRARY_INPUT as isize,
     AdmitModule = hirsel_core_ids::host_op::ADMIT_MODULE as isize,
     CompileModule = hirsel_core_ids::host_op::COMPILE_MODULE as isize,
     CompilerEvaluate = hirsel_core_ids::host_op::COMPILER_EVALUATE as isize,
@@ -432,6 +434,8 @@ impl HostOp {
         HostOp::Resolve,
         HostOp::CredFetch,
         HostOp::CheckLibrary,
+        HostOp::CompilerLibraryPipe,
+        HostOp::CompilerCheckLibraryInput,
         HostOp::AdmitModule,
         HostOp::CompileModule,
         HostOp::CompilerEvaluate,
@@ -524,7 +528,10 @@ impl HostOp {
         // `TlsConnect`'s outcome words, then its 32-byte peer digest.
         let handshake = [&outcome[..], &[u64_; 4]].concat();
         match op {
-            HostOp::AdmitModule => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
+            HostOp::AdmitModule | HostOp::CompilerCheckLibraryInput => {
+                (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
+            }
+            HostOp::CompilerLibraryPipe => (vec![V(u64_)], outcome),
             HostOp::CheckLibrary
             | HostOp::CompileModule
             | HostOp::CompilerEvaluate
