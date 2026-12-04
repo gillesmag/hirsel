@@ -4,8 +4,8 @@
 // expect: refuse LANG-9 at 13:33
 // expect: refuse LANG-9 at 14:26
 // expect: refuse LANG-9 at 15:43
-// expect: refuse LANG-11 at 16:35
-// expect: compared LANG-11 at 16:35 | Ok | core@1/core/Option[u64]
+// expect: refuse LANG-7 at 16:35
+// expect: compared LANG-7 at 16:35 | Ok | core@1/core/Option[u64]
 // expect: compared LANG-9 at 13:33 | z: | y:
 // expect: compared LANG-9 at 14:26 | positional | x:
 // expect: compared LANG-9 at 15:43 | x: | positional

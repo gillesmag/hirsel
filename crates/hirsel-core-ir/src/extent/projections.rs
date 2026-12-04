@@ -174,12 +174,12 @@ impl Origins {
         let holders = borrowed_holders(b, m);
         for (i, a) in b.addresses.iter().enumerate() {
             let id = AddressId(i as u32);
-            if let Some(&(header, carrier)) = elements.get(&id) {
+            if let Some(&header) = elements.get(&id) {
                 connect(
-                    header.index(),
+                    nv + header.index(),
                     nv + i,
                     Edge::ListElement {
-                        carrier,
+                        carrier: b.addresses[header.index()].ty,
                         element: a.ty,
                     },
                 );

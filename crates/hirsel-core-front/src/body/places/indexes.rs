@@ -40,7 +40,11 @@ impl Cx<'_, '_, '_> {
             e = self.kids(e)[0];
         }
         let u64_ty = scalar(Scalar::U64);
-        if !self.synthesises(e) {
+        if matches!(
+            self.kind(e),
+            NodeKind::Block | NodeKind::If | NodeKind::Match | NodeKind::Loop
+        ) || !self.synthesises(e)
+        {
             return self.expr(e, expect(u64_ty)).1;
         }
         let (t, v) = self.operand(e, expect(u64_ty));

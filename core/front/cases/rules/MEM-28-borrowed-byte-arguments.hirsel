@@ -1,4 +1,11 @@
 // library: std
+// expect: run read_literal() = 3424
+// expect: run read_anchored() = 122
+// expect: run read_other_calls() = 3424
+// expect: run owned_mutation() = 3512
+// expect: run owned_escape() = 90122
+// expect: run render_entities(4) = 2944
+// expect: run render_entities(64) = 47104
 fn inspect(data: Bytes) -> u64 {
     list.capacity(data) * 1000 + list.len(data) * 100 + int.widen(data[2])
 }

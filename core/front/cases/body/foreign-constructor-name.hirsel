@@ -6,3 +6,4 @@ fn reject() {
     let first: Choice = Gone
     let second: Choice = MissingConstructor6453
 }
+// expect: compared LANG-7 at 6:25 | Gone | app@1/main/Choice

@@ -539,6 +539,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             } else {
                 n
             };
+            let expected = self.shown(want.map_or(ERROR, |w| w.ty));
             let diagnostic = if matches!(decl.body, DeclBody::Variant(_))
                 && decl.representation_visible_from(p.index, from)
             {
@@ -548,15 +549,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     format!("name `{text}` was not found"),
                 )
             } else {
-                let a = self.shown(want.map_or(ERROR, |w| w.ty));
                 refusal(
                     "LANG-11",
                     self.cause(n),
-                    format!("expected `{a}`, found variant `{text}`"),
+                    format!("expected `{expected}`, found variant `{text}`"),
                 )
-                .with_comparison(text, a)
             };
-            self.push_refusal(diagnostic.with_unresolved(
+            self.push_refusal(diagnostic.with_comparison(text, expected).with_unresolved(
                 text,
                 self.op_span(at),
                 NameScope::Variant(decl.path.clone()),
