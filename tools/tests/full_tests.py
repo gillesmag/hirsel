@@ -208,7 +208,7 @@ class FullTestsCliTest(unittest.TestCase):
         test_argv = calls[0]["argv"]
         self.assertEqual(test_argv[0], "test")
         self.assertIn("--ignore-tests-attribute", test_argv)
-        self.assertTrue(any(arg.startswith("hirsel.qualification_run=") for arg in test_argv))
+        self.assertNotIn("--no-remote-cache", test_argv)
         selected = [item for item in test_argv if item.startswith("root//:")]
         self.assertEqual(selected, sorted(self.targets))
 
@@ -241,11 +241,25 @@ class FullTestsCliTest(unittest.TestCase):
         })
 
     def test_unsharded_report_refuses_an_omitted_leaf_even_on_buck_success(self):
-        self.write_fake_buck(statuses={"root//:suite-03": entry.OMITTED}, cached=("root//:suite-04",))
-        done = self.run_cli("--verdict-report", str(self.root / "selected-tests.json"))
+        self.write_fake_buck(statuses={"root//:suite-03": entry.event_logs.OMITTED},
+                             cached=("root//:suite-04",))
+        done = self.run_cli()
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("no passing execution for //:suite-03, //:suite-04", done.stderr)
+        self.assertIn("no passing execution for //:suite-03", done.stderr)
         self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"])
+
+    def test_receipt_distinguishes_cached_pass_from_required_execution(self):
+        self.write_fake_buck(cached=("root//:suite-04",))
+        receipt = self.root / "selected-tests.json"
+        done = self.run_cli("--shard", "5/19", "--verdict-report", str(receipt))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        report = json.loads(receipt.read_text())
+        self.assertEqual(report["verdicts"], {"//:suite-04": "pass"})
+        self.assertEqual(report["executions"], {"//:suite-04": "cached"})
+        done = self.run_cli("--fresh", "--shard", "5/19", "--verdict-report", str(receipt))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("no passing execution for //:suite-04", done.stderr)
+        self.assertIn("--no-remote-cache", self.read_calls()[-1]["argv"])
 
     def test_infra_and_timeout_statuses_classify_distinctly(self):
         shard2 = entry.select_shard(self.targets, (2, 8))

@@ -195,19 +195,19 @@ jobs:
         run: |
           events="$RUNNER_TEMP/deploy-golden-path.pb.zst"
           .buck2/bin/buck2 test -j4 --ignore-tests-attribute --event-log "$events" \
-            -c "hirsel.qualification_run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" //:core-deploy-e2e-golden-path
+            //:core-deploy-e2e-golden-path
           PYTHONPATH=tools/buck2 python3 -B - "$events" <<'PY'
           import sys
-          from event_logs import NoTestHistory, PASS, test_results
+          from event_logs import NoTestHistory, passing_execution, test_results
 
           results = test_results(sys.argv[1], history=NoTestHistory(), all_results=True)
-          selected = [result for name, result in results if name == 'core-deploy-e2e-golden-path']
-          if len(selected) != 1 or selected[0]['status'] != PASS:
+          if len(results) != 1 or results[0][0] != 'core-deploy-e2e-golden-path':
               sys.exit('Expected one passing deploy golden path verdict')
-          provenance = selected[0]['provenance']
-          if provenance['execution'] != 'fresh' or not provenance.get('command_succeeded'):
-              sys.exit('Expected a fresh successful deploy golden path execution')
-          print(f"Deploy golden path completed in {selected[0]['seconds']:.3f}s")
+          result = results[0][1]
+          execution = passing_execution(result)
+          if execution is None:
+              sys.exit('Expected a successful deploy golden path execution or cache hit')
+          print(f'Deploy golden path passed ({execution})')
           PY
 
   cargo:

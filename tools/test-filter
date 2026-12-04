@@ -18,7 +18,6 @@ import runpy
 import shlex
 import subprocess
 import sys
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/buck2'))
@@ -174,17 +173,36 @@ def run_gate(label, config, args):
     if args.list:
         print(json.dumps(dict(targets=[label], cases={args.binaries[0]: [family(label)]})))
         return 0
-    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, label,
-               *[a for value in args.env for a in ('--env', value)]]
+    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *fresh_options(args), label]
+    if args.env:
+        command += ['--', *[a for value in args.env for a in ('--env', value)]]
     with event_logs.recorded('test-filter') as log:
         status = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]], cwd=ROOT).returncode
-    result = event_logs.test_results(log).get(label.removeprefix('root//:'))
     print(f'test-filter: event log {log}', flush=True)
-    if result is None or result['status'] != event_logs.PASS:
-        print(f'test-filter: missing verified pass for {label}', file=sys.stderr)
-        return status or 2
-    print(f'test-filter: executed exactly one script gate {label}', flush=True)
-    return status
+    if status:
+        return status
+    records = event_logs.test_results(log, all_results=True)
+    execution = verified_passes(records, [label], args.fresh)
+    print(f'test-filter: {label} passed ({execution[0]})', flush=True)
+    return 0
+
+
+def fresh_options(args):
+    return ['--no-remote-cache'] if args.fresh else []
+
+
+def verified_passes(records, labels, fresh):
+    expected = sorted(label.removeprefix('root//:') for label in labels)
+    observed = sorted(name for name, _ in records)
+    if observed != expected:
+        raise ValueError(f'expected one verdict per target {expected}, got {observed}')
+    sources = []
+    for name, result in records:
+        source = event_logs.passing_execution(result, fresh=fresh)
+        if source is None:
+            raise ValueError(f'missing verified {"fresh " if fresh else ""}pass for {name}')
+        sources.append(source)
+    return sources
 
 
 def scenario_marker(details, case):
@@ -210,11 +228,12 @@ def run_scenario(label, case, features, config, args):
                     if 'host' in features else 'prepared checkout with the configured Buck2 execution route')
     target = label.removeprefix('root')
     replay = ['tools/test-filter', *config]
+    if args.fresh:
+        replay.append('--fresh')
     if seed is not None:
         replay += ['--seed', str(seed)]
     replay += [target, '--', case, '--exact']
-    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config,
-               '-c', f'hirsel.qualification_run={uuid.uuid4().hex}', label, '--',
+    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *fresh_options(args), label, '--',
                '--test-arg=--case', f'--test-arg={case}']
     if seed is not None:
         command += ['--test-arg=--seed', f'--test-arg={seed}']
@@ -228,21 +247,21 @@ def run_scenario(label, case, features, config, args):
         records = []
     result = records[0][1] if len(records) == 1 and records[0][0] == target.removeprefix('//:') else {}
     provenance = result.get('provenance', {})
+    execution = event_logs.passing_execution(result, fresh=args.fresh)
     marker = None
     try:
-        if provenance.get('execution') == 'fresh':
+        if execution:
             marker = scenario_marker(result['details'], case)
     except ValueError:
         pass
-    fresh_pass = (status == 0 and result.get('status') == event_logs.PASS
-                  and provenance.get('command_succeeded') and invocation.get('git_revision')
-                  and not invocation.get('command_error'))
-    passed = (fresh_pass and marker and marker.get('verdict') == 'pass'
+    passed = (status == 0 and execution and invocation.get('git_revision')
+              and not invocation.get('command_error') and marker and marker.get('verdict') == 'pass'
               and marker.get('checkpoint') and type(marker.get('seed')) is type(seed)
               and marker.get('seed') == seed)
     outcome = 'pass' if passed else 'fail' if result.get('status') == event_logs.FAIL else 'incomplete'
     receipt = dict(sha=invocation.get('git_revision'), local_changes=invocation.get('has_local_changes'),
                    target=target, case=case, seed=seed, verdict=outcome, scenario=marker,
+                   execution=provenance.get('execution', 'unknown'),
                    replay=shlex.join(replay), requirements=requirements, event_log=str(log))
     print(json.dumps(receipt), flush=True)
     return 0 if passed else status or 2
@@ -259,6 +278,7 @@ def main(argv=None):
     parser.add_argument('--target-platforms')
     parser.add_argument('--env', action='append', default=[])
     parser.add_argument('--seed', type=int, help='seed for a seeded scenario')
+    parser.add_argument('--fresh', action='store_true', help='bypass the remote cache and require fresh execution')
     parser.add_argument('--list', action='store_true', help='show owners and cases without running bodies')
     parser.add_argument('binaries', nargs='+')
     args = parser.parse_args(argv[:split])
@@ -298,27 +318,25 @@ def main(argv=None):
     if args.list:
         print(json.dumps(dict(targets=list(targets), cases=inventories), default=sorted))
         return 0
-    actual, code = set(), 0
+    executions, code = [], 0
     labels = list(targets)
     for offset in range(0, len(labels), 2):
         chunk = labels[offset:offset + 2]
         cases = '\n'.join(f'{target} {name}' for target in chunk for name in targets[target])
-        command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *chunk, '--',
+        command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *fresh_options(args), *chunk, '--',
                    *[a for value in args.env for a in ('--env', value)],
                    '--env', 'HIRSEL_TEST_FILTER_CASES=' + cases,
                    *['--test-arg=' + a for a in arguments]]
         with event_logs.recorded('test-filter') as log:
             status = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]], cwd=ROOT).returncode
             code = code or status
-        results = event_logs.test_results(log)
-        actual.update(target for target, result in results.items() if result['status'] == event_logs.PASS)
         print(f'test-filter: event log {log}', flush=True)
-    expected = {target.removeprefix('root//:') for target in targets}
-    if actual != expected:
-        print(f'test-filter: missing verified passes for {sorted(expected - actual)}; '
-              f'unexpected passes {sorted(actual - expected)}', file=sys.stderr)
-        return code or 2
-    print(f'test-filter: executed exactly {count} selected bodies', flush=True)
+        if status:
+            continue
+        executions.extend(verified_passes(event_logs.test_results(log, all_results=True), chunk, args.fresh))
+    if code == 0:
+        print(f'test-filter: verified exactly {count} selected bodies '
+              f'({executions.count("fresh")} fresh targets, {executions.count("cached")} cached targets)', flush=True)
 
     return code
 

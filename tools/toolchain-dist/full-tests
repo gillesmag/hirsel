@@ -14,7 +14,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import uuid
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,10 +29,10 @@ SHARD_SPEC = re.compile(r"^([1-9][0-9]*)/([1-9][0-9]*)$")
 RE_INFRA = re.compile(r"Internal error \(stage: remote_\w+\)|Remote Execution Error")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")
 
-# Buck2's TestStatus enum (app/buck2_data/data.proto), matching tools/buck2/event_logs.py.
-PASS, FAIL, SKIP, OMITTED, FATAL, TIMED_OUT, INFRA_FAILURE = 1, 2, 3, 4, 5, 6, 11
-FAIL_STATUSES = {FAIL, FATAL, TIMED_OUT}
-UNKNOWN_STATUSES = {None, INFRA_FAILURE}
+sys.path.insert(0, str(ROOT / "tools/buck2"))
+import event_logs
+
+FAIL_STATUSES = {event_logs.FAIL, event_logs.FATAL, event_logs.TIMED_OUT}
 
 
 def parse_shard(spec):
@@ -104,6 +103,7 @@ def classify_verdicts(selected, returncode, output, build_report, event_records,
     """Combine Buck2 build-report and event-log records into per-target verdicts."""
     canonical = [canonical_label(target) for target in selected]
     verdicts = {label: "unknown" for label in canonical}
+    executions = {}
     build_failed = set()
     infra = bool(RE_INFRA.search(output or ""))
     error_category = build_report.get("error_category") if isinstance(build_report, dict) else None
@@ -117,43 +117,33 @@ def classify_verdicts(selected, returncode, output, build_report, event_records,
             verdicts[label] = "fail" if (error_category == "USER" and not infra) else "unknown"
 
     by_target = {}
-    for name, record in event_records or ():
+    errors = first_errors(output or "") if returncode else []
+    for name, record in event_records:
         label = canonical_label(name)
         if label in verdicts:
-            status = record.get("status") if isinstance(record, dict) else None
-            if require_execution and status == PASS:
-                run = record.get("provenance", {})
-                if run.get("execution") != "fresh" or not run.get("command_succeeded"):
-                    status = None
-            by_target.setdefault(label, []).append(status)
+            by_target.setdefault(label, []).append(record)
+        else:
+            errors.append(f"unexpected Buck verdict for {label}")
 
     for label in canonical:
         if label in build_failed:
             continue
-        statuses = by_target.get(label)
-        if not statuses:
-            verdicts[label] = "unknown"
-        elif any(status in FAIL_STATUSES for status in statuses):
+        records = by_target.get(label, [])
+        if len(records) != 1:
+            continue
+        record = records[0]
+        if record.get("status") in FAIL_STATUSES:
             verdicts[label] = "fail"
-        elif any(status in UNKNOWN_STATUSES for status in statuses):
-            verdicts[label] = "unknown"
-        elif all(status == PASS for status in statuses):
+        elif execution := event_logs.passing_execution(record, fresh=require_execution):
             verdicts[label] = "pass"
-        else:
-            verdicts[label] = "unknown"
+            executions[label] = execution
 
-    errors = first_errors(output or "") if returncode else []
-    return verdicts, errors
+    return verdicts, executions, errors
 
 
-def decode_events(event_log, buck=BUCK, root=ROOT):
+def decode_events(event_log, buck=BUCK):
     if not Path(event_log).exists():
         return []
-    buck2_tools = str(Path(root) / "tools/buck2")
-    if buck2_tools not in sys.path:
-        sys.path.insert(0, buck2_tools)
-    import event_logs
-
     return event_logs.test_results(event_log, history=event_logs.NoTestHistory(),
                                    all_results=True, buck2=buck)
 
@@ -188,6 +178,8 @@ def parse_args(argv=None):
                         help="override Buck2 -j concurrency")
     parser.add_argument("--keep-going", action="store_true",
                         help="pass --keep-going to buck2 test")
+    parser.add_argument("--fresh", action="store_true",
+                        help="bypass the remote cache and require fresh Buck test verdicts")
     parser.add_argument("--verdict-report", type=Path, default=None, metavar="PATH",
                         help="write per-target JSON verdicts using --build-report and --event-log")
     parser.add_argument("--list", action="store_true",
@@ -211,18 +203,7 @@ def main(argv=None):
     universe = [canonical_label(target) for target in all_targets]
 
     if not targets:
-        print(f"full-tests: shard {shard_label} selected 0 of {len(all_targets)} Buck test targets", flush=True)
-        if args.verdict_report is not None:
-            write_json(args.verdict_report, {
-                "shard": shard_label,
-                "total_targets": len(all_targets),
-                "selected_targets": 0,
-                "universe": universe,
-                "buck_exit_code": 0,
-                "verdicts": {},
-                "errors": [],
-            })
-        return 0
+        raise SystemExit(f"full-tests: shard {shard_label} selected 0 of {len(all_targets)} Buck test targets")
 
     if shard_label:
         print(f"full-tests: running shard {shard_label} ({len(targets)} of {len(all_targets)} Buck test targets)",
@@ -230,48 +211,54 @@ def main(argv=None):
     else:
         print(f"full-tests: running {len(targets)} Buck test targets", flush=True)
 
-    command = [BUCK, "test", "-j", threads, "--ignore-tests-attribute",
-               "-c", f"hirsel.qualification_run={uuid.uuid4().hex}"]
+    command = [BUCK, "test", "-j", threads, "--ignore-tests-attribute"]
+    if args.fresh:
+        command.append("--no-remote-cache")
     if args.keep_going:
         command.append("--keep-going")
 
+    with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
+        report_path = Path(scratch) / "build-report.json"
+        event_path = Path(scratch) / "events.pb.zst"
+        run_cmd = [*command, "--console", "simple", "--build-report", str(report_path),
+                   "--event-log", str(event_path), *targets]
+        output = []
+        with subprocess.Popen(run_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="backslashreplace") as process:
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                output.append(line)
+            buck_exit_code = process.wait()
+        try:
+            event_records = decode_events(event_path)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            event_records = []
+            decode_error = [f"event log decode failed: {error}"]
+        else:
+            decode_error = []
+        verdicts, executions, errors = classify_verdicts(
+            targets, buck_exit_code, "".join(output), read_json(report_path), event_records,
+            require_execution=args.fresh)
+        errors.extend(decode_error)
     if args.verdict_report is not None:
-        with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
-            scratch_dir = Path(scratch)
-            report_path = scratch_dir / "build-report.json"
-            event_path = scratch_dir / "events.pb.zst"
-            run_cmd = [*command, "--console", "simple", "--build-report", str(report_path),
-                       "--event-log", str(event_path), *targets]
-            done = subprocess.run(run_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            if done.stdout:
-                sys.stdout.write(done.stdout)
-                sys.stdout.flush()
-            build_report = read_json(report_path)
-            try:
-                event_records = decode_events(event_path, buck=BUCK, root=ROOT)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                event_records = []
-                done_output = (done.stdout or "") + f"\nfull-tests: event log decode failed: {error}\n"
-            else:
-                done_output = done.stdout or ""
-            verdicts, errors = classify_verdicts(targets, done.returncode, done_output, build_report,
-                                                 event_records, require_execution=args.shard is None)
-            write_json(args.verdict_report, {
-                "shard": shard_label,
-                "total_targets": len(all_targets),
-                "selected_targets": len(targets),
-                "universe": universe,
-                "buck_exit_code": done.returncode,
-                "verdicts": verdicts,
-                "errors": errors,
-            })
-        if done.returncode:
-            raise SystemExit(done.returncode)
-        incomplete = [name for name, result in verdicts.items() if result != "pass"]
-        if args.shard is None and incomplete:
-            raise SystemExit("full-tests: no passing execution for " + ", ".join(incomplete))
-    else:
-        subprocess.run([*command, *targets], cwd=ROOT, check=True)
+        write_json(args.verdict_report, {
+            "shard": shard_label,
+            "total_targets": len(all_targets),
+            "selected_targets": len(targets),
+            "universe": universe,
+            "buck_exit_code": buck_exit_code,
+            "verdicts": verdicts,
+            "executions": executions,
+            "errors": errors,
+        })
+    if buck_exit_code:
+        return buck_exit_code
+    incomplete = [name for name, result in verdicts.items() if result != "pass"]
+    if incomplete or errors:
+        raise SystemExit("full-tests: " + "; ".join(
+            errors + (["no passing execution for " + ", ".join(incomplete)] if incomplete else [])))
+    fresh = sum(source == "fresh" for source in executions.values())
+    print(f"full-tests: verified {len(targets)} passes ({fresh} fresh, {len(targets) - fresh} cached)", flush=True)
 
     if args.shard is not None:
         return 0

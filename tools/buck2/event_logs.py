@@ -233,6 +233,16 @@ PASS, FAIL, SKIP, OMITTED, FATAL, TIMED_OUT = 1, 2, 3, 4, 5, 6
 INFRA_FAILURE = 11
 
 
+def passing_execution(result, *, fresh=False):
+    """Return fresh or cached for a passing test with a successful command."""
+    provenance = result.get('provenance', {})
+    execution = provenance.get('execution')
+    if result.get('status') == PASS and provenance.get('command_succeeded'):
+        if execution == 'fresh' or (execution == 'cached' and not fresh):
+            return execution
+    return None
+
+
 def invocation_events(invocation, event, data, instant):
     if 'Command' in data.get('SpanStart', {}).get('data', {}):
         invocation['started_at'] = event.get('timestamp')

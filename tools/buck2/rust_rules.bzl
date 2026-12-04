@@ -535,10 +535,6 @@ def _rust_test_impl(ctx):
         inputs += ctx.attrs.llvm_libraries[DefaultInfo].default_outputs
         env["LLVM_SYS_231_PREFIX"] = cmd_args(llvm)
     env.update(ctx.attrs.extra_env)
-    qualification_run = read_root_config("hirsel", "qualification_run", "")
-    if qualification_run:
-        # Give each cut fresh test actions while keeping build actions cacheable.
-        env["HIRSEL_QUALIFICATION_RUN"] = qualification_run
     env.update({name: cmd_args(tree) for name, tree in tools.items()})
     if tools:
         inputs.append(ctx.attrs._private_native_inputs)

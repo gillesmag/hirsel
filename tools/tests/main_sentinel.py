@@ -155,6 +155,10 @@ class Cycle(unittest.TestCase):
                         }})
                     else:
                         results[target] = {{'success': 'SUCCESS'}}
+                        run = dict(suite=dict(target_label=dict(label=dict(name=target.split(':')[1]))),
+                                   command_report=dict(status=dict(Success={{}}), details=dict(
+                                       command_kind=dict(command=dict(LocalCommand={{}})))))
+                        events.append(dict(Event=dict(data=dict(SpanEnd=dict(data=dict(TestRun=run))))))
                         events.append({{
                             'Event': {{
                                 'timestamp': [1796247514, 0],
