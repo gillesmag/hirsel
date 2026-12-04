@@ -13,6 +13,11 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
 - `darwin-antirot.yml`: daily at 04:15Z.
 - `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
 - `rust-advisories.yml`: weekly on Mondays at 05:17Z.
+- `qns-http3.yml`: weekly on Mondays at 03:37Z. Dispatch on the target ref with
+  `peer=both`, `peer=quiche`, or `peer=quinn` for changes to QUIC or HTTP/3.
+  The `qns-http3` artifact records each selected cell's QNS result, negotiated
+  ALPN and transfer digests. The Linux CI Edge QNS preparation gate still
+  runs its own self-interop cases.
 
 `store-apfs.yml` accepts an explicit public-repository dispatch. The default runs one cycle. The deep mode runs three 180-minute shards from an exact release ref or through the macOS release call, with all checkouts pinned to the planned source SHA.
 

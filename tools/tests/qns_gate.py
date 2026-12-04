@@ -41,6 +41,12 @@ QUIC_REV = 'aa80186af7819452587de4dad439f247be3e1602'
 QNS_CASES = ('handshake', 'transfer', 'multiplexing', 'retry', 'resumption', 'zerortt', 'http3')
 ACTIVE_CASES = QNS_CASES
 UNSUPPORTED_CASES = ()
+H3_GRANTS = [
+    '--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout', '--grant', 'Stderr',
+    '--grant', 'Tasks',
+    '--grant', 'Net=UdpBind 0.0.0.0/0 1-65535;UdpSend 0.0.0.0/0 1-65535',
+    '--dir', '/www', '--dir', '/hq',
+]
 
 
 def _manifest_sources(pkg_dir: Path, compiler: Path) -> list[dict]:
@@ -165,19 +171,13 @@ def stage_docker_context(
         '--grant', 'Net=UdpBind 0.0.0.0/0 1-65535;UdpSend 0.0.0.0/0 1-65535',
         '--dir', '/www', '--dir', '/downloads', '--dir', '/hq',
     ]
-    h3_grants = [
-        '--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout', '--grant', 'Stderr',
-        '--grant', 'Tasks',
-        '--grant', 'Net=UdpBind 0.0.0.0/0 1-65535;UdpSend 0.0.0.0/0 1-65535',
-        '--dir', '/www', '--dir', '/hq',
-    ]
     ep_hq = _build_hq_binary(
         compiler, runtime, cc, h3_dir, quic_dir, bitpack_dir, out_dir,
         backend=backend, grants=hq_grants, output_name='endpoint-hq',
     )
     ep_h3 = _build_runner_h3_binary(
         compiler, runtime, cc, out_dir,
-        backend=backend, grants=h3_grants, output_name='endpoint-h3',
+        backend=backend, grants=H3_GRANTS, output_name='endpoint-h3',
     )
     shutil.copy2(ep_hq, context / 'endpoint-hq')
     shutil.copy2(ep_h3, context / 'endpoint-h3')
@@ -371,39 +371,27 @@ def run_loopback_qualification(
     return results
 
 
-def run_docker_build(context: Path, tag: str) -> None:
-    res = subprocess.run(['docker', 'build', '-t', tag, str(context)], capture_output=True, text=True)
+def run_docker_build(context: Path, tag: str, target: str = 'full') -> None:
+    res = subprocess.run(
+        ['docker', 'build', '--target', target, '-t', tag, str(context)], capture_output=True, text=True
+    )
     if res.returncode != 0:
         print(res.stdout + res.stderr)
         raise SystemExit(f'QNS GATE docker build ({tag}): FAILED')
     print(f'QNS GATE docker image built: {tag}', flush=True)
 
 
-def run_qns_interop(qns_runner: Path, tag: str, peers: list[str], cases: list[str], out_dir: Path) -> None:
-    """Invoke quic-interop-runner against the built Hirsel server image for selected peers."""
-    runner_copy = out_dir / 'qns-runner'
-    shutil.copytree(qns_runner, runner_copy, ignore=shutil.ignore_patterns('.git'))
-    impl_file = runner_copy / 'implementations_quic.json'
-    impls = json.loads(impl_file.read_text())
-    impls['hirsel'] = {
-        'image': tag,
-        'url': 'https://github.com/hirsel-lang/hirsel',
-        'role': 'server',
-    }
-    impl_file.write_text(json.dumps(impls, indent=2) + '\n')
-    for peer in peers:
-        json_out = out_dir / f'qns-{peer}.json'
-        cmd = [
-            sys.executable, 'run.py', '-d',
-            '-s', 'hirsel', '-c', peer,
-            '-t', ','.join(cases),
-            '-l', str(out_dir / f'logs-{peer}'),
-            '-j', str(json_out),
-            '-r', f'hirsel={tag}',
-        ]
-        res = subprocess.run(cmd, cwd=runner_copy)
-        if res.returncode != 0:
-            raise SystemExit(f'QNS GATE interop against {peer}: FAILED (exit {res.returncode})')
+def build_external_image(args: argparse.Namespace, out: Path) -> None:
+    context = out / 'context'
+    context.mkdir()
+    cc = args.cc.resolve() if args.cc.exists() else None
+    _build_runner_h3_binary(
+        args.compiler.resolve(), Path(args.runtime).resolve(), cc, context,
+        backend=args.backend, grants=H3_GRANTS, output_name='endpoint-h3',
+    )
+    for name in ('Dockerfile', 'run_endpoint.sh'):
+        shutil.copy2(QNS_DIR / name, context / name)
+    run_docker_build(context, args.image_tag, target='http3')
 
 
 def main() -> int:
@@ -417,14 +405,25 @@ def main() -> int:
     parser.add_argument('--backend', choices=['cranelift', 'llvm'], default='cranelift')
     parser.add_argument('--mode', choices=['prep', 'image', 'interop'], default='prep')
     parser.add_argument('--image-tag', default='hirsel-qns-h3:local')
-    parser.add_argument('--qns-runner', type=Path, default=Path('/tmp/ref-qns-5209'))
+    parser.add_argument('--qns-runner', type=Path)
     parser.add_argument('--peers', default='quiche,quinn')
-    parser.add_argument('--cases', default=','.join(QNS_CASES))
+    parser.add_argument('--cases', choices=['http3'], default='http3')
     parser.add_argument('--json-out', type=Path)
     args = parser.parse_args()
 
     if args.runtime is None:
         parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
+    if args.mode == 'interop':
+        from qns_external import PEER_IMAGES, qualify
+
+        if args.qns_runner is None or args.json_out is None:
+            parser.error('interop requires --qns-runner and --json-out')
+        peers = args.peers.split(',')
+        if set(peers) - PEER_IMAGES.keys() or len(set(peers)) != len(peers):
+            parser.error('select quiche, quinn, or both with --peers')
+        with tempfile.TemporaryDirectory(prefix='qns-external-') as tmp:
+            return qualify(args, peers, Path(tmp), build_external_image)
+
     if args.h3_src is None or args.quic_src is None:
         parser.error('pass --h3-src and --quic-src (or set HIRSEL_QNS_H3_SRC / HIRSEL_QNS_QUIC_SRC)')
     if args.bitpack_src is None:
@@ -447,12 +446,8 @@ def main() -> int:
             args.compiler.resolve(), Path(args.runtime).resolve(), cc, h3_dir, quic_dir, bitpack_dir, out,
             backend=args.backend,
         )
-        if args.mode in ('image', 'interop'):
+        if args.mode == 'image':
             run_docker_build(context, args.image_tag)
-        if args.mode == 'interop':
-            peers = [p.strip() for p in args.peers.split(',') if p.strip()]
-            cases = [c.strip() for c in args.cases.split(',') if c.strip()]
-            run_qns_interop(args.qns_runner.resolve(), args.image_tag, peers, cases, out)
 
         summary = {
             'mode': args.mode,
