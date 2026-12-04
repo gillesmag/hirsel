@@ -418,8 +418,8 @@ commands! {
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Wait as Once, Json as Once;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
-    "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
-        Fleet(FleetOption), One: HELP;
+    "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX] [--expected-bucket-owner ACCOUNT]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
+        Fleet(FleetOption), One: HELP, ExpectedBucketOwner as Once;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--seed S] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with seeded faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, SimSeed, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,

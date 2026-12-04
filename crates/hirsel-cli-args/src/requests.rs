@@ -212,6 +212,7 @@ pub enum FleetOption {
     FleetListen(String),
     FleetFounder,
     FleetExpiry(String),
+    ExpectedBucketOwner(String),
     FleetPlace(String),
     Wait(Option<std::time::Duration>),
     Json,

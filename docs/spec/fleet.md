@@ -1135,6 +1135,14 @@ cause.
 
 ### Attaching the founder's Places
 
+The founder can enroll the AWS account that owns its bucket by passing
+`--expected-bucket-owner ACCOUNT` to `hirsel fleet bucket`. The account is
+exactly twelve ASCII digits. The founder stores it with the resolved endpoint,
+signing region, bucket and prefix. Resuming the same operation requires the
+same owner selection. A different owner or a worker enrollment refuses the
+command before it stops a service or writes to S3. Without an expected owner
+the lifecycle inspection result is unknown.
+
 On the installed founder, `sudo hirsel fleet bucket s3://BUCKET[/PREFIX]`
 moves the Fleet's managed Directory groups together. The command uses the host's
 sealed `fleet_bucket` credential. To initialize one, supply `AWS_ACCESS_KEY_ID`

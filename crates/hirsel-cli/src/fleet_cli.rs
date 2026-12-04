@@ -110,6 +110,7 @@ pub(crate) fn controller(
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
     let mut founder = false;
     let mut expiry = None;
+    let mut expected_owner = None;
     let mut place = None;
     for option in invocation.options {
         match option {
@@ -119,6 +120,7 @@ pub(crate) fn controller(
             FleetOption::FleetPlace(id) => place = Some(id),
             FleetOption::FleetExpiry(ms) => expiry = Some(ms),
             FleetOption::Wait(limit) => wait = Some(limit),
+            FleetOption::ExpectedBucketOwner(owner) => expected_owner = Some(owner),
             FleetOption::Json => json = true,
         }
     }
@@ -130,6 +132,7 @@ pub(crate) fn controller(
         crate::operator_cli::fleet_bucket::run(
             std::path::Path::new(crate::launcher::up::STATE),
             uri,
+            expected_owner.as_deref(),
         )?;
         return Ok(Outcome::Exit(0));
     }

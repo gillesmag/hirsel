@@ -144,6 +144,11 @@ def exercise(hirsel, prepared):
             denied = subprocess.run([*command[:-1], uri], env=cfg, capture_output=True)
             assert denied.returncode and b'invalid Fleet Bucket' in denied.stderr, denied
             assert not objects.requests and not objects.denied
+        for owner in ['', '12345678901', '1234567890123', '12345678901X', '１２３４５６７８９０１２']:
+            denied = subprocess.run([*command, '--expected-bucket-owner', owner], env=cfg, capture_output=True)
+            assert denied.returncode and b'12-digit AWS account ID' in denied.stderr
+            assert not objects.requests and not objects.denied
+        command.extend(['--expected-bucket-owner', '012345678901'])
         for expiration in ['invalid', '2000-01-01T00:00:00Z']:
             bad = dict(cfg, AWS_SESSION_TOKEN='fixture', AWS_CREDENTIAL_EXPIRATION=expiration)
             denied = subprocess.run(command, env=bad, capture_output=True)
@@ -171,6 +176,26 @@ def exercise(hirsel, prepared):
         for name in groups:
             assert status(name)['store_id'] == parents[name]
             call(name, 'write_row', 5)
+        pending_plan = STATE / 'fleet-bucket-pending/plan'
+        saved_pending = pending_plan.read_bytes()
+        def service_pid():
+            return run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel.service')
+
+        def mutations():
+            return [r for r in objects.requests + objects.denied if r[1] not in ('GET', 'HEAD')]
+
+        pid, before_mutations = service_pid(), mutations()
+        for retry in [command[:-2], [*command[:-1], '012345678902']]:
+            conflict = subprocess.run(retry, env=cfg, capture_output=True)
+            assert conflict.returncode and b'different expected bucket owner' in conflict.stderr, conflict.stderr
+            assert service_pid() == pid and pending_plan.read_bytes() == saved_pending
+            assert mutations() == before_mutations
+        # Each recovery or cutover restarts the public sockets. Let systemd's
+        # start-limit interval elapse after the burst of deliberate failures.
+        _, interval_us = run('busctl', 'get-property', 'org.freedesktop.systemd1',
+                             '/org/freedesktop/systemd1/unit/hirsel_2dhttp_2esocket',
+                             'org.freedesktop.systemd1.Unit', 'StartLimitIntervalUSec').split()
+        time.sleep(int(interval_us) / 1_000_000)
         objects.refuse_second = False
         run(*command, env=cfg)
         children = {name: status(name)['store_id'] for name in groups}
@@ -193,6 +218,14 @@ def exercise(hirsel, prepared):
             call(name, 'write_row', 4)
             assert call(name, 'row_matches', 4) is True
             assert operator('store', 'inspect', work / name / 'live') == before[name]
+        profile = STATE / 'fleet-bucket/plan'
+        saved = profile.read_bytes()
+        assert json.loads(saved)['expected_bucket_owner'] == '012345678901'
+        pid, before_mutations = service_pid(), mutations()
+        for retry in [command[:-2], [*command[:-1], '012345678902']]:
+            conflict = subprocess.run(retry, env=cfg, capture_output=True)
+            assert conflict.returncode and b'different expected bucket owner' in conflict.stderr, conflict.stderr
+            assert service_pid() == pid and profile.read_bytes() == saved and mutations() == before_mutations
         print('fenced two acknowledged Directory Stores, recovered both Bucket seats, preserved all rows', children)
 
 

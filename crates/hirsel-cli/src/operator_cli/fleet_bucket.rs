@@ -32,6 +32,8 @@ const PHASE: &str = "HIRSEL_FLEET_BUCKET_PHASE";
 #[serde(deny_unknown_fields)]
 struct Plan {
     coordinates: Coordinates,
+    #[serde(deserialize_with = "Option::deserialize")]
+    expected_bucket_owner: Option<String>,
     attachment: String,
     places: Vec<u64>,
     recipients: Vec<Recipient>,
@@ -203,7 +205,7 @@ fn sources(state: &Path) -> Result<Answer, Error> {
     }
 }
 
-fn prepare(state: &Path, location: Coordinates) -> Result<(), Error> {
+fn prepare(state: &Path, location: Coordinates, owner: Option<&str>) -> Result<(), Error> {
     if profile(state).try_exists()? {
         return matches_uri(&profile(state), &location);
     }
@@ -222,6 +224,7 @@ fn prepare(state: &Path, location: Coordinates) -> Result<(), Error> {
     provision(state, stage.path())?;
     let p = Plan {
         coordinates: location,
+        expected_bucket_owner: owner.map(str::to_owned),
         attachment: hex::encode(&random_id()?),
         places: vec![0; rows.len()],
         recipients: workers,
@@ -416,6 +419,20 @@ fn finish(state: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+// Recovery may discard an uncommitted attachment before retrying its coordinates.
+// Check the enrolled owner before recovery touches the plan or stops the service.
+fn check_enrollment(state: &Path, owner: Option<&str>) -> Result<(), Error> {
+    if state.join("fleet/enrollment").try_exists()? {
+        return Err("only a founder can enroll a Fleet bucket".into());
+    }
+    for dir in [profile(state), pending(state)] {
+        if dir.try_exists()? && plan(&dir)?.expected_bucket_owner.as_deref() != owner {
+            return Err("the Fleet already enrolled a different expected bucket owner".into());
+        }
+    }
+    Ok(())
+}
+
 fn systemctl(action: &str) -> Result<(), Error> {
     let mut c = Command::new("/usr/bin/systemctl");
     c.args([action, "hirsel.service"]);
@@ -432,12 +449,16 @@ fn systemctl(action: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn run(state: &Path, uri: &str) -> Result<(), Error> {
+pub(crate) fn run(state: &Path, uri: &str, owner: Option<&str>) -> Result<(), Error> {
+    if owner.is_some_and(|s| s.len() != 12 || !s.bytes().all(|b| b.is_ascii_digit())) {
+        return Err("--expected-bucket-owner requires a 12-digit AWS account ID".into());
+    }
     let where_to = coordinates(uri)?;
     if let Some(phase) = env::var_os(PHASE) {
         operator::check_state(state)?;
+        check_enrollment(state, owner)?;
         return match phase.to_str() {
-            Some("preflight") => prepare(state, where_to),
+            Some("preflight") => prepare(state, where_to, owner),
             Some("commit") => cutover(state, false),
             Some("recover") => cutover(state, true),
             Some("open") => finish(state),
@@ -456,10 +477,15 @@ pub(crate) fn run(state: &Path, uri: &str) -> Result<(), Error> {
     guard
         .try_lock()
         .map_err(|_| "another Bucket cutover is in progress")?;
+    check_enrollment(state, owner)?;
     let exe = hirsel_host_tools::compiler_executable()?;
     let phase = |name| -> Result<(), Error> {
-        let status = Command::new(&exe)
-            .args(["fleet", "bucket", uri])
+        let mut command = Command::new(&exe);
+        command.args(["fleet", "bucket", uri]);
+        if let Some(owner) = owner {
+            command.args(["--expected-bucket-owner", owner]);
+        }
+        let status = command
             .uid(meta.uid())
             .gid(meta.gid())
             .env("XDG_CONFIG_HOME", launcher::up::KEY_CONFIG)
