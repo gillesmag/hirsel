@@ -169,9 +169,10 @@ def walk(args, receipt, gate, mounts, route):
             finally:
                 # The container owns dev and its children. The host owns only this docker client.
                 dev.terminate()
-        current = "hirsel add hirsel.ai/decimal@1"
+        decimal_source = "hirsel.ai/decimal@1.0.0"
+        current = f"hirsel add {decimal_source}"
         try:
-            hirsel("add", "hirsel.ai/decimal@1", cwd=PROJECT + "/app")
+            hirsel("add", decimal_source, cwd=PROJECT + "/app")
         except subprocess.CalledProcessError:
             record("Post-add check", "The add command failed. The check below runs on the resulting project.", "open")
         else:
