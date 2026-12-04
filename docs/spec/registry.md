@@ -1078,6 +1078,13 @@ version mismatch when the compiler supplies that detail. Diagnostic values come
 from validated public package metadata. Proofs, credentials and raw worker
 diagnostics stay private. Clients display the message and use the code for
 programmatic handling.
+
+The writer reports process-local authorization refusal totals on stderr for
+`POST /v1/submit`. The only labels are the normalized route and the typed
+refusal class. The writer keeps only numeric totals in memory and includes
+refusals at admission and commit. It emits changed totals at most once per
+minute.
+
 Every 413 from the writer is `["too-large",limit,decimal_value]`. `limit` names the setting
 that refused the submission, such as `host.registry.max_body`, `host.registry.upload.*` or
 `host.registry.check.*`, or a fixed protocol bound: `registry.submit.metadata_bytes` and
