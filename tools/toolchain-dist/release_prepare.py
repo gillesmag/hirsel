@@ -105,10 +105,14 @@ def seal(directory, request, checkout, lock, timed):
             (work / target / "fault-worker").hardlink_to(host / "build/fault-worker")
             for asset in (host / "assets").iterdir():
                 (release / asset.name).hardlink_to(asset)
+        assets = {}
+        for build in timed["builds"].values():
+            check(assets.keys().isdisjoint(build["assets"]), "duplicate host output in the candidate")
+            assets.update(build["assets"])
         start = time.monotonic()
         candidate = linux_cut.qualify(checkout, linux_cut.TARGETS, request["tag"], request["commit"],
                                       work, release, rolling=request["kind"] == "canary",
-                                      invoke=partial(run_in, checkout, lock))
+                                      invoke=partial(run_in, checkout, lock), asset_digests=assets)
         candidate_body = (candidate / "candidate.json").read_bytes()
         sealed = decode(candidate_body)
         sync_files(release)
@@ -133,7 +137,7 @@ def prepare(queue, directory, request, lock):
     for name in ("candidate", "release"):
         shutil.rmtree(directory / name, ignore_errors=True)
     source = request["commit"]
-    x86 = checkout_at(queue, "checkout", source)
+    x86 = checkout_at(queue, "checkout-x86-64", source)
     arm = checkout_at(queue, "checkout-arm64", source)
     started = time.monotonic()
     proven = gates(directory, request, x86, lock)

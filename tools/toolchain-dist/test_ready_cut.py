@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from archive_members import pack
+import linux_cut
 from pre_evidence import verify_selected_tests
 import release_prepare
 import release_publish
@@ -160,6 +161,21 @@ class ReadyCutTest(unittest.TestCase):
                 self.controller["promote"](self.queue, directory, request, self.root / "key", time.time())
         signing.assert_not_called()
 
+    def test_ready_cut_does_not_wait_behind_a_background_build(self):
+        directory, request = self.ready()
+        start = time.time()
+        promote = self.controller["promote"]
+        hosts = {"x86": {"finished_at": start + 1}, "arm": {"finished_at": start + 2}}
+        with patch.object(release_publish, "publish") as publish, \
+             patch.object(release_publish, "measure_hosts", return_value=hosts):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with self.queue.lock("build"):
+                    cut = pool.submit(promote, self.queue, directory, request, self.root / "key", start,
+                                      prepare_missing=True)
+                    cut.result(timeout=5)
+        self.assertEqual(publish.call_count, 1)
+        self.assertEqual(read_json(directory / "promotion.json")["request_to_install_seconds"], 2)
+
     def test_github_draft_resumes_after_an_upload_succeeds_before_disconnect(self):
         tag = "v0.4.5-pre"
         self.git("tag", "-a", tag, "-m", tag)
@@ -203,6 +219,25 @@ class ReadyCutTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_candidate_refuses_an_archive_changed_after_host_completion(self):
+        checkout = HERE.parents[1]
+        with TemporaryDirectory() as raw:
+            work = Path(raw)
+            release = work / "release"
+            release.mkdir()
+            name = "hirsel-v1.2.3-canary.20231114221320.g0000000-x86_64-unknown-linux-gnu.tar.gz"
+            (release / name).write_bytes(b"changed")
+
+            def invoke(*args):
+                return linux_cut.run_at(checkout, *args, stderr=subprocess.PIPE, text=True)
+
+            with self.assertRaises(subprocess.CalledProcessError) as refused:
+                linux_cut.qualify(checkout, linux_cut.TARGETS, "v1.2.3-canary.20231114221320.g0000000",
+                                  "0" * 40, work, release, rolling=True, invoke=invoke,
+                                  asset_digests={name: "a" * 64})
+            self.assertIn(f"{name} differs from SHA256SUMS", refused.exception.stderr)
+            self.assertFalse((work / "qualified.json").exists())
+
     def test_prerelease_requires_actual_unsharded_fresh_passes(self):
         commit = "a" * 40
         result = dict(version=1, sha=commit, local_changes=False, partial=False,

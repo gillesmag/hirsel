@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 from product import installer, load
-from release_record import sha
+from release_record import check, sha
 
 TARGETS = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu')
 TOOLS = Path('tools/toolchain-dist')
@@ -62,13 +62,21 @@ def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, a
     shutil.rmtree(work / 'prefix-work', ignore_errors=True)
 
 
-def qualify(checkout, targets, tag, commit, work, release, *, rolling, invoke=None):
+def qualify(checkout, targets, tag, commit, work, release, *, rolling, invoke=None, asset_digests=None):
     """Qualify the same sealed inventory for every host in its candidate record."""
+    assets = {path.name for path in release.iterdir()}
+    if asset_digests is None:
+        asset_digests = {name: sha(release / name) for name in assets}
+    else:
+        check(asset_digests.keys() == assets, "completed host outputs differ from their build inventories")
+        asset_digests = dict(asset_digests)
     if not rolling:
         workers = {target: load()['hosts'][target] for target in targets}
-        (release / 'install.sh').write_text(installer(workers, tag, release))
-    names = sorted(path.name for path in release.iterdir())
-    (release / 'SHA256SUMS').write_text(''.join(f'{sha(release / name)}  {name}\n' for name in names))
+        script = release / 'install.sh'
+        script.write_text(installer(workers, tag, release))
+        asset_digests[script.name] = sha(script)
+    (release / 'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n'
+                                             for name, digest in sorted(asset_digests.items())))
     candidate = work / 'candidate'
     first = work / targets[0] / 'fault-worker'
     invoke = invoke or partial(run_at, checkout)

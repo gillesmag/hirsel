@@ -16,7 +16,7 @@ from release_queue import Queue, RETENTION, read_json, write_json
 from release_record import check, rolling_instant
 
 ROOT = Path(__file__).resolve().parents[2]
-STATE = Path.home() / ".local/share/hirsel-canary"
+STATE = Path.home() / ".local/share/hirsel-release"
 
 
 def display(value):
@@ -24,6 +24,8 @@ def display(value):
 
 
 def prepare(queue, directory, request):
+    if ready := read_json(directory / "ready.json"):
+        return ready
     with queue.lock("build") as lock:
         return release_prepare.prepare(queue, directory, request, lock)
 

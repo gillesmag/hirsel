@@ -13,7 +13,7 @@ import time
 from release_record import check, rolling_instant, tag_class
 from release_version import RELEASE_TAG, MINIMUM_FILE
 
-MAIN = "refs/hirsel-canary/main"
+MAIN = "refs/hirsel-release/main"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 DAY = 86400
 RETENTION = 14 * DAY
@@ -108,7 +108,7 @@ class Queue:
             series = ".".join(map(str, version_core(tag)))
             branch = f"refs/heads/release/{series}"
             if self.git("ls-remote", "--heads", "origin", branch):
-                ref = f"refs/hirsel-canary/release/{series}"
+                ref = f"refs/hirsel-release/release/{series}"
                 refs.append(f"+{branch}:{ref}")
                 heads.append(ref)
         self.git("fetch", "--quiet", "--tags", "origin", *refs)
