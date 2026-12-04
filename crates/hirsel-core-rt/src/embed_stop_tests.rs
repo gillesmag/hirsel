@@ -77,13 +77,14 @@ fn front_stream_is_taken_once_by_its_place() {
             let mut fields = std::mem::MaybeUninit::uninit();
             crate::process::hirsel_core_serving_fields(ctx, fields.as_mut_ptr());
             let first = fields.assume_init();
-            if first.len < 16 {
+            if first.len < 17 {
                 return 1;
             }
             let place_budget = first.data.cast::<[u8; 8]>().read();
+            // The seated flag follows the generation in ServingFields.
             let generation = first
                 .data
-                .add(first.len as usize - 8)
+                .add(first.len as usize - 9)
                 .cast::<[u8; 8]>()
                 .read();
             if u64::from_le_bytes(generation) != u64::from_le_bytes(place_budget) + 7 {
