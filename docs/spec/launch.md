@@ -2877,6 +2877,10 @@ child of the class may hold, and no person approves a template. An open class is
 program runs code that its own users write: each unit of that code is a class child, with
 its own store, its own entries and its own upgrades.
 
+In a Stack, a Template member referenced only by Open classes may omit its recipe.
+Its Package still declares the grant and package-root policy for those classes.
+Any Fixed class that references the same member requires an attested recipe.
+
 An open class is the one mechanism that delegates code: a standing approval of grants,
 held as a `Places` grant, under which code that no person approved may run. A Hub's
 publication is gated source, with no Foreign, no `Exec` and no approval of any authority.

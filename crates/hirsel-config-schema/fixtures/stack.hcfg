@@ -1,7 +1,7 @@
 pkg_v1.Stack(
     members: [("orders", StackMember(
         role: Root,
-        recipe: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        recipe: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
         package: Package(
             name: "local/orders",
             version: "1.0.0",

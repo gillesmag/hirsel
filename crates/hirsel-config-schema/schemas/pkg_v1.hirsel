@@ -297,8 +297,8 @@ pub type Stack: codec {
 
 pub type StackMember: codec {
     package: Package,
-    /// Attested recipe root in the release code store.
-    recipe: String,
+    /// Attested recipe root. Only a Template referenced exclusively by Open classes may omit it.
+    recipe: Option[String],
     role: StackRole,
     target: Option[String],
     /// Local secret names keyed by the Program's Secret parameter, never secret bytes.
@@ -918,14 +918,16 @@ fn stack_problem(s: Stack) -> Option[String] {
     let mut edges = 0u64
     let mut hostnames: Map[String, bool] = map.new()
     let mut dependencies: Map[String, List[String]] = map.new()
+    let mut open_only: Map[String, bool] = map.new()
     for (name, member) in s.members {
         if !member_name(name) {
             return Some("invalid stack member name")
         }
-        let mut digest: Bytes = list.new()
-        if string.byte_len(member.recipe) != 64 || !std.hex.decode(mut digest,
-            string.as_bytes(member.recipe)) {
-            return Some("invalid attested member recipe")
+        if let Some(recipe) = member.recipe {
+            let mut digest: Bytes = list.new()
+            if string.byte_len(recipe) != 64 || !std.hex.decode(mut digest, string.as_bytes(recipe)) {
+                return Some("invalid attested member recipe")
+            }
         }
         if member.role != Template {
             operations += 1u64
@@ -1050,6 +1052,9 @@ fn stack_problem(s: Stack) -> Option[String] {
             if other.role != Template {
                 return Some("class reference must name a template")
             }
+            if !open || !map.contains(open_only, id) {
+                map.insert(mut open_only, string.from(id), open)
+            }
             if open {
                 if let Some(child_program) = other.package.program {
                     if let Some(grants) = child_program.grants {
@@ -1083,6 +1088,14 @@ fn stack_problem(s: Stack) -> Option[String] {
             list.push(mut deps, take id)
         }
         map.insert(mut dependencies, string.from(name), take deps)
+    }
+    for (name, member) in s.members {
+        // A Fixed reference wins over Open. An unreferenced Template still requires a recipe.
+        let may_omit = member.role == Template && option.copied(map.get(open_only, name)) == Some(
+            true)
+        if option.is_none(member.recipe) && !may_omit {
+            return Some("stack member \(name) requires an attested recipe")
+        }
     }
     if operations > 64u64 || edges > 256u64 {
         return Some("stack exceeds host operation or dependency limit")

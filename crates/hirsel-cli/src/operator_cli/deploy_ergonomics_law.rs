@@ -43,7 +43,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     members: [
         ("cenote-hub", StackMember(
             role: Root,
-            recipe: "{recipe_hub}",
+            recipe: Some("{recipe_hub}"),
             tenant: Some("cenote"),
             trusted: Some(true),
             package: Package(
@@ -64,7 +64,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         )),
         ("cenote-integrations", StackMember(
             role: Root,
-            recipe: "{recipe_int}",
+            recipe: Some("{recipe_int}"),
             package: Package(
                 name: "local/cenote-integrations",
                 version: "1.0.0",

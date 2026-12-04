@@ -161,11 +161,11 @@ fn pins(package: &h::Package) -> Result<Vec<[u8; 32]>, Error> {
         .map(|roots| roots.into_iter().collect())
 }
 
-fn group_name<'a>(id: &'a str, row: &serde_json::Value) -> &'a str {
-    if row["recipe"].is_null() {
-        id.rsplit('/').next().unwrap_or(id)
-    } else {
+fn group_name(id: &str, is_stack: bool) -> &str {
+    if is_stack {
         id
+    } else {
+        id.rsplit('/').next().unwrap_or(id)
     }
 }
 
@@ -342,7 +342,7 @@ impl Declaration {
         }
         let mut stack_name = None;
         let mut previous = None;
-        if desired.rows.values().any(|row| row["recipe"].is_string()) {
+        if desired.is_stack {
             stack_name = settings.take("deploy.stack.name");
             previous = settings
                 .take("deploy.stack.previous")
@@ -357,7 +357,7 @@ impl Declaration {
             .rows
             .iter()
             .filter(|(_, row)| row["role"] != "Template")
-            .map(|(id, row)| group_name(id, row).to_owned())
+            .map(|(id, _)| group_name(id, desired.is_stack).to_owned())
             .collect();
         let mut member_settings: std::collections::BTreeMap<String, MemberSettings> =
             std::collections::BTreeMap::new();
@@ -404,10 +404,7 @@ impl Declaration {
     }
 
     pub fn is_stack(&self) -> bool {
-        self.desired
-            .rows
-            .values()
-            .any(|row| row["recipe"].is_string())
+        self.desired.is_stack
     }
 
     pub fn members(&self) -> Vec<&str> {
@@ -415,7 +412,7 @@ impl Declaration {
             .rows
             .iter()
             .filter(|(_, row)| row["role"] != "Template")
-            .map(|(id, row)| group_name(id, row))
+            .map(|(id, _)| group_name(id, self.is_stack()))
             .collect()
     }
 
@@ -468,7 +465,7 @@ impl Declaration {
             }
         }
         for (id, row) in &self.desired.rows {
-            let member = group_name(id, row);
+            let member = group_name(id, self.is_stack());
             let is_template = row["role"] == "Template";
             let package = h::Package::from_value(&row["package"]).expect("checked package");
             let grants = package
@@ -509,10 +506,12 @@ impl Declaration {
         let (id, row) = desired
             .rows
             .iter()
-            .find(|(id, row)| row["role"] != "Template" && selected == group_name(id, row))
+            .find(|(id, row)| {
+                row["role"] != "Template" && selected == group_name(id, self.is_stack())
+            })
             .ok_or("selected group is absent from the deployment")?;
         let mut settings = self.settings.clone();
-        let name = group_name(id, row);
+        let name = group_name(id, self.is_stack());
         if name.is_empty()
             || name == "."
             || name == ".."

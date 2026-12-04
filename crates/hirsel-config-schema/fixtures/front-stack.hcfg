@@ -1,10 +1,10 @@
 pkg_v1.Stack(members: [
-    ("media", StackMember(role: Root, recipe: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ("media", StackMember(role: Root, recipe: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
         package: Package(name: "local/media", version: "1.0.0", min_hirsel: "0.4.4",
             charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()),
             deploy: Some(Deploy(places: [],
                 serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])))))),
-    ("control", StackMember(role: Root, recipe: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    ("control", StackMember(role: Root, recipe: Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
         package: Package(name: "local/control", version: "1.0.0", min_hirsel: "0.4.4",
             charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()),
             deploy: Some(Deploy(places: [],

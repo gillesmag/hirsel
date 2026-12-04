@@ -134,7 +134,7 @@ def check_stack_plan(compiler, pin, recipe, code_store, work):
         package = (f'Package(name: "local/{name}", version: "1.0.0", min_hirsel: "0.4.4", '
                    'charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()), '
                    f'deploy: Some(Deploy(places: []{readiness})))')
-        return f'("{name}", StackMember(role: Root, recipe: "{recipe}", package: {package}))'
+        return f'("{name}", StackMember(role: Root, recipe: Some("{recipe}"), package: {package}))'
     control = member("control", ', readiness: Some([Healthy("media")])')
     media = member("media", ', serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])')
     (stack / "hirsel.hcfg").write_text(f'pkg_v1.Stack(members: [{control}, {media}])\n')

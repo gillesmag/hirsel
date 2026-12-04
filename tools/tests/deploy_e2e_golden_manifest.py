@@ -8,7 +8,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
     members: [
         ("hub", StackMember(
             role: Root,
-            recipe: "{hub_recipe}",
+            recipe: Some("{hub_recipe}"),
             secrets: Some([("api_key", "{SECRET_NAME}")]),
             tenant: Some("golden"),
             trusted: Some(true),
@@ -49,7 +49,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
         )),
         ("sidecar", StackMember(
             role: Root,
-            recipe: "{sidecar_recipe}",
+            recipe: Some("{sidecar_recipe}"),
             tenant: Some("golden"),
             trusted: Some(true),
             package: Package(
@@ -81,7 +81,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
         )),
         ("item_worker", StackMember(
             role: Template,
-            recipe: "{item_recipe}",
+            recipe: Some("{item_recipe}"),
             package: Package(
                 name: "local/golden_item",
                 version: "{item_version}",

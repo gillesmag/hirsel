@@ -273,7 +273,7 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
     members: [
         ("web", StackMember(
             role: Root,
-            recipe: "{recipe}",
+            recipe: Some("{recipe}"),
             package: Package(
                 name: "local/web",
                 version: "1.0.0",

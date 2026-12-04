@@ -3,6 +3,77 @@ const MEMBER: &[u8] = include_bytes!("../fixtures/app/hirsel.hcfg");
 const WORKSPACE: &[u8] = include_bytes!("../fixtures/hirsel.hcfg");
 const STACK: &[u8] = include_bytes!("../fixtures/stack.hcfg");
 const CONFIG: &[u8] = include_bytes!("../fixtures/config.hcfg");
+
+#[test]
+fn deployment_stack_recipe_requirement_follows_role_and_class_references() {
+    hirsel_core_eval::validate::install();
+    let hub_digest = "ab".repeat(32);
+    let child_digest = "cd".repeat(32);
+    let hub_recipe = format!(r#"recipe: Some("{hub_digest}"),"#);
+    let child_recipe = format!(r#"recipe: Some("{child_digest}"),"#);
+    let member = |name, role, recipe, classes| {
+        format!(
+            r#"("{name}", StackMember(role: {role}, {recipe} package: Package(
+                name: "local/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
+                sources: [], dependencies: [], program: Some(Program(grants: Some([Clock]))),
+                deploy: Some(Deploy(places: [{classes}])),
+            )))"#
+        )
+    };
+    let implicit = r#"Open(param: "child", templates: 2, children: 1, retire: Keep)"#;
+    let explicit =
+        r#"Open(param: "apps", template: Some("child"), templates: 2, children: 1, retire: Keep)"#;
+    let fixed = r#"Class(param: "fixed", template: Some("child"), children: 1, retire: Keep)"#;
+    let open_then_fixed = format!("{implicit}, {fixed}");
+    let fixed_then_open = format!("{fixed}, {explicit}");
+    let all_open = format!("{implicit}, {explicit}");
+    let bad_recipe = format!(r#"recipe: Some("{}"),"#, "z".repeat(64));
+    let missing = "stack member child requires an attested recipe";
+    for (role, classes, may_omit) in [
+        ("Template", implicit, true),
+        ("Template", explicit, true),
+        ("Template", &all_open, true),
+        ("Template", "", false),
+        ("Template", fixed, false),
+        ("Template", &open_then_fixed, false),
+        ("Template", &fixed_then_open, false),
+        ("Root", "", false),
+        ("Job", "", false),
+    ] {
+        let hub = member("hub", "Root", hub_recipe.as_str(), classes);
+        let absent = if may_omit { Ok(None) } else { Err(missing) };
+        for (recipe, expected) in [
+            ("", absent),
+            ("recipe: None,", absent),
+            (child_recipe.as_str(), Ok(Some(child_digest.as_str()))),
+            (bad_recipe.as_str(), Err("invalid attested member recipe")),
+        ] {
+            let child = member("child", role, recipe, "");
+            let stack = format!("pkg_v1.Stack(members: [{hub}, {child}])");
+            let lowered = deployment::lower(stack.as_bytes(), &Default::default());
+            match expected {
+                Ok(recipe) => {
+                    let plan = lowered.unwrap_or_else(|why| panic!("{role} {classes}: {why}"));
+                    assert!(plan.is_stack);
+                    assert_eq!(plan.rows["hub"]["recipe"], hub_digest);
+                    assert_eq!(plan.rows["child"]["recipe"], serde_json::json!(recipe));
+                }
+                Err(reason) => {
+                    let why = lowered.err().expect("stack must refuse this recipe");
+                    assert!(why.contains(reason), "{role} {classes}: {why}");
+                }
+            }
+        }
+    }
+
+    let child = member("child", "Template", child_recipe.as_str(), "");
+    let stack = format!("pkg_v1.Stack(members: [{child}])");
+    let why = deployment::lower(stack.as_bytes(), &Default::default())
+        .err()
+        .unwrap();
+    assert!(why.contains("stack needs a root Place"), "{why}");
+}
+
 #[test]
 fn proposal_roots_and_app_edits() {
     hirsel_core_eval::validate::install();
@@ -242,7 +313,7 @@ fn deployment_stack_checks_dependencies_and_routes() {
     let root = schema("pkg_v1.Stack").expect("built-in stack root");
     let place = |name: &str, host: &str, dependency: &str| {
         format!(
-            r#"("{name}", StackMember(package:Package(name:"local/{name}", version:"1.0.0", min_hirsel:"0.4.4", charge:ChargeV1, sources:[("main.hirsel","main")], dependencies:[], program:Some(Program(grants:Some([Clock]))), deploy:Some(Deploy(places:[], serve:Some([Http(["{host}"])]), readiness:Some([{dependency}])))), role:Root, recipe:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))"#
+            r#"("{name}", StackMember(package:Package(name:"local/{name}", version:"1.0.0", min_hirsel:"0.4.4", charge:ChargeV1, sources:[("main.hirsel","main")], dependencies:[], program:Some(Program(grants:Some([Clock]))), deploy:Some(Deploy(places:[], serve:Some([Http(["{host}"])]), readiness:Some([{dependency}])))), role:Root, recipe:Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")))"#
         )
     };
     let stack = |host, dependency, peer| {
@@ -535,7 +606,7 @@ fn deploy_assets_schema_and_lowering() {
     members: [
         ("hub", StackMember(
             role: Root,
-            recipe: "{recipe}",
+            recipe: Some("{recipe}"),
             assets: Some([Asset(from: ".work/web", to: "web")]),
             package: Package(
                 name: "local/hub",
@@ -562,7 +633,7 @@ fn deploy_assets_schema_and_lowering() {
     members: [
         ("hub", StackMember(
             role: Root,
-            recipe: "{recipe}",
+            recipe: Some("{recipe}"),
             assets: Some([Asset(from: ".work/a", to: "web")]),
             package: Package(
                 name: "local/hub",

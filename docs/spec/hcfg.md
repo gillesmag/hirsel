@@ -740,8 +740,12 @@ pkg_v1.Package(
 ```
 
 A `pkg_v1.Stack` contains a map of stable member names to
-`StackMember(package: Package(...), recipe: "...", role: Root | Template | Job)`.
-Each entry identifies its attested release recipe by its 64-digit hexadecimal root. A class binds `param` to a Template member.
+`StackMember(package: Package(...), recipe: Some("..."), role: Root | Template | Job)`.
+A recipe identifies an attested release by its 64-digit hexadecimal root.
+Root and Job members require a recipe. A Template may omit it only if at least
+one Open class references the member and no Fixed class references it.
+An Open class takes its grant and package-root policy from the member's Package.
+A class binds `param` to a Template member.
 Omitting the template name selects the member named by the parameter.
 `Started(name)`, `Healthy(name)` and `Optional(name)` refer to roots.
 `CompletedJob(name)` and the names in `jobs` refer to Job members.

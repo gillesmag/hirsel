@@ -154,7 +154,7 @@ fn open_class_declaration_refuses_net_before_registration() {
     let state = temp.path().join("state");
     let member = |name, role, recipe, grant, places| {
         format!(
-            r#"("{name}", StackMember(role: {role}, recipe: "{recipe}", package: Package(
+            r#"("{name}", StackMember(role: {role}, {recipe} package: Package(
     name: "local/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "main")], dependencies: [],
     program: Some(Program(grants: Some([{grant}]))), deploy: Some(Deploy(places: [{places}])),
@@ -164,12 +164,12 @@ fn open_class_declaration_refuses_net_before_registration() {
     let hub = member(
         "hub",
         "Root",
-        "a".repeat(64),
+        format!(r#"recipe: Some("{}"),"#, "a".repeat(64)),
         "Clock",
         r#"Open(param: "child", templates: 1, children: 1, retire: Delete)"#,
     );
     let write = |grant| {
-        let child = member("child", "Template", "b".repeat(64), grant, "");
+        let child = member("child", "Template", String::new(), grant, "");
         std::fs::write(
             &manifest,
             format!("pkg_v1.Stack(members: [{hub}, {child}])"),
@@ -215,7 +215,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         r#"pkg_v1.Stack(
     members: [("web", StackMember(
         role: Root,
-        recipe: "{recipe}",
+        recipe: Some("{recipe}"),
         package: Package(
             name: "local/web",
             version: "1.0.0",

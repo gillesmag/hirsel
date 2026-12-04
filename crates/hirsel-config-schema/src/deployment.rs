@@ -13,6 +13,7 @@ pub struct Settings {
 }
 
 pub struct DesiredPlan {
+    pub is_stack: bool,
     pub rows: BTreeMap<String, Value>,
     pub digest: [u8; 32],
     pub canonical: Vec<u8>,
@@ -32,7 +33,8 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
     .map_err(|why| why.to_string())?;
     let value = &checked.value;
     let mut rows = BTreeMap::new();
-    if checked.schema.root() == "Stack" {
+    let is_stack = checked.schema.root() == "Stack";
+    if is_stack {
         for entry in value["members"].as_array().expect("checked stack members") {
             let name = entry[0].as_str().expect("member name");
             let member = &entry[1];
@@ -40,7 +42,7 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
                 name,
                 &member["package"],
                 member["role"]["case"].as_str().expect("member role"),
-                Some(&member["recipe"]),
+                some(&member["recipe"]),
                 some(&member["target"]).or_else(|| some(&value["target"])),
                 some(&member["secrets"]),
                 some(&member["tenant"]),
@@ -79,6 +81,7 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
     let bytes = serde_json::to_vec(&("hirsel.deploy.desired.v1", &rows))
         .expect("catalog values encode as JSON");
     Ok(DesiredPlan {
+        is_stack,
         rows,
         digest: Sha256::digest(&bytes).into(),
         canonical: bytes,

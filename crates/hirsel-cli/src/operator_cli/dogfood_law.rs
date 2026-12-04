@@ -59,7 +59,7 @@ fn write_offline_manifest(root: &std::path::Path, recipe: &str) -> String {
     )"#;
     let stack = format!(
         r#"pkg_v1.Stack(members: [("app", StackMember(
-        role: Root, recipe: "{recipe}", trusted: Some(true), package: {package},
+        role: Root, recipe: Some("{recipe}"), trusted: Some(true), package: {package},
     ))])"#
     );
     std::fs::write(root.join("stack.hcfg"), &stack).unwrap();
@@ -313,14 +313,15 @@ fn deploy_already_at_single_and_mixed_stack() {
     .unwrap();
 
     let stack_manifest = root.join("stack.hcfg");
-    fs::write(
-        &stack_manifest,
-        format!(
-            r#"pkg_v1.Stack(
+    let open = r#"Open(param: "apps", template: Some("app-policy"), templates: 8, children: 4, retire: Keep)"#;
+    let fixed = r#"Class(param: "apps", template: Some("app-policy"), children: 4, retire: Keep)"#;
+    let package_root = "be".repeat(32);
+    let stack_source = format!(
+        r#"pkg_v1.Stack(
     members: [
         ("cenote-hub", StackMember(
             role: Root,
-            recipe: "{hub_hex}",
+            recipe: Some("{hub_hex}"),
             trusted: Some(true),
             package: Package(
                 name: "local/cenote-hub",
@@ -330,12 +331,12 @@ fn deploy_already_at_single_and_mixed_stack() {
                 sources: [],
                 dependencies: [],
                 program: Some(Program(grants: Some([Clock]))),
-                deploy: Some(Deploy(places: [])),
+                deploy: Some(Deploy(places: [{open}])),
             ),
         )),
         ("cenote-integrations", StackMember(
             role: Root,
-            recipe: "{int_hex}",
+            recipe: Some("{int_hex}"),
             trusted: Some(true),
             package: Package(
                 name: "local/cenote-integrations",
@@ -348,11 +349,77 @@ fn deploy_already_at_single_and_mixed_stack() {
                 deploy: Some(Deploy(places: [])),
             ),
         )),
+        ("app-policy", StackMember(
+            role: Template,
+            package: Package(
+                name: "local/app-policy",
+                version: "1.0.0",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [],
+                dependencies: [("lib", Published(package: "local/lib", major: 1,
+                    root: "sha256:{package_root}", locator: Store, authority: []))],
+                program: Some(Program(grants: Some([Clock, Random, Tasks]))),
+                deploy: Some(Deploy(places: [])),
+            ),
+        )),
     ],
 )"#
+    );
+    fs::write(&stack_manifest, &stack_source).unwrap();
+    let plan = |path: &std::path::Path| {
+        offline_deploy(&[
+            path.to_str().unwrap(),
+            "--code-store",
+            code_dir.to_str().unwrap(),
+        ])
+    };
+    let planned = plan(&stack_manifest).unwrap().result;
+    let hub = &planned["roots"][0];
+    assert_eq!(hub["recipe"], hub_hex);
+    assert_eq!(hub["recipe_resolved"], true);
+    assert_eq!(
+        hub["create"]["places"][0]["open"]["package_roots"],
+        serde_json::json!([package_root])
+    );
+    assert_eq!(
+        hub["create"]["places"][0]["template"],
+        serde_json::Value::Null
+    );
+
+    let invalid_root_manifest = root.join("invalid-root.hcfg");
+    fs::write(
+        &invalid_root_manifest,
+        stack_source.replace(&package_root, &"zz".repeat(32)),
+    )
+    .unwrap();
+    let refusal = plan(&invalid_root_manifest).err().unwrap();
+    assert_eq!(refusal.field, Some("manifest"));
+    assert!(refusal.to_string().contains("invalid pinned package root"));
+
+    let fixed_manifest = root.join("fixed.hcfg");
+    let fixed_source = stack_source.replace(open, fixed);
+    fs::write(&fixed_manifest, &fixed_source).unwrap();
+    let refusal = plan(&fixed_manifest).err().unwrap();
+    assert_eq!(refusal.field, Some("manifest"));
+    assert!(
+        refusal
+            .to_string()
+            .contains("app-policy requires an attested recipe")
+    );
+
+    let missing_digest = "ef".repeat(32);
+    fs::write(
+        &fixed_manifest,
+        fixed_source.replace(
+            "role: Template,",
+            &format!(r#"role: Template, recipe: Some("{missing_digest}"),"#),
         ),
     )
     .unwrap();
+    let refusal = plan(&fixed_manifest).err().unwrap();
+    assert_eq!(refusal.field, Some("template"));
+    assert!(refusal.to_string().contains("Places `apps`"));
 
     let sock_path = state.join("operator.sock");
     let listener = UnixListener::bind(&sock_path).unwrap();
@@ -458,30 +525,54 @@ fn deploy_already_at_single_and_mixed_stack() {
             panic!("expected StackSave, got {req:?}");
         };
         let rev_hash = vec![0x55; 32];
-        let receipts: Vec<StackReceipt> = plan
-            .roots
-            .iter()
-            .map(|r| {
-                let Ask::Begin(id, subject, ..) = Ask::decode(&r.begin).unwrap() else {
-                    panic!("expected Begin root");
-                };
-                StackReceipt {
-                    name: subject.name,
-                    request: id,
-                    intent_digest: r.intent_digest.clone(),
-                    held_digest: None,
-                    approved_digest: None,
-                    phase: None,
-                    predecessor: None,
-                    candidate: None,
-                    selected: None,
-                    readiness: StackReadiness::StackReady,
-                    blocked: vec![],
-                    job: None,
-                    dispatch_failure: None,
-                }
-            })
-            .collect();
+        let receipts: Vec<StackReceipt> =
+            plan.roots
+                .iter()
+                .map(|r| {
+                    let Ask::Begin(
+                        id,
+                        subject,
+                        BeginInput::Attested(recipe, _),
+                        _,
+                        _,
+                        registration,
+                        _,
+                    ) = Ask::decode(&r.begin).unwrap()
+                    else {
+                        panic!("expected an attested root");
+                    };
+                    if subject.name == "cenote-hub" {
+                        assert_eq!(recipe, hub_hash_bytes);
+                        let [class] = registration.classes.as_slice() else {
+                            panic!("expected one class on the Hub");
+                        };
+                        assert_eq!(class.param, "apps");
+                        assert_eq!(
+                            class.template,
+                            ClassTemplate::Open(OpenLine {
+                                package_roots: vec![[0xbe; 32]],
+                                templates: 8,
+                                kinds: vec![OpenKind::Clock, OpenKind::Random, OpenKind::Tasks],
+                            })
+                        );
+                    }
+                    StackReceipt {
+                        name: subject.name,
+                        request: id,
+                        intent_digest: r.intent_digest.clone(),
+                        held_digest: None,
+                        approved_digest: None,
+                        phase: None,
+                        predecessor: None,
+                        candidate: None,
+                        selected: None,
+                        readiness: StackReadiness::StackReady,
+                        blocked: vec![],
+                        job: None,
+                        dispatch_failure: None,
+                    }
+                })
+                .collect();
         write_ans(&mut s, Answer::StackSaved(rev_hash.clone()));
         drop(s);
 
