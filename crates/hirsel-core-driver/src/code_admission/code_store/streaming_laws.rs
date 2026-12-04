@@ -223,6 +223,62 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
     );
 }
 
+/// A pack chunk ends after a member that member alone selects, so an edit of
+/// one member's annex re-encodes exactly the chunk holding it and every other
+/// chunk keeps its exact object. A resident publisher republishes those
+/// chunks without encoding them (one encode on the second publication), and
+/// its packs and assignment equal a non-resident publisher's. Oracle: the
+/// member-local cut rule, and a fresh publisher's output for the same items.
+#[test]
+fn an_edited_member_reencodes_only_its_pack_chunk() {
+    use crate::code_admission::packed::{PackItem, pack_bodies};
+    let items = |edited: usize| -> Vec<PackItem> {
+        (0..64)
+            .map(|i| {
+                let src = format!(
+                    "core v1\nsig g0 = () -> ()\ninst n0 = app@1/main/f{i} [] []\nfn f0 = n0 g0 {{\nb0:\n  return\n}}\n"
+                );
+                let module = hirsel_core_ir::text::parse(&src).unwrap();
+                let sources = hirsel_core_ir::source::SourceMap::default();
+                let (encoded, _) = hirsel_core_ir::normal::encode_with_annex(
+                    &module,
+                    FuncId(0),
+                    &sources.positions(),
+                );
+                // Equal lengths keep the edited member's own cut decision.
+                let annex = vec![u8::from(i == edited); 48 << 10];
+                let body = ObjectRef {
+                    hash: ObjectKind::Body.hash(&encoded.bytes),
+                    len: encoded.bytes.len() as u64,
+                };
+                let annex_ref = ObjectRef {
+                    hash: ObjectKind::Annex.hash(&annex),
+                    len: annex.len() as u64,
+                };
+                (body, annex_ref, Arc::from(encoded.bytes), annex)
+            })
+            .collect()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CodeStore::new(dir.path());
+    let (before, _) = pack_bodies(&store, items(usize::MAX)).unwrap();
+    assert!(before.len() >= 4, "{} chunks", before.len());
+    let (after, assignment) = pack_bodies(&store, items(7)).unwrap();
+    let kept = after.iter().filter(|pack| before.contains(pack)).count();
+    assert_eq!((after.len(), kept), (before.len(), before.len() - 1));
+
+    let resident_dir = tempfile::tempdir().unwrap();
+    let resident = CodeStore::new(resident_dir.path());
+    let (warm, warm_assignment, encoded) = crate::working_sets::retain_for_dev(|| {
+        pack_bodies(&resident, items(usize::MAX)).unwrap();
+        crate::meter::trace::begin();
+        let (packs, assignment) = pack_bodies(&resident, items(7)).unwrap();
+        let encoded = crate::meter::trace::work("recipe packs encoded");
+        (packs, assignment, encoded)
+    });
+    assert_eq!((warm, warm_assignment, encoded), (after, assignment, 1));
+}
+
 #[test]
 fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusals() {
     use hirsel_core_ir::address::{Group, Member};
@@ -315,7 +371,7 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         prev_addr = Some(Group::member_address(inline.hash, 0));
         recipe.inline_groups.push(inline);
         recipe.bodies.push(BodyRef::loose(body_ref, annex_ref));
-        to_pack.push((body_hash, encoded.bytes.into(), annex_bytes));
+        to_pack.push((body_ref, annex_ref, encoded.bytes.into(), annex_bytes));
     }
     recipe.exports[0].address = prev_addr.unwrap();
     recipe.inline_groups.sort_by_key(|g| g.hash);
@@ -415,12 +471,12 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
 
     // Adversarial refusal 2: pack contains an extra body not listed in recipe.bodies.
     let mut extra_builder = PackedClosureBuilder::default();
-    for (hash, body, annex) in &to_pack {
-        extra_builder.add_body(*hash, body, annex).unwrap();
+    for (body_ref, _, body, annex) in &to_pack {
+        extra_builder.add_body(body_ref.hash, body, annex).unwrap();
     }
     let extra_hash = ContentHash([0xee; 32]);
     extra_builder
-        .add_body(extra_hash, &to_pack[0].1, &to_pack[0].2)
+        .add_body(extra_hash, &to_pack[0].2, &to_pack[0].3)
         .unwrap();
     let extra_frame =
         crate::code_admission::packed::compress_pack(&extra_builder.encode()).unwrap();

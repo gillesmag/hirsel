@@ -51,7 +51,7 @@ pub(super) fn verify_chunk(
     let available = available / 2;
     let threads = jobs
         .min(members.len())
-        .min(available / (hirsel_guard::JOB_STACK + PACK_CHUNK_RAW_TARGET));
+        .min(available / (hirsel_guard::JOB_STACK + PACK_CHUNK_RAW_CAP));
     if threads < 2 {
         return Ok(false);
     }

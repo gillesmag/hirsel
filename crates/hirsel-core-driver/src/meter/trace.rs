@@ -91,6 +91,9 @@ struct Trace {
     /// Add this to an event's offset to compare timestamps across processes.
     start_ns: u64,
     events: Vec<Event>,
+    /// Work counts the request recorded, such as objects reused or encoded.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    work: std::collections::BTreeMap<&'static str, u64>,
 }
 
 #[derive(Serialize)]
@@ -118,6 +121,7 @@ pub fn begin() {
         request: NEXT.fetch_add(1, Ordering::Relaxed),
         start_ns,
         events: Vec::new(),
+        work: std::collections::BTreeMap::new(),
     };
     ACTIVE.with_borrow_mut(|active| *active = Some(trace));
     mark("request accepted");
@@ -147,6 +151,27 @@ fn record(phase: &'static str, boundary: Boundary) -> bool {
             false
         }
     })
+}
+
+/// Add `n` to the active request's `work` count `name`.
+pub(crate) fn count(name: &'static str, n: u64) {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(trace) = active {
+            *trace.work.entry(name).or_default() += n;
+        }
+    });
+}
+
+/// The active request's `work` count `name`.
+#[cfg(test)]
+pub(crate) fn work(name: &str) -> u64 {
+    ACTIVE
+        .with_borrow(|active| {
+            active
+                .as_ref()
+                .and_then(|trace| trace.work.get(name).copied())
+        })
+        .unwrap_or(0)
 }
 
 pub fn mark(phase: &'static str) {

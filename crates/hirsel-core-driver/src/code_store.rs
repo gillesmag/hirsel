@@ -426,6 +426,33 @@ impl CodeStore {
         self.put_addressed_with(kind, hash, bytes, || Arc::clone(bytes))
     }
 
+    /// Publish `object` again without its bytes, as `put` of the same bytes
+    /// would: a durable store refreshes the object it finds present and
+    /// answers true. Absent, or in a cache store, it answers false and the
+    /// caller puts the bytes.
+    pub(crate) fn republish(&self, kind: ObjectKind, object: ObjectRef) -> io::Result<bool> {
+        if self.packs.is_some() {
+            return Ok(false);
+        }
+        let path = self.path(kind, object.hash);
+        let parent = path.parent().expect("objects have a kind directory");
+        // Collection checks age and unlinks under the exclusive side of this lock.
+        let fence = match File::open(parent) {
+            Ok(fence) => fence,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        fence.lock_shared()?;
+        match File::open(&path) {
+            Ok(file) => {
+                file.set_modified(std::time::SystemTime::now())?;
+                Ok(true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     fn put_addressed_with(
         &self,
         kind: ObjectKind,

@@ -553,6 +553,11 @@ pub(crate) static PUBLISHED_ANNEXES: Memo<
     ),
 > = Memo::for_dev();
 
+/// Release pack chunks a resident compiler encoded, keyed by the digest of
+/// their members' body and annex references.
+pub(crate) static PUBLISHED_PACKS: Memo<ContentHash, hirsel_core_ir::release_recipe::ObjectRef> =
+    Memo::for_dev();
+
 /// Address plans for entries of a local build.
 pub(crate) static RECIPE_GROUPS: WorkingMemo<
     ContentHash,
@@ -670,6 +675,7 @@ fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     RECIPE_REACH.0.release(drop);
     RECIPE_GROUPS.0.release(drop);
     PUBLISHED_ANNEXES.release(drop);
+    PUBLISHED_PACKS.release(drop);
     REFERENCED.release(drop);
     CONSTANTS.release(drop);
     OBJECT_RECORDS.release(drop);

@@ -498,7 +498,7 @@ impl CheckProduct {
                     store.put(ObjectKind::Annex, &annex_bytes)?;
                 }
             } else {
-                to_pack.push((hash, body_bytes, annex_bytes));
+                to_pack.push((pair.body, pair.annex, body_bytes, annex_bytes));
             }
         }
         let (packs, body_to_pack) = crate::code_admission::packed::pack_bodies(store, to_pack)?;
