@@ -182,6 +182,20 @@ def copy_input(source, destination):
 
 LAW_SOURCE = ("core/core", "core/std", "core/programs", "core/tools",
               "tools/lib", "tools/perf_board", "tools/perf-check-worker", "tools/toolchain-dist/hcfg.py")
+SDK_CLIENT_TREES = ("crates/hirsel-sdk/client", "sdk/client")
+
+
+def source_trees(paths, repository, sha, deadline):
+    """Keep the SDK at the location used by the source being archived."""
+    requested = set(paths).intersection(SDK_CLIENT_TREES)
+    if len(requested) != 1:
+        return paths
+    sdk, = requested
+    tracked = command(["git", "ls-tree", "--name-only", sha, "--", *SDK_CLIENT_TREES],
+                      deadline, cwd=repository).stdout.splitlines()
+    if sdk in tracked or len(tracked) != 1:
+        return paths
+    return [tracked[0] if path == sdk else path for path in paths]
 
 
 def stage_law_source(request, repository, work, kit, deadline):
@@ -216,7 +230,8 @@ def prepare_kit(request, repository, work, deadline=None):
         elif "tree" in entry:
             archive = work / "source.tar"
             try:
-                command(["git", "archive", "--output", archive, request["sha"], *entry["tree"]],
+                paths = source_trees(entry["tree"], repository, request["sha"], deadline)
+                command(["git", "archive", "--output", archive, request["sha"], *paths],
                         deadline, cwd=repository)
                 with tarfile.open(archive) as tracked:
                     tracked.extractall(kit / destination, filter="data")

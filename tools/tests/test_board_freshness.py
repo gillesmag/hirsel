@@ -24,7 +24,7 @@ class PerfScheduleLaw(unittest.TestCase):
         import time
         from perf_board.deployment import LANGUAGE_SOURCE
         from perf_canary_runner import Deadline
-        from perf_schedule_worker import LAW_SOURCE, prepare_kit
+        from perf_schedule_worker import LAW_SOURCE, SDK_CLIENT_TREES, prepare_kit
 
         if git := os.environ.get("HIRSEL_PERF_TEST_GIT"):
             path = os.pathsep.join((str(Path(git).resolve() / "bin"), os.environ.get("PATH", os.defpath)))
@@ -47,17 +47,30 @@ class PerfScheduleLaw(unittest.TestCase):
             subprocess.run(["git", "init", "--quiet", "--template="], cwd=repository, check=True)
             subprocess.run(["git", "add", "."], cwd=repository, check=True)
             tree = subprocess.check_output(["git", "write-tree"], cwd=repository, text=True).strip()
+            sdk, old_sdk = SDK_CLIENT_TREES
+            (repository / old_sdk).parent.mkdir()
+            (repository / sdk).rename(repository / old_sdk)
+            subprocess.run(["git", "add", "-A"], cwd=repository, check=True)
+            old_tree = subprocess.check_output(["git", "write-tree"], cwd=repository, text=True).strip()
             toolchain = root / "toolchain"
             toolchain.mkdir()
             (toolchain / "hirsel").touch()
             artifacts = {"//:hirsel-toolchain": {"path": str(toolchain), "sha256": "fixture", "checkout": ""}}
-            for pool, source in (("boat-law", "law-source"), ("boat", "source")):
-                with self.subTest(pool=pool):
-                    work = root / pool
+            for pool, source, pin, paths, sdk_path in (
+                ("boat-law", "law-source", tree, LANGUAGE_SOURCE, None),
+                ("boat", "source", tree, LANGUAGE_SOURCE, sdk),
+                ("boat", "source", old_tree, LANGUAGE_SOURCE, old_sdk),
+                ("kiln-fixture.example", "source", tree,
+                 [old_sdk if entry == sdk else entry for entry in LANGUAGE_SOURCE], sdk),
+            ):
+                with self.subTest(pool=pool, pin=pin):
+                    work = root / f"{pool}-{pin}"
                     work.mkdir()
-                    request = {"pool": pool, "sha": tree, "id": pool, "artifacts": artifacts,
-                               "kit": [{"tree": LANGUAGE_SOURCE, "destination": "source"}]}
+                    request = {"pool": pool, "sha": pin, "id": pool, "artifacts": artifacts,
+                               "kit": [{"tree": paths, "destination": "source"}]}
                     kit = prepare_kit(request, repository, work, Deadline(time.monotonic, time.monotonic() + 10))
+                    if sdk_path:
+                        self.assertTrue((kit / source / sdk_path / "fixture").is_file())
                     subprocess.run(
                         ["python3", "-I", "-c",
                          "import sys; sys.path.insert(0, sys.argv[1]); "
