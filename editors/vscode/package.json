@@ -133,7 +133,7 @@
   },
   "overrides": {
     "@vscode/vsce": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     }
   },
   "devDependencies": {
@@ -143,6 +143,7 @@
     "@vscode/test-electron": "2.5.2",
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
+    "ovsx": "1.4.0",
     "tree-sitter-cli": "0.25.10",
     "typescript": "5.9.3",
     "vscode-languageclient": "9.0.1",

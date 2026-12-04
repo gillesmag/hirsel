@@ -12,13 +12,16 @@ assert.ok(!real || driver, "Set HIRSEL_TEST_DRIVER to the real hirsel binary");
 const scratch = await mkdtemp(join(tmpdir(), "hirsel-vscode-"));
 const logs = join(scratch, "user/logs");
 try {
-  const packaged = join(scratch, "package");
-  await mkdir(packaged);
-  const files = ["dist", "package.json", "language-configuration.json", "README.md", "LICENSE"];
-  for (const file of files) {
-    await cp(join(adapter, file), join(packaged, file), { recursive: true });
+  const installed = process.env.HIRSEL_TEST_EXTENSION;
+  const packaged = installed ? resolve(installed) : join(scratch, "package");
+  if (!installed) {
+    await mkdir(packaged);
+    const files = ["dist", "package.json", "language-configuration.json", "README.md", "LICENSE"];
+    for (const file of files) {
+      await cp(join(adapter, file), join(packaged, file), { recursive: true });
+    }
+    assert.deepEqual((await readdir(packaged)).sort(), files.sort());
   }
-  assert.deepEqual((await readdir(packaged)).sort(), files.sort());
   const bin = join(scratch, "bin");
   await mkdir(bin);
   const executable = join(bin, "hirsel");

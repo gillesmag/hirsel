@@ -99,6 +99,11 @@ From the package directory, run `hirsel publish --json`. Use `--dry-run` to prin
 the plan before signing. See the [CLI contract](docs/spec/cli.md#agent-contract)
 for scope enrollment, recovery files, and the verified release receipt.
 
+## Editor setup
+
+The editor starts `hirsel lsp` over standard input and output. See the [editor setup guide](docs/EDITORS.md)
+to install Hirsel support in VS Code, Cursor, Neovim, or Zed.
+
 ## What's included
 
 - **[std](core/std/API-INDEX.md)** — files, HTTP, JSON, codecs, crypto, simulation, and property testing.

@@ -8,3 +8,10 @@ crates/*/tests/*/modules.rs merge=hirsel
 
 # Preserve Arm's distributed license text and its original line endings.
 tools/toolchain-dist/licenses/arm-gnu-14.3.rel1/license.txt -text -whitespace
+
+*.hirsel text eol=lf linguist-detectable=true
+*.hcfg text eol=lf
+hirsel.lock text eol=lf linguist-generated=true
+editors/tree-sitter-hirsel/**/src/parser.c linguist-generated=true
+editors/tree-sitter-hirsel/**/src/grammar.json linguist-generated=true
+editors/tree-sitter-hirsel/**/src/node-types.json linguist-generated=true

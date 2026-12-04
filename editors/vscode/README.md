@@ -27,6 +27,19 @@ test. Run `HIRSEL_TEST_DRIVER=/path/to/hirsel npm run test:bundle` to exercise t
 bundle and real server together in stock VS Code from a directory without
 `node_modules`. On headless Linux, run the editor tests under `xvfb-run`.
 
+## Releases
+
+From a clean checkout of origin/main, run
+`tools/ci-dispatch editor-release.yml main` to build a VSIX in CI and download
+it from the run's artifacts. This dispatch needs no publishing credentials.
+
+For a release, set the extension version in `package.json` and
+`package-lock.json`. Set the `VSCE_PAT` and `OVSX_PAT` Actions secrets for the
+`hirsel` publisher and namespace, respectively. After landing the version,
+run `tools/ci-dispatch editor-release.yml editor-vVERSION --push-tag` from
+the repository root. The VS Code Marketplace, Open VSX and the editor's
+GitHub Release each receive the VSIX built by the package job.
+
 ## Format on save
 
 Add this to your VS Code settings.

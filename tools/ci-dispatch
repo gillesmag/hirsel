@@ -5,6 +5,7 @@
     tools/ci-dispatch release.yml vX.Y.Z --push-tag [--dry-run]
     tools/ci-dispatch release.yml vX.Y.Z-pre --push-tag [--dry-run]
     tools/ci-dispatch release-macos.yml vX.Y.Z[-pre] [--dry-run]
+    tools/ci-dispatch editor-release.yml editor-vX.Y.Z --push-tag [--dry-run]
     tools/ci-dispatch release-macos.yml REF -f candidate_tag=TAG -f candidate_commit=SHA
 
 A prerelease tag does not start a hosted build. Run `tools/toolchain-dist/cut-linux-pre`
@@ -13,7 +14,9 @@ from this same checkout on the signing host after the dispatcher creates the tag
 Run it from a checkout whose HEAD is the commit the run will build (REF's commit
 on origin, or for --push-tag the head of origin's release/X.Y.Z) with no tracked
 changes. An existing release tag must be reachable from origin's main or its
-release branch. It refuses unless, in this order:
+release branch. An editor tag must match the extension version on origin/main.
+
+Dispatch requires these gates in order:
 
 1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
 2. no run of WORKFLOW for REF is queued or in progress;
@@ -27,6 +30,7 @@ tag. `--dry-run` runs every gate and stops before dispatching.
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -34,9 +38,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
 from check_workflows import check as check_workflows  # noqa: E402
-from release_version import RELEASE_TAG, check_release_tag  # noqa: E402
+from release_version import CORE, RELEASE_TAG, check_release_tag  # noqa: E402
 
 PROBED = {'release.yml', 'nightly.yml'}
+EDITOR_WORKFLOW = 'editor-release.yml'
+EDITOR_TAG = re.compile(rf'editor-v{CORE}')
 IN_FLIGHT = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
 
 
@@ -103,8 +109,8 @@ def main(argv):
     if not (ROOT / '.github/workflows' / workflow).is_file():
         return refuse(f'.github/workflows/{workflow} does not exist')
     head = git('rev-parse', 'HEAD')
-    if args.push_tag and workflow != 'release.yml':
-        return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
+    if args.push_tag and workflow not in ('release.yml', EDITOR_WORKFLOW):
+        return refuse('--push-tag takes release.yml or editor-release.yml')
     branch, tag = remote_refs(args.ref)
     release_branch = None
     version = RELEASE_TAG.fullmatch(args.ref)
@@ -127,7 +133,12 @@ def main(argv):
             return refuse('release-macos.yml requires an existing tag or an exact candidate')
     if workflow == 'release.yml' and prerelease and not args.push_tag:
         return refuse('run tools/toolchain-dist/cut-linux-pre on the signing host for a prerelease')
-    if args.push_tag or (tag and workflow == 'release.yml'):
+    if args.push_tag and workflow == EDITOR_WORKFLOW:
+        version = json.loads((ROOT / 'editors/vscode/package.json').read_text())['version']
+        if not EDITOR_TAG.fullmatch(args.ref) or args.ref != f'editor-v{version}':
+            return refuse(f'editor tag must match editors/vscode/package.json (editor-v{version})')
+        release_branch = 'main'
+    elif args.push_tag or (tag and workflow == 'release.yml'):
         try:
             release_branch = f'release/{check_release_tag(args.ref)}'
         except (OSError, ValueError) as error:
