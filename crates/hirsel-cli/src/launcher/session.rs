@@ -127,6 +127,7 @@ pub(crate) enum HostCommand {
     /// Acknowledgement sent only on the private certs child stream.
     StoreAcceptedFront,
     Rows(Vec<u8>),
+    ArchivePolicy(crate::operator::ArchivePolicyDecisionProof),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,6 +185,7 @@ pub(crate) enum HostReply {
     Flight(super::flight::Sample),
     Cutover(Vec<u8>, CutoverAnswer),
     Drained,
+    ArchivePolicy(Result<crate::operator::ArchivePolicyReceipt, String>),
 }
 
 pub(crate) use super::places::InstallRefusal;

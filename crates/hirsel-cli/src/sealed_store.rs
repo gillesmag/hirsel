@@ -263,6 +263,36 @@ impl Vault {
             &read(&path)?,
         )
     }
+    pub(crate) fn catalog_inspector(&self) -> io::Result<Option<PrivateBytes>> {
+        let name = hirsel_core_net::secret_rights::ArchiveRole::Inspect.name();
+        let path = self.path(name)?;
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let value: Value = read(&path)?;
+        let host = self.host()?;
+        let root = host.open(self.config.as_deref())?;
+        let material = Self::open_value(&root, name, &value)?;
+        let inspector = crate::operator_cli::bucket_access_key(&material)?;
+        let seat = self.resolve(FLEET_WORKER)?;
+        if inspector == crate::operator_cli::bucket_access_key(&seat)? {
+            return Err(refused());
+        }
+        for role in hirsel_core_net::secret_rights::ArchiveRole::ALL {
+            if role == hirsel_core_net::secret_rights::ArchiveRole::Inspect {
+                continue;
+            }
+            let role_path = self.path(role.name())?;
+            if role_path.try_exists()? {
+                let other = Self::open_value(&root, role.name(), &read(&role_path)?)?;
+                if inspector == crate::operator_cli::bucket_access_key(&other)? {
+                    return Err(refused());
+                }
+            }
+        }
+        Ok(Some(material))
+    }
+
     pub(crate) fn archive_grant(
         &self,
         role: hirsel_core_net::secret_rights::ArchiveRole,

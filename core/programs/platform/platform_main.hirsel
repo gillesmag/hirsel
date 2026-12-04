@@ -355,6 +355,16 @@ pub fn read_pin(d: Dir, c: Clock, out: Stdout, argv: Args) -> Result[(), Exit] w
     }
 }
 
+fn attach_archive_inspector(mut h: platform.Host, clock: Clock) {
+    let Some((network, credential, take raw)) = runner.fleet_archive_inspection_rights() else {
+        return
+    }
+    let codec: std.codec.Codec[operator.ArchiveInspectionScope] = std.codec.of()
+    if let Ok(take scope) = std.codec.decode(codec, raw) {
+        platform.attach_archive_inspector(mut h, clock, network, credential, take scope)
+    }
+}
+
 pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Result[(),
     Exit] waits {
     let Some(root) = args.get(argv, 0u64) else {
@@ -471,6 +481,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let mut journal_connected: Option[u64] = None
     let mut journal_active: Option[Task[()]] = None
     let mut h = take h0
+    attach_archive_inspector(mut h, c)
     if streamed {
         platform.enable_fleet_journal(mut h)
     }

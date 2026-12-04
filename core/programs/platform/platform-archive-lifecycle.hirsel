@@ -1,0 +1,88 @@
+type ArchiveInspector: send {
+    clock: Clock,
+    network: Net,
+    credential: Cred,
+    scope: operator.ArchiveInspectionScope
+}
+
+// Installed platform_main imports these rights from the founder launch descriptor.
+pkg fn attach_archive_inspector(mut h: Host, clock: Clock, network: Net, credential: Cred,
+    take scope: operator.ArchiveInspectionScope) {
+    h.archive_inspector = Some(ArchiveInspector(clock, network, credential, scope: take scope))
+}
+
+// The current attachment epoch and archive selection must come from the Fleet decision.
+// The private launcher profile proves which founder attachment supplied the inspection role.
+fn verify_archive_open(h: Host, spec: operator.Registration, group: GroupRow, active_epoch: u64,
+    take selected: store.ArchiveOpen) -> Result[store.ArchiveOpen, operator.Class] waits {
+    let Some(inspector) = view h.archive_inspector else {
+        return Error(LifecycleUnknownClass)
+    }
+    let Some(enrollment) = view h.node.enrolled else {
+        return Error(LifecycleUnknownClass)
+    }
+    let Some(coordinates) = fleet_bucket(h) else {
+        return Error(BucketRequiredClass)
+    }
+    let Ok(reader) = store.reader(h.db, 0u64) else {
+        return Error(StoreClass)
+    }
+    let Ok(Some(attachment)) = store.get(reader, store.snapshot(h.db), h.t.bucket_attachment,
+        0u64) else {
+        return Error(LifecycleUnknownClass)
+    }
+    {
+        let binding = view selected.binding
+        if let (None, Existing(_)) = (group.store_id, binding.target) {
+            return Error(ConflictClass)
+        }
+        let sink = view binding.sink
+        if enrollment.node != 1u64 || coordinates != inspector.scope.coordinates || attachment !=
+            inspector.scope.attachment || list.len(attachment) != 16u64 || binding.fleet !=
+            enrollment.seed.fleet_key || binding.attachment_epoch != active_epoch ||
+            sink.endpoint != coordinates.endpoint || sink.aws_region != coordinates.aws_region ||
+            sink.bucket != coordinates.name || !string.starts_with(sink.prefix,
+            coordinates.prefix) || selected.policy.pitr_days != spec.pitr_days ||
+            !store.valid_archive_open(selected, group.incarnation, group.store_id) {
+            return Error(ConflictClass)
+        }
+        let clock = inspector.clock
+        let started = host.mono_ns(clock)
+        let budget = order.min(selected.op_ms, h.policy.admission_ms)
+        let due = std.clock.deadline_after_ms(started, budget)
+        if due == 18446744073709551615u64 || due == started {
+            return Error(LifecycleUnknownClass)
+        }
+        let Ok(take credentials) = std.cred.credentials(inspector.credential, At(clock, due)) else {
+            return Error(LifecycleDeniedClass)
+        }
+        inspect_archive_lifecycle(inspector.network, clock, sink,
+            clone(inspector.scope.expected_owner), take credentials, started, due)?
+    }
+    Ok(take selected)
+}
+
+fn inspect_archive_lifecycle(network: Net, clock: Clock, sink: store.ArchiveSink,
+    take owner: String, take credentials: std.cred.Credentials, started: u64, due: u64) -> Result[
+    (), operator.Class] waits {
+    let bucket = s3.Bucket(endpoint: clone(sink.endpoint), aws_region: clone(sink.aws_region),
+        bucket: clone(sink.bucket), prefix: clone(sink.prefix), style: Path)
+    let Ok(take opened) = s3.open_lifecycle_reader(network, clock, take bucket, take credentials,
+        take owner) else {
+        return Error(LifecycleUnknownClass)
+    }
+    let mut lifecycle = take opened
+    match s3.inspect_lifecycle(mut lifecycle, sink.prefix, due) {
+        VerifiedNoMatch(evidence) => {
+            let issuing = host.mono_ns(clock)
+            if started <= evidence.observed_ns && evidence.observed_ns <= issuing && issuing < due {
+                Ok(())
+            } else {
+                Error(LifecycleUnknownClass)
+            }
+        },
+        Matching(_, _) => Error(LifecycleMatchClass),
+        Unknown(_) => Error(LifecycleUnknownClass),
+        Denied => Error(LifecycleDeniedClass),
+    }
+}

@@ -594,6 +594,13 @@ pub fn worker_bucket_message(grant: WorkerBucket) -> Bytes {
     take body
 }
 
+// Read only from the founder launcher's private descriptor.
+pub type ArchiveInspectionScope: codec + send {
+    attachment: Bytes,
+    coordinates: BucketCoordinates,
+    expected_owner: String
+}
+
 // The public seed carried in a join token and pinned at enrollment
 // (fleet.md FLT-10): the controller's roster row as fleet@1 encodes it, the Fleet's 32-byte
 // Ed25519 assignment public key, and the bucket coordinates the controller runs with. A
@@ -845,6 +852,8 @@ pub type Class: codec + send =
     | RegistrationMismatchClass
     | BucketRequiredClass
     | LifecycleUnknownClass
+    | LifecycleMatchClass
+    | LifecycleDeniedClass
 
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
 // every fact after prepare. A class stage holds a deploy whose group document changes, adds

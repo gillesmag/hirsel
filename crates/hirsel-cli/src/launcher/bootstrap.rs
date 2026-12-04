@@ -14,10 +14,13 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::ready::{Readiness, Watch};
+use super::ready::{Readiness, WRITE, Watch};
+use super::secret_rights::SecretDelivery;
+use super::session::Wire;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_core_net::ready::Event;
+use hirsel_core_net::secret_rights::{self, ARCHIVE_INSPECTION_SCOPE, ArchiveRole, SecretRight};
 
 /// The descriptor the host receives the operator listener on.
 pub(super) const OPERATOR_FD: i32 = 3;
@@ -112,6 +115,7 @@ struct Running {
     watch: Watch,
     since: Instant,
     _telemetry: Option<Lease>,
+    inspection: Option<SecretDelivery>,
 }
 
 /// The bootstrap child and its operator listener.
@@ -187,6 +191,7 @@ impl Bootstrap {
         let parent = unsafe { libc::getpid() };
         command.env(OPERATOR_ENV, format!("{parent}:{OPERATOR_FD}:{}", self.uid));
         spawn::clear_activation(&mut command);
+        command.env_remove(secret_rights::SECRET_RIGHTS_ENV);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Catalog::Stdin),
@@ -205,6 +210,32 @@ impl Bootstrap {
             &mut command,
             &mut slots,
         )?;
+        let inspection = match self.inspection_rights() {
+            Ok(Some((rights, resolver))) => {
+                if resolver.needed() {
+                    let channel = resolver.start(&mut command, None)?;
+                    slots.push((above_launch_slots(channel.as_raw_fd())?, Catalog::Resolver));
+                }
+                let mut delivery = SecretDelivery::prepare(
+                    poll,
+                    &mut command,
+                    &mut slots,
+                    Catalog::Secrets,
+                    &rights,
+                )?;
+                if delivery.send()? {
+                    None
+                } else {
+                    delivery.watch.set(WRITE)?;
+                    Some(delivery)
+                }
+            }
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!("hirsel launcher: archive lifecycle inspection unavailable: {error}");
+                None
+            }
+        };
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         let watch = match poll.watch_exit(&process) {
             Ok(watch) => watch,
@@ -219,8 +250,37 @@ impl Bootstrap {
             watch,
             since: Instant::now(),
             _telemetry: lease,
+            inspection,
         });
         Ok(())
+    }
+
+    fn inspection_rights(
+        &self,
+    ) -> io::Result<Option<(Vec<SecretRight>, hirsel_launch::resolver::Ceiling)>> {
+        let Some(scope) = crate::operator_cli::fleet_bucket::inspection_scope(&self.cwd)
+            .map_err(|_| io::Error::other("invalid founder Bucket profile"))?
+        else {
+            return Ok(None);
+        };
+        let Some(material) = crate::sealed_store::Vault::at(&self.cwd).catalog_inspector()? else {
+            return Ok(None);
+        };
+        let mut resolver = hirsel_launch::resolver::Ceiling::default();
+        let role = ArchiveRole::Inspect;
+        let mut rights = super::seat::bucket_records(
+            role.set(),
+            role.name(),
+            material,
+            &scope.coordinates.endpoint,
+            &mut resolver,
+        )?;
+        rights.push(SecretRight {
+            label: secret_rights::label(role.set(), ARCHIVE_INSPECTION_SCOPE),
+            policy: "codec".into(),
+            material: scope.encode().into(),
+        });
+        Ok(Some((rights, resolver)))
     }
 
     /// One launcher turn: reap an ended host and schedule it, and start one that is due.
@@ -239,6 +299,13 @@ impl Bootstrap {
                     self.stopped = Some(code);
                 }
             }
+        }
+        if let Some(running) = &mut self.running
+            && let Some(delivery) = &mut running.inspection
+            && delivery.watch.fired(events)
+            && delivery.send()?
+        {
+            running.inspection = None;
         }
         if self.running.is_none()
             && self.stopped.is_none()

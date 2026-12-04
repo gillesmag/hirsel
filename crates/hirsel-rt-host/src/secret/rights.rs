@@ -32,7 +32,8 @@ pub(crate) type Receive =
 pub struct SeatRights {
     open: Vec<u8>,
     seat: Option<BucketRights>,
-    archive: [Option<BucketRights>; 3],
+    archive: [Option<BucketRights>; 4],
+    inspection_scope: Vec<u8>,
     text: [String; 5],
     journal_data: Mutex<Option<OwnedFd>>,
     journal_control: Mutex<Option<OwnedFd>>,
@@ -115,11 +116,23 @@ impl SeatRights {
             Some(records.swap_remove(at))
         };
         let open = match (has_archive, get(FLEET_ARCHIVE_OPEN, 0)) {
-            ([true, true, false], Some(record)) if record.policy == "codec" => {
+            ([true, true, false, false], Some(record)) if record.policy == "codec" => {
                 record.material.to_vec()
             }
-            ([false, false, _], None) => Vec::new(),
+            ([false, false, _, false] | [false, false, false, true], None) => Vec::new(),
             _ => return Err(refusal()),
+        };
+        let inspection_scope = if has_archive[3] {
+            if has_seat || allow_fd.is_none() {
+                return Err(refusal());
+            }
+            get(ArchiveRole::Inspect.set(), ARCHIVE_INSPECTION_SCOPE)
+                .filter(|record| record.policy == "codec")
+                .ok_or_else(refusal)?
+                .material
+                .to_vec()
+        } else {
+            Vec::new()
         };
         let mut text = |number| {
             let record = get(FLEET_SEAT, number)?;
@@ -183,7 +196,7 @@ impl SeatRights {
             })
         };
         let seat = has_seat.then(|| load(FLEET_SEAT, None)).transpose()?;
-        let mut archive = [None, None, None];
+        let mut archive = [None, None, None, None];
         for (index, role) in ArchiveRole::ALL.into_iter().enumerate() {
             if has_archive[index] {
                 archive[index] = Some(load(role.set(), Some(role))?);
@@ -225,6 +238,7 @@ impl SeatRights {
         Ok(Self {
             seat,
             archive,
+            inspection_scope,
             text,
             open,
             journal_data: Mutex::new(journal_data),
@@ -353,7 +367,9 @@ pub(crate) unsafe fn bootstrap(
         })
         .collect();
     *RIGHTS.lock().unwrap() = rights;
-    if !wake && seat.as_ref().is_some_and(SeatRights::has_journal) {
+    if seat.as_ref().is_some_and(|seat| {
+        (wake && !seat.inspection_scope.is_empty()) || (!wake && seat.has_journal())
+    }) {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     Ok(seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))))
@@ -407,16 +423,17 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
     let bucket = match role {
         0 | 1 => seat.seat.as_ref(),
         6..=11 => seat.archive[((role - 6) / 2) as usize].as_ref(),
+        15 | 16 => seat.archive[3].as_ref(),
         _ => None,
     };
     match role {
-        0 | 6 | 8 | 10 => unsafe {
+        0 | 6 | 8 | 10 | 15 => unsafe {
             let Some(bucket) = bucket else { return 0 };
             (*crate::host_file::files(context))
                 .registry
                 .grant(*provider, bucket.net.handle())
         },
-        1 | 7 | 9 | 11 => unsafe {
+        1 | 7 | 9 | 11 | 16 => unsafe {
             let Some(bucket) = bucket else { return 0 };
             (*crate::host_file::files(context)).registry.host_grant(
                 *provider,
@@ -425,6 +442,13 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
             )
         },
         12 => seat.open.len() as u64,
+        17 => seat.inspection_scope.len() as u64,
+        18 => usize::try_from(index)
+            .ok()
+            .and_then(|at| seat.inspection_scope.get(at))
+            .copied()
+            .unwrap_or(0)
+            .into(),
         13 => usize::try_from(index)
             .ok()
             .and_then(|at| seat.open.get(at))
@@ -478,4 +502,21 @@ pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretByte
         return None;
     }
     rights.swap_remove(at).1.bytes
+}
+
+/// The isolated runtime fixture reads the imported scope and checks role separation.
+///
+/// # Safety
+/// Only the fixture's startup thread may read the parent-designated descriptor.
+#[cfg(feature = "unit-check")]
+pub unsafe fn inspect_archive_bootstrap_for_test(wake: bool) -> io::Result<Vec<u8>> {
+    // SAFETY: the fixture supplies the sole startup descriptor in its child process.
+    let installed = unsafe { bootstrap(wake) }?.ok_or_else(refusal)?;
+    let rights = &**installed;
+    assert!(rights.archive[3].is_some());
+    assert!(rights.archive[..3].iter().all(Option::is_none));
+    assert!(rights.seat.is_none());
+    assert!(rights.open.is_empty());
+    assert!(RIGHTS.lock().unwrap().is_empty());
+    Ok(rights.inspection_scope.clone())
 }

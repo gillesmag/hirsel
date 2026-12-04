@@ -145,6 +145,33 @@ fn provision(state: &Path, stage: &Path) -> Result<(), Error> {
     Ok(put(&stage.join("credential"), &sealed)?)
 }
 
+pub(crate) fn inspection_scope(
+    state: &Path,
+) -> Result<Option<operator::ArchiveInspectionScope>, Error> {
+    let dir = profile(state);
+    if !dir.try_exists()? || Vault::at(state).worker_attached()? {
+        return Ok(None);
+    }
+    let p = plan(&dir)?;
+    let Some(owner) = p.expected_bucket_owner else {
+        return Ok(None);
+    };
+    let attachment = hex::decode(&p.attachment)
+        .filter(|id| id.len() == 16)
+        .ok_or("invalid founder Bucket attachment ID")?;
+    let c = p.coordinates;
+    Ok(Some(operator::ArchiveInspectionScope {
+        attachment,
+        coordinates: operator::BucketCoordinates {
+            endpoint: c.endpoint,
+            aws_region: c.region,
+            name: c.bucket,
+            prefix: c.prefix,
+        },
+        expected_owner: owner,
+    }))
+}
+
 pub(crate) fn controller_right(
     state: &Path,
     cmd: &mut Command,

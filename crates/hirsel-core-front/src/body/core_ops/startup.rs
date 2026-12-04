@@ -176,9 +176,9 @@ impl Cx<'_, '_, '_> {
             self.temp(result, Some(holder));
             return Some(Some(holder));
         }
-        if let Some(kind @ 0..=13) = binding::SEAT_RIGHT.checked_sub(binding) {
+        if let Some(kind @ 0..=18) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
-            let index = if matches!(kind, 3 | 4 | 13) {
+            let index = if matches!(kind, 3 | 4 | 13 | 18) {
                 vals[0]?
             } else {
                 self.konst(integer, 0, n)?
@@ -187,7 +187,7 @@ impl Cx<'_, '_, '_> {
             let [word, ..] =
                 self.runtime_row(RtOp::SeatRight, &[Arg::Value(index), Arg::Value(role)], n)?;
             return match kind {
-                3 | 4 | 12 | 13 => Some(Some(word)),
+                3 | 4 | 12 | 13 | 17 | 18 => Some(Some(word)),
                 2 => {
                     let has_handle = self.runtime_nonzero(integer, word, n)?;
                     Some(self.runtime_result(

@@ -833,3 +833,79 @@ fn secret_status_manifest_reconciliation() {
     );
     assert!(!missing_settings.status.success());
 }
+
+#[test]
+fn archive_inspection_requires_a_committed_founder_profile_and_distinct_principal() {
+    use crate::{operator_cli::fleet_bucket::inspection_scope, sealed_store::Vault};
+    use hirsel_core_net::secret_rights::ArchiveRole;
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("host");
+    let state = dir.path().join("state");
+    let recovery = invoke(&host, &state, &["recovery-public"], &[0x67; 32]);
+    assert!(recovery.status.success());
+    let recovery = std::str::from_utf8(&recovery.stdout).unwrap().trim();
+    assert!(
+        invoke(
+            &host,
+            &state,
+            &["init", "--recovery-recipient", recovery],
+            b""
+        )
+        .status
+        .success()
+    );
+
+    let credential = |access: &str| {
+        serde_json::to_vec(&serde_json::json!({
+            "AccessKeyId": access,
+            "SecretAccessKey": "synthetic-archive-fixture-key",
+            "Token": "",
+            "Expiration": "never"
+        }))
+        .unwrap()
+    };
+    let inspector = ArchiveRole::Inspect.name();
+    for (name, access) in [("fleet_bucket", "seat"), (inspector, "seat")] {
+        assert!(
+            invoke(&host, &state, &["set", name], &credential(access))
+                .status
+                .success()
+        );
+    }
+    let vault = Vault::staging(&state, &host);
+    assert!(vault.resolve(inspector).is_err());
+    assert!(vault.catalog_inspector().is_err());
+
+    assert!(
+        invoke(
+            &host,
+            &state,
+            &["rotate", inspector],
+            &credential("inspector"),
+        )
+        .status
+        .success()
+    );
+    let pending = state.join("fleet-bucket-pending");
+    std::fs::create_dir(&pending).unwrap();
+    std::fs::write(
+        pending.join("plan"),
+        br#"{"coordinates":{"endpoint":"https://s3.us-east-1.amazonaws.com","region":"us-east-1","bucket":"enrolled-bucket","prefix":"fleet/"},"expected_bucket_owner":"012345678901","attachment":"11111111111111111111111111111111","places":[],"recipients":[]}"#,
+    )
+    .unwrap();
+    assert!(inspection_scope(&state).unwrap().is_none());
+    std::fs::rename(pending, state.join("fleet-bucket")).unwrap();
+    let scope = inspection_scope(&state).unwrap().unwrap();
+    assert_eq!(scope.attachment, [0x11; 16]);
+    assert_eq!(scope.expected_owner, "012345678901");
+    assert_eq!(scope.coordinates.prefix, "fleet/");
+    assert_eq!(
+        *vault.catalog_inspector().unwrap().unwrap(),
+        credential("inspector")
+    );
+
+    let seat = std::fs::read(state.join("sealed/values/fleet_bucket")).unwrap();
+    vault.attach_worker(&seat).unwrap();
+    assert!(inspection_scope(&state).unwrap().is_none());
+}

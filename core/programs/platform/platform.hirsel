@@ -335,6 +335,7 @@ pub opaque type Host {
     attestation_seed: Bytes,
     attached_bucket: Option[operator.BucketCoordinates],
     pending_bucket: Option[(u64, operator.BucketCoordinates)],
+    archive_inspector: Option[ArchiveInspector],
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
     // The last encoded edge routing table sent to the launcher in this process.

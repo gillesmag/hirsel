@@ -1,0 +1,140 @@
+const INSPECTION_TEST_HOST: String = "s3.us-east-1.amazonaws.com"
+
+const INSPECTION_TEST_OWNER: String = "012345678901"
+
+type InspectionNetwork: send {
+    port: Served[NetOp],
+    network: Net,
+    clock: Clock,
+    tasks: Tasks
+}
+
+fn serve_inspection_clock(take world: std.sim.world.World) waits {
+    let mut running = take world
+    std.sim.world.run(mut running)
+}
+
+fn serve_inspection_network(take job: InspectionNetwork) waits {
+    let InspectionNetwork(port: take port, network, clock, tasks) = take job
+    let mut simulated = std.sim.net.new(
+        std.sim.net.Config(queue_bytes: 8192, fragment_bytes: 8192, latency_ns: 0))
+    std.sim.net.resolve_as(mut simulated, INSPECTION_TEST_HOST, [net.LOCALHOST_V4])
+    std.sim.net.handshake_as(mut simulated, INSPECTION_TEST_HOST,
+        Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))))
+    let mut schedule = std.sim.world.plan(11u64)
+    let _ = std.sim.net.serve(tasks, network, simulated, mut schedule, clock, take port)
+}
+
+fn inspection_authorized(take input: ReadHalf, until: Until) waits {
+    let mut reading = take input
+    let mut wire: Bytes = list.with_capacity(4096u64)
+    let mut head = std.http1.head()
+    loop {
+        match std.http1.request(wire, mut head) {
+            Complete => break,
+            Partial => (),
+            _ => fail("invalid lifecycle request"),
+        }
+        let room = 4096u64 - list.len(wire)
+        assert(room > 0u64)
+        let read_count = result.unwrap(host.recv_bounded(mut reading, mut wire, room, until))
+        assert(read_count > 0u64)
+    }
+    assert(list.len(wire) == head.end)
+    let request = result.unwrap(string.from_utf8(take wire))
+    assert(string.starts_with(request, "GET /enrolled-bucket/?lifecycle= HTTP/1.1\r\n"))
+    assert(string.contains(request, "x-amz-expected-bucket-owner: 012345678901\r\n"))
+    assert(string.contains(request,
+        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=cache-control;host;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=6b43e827d7524a462b503986ff100a50e648206cc42a7486eba0d5e76a8ccbc7\r\n"))
+}
+
+fn serve_inspection_provider(take env: (Listener, Clock)) waits {
+    let (take incoming, clock) = take env
+    let mut listener = take incoming
+    // Each attempt issues its own GET, including the stale-evidence case.
+    let policy =
+        "<LifecycleConfiguration><Rule><ID>expire</ID><Filter><Prefix>fleet/archive/171/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>19</Days></Expiration></Rule></LifecycleConfiguration>"
+    for response_status in ["404 Not Found", "200 OK", "403 Forbidden", "200 OK", "404 Not Found"] {
+        let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64))
+        let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+        let (take input, take tx) = net.split(take socket)
+        let mut output = take tx
+        inspection_authorized(take input, until)
+        let body = match response_status {
+            "404 Not Found" => "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>",
+            "403 Forbidden" => "<Error><Code>AccessDenied</Code></Error>",
+            _ => string.from(policy),
+        }
+        let mut response = string.from("HTTP/1.1 ")
+        string.push(mut response, response_status)
+        string.push(mut response, "\r\nConnection: close\r\nContent-Length: ")
+        string.push_u64(mut response, string.byte_len(body))
+        string.push(mut response, "\r\n\r\n")
+        string.push(mut response, body)
+        let wire = string.as_bytes(response)
+        let mut at = 0u64
+        while at < list.len(wire) {
+            match host.send_pair(mut output, list.slice(wire, at, list.len(wire)), b"", until) {
+                Ok(sent) => {
+                    assert(sent > 0u64)
+                    at += sent
+                },
+                Error(Reset) => break,
+                Error(_) => fail("could not write simulated lifecycle response"),
+            }
+        }
+    }
+}
+
+fn inspection_fixture_credential() -> std.cred.Credentials {
+    let secret = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take secret, "inspection-token")
+}
+
+@test
+fn archive_inspection_uses_signed_owner_and_exact_prefix(tasks: Tasks) -> Result[(), ()] waits {
+    let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
+    let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
+    let (network, take port) = provide.net(bytes 65536u64)
+    let sim = task.spawn(tasks, bytes 4194304u64,
+        InspectionNetwork(port: take port, network, clock, tasks), serve_inspection_network)
+    let (take listener, _) = result.unwrap(host.listen(network, net.localhost(443), 4))
+    let peer = task.spawn(tasks, bytes 1048576u64, (take listener, clock),
+        serve_inspection_provider)
+    let mut scope = store.ArchiveSink(endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1", bucket: "enrolled-bucket", prefix: "fleet/archive/171/")
+    for i in 0u64 .. 4u64 {
+        if i == 3u64 {
+            scope.prefix = "fleet/archive/1710/"
+        }
+        let started = host.mono_ns(clock)
+        let outcome = inspect_archive_lifecycle(network, clock, scope, INSPECTION_TEST_OWNER,
+            inspection_fixture_credential(), started, std.clock.deadline_after_ms(started, 1000u64))
+        match (i, outcome) {
+            (0u64 | 3u64, Ok(())) => (),
+            (1u64, Error(LifecycleMatchClass)) => (),
+            (2u64, Error(LifecycleDeniedClass)) => (),
+            _ => fail("unexpected lifecycle verdict for inspection \(i)"),
+        }
+    }
+    let issued_after = std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64)
+    let Error(LifecycleUnknownClass) = inspect_archive_lifecycle(network, clock, scope,
+        INSPECTION_TEST_OWNER, inspection_fixture_credential(), issued_after - 1u64,
+        issued_after) else {
+        fail("evidence from before the inspection window was accepted")
+    }
+    let started = host.mono_ns(clock)
+    scope.endpoint = "http://127.0.0.1:49152"
+    let Error(LifecycleUnknownClass) = inspect_archive_lifecycle(network, clock, scope,
+        INSPECTION_TEST_OWNER, inspection_fixture_credential(), started,
+        std.clock.deadline_after_ms(started, 1000u64)) else {
+        fail("unsupported provider produced lifecycle evidence")
+    }
+    match task.join(take peer) {
+        Ok(()) => (),
+        Error(Failed(causes) | Cancelled(causes)) => fail(std.task.causes_text(causes)),
+    }
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}

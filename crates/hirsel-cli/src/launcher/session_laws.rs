@@ -701,3 +701,42 @@ fn fleet_journal_start_wire() {
         assert_eq!(Event::decode(&event.encode()).unwrap(), event);
     }
 }
+
+#[test]
+fn archive_policy_control_frames_pin_decision_and_receipt() {
+    use crate::operator::{
+        ArchivePolicyDecision, ArchivePolicyDecisionProof, ArchivePolicyReceipt,
+        ArchiveRetentionPolicy, CatalogStore,
+    };
+
+    let decision = ArchivePolicyDecision {
+        request: vec![0x21; 16],
+        binding: archive_binding(),
+        store_id: CatalogStore { hi: 1, lo: 2 },
+        policy: ArchiveRetentionPolicy {
+            revision: 2,
+            pitr_days: Some(40),
+        },
+        committed_at_ms: 50,
+    };
+    let command = HostCommand::ArchivePolicy(ArchivePolicyDecisionProof {
+        decision: decision.clone(),
+        signature: vec![0x55; 64],
+    });
+    let encoded = hirsel_core_ids::hex::decode("0f00000010000000212121212121212121212121212121210900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f0100000001000000000000000200000000000000010000000000000002000000000000000200000000000000010000002800000032000000000000004000000055555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555").unwrap();
+    assert_eq!(command.encode(), encoded);
+    assert_eq!(HostCommand::decode(&encoded).unwrap(), command);
+
+    let installed = HostReply::ArchivePolicy(Ok(ArchivePolicyReceipt {
+        decision,
+        head_revision: 61,
+        head_etag: b"head-v61".to_vec(),
+    }));
+    let encoded = hirsel_core_ids::hex::decode("160000000000000010000000212121212121212121212121212121210900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f0100000001000000000000000200000000000000010000000000000002000000000000000200000000000000010000002800000032000000000000003d0000000000000008000000686561642d763631").unwrap();
+    assert_eq!(installed.encode(), encoded);
+    assert_eq!(HostReply::decode(&encoded).unwrap(), installed);
+
+    let refused = HostReply::ArchivePolicy(Err("fence".into()));
+    assert_eq!(refused.encode(), b"\x16\0\0\0\x01\0\0\0\x05\0\0\0fence");
+    assert_eq!(HostReply::decode(&refused.encode()).unwrap(), refused);
+}

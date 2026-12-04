@@ -229,6 +229,8 @@ fn class_name(class: Class) -> &'static str {
         Class::RegistrationMismatch => "RegistrationMismatch",
         Class::BucketRequired => "BucketRequired",
         Class::LifecycleUnknown => "LifecycleUnknown",
+        Class::LifecycleMatch => "LifecycleMatch",
+        Class::LifecycleDenied => "LifecycleDenied",
         Class::Conflict => "conflict",
         Class::Busy => "busy",
         Class::Full => "full",

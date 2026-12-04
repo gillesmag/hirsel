@@ -672,6 +672,10 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "archive_open_len" => SEAT_RIGHT - 12,
             "archive_open_byte" => SEAT_RIGHT - 13,
             "seal_archive_open" => SEAT_RIGHT - 14,
+            "archive_inspection_net" => SEAT_RIGHT - 15,
+            "archive_inspection_cred" => SEAT_RIGHT - 16,
+            "archive_inspection_scope_len" => SEAT_RIGHT - 17,
+            "archive_inspection_scope_byte" => SEAT_RIGHT - 18,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

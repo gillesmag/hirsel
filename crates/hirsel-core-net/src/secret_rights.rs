@@ -41,16 +41,18 @@ pub enum ArchiveRole {
     Write,
     Read,
     Expire,
+    Inspect,
 }
 
 impl ArchiveRole {
-    pub const ALL: [Self; 3] = [Self::Write, Self::Read, Self::Expire];
+    pub const ALL: [Self; 4] = [Self::Write, Self::Read, Self::Expire, Self::Inspect];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Write => "fleet_archive_write",
             Self::Read => "fleet_archive_read",
             Self::Expire => "fleet_archive_expire",
+            Self::Inspect => "fleet_archive_inspect",
         }
     }
 
@@ -59,12 +61,15 @@ impl ArchiveRole {
             Self::Write => 7,
             Self::Read => 8,
             Self::Expire => 9,
+            Self::Inspect => 11,
         }
     }
 }
 
 /// The codec ArchiveOpen chosen by the launcher.
 pub const FLEET_ARCHIVE_OPEN: u32 = 10;
+/// The founder's enrolled Bucket and expected owner on the Catalog inspection descriptor.
+pub const ARCHIVE_INSPECTION_SCOPE: u32 = 0;
 
 pub fn private_bucket_set(set: u32) -> bool {
     set == FLEET_SEAT

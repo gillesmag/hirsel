@@ -134,6 +134,10 @@ impl Wire for HostCommand {
                 w.u32(14);
                 w.bytes(body);
             }
+            Self::ArchivePolicy(proof) => {
+                w.u32(15);
+                proof.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -184,6 +188,7 @@ impl Wire for HostCommand {
             ),
             12 => Self::Drain,
             14 => Self::Rows(r.bytes()?),
+            15 => Self::ArchivePolicy(Wire::get(r)?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -331,6 +336,19 @@ impl Wire for HostReply {
                 answer.put(w);
             }
             Self::Drained => w.u32(21),
+            Self::ArchivePolicy(result) => {
+                w.u32(22);
+                match result {
+                    Ok(receipt) => {
+                        w.u32(0);
+                        receipt.put(w);
+                    }
+                    Err(why) => {
+                        w.u32(1);
+                        w.bytes(why.as_bytes());
+                    }
+                }
+            }
             Self::Flight(sample) => {
                 w.u32(19);
                 w.bool(sample.deadline_miss);
@@ -397,6 +415,11 @@ impl Wire for HostReply {
             }),
             20 => Self::Cutover(r.bytes()?, CutoverAnswer::get(r)?),
             21 => Self::Drained,
+            22 => Self::ArchivePolicy(match r.u32()? {
+                0 => Ok(Wire::get(r)?),
+                1 => Err(r.string()?),
+                _ => return Err(malformed("archive policy result tag")),
+            }),
             _ => return Err(malformed("host reply tag")),
         })
     }
