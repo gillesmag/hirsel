@@ -348,17 +348,23 @@ if seed == 3 or (seed == 2 and not record):
 
 
 class Preparation(unittest.TestCase):
-    def test_board_keeps_prepared_laws_when_a_contract_is_refused_or_has_no_binary(self):
+    def test_board_stages_objects_on_disk_and_keeps_prepared_laws_after_refusals(self):
         names = ["std@1/tests/exec/run_until_escalates",
                  "std@1/tests/http_connection/http_request_scratch",
-                 "std@1/tests/net/public_connect_preflight"]
+                 "std@1/tests/net/public_connect_preflight",
+                 "runner@1/runner_calls/law_calls_session_mismatch"]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             compiler = root / "hirsel"
             compiler.write_text(f"#!{sys.executable}\n" + r'''
-import hashlib, json, pathlib, sys
+import hashlib, json, os, pathlib, sys
 args = sys.argv
 assert args[args.index("--test-timeout") + 1] == "300"
+store = pathlib.Path(args[args.index("--store") + 1])
+store.mkdir(exist_ok=True)
+(store / "fixture.o").touch()
+with pathlib.Path(__file__).with_name("stores.jsonl").open("a") as log:
+    print(json.dumps([str(store), os.environ["TMPDIR"]]), file=log)
 definitions = [args[i + 1] for i, arg in enumerate(args) if arg == "--exact"]
 if any("/exec/" in name for name in definitions):
     print(json.dumps({"accepted": False, "diagnostics": [{"primary": {"module": "contract-0.hirsel"}}]}))
@@ -388,10 +394,21 @@ print(json.dumps({"tests": rows}))
                        "--work", str(work), "--prepare-results", str(root), "--seeds", "2"]
             for name in names:
                 command.extend(("--law", name))
-            prepared = subprocess.run(command, capture_output=True, text=True)
+            prepared = subprocess.run(command, capture_output=True, text=True,
+                                      env={**os.environ, "TMPDIR": str(root)})
             self.assertEqual(prepared.returncode, 1, prepared.stderr)
+            calls = [json.loads(line) for line in (root / "stores.jsonl").read_text().splitlines()]
+            stores = {Path(store).parent for store, _ in calls}
+            self.assertEqual(len(stores), 3)  # Initial contracts, retry, and Runner adapters.
+            self.assertEqual({tmp for _, tmp in calls}, {str(root)})
+            for store in stores:
+                self.assertEqual(store.parent, prepare.ROOT.parent)
+                self.assertFalse(store.exists(), store)
+            self.assertEqual(sum(store.name.startswith("hirsel-vopr-contracts-") for store in stores), 2)
+            self.assertEqual(sum(store.name.startswith("hirsel-vopr-runner-adapters-") for store in stores), 1)
             laws = json.loads((work / "manifest.json").read_text())
             self.assertEqual([law["law"] for law in laws], names[2:])
+            self.assertEqual([law["seeds"] for law in laws], [2, 2])
             self.assertFalse(laws[0]["defer_probe_gate"])
             self.assertEqual(laws[0]["seed_zero"], {"status": 124, "timed_out": True, "stdout": "", "stderr": ""})
             self.assertEqual(publish(root), 3)

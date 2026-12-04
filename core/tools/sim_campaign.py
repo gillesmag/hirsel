@@ -504,8 +504,11 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
             results=None, attempt=0, probes=None, *, defer_probe_gate=False, source=None):
     """Build a covered normal leg and a recording leg for SEM-8 replay."""
     prefix = f'hirsel-vopr-{kind}-'
-    scratch_owner.sweep_orphaned(prefix, '/dev/shm')
-    with tempfile.TemporaryDirectory(prefix=scratch_owner.owner_prefix(prefix), dir='/dev/shm') as parent:
+    # Keep compiler objects beside the checkout, where the night stages its
+    # binaries. This parent persists across runs so abandoned stores can be swept.
+    staging = ROOT.parent
+    scratch_owner.sweep_orphaned(prefix, staging)
+    with tempfile.TemporaryDirectory(prefix=scratch_owner.owner_prefix(prefix), dir=staging) as parent:
         return _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
                         results, attempt, probes, defer_probe_gate=defer_probe_gate, source=source,
                         objects=Path(parent) / 'objects')
