@@ -76,7 +76,8 @@ static int apfs_rename(int from, const char *a, int to, const char *b) {
 static bool pressure_target(int fd) {
     char path[MAXPATHLEN];
     const char *name = store_path(fd, path);
-    return getenv("CHAOS_FILL") && name && !strcmp(name, "MANIFEST.tmp");
+    const char *fill = getenv("CHAOS_FILL");
+    return fill && *fill && name && !strcmp(name, "MANIFEST.tmp");
 }
 
 static void fill_image(void) {
