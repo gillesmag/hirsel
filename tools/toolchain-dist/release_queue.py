@@ -14,6 +14,7 @@ from release_record import check, rolling_instant, tag_class
 from release_version import RELEASE_TAG, MINIMUM_FILE
 
 MAIN = "refs/hirsel-canary/main"
+COMMIT = re.compile(r"[0-9a-f]{40}")
 DAY = 86400
 RETENTION = 14 * DAY
 CANARY_EVIDENCE = "crates/hirsel-distribution/src/statements/evidence.rs"
@@ -88,6 +89,8 @@ class Queue:
         check(directory.stat().st_uid == os.getuid() and directory.stat().st_mode & 0o022 == 0,
               "candidate state must be owned by this user and protected from other writers")
         self.candidates.mkdir(mode=0o700, exist_ok=True)
+        sync_directory(directory)
+        sync_directory(directory.parent)
 
     @contextmanager
     def lock(self, name):
@@ -119,8 +122,10 @@ class Queue:
         return version_core("v" + self.git("show", f"{commit}:{MINIMUM_FILE}"))
 
     def rolling_tag(self, commit, now):
+        check(COMMIT.fullmatch(commit), "expected a full source commit")
         tags = []
-        for tag in self.git("tag", "--list", "v*").splitlines():
+        for row in self.git("ls-remote", "--tags", "--refs", "origin", "refs/tags/v*").splitlines():
+            tag = row.split("\t", 1)[1].removeprefix("refs/tags/")
             try:
                 if tag_class(tag) in ("stable", "pre"):
                     tags.append(precedence(tag))
@@ -133,7 +138,7 @@ class Queue:
         return f"v{major}.{minor}.{patch}-canary.{stamp}.g{commit[:7]}"
 
     def validate(self, kind, commit, tag, heads):
-        check(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "expected a full source commit")
+        check(COMMIT.fullmatch(commit), "expected a full source commit")
         check(self.git("cat-file", "-t", commit) == "commit" and any(self.ancestor(commit, head) for head in heads),
               f"{commit} is outside the release's origin ancestry")
         check(version_core(tag) >= self.minimum(commit) and tag_class(tag) == kind,
@@ -177,7 +182,7 @@ class Queue:
             if not (directory / "ready.json").is_file() or now >= rolling_instant(request["tag"]) + RETENTION:
                 continue
             prior = by_commit.get(request["commit"])
-            if prior is None or request["tag"] > prior[1]["tag"]:
+            if prior is None or rolling_instant(request["tag"]) > rolling_instant(prior[1]["tag"]):
                 by_commit[request["commit"]] = directory, request
         if by_commit:
             for ancestor in self.git("rev-list", "--topo-order", main).splitlines():

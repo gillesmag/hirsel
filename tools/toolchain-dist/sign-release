@@ -224,6 +224,18 @@ def nightly_mode(argv):
     sign(args, record)
 
 
+def macos_run_ref(run, tag, commit):
+    check(run["path"] == MAC_WORKFLOW and run["head_sha"] == commit
+          and run["event"] == "workflow_dispatch" and run["conclusion"] == "success",
+          "macOS qualification does not match the release workflow and commit")
+    branch = run["head_branch"]
+    if branch == tag:
+        return f"refs/tags/{tag}"
+    check(branch == "main" or branch.startswith(("ci/", "release/")),
+          "macOS preparation requires a release, main or exact CI ref")
+    return f"refs/heads/{branch}"
+
+
 def attach_macos(argv):
     """Sign the verified macOS attachment to an existing Linux release."""
     parser = argparse.ArgumentParser(description=attach_macos.__doc__)
@@ -238,9 +250,7 @@ def attach_macos(argv):
     ref = f"refs/tags/{tag}"
     commit = api(f"commits/{quote(ref, safe='')}")["sha"]
     run = api(f"actions/runs/{args.run}")
-    check(run["path"] == MAC_WORKFLOW and run["head_sha"] == commit and run["head_branch"] == tag
-          and run["event"] == "workflow_dispatch" and run["conclusion"] == "success",
-          "macOS qualification does not match the release tag")
+    source_ref = macos_run_ref(run, tag, commit)
     jobs = attempt_jobs(run)
     for name in ("build-darwin", "test / Strict Mac CI result"):
         check(any(job["name"] == name and job["head_sha"] == commit and job["conclusion"] == "success" for job in jobs),
@@ -279,7 +289,7 @@ def attach_macos(argv):
         check(not checks.keys() & attachment.keys(), "macOS assets would replace published Linux assets")
         check(all(sha(mac / name) == digest for name, digest in attachment.items()),
               "macOS asset differs from its qualified digest")
-        attested(sorted(mac.iterdir()), MAC_WORKFLOW, ref, commit)
+        attested(sorted(mac.iterdir()), MAC_WORKFLOW, source_ref, commit)
         qualified, used = hosts(tag, commit, mac, attachment, {MAC: attachment[f"hirsel-{tag}-{MAC}.tar.gz"]})
         check(used | {"install-macos.sh"} == attachment.keys(), "unexpected macOS attachment inventory")
         for path in sorted(mac.iterdir()):

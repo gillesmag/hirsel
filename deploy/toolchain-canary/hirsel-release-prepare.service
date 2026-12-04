@@ -4,9 +4,8 @@ Description=Prepare a Hirsel canary from main
 [Service]
 Type=oneshot
 Nice=19
-CPUWeight=20
-IOWeight=20
 Environment=HIRSEL_RELEASE_TMPDIR=/dev/shm/hirsel-release-prepare
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PATH=%h/.cargo/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 %h/.local/share/hirsel-release-controller/tools/toolchain-dist/cut warm
+# Retain the builder daemons when the oneshot returns.
+ExecStart=/usr/bin/systemd-run --user --scope --collect --quiet -p CPUWeight=20 -p IOWeight=20 /usr/bin/python3 %h/.local/share/hirsel-release-controller/tools/toolchain-dist/cut warm

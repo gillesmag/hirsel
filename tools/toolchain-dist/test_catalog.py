@@ -164,6 +164,13 @@ class CatalogTest(unittest.TestCase):
                     sign(args)
                 self.assertFalse(out.exists())
                 catalog.file("qualified.json", SOURCE["encode"](receipt))
+                archive = release / hosts[0]["name"]
+                qualified_body = archive.read_bytes()
+                archive.write_bytes(qualified_body[:-1])
+                with self.assertRaisesRegex(ValueError, "differs from SHA256SUMS"):
+                    sign(args)
+                archive.write_bytes(qualified_body)
+                self.assertFalse(out.exists())
 
                 with self.assertRaisesRegex(ValueError, f"wrong served digest for {bad_name}"):
                     invoke("upload", tag, release)
@@ -198,6 +205,24 @@ class CatalogTest(unittest.TestCase):
             for selector, path in zip(selectors, pointers):
                 pointer, selected = catalog.current(selector, json.loads(store.get(path).body))
                 self.assertEqual((pointer["record_sha256"], selected.body), (record.digest, record.body))
+            before = {path: store.get(path) for path in pointers}
+            later = "v1.2.3-canary.20231114221321.g1111111"
+            newer = dict(receipt, tag=later, commit="1" * 40, published_at=receipt["published_at"] + 1,
+                         hosts=[dict(host, name=host["name"].replace(tag, later)) for host in hosts])
+            wire = catalog.run("sign-record", catalog.root, catalog.keys, key, later,
+                               catalog.file("stale-source.json", SOURCE["encode"](newer)))
+            stale = catalog.record(later, wire)
+            catalog.now += 2
+            checked = []
+
+            def ancestry(old, new):
+                checked.append((old, new))
+                return False
+
+            with self.assertRaisesRegex(ValueError, "older or divergent commit"):
+                catalog.publish(stale, key, lifetime=60, retention=120, ancestry=ancestry)
+            self.assertEqual(checked, [(receipt["commit"], stale.fields["commit"])])
+            self.assertEqual({path: store.get(path) for path in pointers}, before)
 
     def test_signed_tag_attachment_preserves_the_original_record_and_hosts(self):
         fixtures = HERE.parents[1] / "crates/hirsel-distribution/src/statements/fixtures/corpus.json"
@@ -243,6 +268,19 @@ class CatalogTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "refusing to replace"):
                 catalog.write_record(baseline)
             self.assertEqual(store.get(alias).body, revised.body)
+
+    def test_artifact_only_macos_run_binds_attestation_to_the_exact_workflow_ref(self):
+        source = runpy.run_path(str(HERE / "sign-release"))
+        tag, commit = "v1.2.3-pre", "a" * 40
+        run = dict(path=source["MAC_WORKFLOW"], head_sha=commit, head_branch="ci/exact-mac",
+                   event="workflow_dispatch", conclusion="success")
+        macos_run_ref = source["macos_run_ref"]
+        self.assertEqual(macos_run_ref(run, tag, commit), "refs/heads/ci/exact-mac")
+        self.assertEqual(macos_run_ref(dict(run, head_branch=tag), tag, commit), f"refs/tags/{tag}")
+        with self.assertRaisesRegex(ValueError, "workflow and commit"):
+            macos_run_ref(dict(run, head_sha="b" * 40), tag, commit)
+        with self.assertRaisesRegex(ValueError, "exact CI ref"):
+            macos_run_ref(dict(run, head_branch="other"), tag, commit)
 
 
 if __name__ == "__main__":

@@ -182,10 +182,13 @@ on both Linux hosts and records request-to-install and commit-to-install
 elapsed time. `cut probe TAG` measures the local sealed candidate through
 the same clean installer, without publication.
 
-Dispatch `release-macos.yml` for an existing tag to build and qualify a
-macOS attachment on a clean Apple Silicon runner. The signing host attaches
-the qualified assets and updates the signed record. The original Linux
-archives, checksums and signed record digest remain available.
+Dispatch `release-macos.yml` for an existing tag, or dispatch it with
+`candidate_tag` and `candidate_commit` on an exact source ref while Linux
+builds. Apple Silicon qualification can finish before Linux publication.
+Once the signed Linux tag exists, the signing host verifies the exact
+source ref, commit, version, host inventory and attestations before
+attaching the Mac assets. The original Linux archives, checksums and
+signed record digest remain available.
 
 The `assemble` job renders `install.sh` after both native workers are staged
 and seals the release inventory. Both hosts test those same script bytes before
