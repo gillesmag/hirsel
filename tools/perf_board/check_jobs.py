@@ -79,7 +79,6 @@ JOBS = {
     "weekly-units": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
     "weekly-paired-aa": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
     "counter-aa": Job(17100, cadence="Sun 12:00 UTC (opt-in)"),
-    "row-bisect": Job(7200, cadence="on confirmed comparable red"),
 }
 
 

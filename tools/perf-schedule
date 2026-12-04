@@ -18,7 +18,7 @@ from perf_board import wire
 from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
 from perf_canary_runner import Deadline
 from perf_canary_state import TARGET as CANARY_TARGET, utc, write_json
-from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, OUTCOMES, PROFILE, Job, Schedule, kiln_route
+from perf_schedule import BOAT_LAW_POOL, BOAT_TRANSFER_SECONDS, OUTCOMES, PROFILE, Job, Schedule, kiln_route
 from perf_schedule_worker import RETURN_GRACE, SSH_OPTIONS, kiln_unit, work_attempt
 
 HERE = Path(__file__).resolve()
@@ -59,26 +59,20 @@ def registrations(path, catalog):
         booked = catalog.shard(job.suite, job.shard)
         if job.owner != catalog.suites[job.suite]["owner"]:
             raise ValueError(f"{job.suite}/{job.shard} owner differs from its catalog booking")
-        if job.pool == "boat-law" and (booked.get("kind") != "check" or job.suite != "laws"):
+        if job.pool == BOAT_LAW_POOL and booked["kind"] != "check":
             raise ValueError("the law Boat pool requires a nightly law check shard")
-        if job.fallback and job.pool != "boat":
-            raise ValueError("only a Boat producer runs out of starts and takes a fallback class")
-        for placed in filter(None, (job, job.standby())):
-            if placed.host not in booked["hosts"]:
-                raise ValueError(f"{job.suite}/{job.shard} host class differs from its catalog booking")
-            if placed.pool == "boat" and not placed.reservation:
-                raise ValueError("a Boat producer must supply a measurement reservation")
-            kiln = kiln_route(placed.pool, placed.reservation)
-            if "slice" in placed.reservation and (not kiln or placed.pool in BOAT_POOLS):
-                raise ValueError("the Kiln slice requires an explicit matching host")
-            if placed.reservation.get("physical") and not kiln and placed.pool != "boat":
-                raise ValueError("a physical CPU booking requires a named Kiln host")
-            expected = catalog.hosts[placed.host].get("cpus", {}).get("measure")
-            if expected is not None and placed.reservation.get("cpus", {}).get("measure") != expected:
-                raise ValueError(f"{job.suite}/{job.shard} CPU affinity differs from its catalog booking")
+        if job.host not in booked["hosts"]:
+            raise ValueError(f"{job.suite}/{job.shard} host class differs from its catalog booking")
+        kiln = kiln_route(job.pool, job.reservation)
+        if "slice" in job.reservation and (not kiln or job.pool == BOAT_LAW_POOL):
+            raise ValueError("the Kiln slice requires an explicit matching host")
+        if job.reservation.get("physical") and not kiln:
+            raise ValueError("a physical CPU booking requires a named Kiln host")
+        expected = catalog.hosts[job.host].get("cpus", {}).get("measure")
+        if expected is not None and job.reservation.get("cpus", {}).get("measure") != expected:
+            raise ValueError(f"{job.suite}/{job.shard} CPU affinity differs from its catalog booking")
         result.append(job)
-    identities = [(placed.suite, placed.shard, placed.host)
-                  for job in result for placed in filter(None, (job, job.standby()))]
+    identities = [(job.suite, job.shard, job.host) for job in result]
     if len(identities) != len(set(identities)):
         raise ValueError("duplicate suite, shard and host registration")
     return result
@@ -155,7 +149,7 @@ class Controller:
 
     def launch(self, request, ancestors):
         allowance = request["seconds"] + RETURN_GRACE + 30
-        remote = request["pool"] in BOAT_POOLS or kiln_route(request["pool"], request.get("reservation", {}))
+        remote = request["pool"] == BOAT_LAW_POOL or kiln_route(request["pool"], request.get("reservation", {}))
         if remote:
             allowance += BOAT_TRANSFER_SECONDS
         root = self.schedule.root
@@ -187,15 +181,8 @@ class Controller:
         now = int(self.clock())
         self.reconcile(now)
         self.schedule.supersede_removed(self.receiver.catalog.suites)
-        self.schedule.select(green, [job for job in jobs if job.suite != "row-bisect"], now, distances,
+        self.schedule.select(green, jobs, now, distances,
                              canary_target=CANARY_TARGET if canary else None, canary_sha=canary_green)
-        for job in jobs:
-            if job.suite == "row-bisect":
-                from perf_board.remaining_jobs import bisect_candidates
-
-                for incident, sha, regression in bisect_candidates(self.receiver.store):
-                    if sha in distances:
-                        self.schedule.select_bisect(job, sha, incident, regression, now)
         self.reclaim()
         for request in self.schedule.claim(now):
             try:
@@ -246,7 +233,7 @@ class Controller:
         return state["ActiveState"] not in ("inactive", "failed")
 
     def live_vm(self, row, work, now):
-        if row["pool"] not in BOAT_POOLS or row["started"] is None:
+        if row["pool"] != BOAT_LAW_POOL or row["started"] is None:
             return False
         # Pending is written before the create RPC. A vanished local unit alone does not prove
         # that its VM is gone. Known deletion or the VM TTL releases an ambiguous create.

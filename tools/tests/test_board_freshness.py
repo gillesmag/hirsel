@@ -18,7 +18,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 
 
 class PerfScheduleLaw(unittest.TestCase):
-    def test_isolated_boat_kits_ship_the_shared_python_helpers(self):
+    def test_isolated_worker_kits_ship_the_shared_python_helpers(self):
         sys.path.insert(0, str(TOOLS))
         import shutil
         import time
@@ -58,8 +58,8 @@ class PerfScheduleLaw(unittest.TestCase):
             artifacts = {"//:hirsel-toolchain": {"path": str(toolchain), "sha256": "fixture", "checkout": ""}}
             for pool, source, pin, paths, sdk_path in (
                 ("boat-law", "law-source", tree, LANGUAGE_SOURCE, None),
-                ("boat", "source", tree, LANGUAGE_SOURCE, sdk),
-                ("boat", "source", old_tree, LANGUAGE_SOURCE, old_sdk),
+                ("kiln-new.example", "source", tree, LANGUAGE_SOURCE, sdk),
+                ("kiln-old.example", "source", old_tree, LANGUAGE_SOURCE, old_sdk),
                 ("kiln-fixture.example", "source", tree,
                  [old_sdk if entry == sdk else entry for entry in LANGUAGE_SOURCE], sdk),
             ):
@@ -97,67 +97,36 @@ class PerfScheduleLaw(unittest.TestCase):
                                                           "subjects": ["package/current"]}}}}}))
             receiver = runtime["Receiver"](root, catalog)
             controller = runtime["Controller"](schedule, root, receiver, clock=lambda: 3601)
+            with schedule.transaction():
+                schedule.enqueue("laws", "current", "controller", "measure", "boat", sha, 0, 3600, {})
             controller.tick(None, None, jobs[-1:], {sha: 0}, canary=False)
             active, = schedule.active()
             self.assertEqual((active["suite"], active["shard"], active["started"]), ("laws", "current", 3601))
             retired = list(schedule.db.execute("""
-                SELECT suite, shard, state, outcome, evidence FROM dispatch_selection WHERE shard = 'old'
+                SELECT suite, shard, state, outcome, evidence FROM dispatch_selection WHERE shard = 'old' OR pool = 'boat'
                 ORDER BY number
             """))
             self.assertEqual([(row["state"], row["outcome"], json.loads(row["evidence"])["reason"])
                               for row in retired],
                              [("terminal", "superseded", f"{job.suite}/{job.shard} removed from the active catalog")
-                              for job in jobs[:2]])
+                              for job in jobs])
             self.assertEqual([row[0] for row in schedule.db.execute("SELECT selection FROM dispatch_attempt")],
                              [active["selection"]])
 
-    def test_boat_cpu_class_refusal_measures_the_selection_on_its_fallback(self):
+    def test_board_refuses_performance_boat_before_preparing_a_kit(self):
         sys.path.insert(0, str(TOOLS))
-        from perf_schedule import Job, Schedule
+        from perf_schedule import Job
         from perf_schedule_worker import work_attempt
 
-        fallback = {"host": "i9-13900-p-core", "resource": "kiln-i9-fixture", "reservation": {"host_id": "kiln-i9-fixture",
-                         "hostname": "kiln-i9-fixture", "slice": "hirsel_perf.slice"}}
-        job = Job("awfy", "main", "boat-zen5-4300", 3600, 0, 600, resource="boat", fallback=fallback,
-                  reservation={"cpus": {"measure": [2]}, "cpu": {"family": 26, "model": 68}})
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            sys.path.insert(0, str(TOOLS.parent / "core/tools"))
-            from perf_board_guest import run
-
-            schedule = Schedule(root)
-            self.addCleanup(schedule.close)
-            sha = "1" * 40
-            schedule.select(sha, [job], 3600, {sha: 0}, canonical=())
-            boat, = schedule.claim(3600)
-            self.assertTrue(schedule.start(boat["id"], 3600))
-            kit = root / "kit"
-            kit.mkdir()
-
-            def boat_ssh(_argv, work, _deadline, **_kwargs):
-                guest = work / "perf-request.json"
-                guest.write_text(json.dumps(boat | {"evidence_output": str(work / "returned/perf-evidence")}))
-                cpu = {"model_name": "AMD EPYC", "family": 25, "model": 160}
-                with patch.dict(os.environ, {"HIRSEL_BOAT_VM_ID": "fixture"}), (
-                    patch("perf_board_guest.os.sched_getaffinity", return_value={2})
-                ), patch("perf_board_guest.sibling_cpus", return_value=[]), (
-                    patch("perf_board_guest.subprocess.run")
-                ), patch("perf_board_guest.cpu_identity", return_value=cpu):
-                    self.assertEqual(run(guest), 69)
-                return 1
-
-            with patch("perf_schedule_worker.prepare_kit", return_value=kit), (
-                patch("perf_schedule_worker.run_logged", side_effect=boat_ssh)
-            ):
-                outcome, detail = work_attempt(boat, root, root, None, [])
-            self.assertEqual(outcome, "unavailable")
-            self.assertIn("differs from the booked class", detail["reason"])
-            self.assertTrue(schedule.finish(boat["id"], outcome, 3601, detail))
-            kiln, = schedule.claim(3601)
-            self.assertEqual((kiln["host"], kiln["pool"], kiln["reservation"]),
-                             (fallback["host"], fallback["resource"], fallback["reservation"]))
-            self.assertEqual((kiln["sha"], kiln["slot"], kiln["selected"]), (sha, boat["slot"], boat["selected"]))
-            self.assertEqual(schedule.attempt(boat["id"])["state"], "terminal")
+        for pool in ("boat", "boat-law"):
+            with self.subTest(pool=pool):
+                with self.assertRaisesRegex(ValueError, "only nightly Laws"):
+                    Job("awfy", "main", "zen5", 86400, 0, 60, resource=pool)
+                request = {"phase": "measure", "pool": pool, "suite": "awfy", "ticket": {}}
+                with (patch("perf_schedule_worker.prepare_kit") as prepare,
+                      self.assertRaisesRegex(ValueError, "nightly [Ll]aw")):
+                    work_attempt(request, None, None, None, None)
+                prepare.assert_not_called()
 
     def test_controller_refuses_toolchain_recipes(self):
         sys.path.insert(0, str(TOOLS))
@@ -217,8 +186,8 @@ class PerfScheduleLaw(unittest.TestCase):
         sha, next_sha, red = "1" * 40, "2" * 40, "3" * 40
         common, awfy, arena = "//:common", "//:awfy", "//:arena"
         jobs = (
-            Job("awfy", "main", "boat", 3600, 0, 10, targets=(common, awfy), freshness=21600),
-            Job("langarena", "main", "boat", 3600, 0, 20, targets=(common, arena), freshness=21600),
+            Job("awfy", "main", "kiln-awfy", 3600, 0, 10, targets=(common, awfy), freshness=21600),
+            Job("langarena", "main", "kiln-arena", 3600, 0, 20, targets=(common, arena), freshness=21600),
             Job("r1", "main", "03", 21600, 0, 10),
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -404,7 +373,7 @@ class PerfScheduleLaw(unittest.TestCase):
         from perf_schedule import Job, Schedule
 
         suites = ("awfy", "langarena", "structures", "compile")
-        jobs = tuple(Job(suite, "main", "boat", 3600, 600 * index, 600, targets=(f"//:{suite}",))
+        jobs = tuple(Job(suite, "main", "kiln", 3600, 600 * index, 600, targets=(f"//:{suite}",))
                      for index, suite in enumerate(suites))
         start = 1_796_000_400 // 3600 * 3600
         heads = [f"{step + 1:040x}" for step in range(6 * 12)]
@@ -494,76 +463,6 @@ class PerfScheduleLaw(unittest.TestCase):
                 controller.reconcile(3901)
             self.assertEqual(schedule.attempt(retry["id"])["result"]["receiver"]["finish_event_id"], event["event_id"])
             self.assertEqual(schedule.claim(7200), [])
-
-    def test_boat_out_of_day_starts_measures_the_selection_on_its_fallback_class(self):
-        """12-01: Boat had 9 of its 200 day starts left, perf yields its last 24, and awfy sat
-        at 0/91 fresh rows, deferred every minute.
-
-        A selection refused for day starts runs on the job's fallback class at once; a job
-        with no fallback, and a refusal that passes within the hour, wait on Boat. Boat is
-        asked again at the next slot. A selection already waiting when its fallback is
-        registered takes it, as #1463 had to."""
-        from dataclasses import replace
-        sys.path.insert(0, str(TOOLS))
-        from perf_schedule import BACKOFF_SECONDS, Job, Schedule
-
-        kiln = {"host": "i9-p-core", "resource": "kiln-i9-fixture", "reservation": {"host_id": "kiln-i9-fixture",
-                         "hostname": "kiln-i9-fixture", "slice": "hirsel_perf.slice"}}
-        booked = {"cpus": {"measure": [2]}}
-        jobs = (Job("awfy", "main", "boat-zen5", 3600, 0, 600, targets=("//:kit",), resource="boat",
-                    reservation=booked, fallback=kiln),
-                Job("structures", "main", "boat-zen5", 3600, 0, 600, targets=("//:kit",), resource="boat",
-                    reservation=booked))
-        sha, now = "1" * 40, 1_796_000_400 // 3600 * 3600
-        out_of_starts = {"phase": "admit", "starts_exhausted": True, "reason": "Boat perf is out of day starts"}
-        busy = {"phase": "admit", "starts_exhausted": False, "reason": "Boat hour start limit reached"}
-        with tempfile.TemporaryDirectory() as directory:
-            schedule = Schedule(Path(directory))
-            self.addCleanup(schedule.close)
-
-            def claimed(at):
-                runs = schedule.claim(at)
-                for run in runs:
-                    self.assertTrue(schedule.start(run["id"], at))
-                return {(run["suite"], run["host"]): run for run in runs if run["phase"] == "measure"}, runs
-
-            schedule.select(sha, jobs, now, {sha: 0}, canonical=())
-            _, (build,) = claimed(now)
-            self.assertTrue(schedule.finish(build["id"], "ok", now, {"artifacts": {"//:kit": {"sha256": "k"}}}))
-            boat, _ = claimed(now)
-            self.assertEqual(set(boat), {("awfy", "boat-zen5"), ("structures", "boat-zen5")})
-            for run in boat.values():
-                self.assertTrue(schedule.finish(run["id"], "deferred-capacity", now + 1, out_of_starts))
-
-            placed, _ = claimed(now + 2)
-            self.assertEqual(set(placed), {("awfy", "i9-p-core")}, "the starved suite waited on Boat")
-            fallback = placed["awfy", "i9-p-core"]
-            starved = boat["awfy", "boat-zen5"]
-            self.assertEqual([fallback[key] for key in ("pool", "sha", "slot", "selected", "reservation")],
-                             ["kiln-i9-fixture", sha, starved["slot"], starved["selected"], kiln["reservation"]])
-            waiting, _ = claimed(now + 1 + BACKOFF_SECONDS)
-            self.assertEqual(set(waiting), {("structures", "boat-zen5")}, "no fallback class: it waits on Boat")
-            self.assertTrue(schedule.finish(fallback["id"], "ok", now + 700, {"value": 1}))
-            self.assertTrue(schedule.finish(waiting["structures", "boat-zen5"]["id"], "ok", now + 700, {"value": 1}))
-
-            # The next slot asks Boat first. A refusal that clears within the hour stays on Boat.
-            schedule.select(sha, jobs, now + 3600, {sha: 0}, canonical=())
-            resumed, _ = claimed(now + 3600)
-            self.assertEqual(set(resumed), {("awfy", "boat-zen5"), ("structures", "boat-zen5")})
-            self.assertTrue(schedule.finish(resumed["awfy", "boat-zen5"]["id"], "deferred-capacity", now + 3601, busy))
-            retried, _ = claimed(now + 3601 + BACKOFF_SECONDS)
-            self.assertEqual(set(retried), {("awfy", "boat-zen5")})
-
-            structures = resumed["structures", "boat-zen5"]
-            self.assertTrue(schedule.finish(structures["id"], "deferred-capacity", now + 3700, out_of_starts))
-            registered = (jobs[0], replace(jobs[1], fallback=kiln))
-            schedule.select(sha, registered, now + 3701, {sha: 0}, canonical=())
-            again, _ = claimed(now + 3700 + BACKOFF_SECONDS)
-            self.assertEqual(set(again), {("structures", "boat-zen5")})
-            self.assertTrue(schedule.finish(again["structures", "boat-zen5"]["id"], "deferred-capacity",
-                                            now + 3800, out_of_starts))
-            late, _ = claimed(now + 3801)
-            self.assertEqual(set(late), {("structures", "i9-p-core")})
 
     def test_law_queue_omits_members_with_separately_owned_tests(self):
         sys.path.insert(0, str(TOOLS))

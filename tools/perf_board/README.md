@@ -173,9 +173,7 @@ request resolves an existing tag and queues measurement of its source.
 
 A/A floors need three distinct acquisitions at the same SHA under
 one row contract, host and pin set. The floor job reads those observations
-from the v2 store. The bisect job receives the two attempt IDs and one row,
-checks the runtime identity, then delegates the existing matched first-parent
-screen to perf-class Boat admission.
+from the v2 store.
 
 ### Law timing evidence
 

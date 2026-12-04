@@ -421,7 +421,7 @@ def python_gates(out, reads, root):
              starlark(list(dict.fromkeys(perf_page + perf_scheduler))))),
         ("test-store-cross-build", "core/tools/test_store_cross_build.py", vopr),
         ("test-store-ace", "core/tools/test_store_ace.py", vopr),
-        ("test-board-bisect", "tools/tests/test_board_bisect.py", awfy_fixtures),
+        ("test-board-build-diagnostics", "tools/tests/test_board_build_diagnostics.py", awfy_fixtures),
         ("test-hot-files", "tools/tests/hot_files.py",
          [".gitattributes", "tools/check-hot-files", "//tools/buck2:merging.py", "//tools/buck2:fmt.py"]),
         ("bench-awfy-measure", "bench/awfy/test_measure.py", awfy_fixtures),

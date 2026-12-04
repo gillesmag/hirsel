@@ -91,20 +91,21 @@ class PlaceDensityDispatchTest(unittest.TestCase):
         rows = density_rows()
         baseline = json.loads(place_density.BASELINE.read_text())
         controller = {"host": "controller", "resource": "controller"}
-        boat = {"host": "boat-density", "resource": "boat", "reservation": {
+        kiln = {"host": "kiln-density", "resource": "kiln-fixture", "reservation": {
+            "hostname": "kiln-fixture", "slice": "hirsel_perf.slice",
             "cpu": {"model_name": baseline["cpu_model"]}, "cpus": {"measure": baseline["cpus"]}}}
-        settings = {"checks": {}, "placements": {"controller": controller, "density-boat": boat}}
+        settings = {"checks": {}, "placements": {"controller": controller, "density-kiln": kiln}}
         manifest = {"jobs": {suite_name: {"placement": "controller", "cadence": "nightly",
                                          "seconds": 3600, "targets": [TOOLCHAIN],
                                          "worker": "tools/perf-check-worker"}},
                     "catalog": {"suites": {suite_name: suite(rows)}}}
         self.assertIsNone(next(check_plan(settings, manifest))[-1])
-        settings["checks"][suite_name] = {"placement": "density-boat"}
+        settings["checks"][suite_name] = {"placement": "density-kiln"}
         job = next(check_plan(settings, manifest))[-1]
-        self.assertEqual(job["reservation"], boat["reservation"])
+        self.assertEqual(job["reservation"], kiln["reservation"])
         self.assertEqual(job["command"], ["source/tools/perf-check-worker"])
         self.assertEqual(job["kit"][-1], {"target": TOOLCHAIN, "destination": "toolchain"})
-        boat["reservation"]["cpu"] = {"model_name": "AMD EPYC"}
+        kiln["reservation"]["cpu"] = {"model_name": "AMD EPYC"}
         with self.assertRaisesRegex(ValueError, "baseline CPU model and affinity"):
             list(check_plan(settings, manifest))
 

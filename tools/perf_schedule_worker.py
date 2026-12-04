@@ -17,7 +17,7 @@ import time
 from perf_board_transport import EVENTS, submit
 from perf_canary_runner import CommandError, Deadline, Refused, command, submit_inputs
 from perf_canary_state import write_json
-from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, kiln_route
+from perf_schedule import BOAT_LAW_POOL, BOAT_TRANSFER_SECONDS, kiln_route
 
 TOOLS = Path(__file__).resolve().parent
 RETURN_GRACE = 60
@@ -308,13 +308,12 @@ def law_manifest_entries(request, kit, returned, *, evidence="perf-evidence"):
 
 def measure_boat(request, repository, work, deadline, receiver):
     started = time.monotonic()
-    law = request["pool"] == "boat-law"
     kit = prepare_kit(request, repository, work, deadline)
     evidence, returned = "perf-evidence", work / "returned"
     prepared = time.monotonic()
     logs = work / "boat"
     archives = work / "archives"
-    if law and request.get("law_subjects"):
+    if request.get("law_subjects"):
         manifest_path = work / "laws-manifest.json"
         write_json(manifest_path, law_manifest_entries(request, kit, returned, evidence=evidence))
         batch_seconds = int(request.get("batch_seconds", 1800))
@@ -325,14 +324,11 @@ def measure_boat(request, repository, work, deadline, receiver):
     else:
         remote = (f"mkdir -p {EVENTS} {evidence} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
                   "exec python3 perf_board_guest.py perf-request.json")
-        admission = (["--job-class", "law", "--defer-if-full"] if law else
-                     ["--job-class", "perf", "--perf-machine-type", request["reservation"].get("machine_type", "default")])
-        lane = "law" if law else "perf"
-        argv = [TOOLS / "boat-dispatch", *admission,
+        argv = [TOOLS / "boat-dispatch", "--job-class", "law", "--defer-if-full",
                 "--ttl", str(request["seconds"] + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE),
                 "--log-dir", str(logs), "--bundle-cache", str(archives),
                 "--fetch", f"{EVENTS}:{returned}", "--fetch", f"{evidence}:{returned}",
-                "--controller", TOOLS / "perf_board_transport.py", f"{lane}-{request['id']}", kit, remote]
+                "--controller", TOOLS / "perf_board_transport.py", f"law-{request['id']}", kit, remote]
     env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
     try:
         status = run_logged(argv, work, deadline, env=env)
@@ -352,17 +348,7 @@ def measure_boat(request, repository, work, deadline, receiver):
         if data["boat"]:
             data["phase"] = data["boat"][-1]["phase"]
     if status in (os.EX_TEMPFAIL, os.EX_CANTCREAT):
-        # EX_CANTCREAT is the dispatcher out of day starts: the scheduler places the fallback class.
-        return "deferred-capacity", data | {"reason": refusal(work), "phase": "admit",
-                                            "starts_exhausted": status == os.EX_CANTCREAT}
-    calibration = returned / evidence / "calibration.json"
-    # Boat SSH can report a nonzero guest exit as status 1. The guest's returned
-    # calibration receipt identifies a CPU-class refusal independently of that status.
-    if not law and status in (1, os.EX_UNAVAILABLE) and calibration.is_file():
-        refused = json.loads(calibration.read_text())
-        if refused.get("status") == "unavailable":
-            return "unavailable", data | {"phase": "admit", "reason": refused["reason"],
-                                          "cpu_class_mismatch": refused.get("cpu_class_mismatch", False)}
+        return "deferred-capacity", data | {"reason": refusal(work), "phase": "admit"}
     return MEASURE_OUTCOMES.get(status, "infrastructure"), data
 
 
@@ -438,9 +424,11 @@ def work_attempt(request, repository, work, deadline, receiver):
         return build(request, repository, work, deadline)
     if phase != "measure":
         raise ValueError(f"unsupported dispatch phase: {phase}")
-    if request["pool"] in BOAT_POOLS:
-        if request["reservation"].get("physical"):
-            return "unavailable", {"phase": "admit", "reason": "Boat does not attest distinct physical cores"}
+    if request["pool"] == "boat":
+        raise ValueError("the board dispatches only nightly Laws to Boat")
+    if request["pool"] == BOAT_LAW_POOL:
+        if request["suite"] != "laws" or "subjects" not in request["ticket"]:
+            raise ValueError("the law Boat pool requires a nightly law check shard")
         return measure_boat(request, repository, work, deadline, receiver)
     if "slice" in request["reservation"]:
         return measure_kiln(request, repository, work, deadline, receiver)

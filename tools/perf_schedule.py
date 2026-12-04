@@ -1,6 +1,6 @@
 """Persistent selection, artifact readiness and fenced leases for the perf board."""
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 from pathlib import Path
@@ -28,7 +28,7 @@ BUILD_SECONDS = 45 * 60
 CLAIM_SECONDS = 120
 BACKOFF_SECONDS = 60
 BOAT_TRANSFER_SECONDS = 10 * 60
-BOAT_POOLS = {"boat", "boat-law"}
+BOAT_LAW_POOL = "boat-law"
 ACTIVE = ("leased", "running")
 OUTCOMES = {"ok", "failed-oracle", "regression", "build-error", "timeout",
             "infrastructure", "deferred-capacity", "unavailable"}
@@ -61,9 +61,6 @@ class Job:
     configuration: str = "release"
     arguments: dict = field(default_factory=dict)
     on_build: bool = False
-    # The host class, resource and reservation that take this job's selection when its own
-    # pool is out of start capacity. It is a separate machine label with its own series.
-    fallback: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if any(not isinstance(part, str) or not part for part in (self.suite, self.shard, self.host)):
@@ -75,9 +72,8 @@ class Job:
             raise ValueError("invalid cadence or budget")
         if self.configuration != "release":
             raise ValueError("perf builds require the release configuration")
-        if self.fallback and (self.fallback.keys() != {"host", "resource", "reservation"}
-                              or self.fallback["host"] in ("", self.host)):
-            raise ValueError("a fallback names another host class, its resource and its reservation")
+        if self.pool == "boat" or (self.pool == BOAT_LAW_POOL and self.suite != "laws"):
+            raise ValueError("the board dispatches only nightly Laws to Boat")
         if set(self.targets) & set(self.prepare):
             raise ValueError("a target must belong to one build phase")
         for target in (*self.targets, *self.prepare):
@@ -87,10 +83,6 @@ class Job:
     @property
     def pool(self):
         return self.resource or self.host
-
-    def standby(self):
-        """This job as it runs on its fallback host class, or None without one."""
-        return replace(self, **self.fallback, fallback={}) if self.fallback else None
 
 
 def build_address(sha, platform, configuration):
@@ -153,12 +145,6 @@ class Schedule:
             WHERE outcome = 'superseded'
         """, (suite, shard, host, phase, pool, sha, slot, now if selected is None else selected,
               json.dumps(payload), now))
-
-    def select_bisect(self, job, sha, incident, regression, now):
-        payload = asdict(job)
-        payload["arguments"]["regression"] = regression
-        with self.transaction():
-            self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, incident, now, payload)
 
     def build_sha(self, green, distance, canonical):
         """The one SHA this tick measures: the sentinel's green head when it is newer than the
@@ -287,11 +273,12 @@ class Schedule:
         with self.transaction():
             removed = []
             for row in self.db.execute("""
-                SELECT number, suite, shard FROM dispatch_selection
+                SELECT number, suite, shard, host, pool FROM dispatch_selection
                 WHERE state = 'queued' AND phase = 'measure'
             """):
                 suite, shard = row["suite"], row["shard"]
-                if suite not in suites or shard not in suites[suite]["shards"]:
+                policy = suites.get(suite, {}).get("shards", {}).get(shard)
+                if policy is None or row["host"] not in policy["hosts"] or row["pool"] == "boat":
                     evidence = {"phase": "select", "reason": f"{suite}/{shard} removed from the active catalog"}
                     removed.append((json.dumps(evidence), row["number"]))
             self.db.executemany("""
@@ -435,7 +422,7 @@ class Schedule:
                     job["artifacts"] = {target: artifacts[target] for target in sorted(targets)}
                 else:
                     job["checkout"] = str(self.root / f"{pool}-checkout")
-                if key in active or counts.get(pool, 0) >= (4 if pool in BOAT_POOLS else 1):
+                if key in active or counts.get(pool, 0) >= (4 if pool == BOAT_LAW_POOL else 1):
                     evidence = json.dumps({"phase": "admit", "reason": f"{pool} reservation is busy"})
                     self.db.execute("UPDATE dispatch_selection SET outcome = 'deferred-capacity', evidence = ? "
                                     "WHERE number = ?", (evidence, row["number"]))
@@ -477,7 +464,7 @@ class Schedule:
                 return False
             payload = json.loads(row["payload"])
             budget = payload["seconds"]
-            if row["pool"] in BOAT_POOLS or kiln_route(row["pool"], payload.get("reservation", {})):
+            if row["pool"] == BOAT_LAW_POOL or kiln_route(row["pool"], payload.get("reservation", {})):
                 budget += BOAT_TRANSFER_SECONDS
             self.db.execute("UPDATE dispatch_attempt SET started = ?, deadline = ? WHERE id = ?",
                             (now, now + budget, attempt))
@@ -513,33 +500,11 @@ class Schedule:
                     raise ValueError("build receipt does not match the leased targets")
                 self.db.executemany("INSERT INTO dispatch_artifact VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                                     [(payload["address"], label, json.dumps(output)) for label, output in artifacts.items()])
-            if payload.get("fallback") and (
-                outcome == "deferred-capacity" and result.get("starts_exhausted")
-                or outcome == "unavailable" and result.get("cpu_class_mismatch")
-            ):
-                self.place_fallback(row, payload, now)
-            elif outcome == "deferred-capacity" or (outcome == "infrastructure" and not row["retries"]):
+            if outcome == "deferred-capacity" or (outcome == "infrastructure" and not row["retries"]):
                 self.db.execute("""
                     UPDATE dispatch_selection SET state = 'queued', due = ?, retries = retries + ? WHERE number = ?
                 """, (now + BACKOFF_SECONDS, int(outcome == "infrastructure"), selection))
             return True
-
-    def place_fallback(self, row, payload, now):
-        """Queue a selection on its fallback class, under that class's own identity.
-
-        One selection waits per fallback class: a newer SHA takes the earliest waiting place."""
-        standby = payload | payload["fallback"] | {"fallback": {}}
-        host = standby["host"]
-        waiting = list(self.db.execute("""
-            SELECT number, selected FROM dispatch_selection
-            WHERE phase = 'measure' AND suite = ? AND shard = ? AND host = ? AND state = 'queued'
-        """, (row["suite"], row["shard"], host)))
-        self.db.executemany("""
-            UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded' WHERE number = ?
-        """, [(other["number"],) for other in waiting])
-        place = min([row["selected"], *(other["selected"] for other in waiting)])
-        self.enqueue(row["suite"], row["shard"], host, "measure", standby["resource"] or host, row["sha"],
-                     row["slot"], now, standby, selected=place)
 
 
 def scope_address(address, kind):

@@ -25,11 +25,9 @@ from perf_board.store import Store
 
 sys.path.insert(0, str(ROOT / "bench/awfy"))
 sys.path.insert(0, str(ROOT))
-import board_bisect
 import board_counters as counters
 import build
 import receipt
-import screen
 from perf_compile import load
 from perf_language import PINS
 import weekly_jobs
@@ -623,83 +621,10 @@ def aa_floors(w):
     return Result("ok", len(floors), len(expected), complete=True)
 
 
-def bisect_candidates(store):
-    with store.snapshot() as db:
-        incidents = list(db.execute("""SELECT i.id, c.row, c.attempt_id, c.baseline_attempt_id, a.commit_sha
-            FROM incident i JOIN sample s ON s.event_id=i.candidate_event_id
-            JOIN comparison c ON (c.attempt_id,c.row)=(s.attempt_id,s.row)
-            JOIN attempt a ON a.attempt_id=c.attempt_id
-            WHERE i.rule='baseline' AND i.closed_at IS NULL AND c.metric='instructions'
-                AND c.verdict='regression' AND a.suite IN ('awfy','langarena')
-            ORDER BY i.id"""))
-    for entry in incidents:
-        suite, _, name = entry["row"].partition("/")
-        workload = f"{suite}/{name.replace('/', '::')}" if suite == "arena" else entry["row"]
-        claim = {"row": workload, "catalog_row": entry["row"], "candidate_attempt": entry["attempt_id"],
-                 "baseline_attempt": entry["baseline_attempt_id"]}
-        try:
-            comparable_regression(store, claim, entry["commit_sha"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        yield entry["id"], entry["commit_sha"], claim
-
-
-def bisect(w):
-    incident = w.request["regression"]
-    try:
-        good, bad, row = comparable_regression(Store(w.request["state"]), incident, w.ticket["commit"])
-    except (KeyError, TypeError, ValueError) as error:
-        return Result("refused", reason=str(error))
-    peers = Path(w.request["peers"])
-    code = w.command(python("bench/awfy/board_bisect.py", w.out / "bisect",
-                            "--alert", w.out / "bisect.txt", "--awfy", peers / "awfy",
-                            "--langarena", peers / "langarena", "--good", good, "--bad", bad, "--row", row,
-                            "--job-class", "perf"), affinity=None)
-    return verdict(code)
-
-
-def comparable_regression(store, incident, commit):
-    """Verify a claimed comparable instruction red against both immutable observations."""
-    from receipt_identity import match_rows
-
-    hint = incident["row"]
-    row_id = incident.get("catalog_row", hint)
-    screen.workload(hint)
-    metric = "instructions"
-    found = []
-    with store.snapshot() as db:
-        decision = db.execute("""SELECT verdict, baseline_attempt_id FROM comparison
-            WHERE attempt_id=? AND row=? AND metric=?""",
-                              (incident["candidate_attempt"], row_id, metric)).fetchone()
-        wire.require(decision is not None and decision["verdict"] == "regression" and
-                     decision["baseline_attempt_id"] == incident["baseline_attempt"],
-                     "bisect requires a confirmed regression against the frozen row anchor")
-        for attempt_id in (incident["baseline_attempt"], incident["candidate_attempt"]):
-            sample_row = db.execute("""SELECT a.commit_sha, a.host_class, a.suite, a.purpose, a.fenced_at,
-                        event.raw, o.value FROM observation o JOIN sample s USING (attempt_id, row, engine)
-                    JOIN event ON event.event_id=s.event_id JOIN attempt a USING (attempt_id)
-                    WHERE o.attempt_id=? AND o.row=? AND o.engine='hirsel' AND o.metric=? AND s.status='ok'""",
-                                    (attempt_id, row_id, metric)).fetchone()
-            wire.require(sample_row is not None and sample_row["purpose"] == "ordinary" and
-                         sample_row["fenced_at"] is None, "bisect requires two ordinary, unfenced observations")
-            found.append((sample_row, wire.decode(sample_row["raw"])))
-    (baseline, left), (candidate, right) = found
-    wire.require(candidate["commit_sha"] == commit and baseline["commit_sha"] != commit,
-                 "bisect must target the selected SHA against a different ancestor")
-    wire.require((baseline["suite"], baseline["host_class"], left["contract"]) ==
-                 (candidate["suite"], candidate["host_class"], right["contract"]), "bisect contract differs")
-    wire.require("identity" in left and "identity" in right, "bisect requires verified runtime receipt identities")
-    match_rows(hint, left["identity"], right["identity"])
-    wire.require(Decimal(candidate["value"]) * 100 >
-                 Decimal(baseline["value"]) * (100 + Decimal(receipt.INSTRUCTION_LIMIT)),
-                 "bisect requires an instruction regression")
-    return baseline["commit_sha"], commit, hint
-
-
 def run_remaining(w):
     if w.job in GOALS:
         return run_counter(w)
     if w.job in WEEKLY_STAGES:
         return weekly(w)
-    return {"place-density": density, "counter-aa": aa_floors, "row-bisect": bisect,
+    return {"place-density": density, "counter-aa": aa_floors,
             "build-diagnostics": build_diagnostics}[w.job](w)

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from perf_board.catalog import Catalog
 from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
 from perf_canary_feed import catalog as canary_catalog, specs
-from perf_schedule import BOAT_POOLS, CANONICAL_TARGETS, PROFILE, kiln_route
+from perf_schedule import BOAT_LAW_POOL, CANONICAL_TARGETS, PROFILE, kiln_route
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,12 +30,11 @@ def language_plan(settings):
     sys.path.insert(0, str(ROOT / "bench/awfy"))
     from perf_suites import shard_rows
 
-    suites = {"awfy": ("main",), "langarena": ("main",), "structures": ("main",), "frames": ("main",),
-              "compile": ("main", "registry")}
+    suites = {"compile": ("registry",)}
     for suite, shards in suites.items():
         owner = "compiler" if suite == "compile" else "verification"
         for shard in shards:
-            placement = "registry" if shard == "registry" else "boat"
+            placement = "registry"
             name = f"compile-{shard}" if suite == "compile" else suite
             target = f"//bench/perf-canary:board-{name}"
             interval, offset, seconds, freshness = PROFILE[suite]
@@ -55,20 +54,11 @@ def sr_plan(settings):
     sys.path.insert(0, str(ROOT / "core/tools"))
     from perf_board.sr_catalog import checkbox_rows, metal_rows, s4_rows, store_contract
     from perf_sr import PROFILES
-    import store_bench
-    import store_disk_bench as journal
 
     pins = settings["sr"]["pins"]
     source = (*LANGUAGE_SOURCE, "tools/perf-sr", "tools/perf_schedule.py", "bench/store-transfer")
     layouts = [
         ("store", "r1", "r1", "store-r1", "memory", tuple(f"store/r1/{p}" for p in PROFILES)),
-        ("store", "memory", "store", "store-memory", "memory",
-         tuple(f"store/{phase.lower()}/{p}" for p in PROFILES for phase in store_bench.EXPECTED if phase != "R1")),
-        ("store", "disk", "store", "store-disk", "disk", ("store/r4/release/fsync",)),
-        *(("store", p, "store", "store-tmpfs", "tmpfs", tuple(
-            f"store/{phase.lower()}/{p}/i{index}" for phase in journal.PHASES for index in journal.phase_indexes(phase)))
-          for p in PROFILES),
-        ("checkbox", "main", "checkbox", "checkbox", None, tuple(checkbox_rows(pins["checkbox"]))),
     ]
     for suite, shard, profile, placement, storage, rows in layouts:
         policies = ({name: store_contract(name, pins={}) for name in rows} if suite == "store"
@@ -148,7 +138,10 @@ def check_plan(settings, manifest):
             else:
                 configured = configured | {"enabled": False}
         cadence = meta["cadence"]
-        if suite == "laws" and route.get("resource") == "boat-law" and len(spec["shards"]) > 1:
+        pool = route.get("resource", route["host"])
+        if pool == "boat" or (pool == BOAT_LAW_POOL and suite != "laws"):
+            raise ValueError("the board dispatches only nightly Laws to Boat")
+        if suite == "laws" and pool == BOAT_LAW_POOL and len(spec["shards"]) > 1:
             interval, offset, batch_seconds, _ = PROFILE["laws"]
             for shard, policy, arguments in pack_law_shards(spec["shards"], batch_seconds=batch_seconds):
                 job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
@@ -164,16 +157,13 @@ def check_plan(settings, manifest):
                 interval, offset = 86400, 3 * 3600 + 15 * 60
             job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
                                targets=meta["targets"], command=[meta["worker"]])
-            pool = route.get("resource", route["host"])
-            if suite == "place-density" and (pool in BOAT_POOLS or kiln_route(pool, route.get("reservation", {}))):
+            if suite == "place-density" and kiln_route(pool, route.get("reservation", {})):
                 job.update(command=[f'source/{meta["worker"]}'], kit=[
                     {"tree": ("bench", "core/tools", "tools"), "destination": "source"},
                     {"target": meta["targets"][0], "destination": "toolchain"},
                 ])
             if cadence == "on shared build":
                 job |= {"on_build": True, "targets": CANONICAL_TARGETS}
-            if suite == "row-bisect":
-                job["arguments"] = {"peers": settings["peers"]}
             if "(opt-in)" in cadence or configured.get("enabled") is False:
                 job = None
             yield suite, shard, spec["owner"], policy, job
@@ -200,15 +190,10 @@ def compose(settings):
     suites, jobs = {}, []
 
     def book(suite, shard, owner, rows, job):
-        """Book the shard on its host class and, when the deployment names one, its fallback class."""
-        classes = [job["host"]]
-        placement = settings["fallbacks"].get(f"{suite}/{shard}")
-        if placement is not None:
-            route = settings["placements"][placement]
-            job = dict(job, fallback={key: route[key] for key in ("host", "resource", "reservation")})
-            classes.append(route["host"])
+        if job.get("resource", job["host"]) in ("boat", BOAT_LAW_POOL):
+            raise ValueError("the board dispatches only nightly Laws to Boat")
         suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = {
-            "kind": "perf", "rows": rows, "hosts": classes}
+            "kind": "perf", "rows": rows, "hosts": [job["host"]]}
         jobs.append(dict(job, suite=suite, shard=shard, owner=owner))
 
     for suite, shard, owner, rows, job in language_plan(settings):
