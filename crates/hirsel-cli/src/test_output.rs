@@ -9,6 +9,34 @@ use hirsel_test_runner::{
 };
 use std::io::{self, Write};
 
+/// Selected instances in run order, before any execution or pass lookup.
+pub struct Listing(pub(crate) Vec<(hirsel_core_ids::DefPath, Option<u64>)>);
+
+impl Listing {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = serde_json::Value> + '_ {
+        self.0
+            .iter()
+            .map(|(test, seed)| serde_json::json!({"definition": test.to_string(), "seed": seed}))
+    }
+
+    pub(crate) fn print(&self, json: bool) -> io::Result<()> {
+        if json {
+            let tests: Vec<_> = self.rows().collect();
+            hirsel_core_driver::meter::law_report::finish(
+                &serde_json::json!({"mode": "list", "tests": tests}),
+            )?;
+        } else {
+            for (test, seed) in &self.0 {
+                match seed {
+                    Some(seed) => println!("{test} (seed {seed})"),
+                    None => println!("{test}"),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct Output;
 
 impl Reporter for Output {

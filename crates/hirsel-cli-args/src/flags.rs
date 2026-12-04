@@ -177,14 +177,14 @@ flags! {
     TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Conflicts with --filter.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
-    TestTimeout ["--test-timeout"] "SECONDS" => "Bound each test's execution, excluding build time.";
+    TestTimeout ["--test-timeout"] "SECONDS" => "Bound each native test's execution, excluding build time. Unavailable with --backend eval.";
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
     TestRemote ["--remote"] "HTTPS_URL" => "Run tests on an authenticated target runner. Unavailable capacity exits 75.";
     TestFixture ["--fixture"] "NAME=DIR" => "Bind a read-only test fixture directory to NAME.";
     TestFailed ["--failed"] => "Run each test instance, with its seed, whose last run in this package failed. Conflicts with selection and seed options.";
     FailFast ["--fail-fast"] => "Start no further test after the first failure and report the tests left unrun.";
     FailEach ["--fail-each"] "admission|io" => "Run each test with one byte admission or guest I/O operation refused at a time.";
-    ListTests ["--list"] => "Print the selected test instances and exit without checking refusal cases or running tests.";
+    ListTests ["--list"] => "Print the selected test instances without running tests or refusal cases. With --workspace, show every member and give a reason for each skip. Combine with --json for a structured listing.";
     ExplainTests ["--explain"] => "Explain which test instances would execute without launching them.";
     TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";
     TestBackend ["--backend"] "ENGINE[,ENGINE...]" => "Run each selected test on these engines: eval, cranelift, llvm (default cranelift; llvm with --release). A test passes only when it passes on every one.";

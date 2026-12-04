@@ -812,8 +812,16 @@ on standard error, `hirsel: members that failed: MEMBER (exit CODE), ...`,
 names each member that exited nonzero, and the command exits with the first
 such member's code, or 0.
 
-`--workspace` refuses `-o`, `--entry`, `--recipe`, `--inputs`, `--against`, `--emit`,
-`--json`, `--resident`, `--metrics`, `--manifest`,
+`hirsel test --workspace --list` lists every member in manifest order and gives a
+reason for each skip. `--json` writes one document with `mode: "list"` and a
+`members` array. Each row has a directory path in `member`, a `status`, and
+a `tests` array. Skipped rows give a `reason` of `no_test_suite`, `not_selected`
+or `no_matching_tests`. A member whose listing fails has status `failed` and an
+`exit_code`. Diagnostics go to standard error. Listed members have status `listed`.
+
+`--workspace` accepts `--json` only with `test --list`. It refuses
+`-o`, `--entry`, `--recipe`, `--inputs`, `--against`, `--emit`,
+`--resident`, `--metrics`, `--manifest`,
 `--logical-charge-report` and `--coverage-out`, which
 name one package or one output.
 
@@ -1527,7 +1535,8 @@ keep their configured dispatcher.
 
 `--test-cache DIR` selects the trusted host pass store. By default it is
 `hirsel/store` under the user's cache directory.
-`--rerun` executes the selected tests. `--test-timeout` bounds child execution.
+`--rerun` executes the selected tests. `--test-timeout` bounds native child
+execution. It is unavailable when any selected backend is `eval`.
 
 The terminal report ends with one summary of the test run rows. Each row counts
 once as passed, failed, timed out, cached or not run. A stopped run counts as failed,
@@ -1537,10 +1546,11 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
 
 ### Test selection and scheduling
 
-- **`--list`** prints the selected test instances and exits 0. It honours every
-  selection, seed and round option, runs no test and no refusal case, and reads and
-  writes no pass. The terminal prints one `DEFINITION` or `DEFINITION (seed S)` line per
-  instance; `--json` prints `{"tests": [{"definition", "seed"}]}` with `seed` null for an
+- **`--list`** prints the selected test instances. It honors every selection, seed
+  and round option, runs no test or refusal case, and reads and writes no pass.
+  The terminal prints one `DEFINITION` or `DEFINITION (seed S)` line per instance.
+  For one package, `--json` prints a document with `mode: "list"` and a `tests`
+  array. Each instance has a `definition` and a `seed`. The seed is null for an
   unseeded instance.
 - **`--failed`** runs each instance, with its seed, whose last run in this package
   directory failed, timed out or stopped. The record lives in the `--test-cache` pass

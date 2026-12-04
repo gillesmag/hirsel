@@ -157,7 +157,12 @@ impl Request<'_> {
             return Err("the target selected no test instances".into());
         }
         if test_list {
-            list(&instances, json)?;
+            let listing = crate::test_output::Listing(instances);
+            // The workspace prints its member listings together in manifest order.
+            if hirsel_guard::output::capturing() && !hirsel_core_driver::working_sets::serving() {
+                return Ok(Outcome::TestList(listing));
+            }
+            listing.print(json)?;
             return Ok(Outcome::Exit(0));
         }
         let test_sim = test_sim || instances.iter().any(|(_, seed)| seed.is_some());
@@ -345,28 +350,6 @@ pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
             .unwrap_or_else(|| ".".to_owned()),
         settings,
     }
-}
-
-/// `--list`: each selected test run, in run order.
-fn list(
-    instances: &[(DefPath, Option<u64>)],
-    json: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if json {
-        let tests: Vec<_> = instances
-            .iter()
-            .map(|(test, seed)| serde_json::json!({"definition": test.to_string(), "seed": seed}))
-            .collect();
-        hirsel_core_driver::meter::law_report::finish(&serde_json::json!({"tests": tests}))?;
-    } else {
-        for (test, seed) in instances {
-            match seed {
-                Some(seed) => println!("{test} (seed {seed})"),
-                None => println!("{test}"),
-            }
-        }
-    }
-    Ok(())
 }
 
 /// PROG-4: check each refusal case as a dependent of the package under test and decide it

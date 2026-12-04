@@ -516,6 +516,9 @@ impl CompilerFlags {
         .into_iter()
         .find_map(|(given, flag)| given.then_some(flag));
         match conflict {
+            Some("--test-timeout") => Err(
+                "test: --test-timeout requires native test backends. Remove --test-timeout to use eval, or select only native backends to keep the timeout.".into(),
+            ),
             Some(flag) if eval => Err(format!("test: --backend eval cannot take {flag}")),
             Some(flag) => Err(format!("test: several engines cannot take {flag}")),
             None => Ok(()),

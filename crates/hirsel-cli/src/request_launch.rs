@@ -15,12 +15,14 @@ use hirsel_launch::guest_exit;
 /// What a request leaves for its caller: an exit status, the program it
 /// built for `run` or `replay`, which the caller runs and whose status is the
 /// request's, or a `test` request's session, whose launches the caller runs.
+/// Captured workspace requests return their test listings for the workspace report.
 /// A resident compiler's client runs the program and the tests itself, so
 /// they have the client's terminal, signals, directory and environment.
 pub enum Outcome {
     Exit(i32),
     Launch(Launch),
     Test(Box<hirsel_test_runner::test_run::TestSession>),
+    TestList(crate::test_output::Listing),
 }
 
 /// The program a `run` or `replay` request built: its argument vector (the
@@ -280,6 +282,7 @@ fn conclude_observed(
         return Ok(outcome);
     }
     match outcome {
+        Outcome::TestList(_) => unreachable!("a workspace owns its member listings"),
         Outcome::Exit(code) => {
             finish_uploads();
             std::process::exit(code)

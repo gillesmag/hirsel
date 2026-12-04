@@ -6,6 +6,10 @@ use super::*;
 use hirsel_pkg::{package_dir::MANIFEST, package_manifest::Manifest};
 use std::{collections::BTreeMap, io::Write};
 
+#[path = "workspace/listing.rs"]
+mod listing;
+use listing::{MemberResult, Skip};
+
 /// A member's thread stack: twice the 8 MiB a lone request's main thread
 /// usually has, for the same check and walk.
 const MEMBER_STACK: usize = 16 << 20;
@@ -69,8 +73,9 @@ fn run(
     if !member_options(&invocation) {
         return Err(
             "--workspace runs every member and refuses -o, --entry, --recipe, --inputs, --against, \
-                    --emit, --json, --resident, --metrics, --manifest, \
-                    --logical-charge-report and --coverage-out"
+                    --emit, --resident, --metrics, --manifest, \
+                    --logical-charge-report and --coverage-out. \
+                    With --workspace, --json requires test --list."
                 .into(),
         );
     }
@@ -105,7 +110,12 @@ fn check_root(invocation: &Request<Opt>) -> Option<Manifest> {
         .flatten()
 }
 
+fn is_listing(invocation: &Request<Opt>) -> bool {
+    invocation.command.name == "test" && invocation.options.contains(&Opt::ListTests)
+}
+
 fn member_options(invocation: &Request<Opt>) -> bool {
+    let json_allowed = is_listing(invocation);
     !invocation.options.iter().any(|option| {
         matches!(
             option,
@@ -115,13 +125,12 @@ fn member_options(invocation: &Request<Opt>) -> bool {
                 | Opt::Inputs(_)
                 | Opt::CheckAgainst(_)
                 | Opt::Emit(_)
-                | Opt::Json
                 | Opt::Resident
                 | Opt::Metrics(_)
                 | Opt::ReleaseManifest(_)
                 | Opt::LogicalChargeReport(_)
                 | Opt::CoverageOut(_)
-        )
+        ) || matches!(option, Opt::Json if !json_allowed)
     })
 }
 
@@ -136,27 +145,36 @@ fn run_manifest(
     } = manifest;
     let workspace = workspace.expect("workspace manifest");
     // A root that is also a package is its own first member.
-    let mut members: Vec<String> = package
-        .as_ref()
-        .map(|_| ".".to_owned())
-        .into_iter()
-        .chain(workspace.members)
-        .collect();
     let test_mode = invocation.command.name == "test";
+    let list = is_listing(&invocation);
+    let json = invocation.options.contains(&Opt::Json);
     let exact = if test_mode {
         exact_members(&root, &invocation)?
     } else {
         BTreeMap::new()
     };
-    if !exact.is_empty() {
-        members.retain(|member| exact.contains_key(&Path::new(&root).join(member).join(MANIFEST)));
-        if members.len() != exact.len() {
-            return Err("workspace membership changed while selecting tests".into());
-        }
-    } else if test_mode && !has_ad_hoc_test_root_limit(&invocation) {
-        members.retain(|member| member_has_tests(&root, member, package.as_ref()));
+    let skip_testless = test_mode && exact.is_empty() && !has_ad_hoc_test_root_limit(&invocation);
+    let members: Vec<_> = package
+        .as_ref()
+        .map(|_| ".".to_owned())
+        .into_iter()
+        .chain(workspace.members)
+        .filter_map(|member| {
+            let skip = if !exact.is_empty() {
+                (!exact.contains_key(&Path::new(&root).join(&member).join(MANIFEST)))
+                    .then_some(Skip::NotSelected)
+            } else {
+                (skip_testless && !member_has_tests(&root, &member, package.as_ref()))
+                    .then_some(Skip::NoTestSuite)
+            };
+            (list || skip.is_none()).then_some((member, skip))
+        })
+        .collect();
+    if !exact.is_empty() && members.iter().filter(|(_, skip)| skip.is_none()).count() != exact.len()
+    {
+        return Err("workspace membership changed while selecting tests".into());
     }
-    if members.is_empty() {
+    if members.is_empty() && !list {
         return conclude(Outcome::Exit(0));
     }
     let threads = if test_mode {
@@ -185,75 +203,96 @@ fn run_manifest(
         hirsel_core_driver::working_sets::serve_under(pressure);
     }
     let turn = Turn::default();
-    let codes = hirsel_core_driver::working_sets::share_workspace(|| {
-        hirsel_guard::in_order_on(pool, members.iter().enumerate().collect(), |(k, member)| {
-            if test_mode {
-                let mut sets = hirsel_core_driver::working_sets::sets();
-                sets.begin(hirsel_core_driver::working_sets::Input::Package(
-                    PathBuf::from(format!("{root}/{member}")),
-                    None,
-                ));
-                sets.fit(retain);
-            }
-            let selectors = exact
-                .get(&Path::new(&root).join(member).join(MANIFEST))
-                .map(Vec::as_slice);
-            let (code, session, printed) =
-                run_member(compiler, &invocation, &root, member, selectors);
-            // A test session stays on the thread that built it.
-            let _turn = turn.wait(k);
-            let mut stdout = std::io::stdout().lock();
-            writeln!(stdout, "== {member}")?;
-            stdout.write_all(&printed.out)?;
-            stdout.flush()?;
-            drop(stdout);
-            std::io::stderr().lock().write_all(&printed.err)?;
-            drop(printed);
-            let code = match session {
-                Some(session) => match session.conclude() {
-                    Ok(code) => code,
-                    Err(error)
-                        if hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
-                    {
-                        let (retry_code, retry_session, retry_printed) =
-                            super::launch::with_damaged_body_repair(|| {
-                                run_member(compiler, &invocation, &root, member, selectors)
-                            });
-                        let mut stdout = std::io::stdout().lock();
-                        stdout.write_all(&retry_printed.out)?;
-                        stdout.flush()?;
-                        drop(stdout);
-                        std::io::stderr().lock().write_all(&retry_printed.err)?;
-                        drop(retry_printed);
-                        match retry_session {
-                            Some(session) => session
-                                .conclude()
-                                .unwrap_or_else(|error| report_request_error(error.as_ref())),
-                            None => retry_code,
-                        }
-                    }
-                    Err(error) => report_request_error(error.as_ref()),
-                },
-                None => code,
-            };
-            if test_mode {
-                let mut sets = hirsel_core_driver::working_sets::sets();
-                if code == 101 {
-                    sets.forget();
-                } else {
-                    sets.settle();
+    let results = hirsel_core_driver::working_sets::share_workspace(|| {
+        hirsel_guard::in_order_on(
+            pool,
+            members.iter().enumerate().collect(),
+            |(k, (member, skip))| {
+                if let Some(reason) = skip {
+                    let _turn = turn.wait(k);
+                    return Ok(MemberResult::Skipped(*reason));
                 }
-                hirsel_core_driver::working_sets::trim_links(remembered_links);
-                sets.fit(retain);
-                drop(sets);
-                hirsel_core_driver::working_sets::release_unused_pages();
-            }
-            Ok::<_, std::io::Error>(code)
-        })
+                if test_mode {
+                    let mut sets = hirsel_core_driver::working_sets::sets();
+                    sets.begin(hirsel_core_driver::working_sets::Input::Package(
+                        PathBuf::from(format!("{root}/{member}")),
+                        None,
+                    ));
+                    sets.fit(retain);
+                }
+                let selectors = exact
+                    .get(&Path::new(&root).join(member).join(MANIFEST))
+                    .map(Vec::as_slice);
+                let (result, session, printed) =
+                    run_member(compiler, &invocation, &root, member, selectors);
+                // A test session stays on the thread that built it.
+                let _turn = turn.wait(k);
+                if list {
+                    let mut stderr = std::io::stderr().lock();
+                    stderr.write_all(&printed.out)?;
+                    stderr.write_all(&printed.err)?;
+                } else {
+                    let mut stdout = std::io::stdout().lock();
+                    writeln!(stdout, "== {member}")?;
+                    stdout.write_all(&printed.out)?;
+                    stdout.flush()?;
+                    drop(stdout);
+                    std::io::stderr().lock().write_all(&printed.err)?;
+                }
+                drop(printed);
+                let result = if let Some(session) = session {
+                    MemberResult::Exit(match session.conclude() {
+                        Ok(code) => code,
+                        Err(error)
+                            if hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
+                        {
+                            let (retry_result, retry_session, retry_printed) =
+                                super::launch::with_damaged_body_repair(|| {
+                                    run_member(compiler, &invocation, &root, member, selectors)
+                                });
+                            let mut stdout = std::io::stdout().lock();
+                            stdout.write_all(&retry_printed.out)?;
+                            stdout.flush()?;
+                            drop(stdout);
+                            std::io::stderr().lock().write_all(&retry_printed.err)?;
+                            drop(retry_printed);
+                            match retry_session {
+                                Some(session) => session
+                                    .conclude()
+                                    .unwrap_or_else(|error| report_request_error(error.as_ref())),
+                                None => retry_result.code(),
+                            }
+                        }
+                        Err(error) => report_request_error(error.as_ref()),
+                    })
+                } else {
+                    result
+                };
+                if test_mode {
+                    let mut sets = hirsel_core_driver::working_sets::sets();
+                    if result.code() == 101 {
+                        sets.forget();
+                    } else {
+                        sets.settle();
+                    }
+                    hirsel_core_driver::working_sets::trim_links(remembered_links);
+                    sets.fit(retain);
+                    drop(sets);
+                    hirsel_core_driver::working_sets::release_unused_pages();
+                }
+                Ok::<_, std::io::Error>(result)
+            },
+        )
     })?;
-    let failed: Vec<(&String, i32)> = members
+    let rows = members
         .iter()
-        .zip(codes)
+        .zip(&results)
+        .map(|((member, _), result)| (member.as_str(), result));
+    if list {
+        listing::print(rows.clone(), json)?;
+    }
+    let failed: Vec<_> = rows
+        .map(|(member, result)| (member, result.code()))
         .filter(|&(_, code)| code != 0)
         .collect();
     let Some(&(_, code)) = failed.first() else {
@@ -351,13 +390,13 @@ fn run_member(
     member: &str,
     selectors: Option<&[&str]>,
 ) -> (
-    i32,
+    MemberResult,
     Option<Box<hirsel_test_runner::test_run::TestSession>>,
     hirsel_guard::output::Captured,
 ) {
     let directory = format!("{root}/{member}");
     let member_option = |option: &Opt| match option {
-        Opt::Workspace => false,
+        Opt::Workspace | Opt::Json => false,
         Opt::TestExact(path) => selectors.is_none_or(|selected| selected.contains(&path.as_str())),
         _ => true,
     };
@@ -389,17 +428,24 @@ fn run_member(
                 };
                 run_compiler(compiler, request, None, false)
             }) {
-                Ok(Outcome::Exit(code)) => (code, None),
-                Ok(Outcome::Test(session)) => (0, Some(session)),
+                Ok(Outcome::Exit(code)) => (MemberResult::Exit(code), None),
+                Ok(Outcome::TestList(listing)) if listing.0.is_empty() => {
+                    (MemberResult::Skipped(Skip::NoMatchingTests), None)
+                }
+                Ok(Outcome::TestList(listing)) => (MemberResult::Listed(listing), None),
+                Ok(Outcome::Test(session)) => (MemberResult::Exit(0), Some(session)),
                 Ok(Outcome::Launch(_)) => {
                     unreachable!("a workspace member request launches nothing")
                 }
-                Err(error) => (report_request_error(error.as_ref()), None),
+                Err(error) => (
+                    MemberResult::Exit(report_request_error(error.as_ref())),
+                    None,
+                ),
             }
         });
     // A member that panicked exits as a panicking request does.
-    let (code, session) = ran.unwrap_or((101, None));
-    (code, session, printed)
+    let (result, session) = ran.unwrap_or((MemberResult::Exit(101), None));
+    (result, session, printed)
 }
 
 #[cfg(test)]

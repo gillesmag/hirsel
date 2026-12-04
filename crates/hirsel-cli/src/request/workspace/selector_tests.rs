@@ -139,7 +139,11 @@ fn workspace_selectors_run_the_requested_bodies() {
                 ),
                 (
                     "alpha.test/shared@0/checks/unknown",
-                    "invalid definition path",
+                    "definition \"alpha.test/shared@0/checks/unknown\" not found",
+                ),
+                (
+                    "alpha.test/shared@0/gate/selected_one",
+                    "did you mean `alpha.test/shared@0/checks/selected_one`?",
                 ),
                 (
                     "alpha.test/shared@1/checks/selected_one",
@@ -169,4 +173,196 @@ fn workspace_selectors_run_the_requested_bodies() {
             "hirsel.lock is missing under --locked",
         );
     }
+}
+
+#[test]
+fn workspace_selectors_list_members_without_executing_tests() {
+    use serde_json::{Value, json};
+
+    let law = PackageLaw::new();
+    for (dir, package, name) in [
+        ("work", "local/root", "root_test"),
+        ("work/child", "local/child", "child_test"),
+    ] {
+        law.library(
+            dir,
+            package,
+            "1.0.0",
+            "pub fn value() -> u64 { 1u64 }",
+            r#"dependencies: [], tests: Some(Tests(sources: [("gate.hirsel", "checks")],
+                root_limit: Some(67108864), grants: [], runs: []))"#,
+        );
+        law.write(
+            &format!("{dir}/gate.hirsel"),
+            format!("@test fn {name}() -> Result[(), ()] {{ Ok(()) }}\n"),
+        );
+    }
+    law.library(
+        "work/browser",
+        "local/browser",
+        "1.0.0",
+        "pub fn value() -> u64 { 1u64 }",
+        "",
+    );
+    let package = std::fs::read_to_string(law.path("work/hirsel.hcfg")).unwrap();
+    let package = package.trim().strip_prefix("pkg_v1.").unwrap();
+    law.write(
+        "work/hirsel.hcfg",
+        format!(
+            r#"pkg_v1.Workspace(members: ["browser", "child"], root_package: Some({package}))"#
+        ),
+    );
+    PackageLaw::pass(law.run(&["lock", "work"]));
+    let lock = law.path("work/hirsel.lock");
+    let locked = std::fs::read(&lock).unwrap();
+
+    let list = |options: &[&str], code| {
+        let (status, out, err) = law.run(
+            &[
+                &[
+                    "test",
+                    "work",
+                    "--workspace",
+                    "--locked",
+                    "--list",
+                    "--json",
+                ][..],
+                options,
+            ]
+            .concat(),
+        );
+        assert_eq!(status, Some(code), "{out}{err}");
+        (serde_json::from_str::<Value>(&out).unwrap(), err)
+    };
+    let root = "local/root@1/checks/root_test";
+    let child = "local/child@1/checks/child_test";
+    let row = |member, test, seed: Option<u64>| json!({"member": member, "status": "listed", "tests": [{"definition": test, "seed": seed}]});
+    let skip = |member, reason| json!({"member": member, "status": "skipped", "reason": reason, "tests": []});
+    let browser = skip("browser", "no_test_suite");
+    for (args, expected) in [
+        (
+            &[][..],
+            vec![
+                row(".", root, None),
+                browser.clone(),
+                row("child", child, None),
+            ],
+        ),
+        (
+            &["--filter", "child_test", "--seed", "37"][..],
+            vec![
+                skip(".", "no_matching_tests"),
+                browser.clone(),
+                row("child", child, Some(37)),
+            ],
+        ),
+        (
+            &["--filter", "absent"][..],
+            vec![
+                skip(".", "no_matching_tests"),
+                browser,
+                skip("child", "no_matching_tests"),
+            ],
+        ),
+        (
+            &["--exact", root, "--exact", root][..],
+            vec![
+                row(".", root, None),
+                skip("browser", "not_selected"),
+                skip("child", "not_selected"),
+            ],
+        ),
+    ] {
+        let (report, err) = list(args, 0);
+        assert!(err.is_empty(), "{err}");
+        assert_eq!(report, json!({"mode": "list", "members": expected}));
+    }
+    let plain = PackageLaw::pass(law.run(&["test", "work", "--locked", "--workspace", "--list"]));
+    assert_eq!(
+        plain,
+        format!("== .\n{root}\n== browser\nskipped: no test suite\n== child\n{child}\n"),
+    );
+    let (status, out, err) = law.run(&["test", "work", "--workspace", "--json"]);
+    assert_eq!(status, Some(2), "{out}{err}");
+    assert!(err.contains("--json requires test --list"), "{err}");
+
+    let (report, err) = list(&["--exact", "local/child@1/gate/child_test"], 2);
+    assert_eq!(report["members"][2]["status"], "failed");
+    assert_eq!(report["members"][2]["exit_code"], 2);
+    assert!(
+        err.contains("definition \"local/child@1/gate/child_test\" not found"),
+        "{err}"
+    );
+    assert!(err.contains(&format!("did you mean `{child}`?")), "{err}");
+    assert_eq!(std::fs::read(&lock).unwrap(), locked);
+
+    let args = ["test", "work/child", "--locked", "--json", "--exact", child];
+    let help = PackageLaw::pass(law.tool(&["test", "--help"]));
+    assert!(help.contains("Unavailable with --backend eval"), "{help}");
+    assert!(help.contains("structured listing"), "{help}");
+    for backend in ["eval", "cranelift,eval", "eval,cranelift"] {
+        let (status, out, err) = law.run(
+            &[
+                args.as_slice(),
+                &["--backend", backend, "--test-timeout", "300"],
+            ]
+            .concat(),
+        );
+        assert_eq!(status, Some(2), "{out}{err}");
+        assert!(
+            err.contains("--test-timeout requires native test backends"),
+            "{err}"
+        );
+        assert!(err.contains("Remove --test-timeout to use eval"), "{err}");
+    }
+    let report: Value = serde_json::from_str(&PackageLaw::pass(
+        law.run(&[args.as_slice(), &["--backend", "eval"]].concat()),
+    ))
+    .unwrap();
+    assert_eq!(report["tests"][0]["source"], "executed");
+    assert_eq!(report["tests"][0]["passed"], true);
+
+    let compiler = hirsel_native_fixtures::workspace()
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .join("hirsel")
+        .canonicalize()
+        .unwrap();
+    // Use the installed launch recipe and a private pass store to exercise reuse.
+    let installed = |options: &[&str]| {
+        let output = std::process::Command::new(&compiler)
+            .args(args)
+            .args(["--package-store", "packages", "--test-cache", "passes"])
+            .args(options)
+            .current_dir(law.dir.path())
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("DYLD_LIBRARY_PATH")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(
+        installed(&["--list"]),
+        json!({"mode": "list", "tests": [{"definition": child, "seed": null}]})
+    );
+    assert!(!law.path("passes").exists());
+    for source in ["executed", "cached"] {
+        let report = installed(&[]);
+        assert_eq!(report["tests"][0]["definition"], child);
+        assert_eq!(report["tests"][0]["source"], source, "{report}");
+    }
+
+    std::fs::remove_file(lock).unwrap();
+    let (report, err) = list(&["--exact", child], 2);
+    assert_eq!(report["members"][2]["exit_code"], 2);
+    assert!(
+        err.contains("hirsel.lock is missing under --locked"),
+        "{err}"
+    );
 }

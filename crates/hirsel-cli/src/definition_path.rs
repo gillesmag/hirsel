@@ -50,8 +50,12 @@ pub(crate) fn refusal(written: &str, candidates: impl IntoIterator<Item = DefPat
         };
         (distance, full)
     });
-    let form = hirsel_cli_args::DEFINITION_PATH_FORM;
-    let mut message = format!("invalid definition path {written:?}. Expected {form}");
+    let mut message = if parse(written).is_some() {
+        format!("definition {written:?} not found")
+    } else {
+        let form = hirsel_cli_args::DEFINITION_PATH_FORM;
+        format!("invalid definition path {written:?}. Expected {form}")
+    };
     if let Some(path) = best {
         message.push_str(&format!("\n  did you mean `{path}`?"));
     }

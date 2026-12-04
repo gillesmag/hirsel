@@ -477,6 +477,7 @@ pub(crate) fn answer(outcome: &Outcome) {
     let answer = match outcome {
         Outcome::Exit(code) => Answer::Exit(*code),
         Outcome::Test(_) => unreachable!("a session answers as its client steps it"),
+        Outcome::TestList(_) => unreachable!("a resident prints its own listing"),
         Outcome::Launch(launch) => Answer::Launch {
             image: launch.image.as_os_str().as_bytes().to_vec(),
             mode: launch.mode.clone(),
