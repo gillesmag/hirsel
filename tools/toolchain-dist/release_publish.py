@@ -74,7 +74,7 @@ def github_inventory(metadata, expected):
     return uploaded
 
 
-def github_publish(queue, directory, request, ready):
+def github_stage(queue, directory, request, ready):
     tag, commit = request["tag"], request["commit"]
     check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} points to a different commit")
     release = directory / "release"
@@ -97,7 +97,8 @@ def github_publish(queue, directory, request, ready):
                "--draft", "--prerelease", "--latest=false", "--notes-file", notes_path)
         metadata = github_metadata(tag)
         check(metadata is not None, f"GitHub draft for {tag} is missing")
-    if metadata["draft"] and marker in (metadata["body"] or "").splitlines():
+    if metadata["draft"]:
+        check(marker in (metadata["body"] or "").splitlines(), "GitHub draft belongs to another candidate")
         # GitHub can leave a zero-byte starter row after an interrupted transfer.
         for asset in metadata["assets"]:
             if (asset["name"] in expected and asset["state"] == "starter" and asset["size"] == 0
@@ -111,13 +112,21 @@ def github_publish(queue, directory, request, ready):
                                          "--", release / name) for name in sorted(missing)]
                 for transfer in transfers:
                     transfer.result()
-        check(github_inventory(github_metadata(tag), expected) == expected.keys(),
-              "GitHub draft lacks qualified assets")
+        metadata = github_metadata(tag)
+    check(github_inventory(metadata, expected) == expected.keys(),
+          "GitHub prerelease lacks the exact qualified inventory")
+    return metadata, expected
+
+
+def github_publish(queue, directory, request, ready):
+    tag, commit = request["tag"], request["commit"]
+    metadata, expected = github_stage(queue, directory, request, ready)
+    if metadata["draft"]:
         check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} changed before publication")
         invoke("gh", "release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest=false")
         metadata = github_metadata(tag)
     check(not metadata["draft"] and github_inventory(metadata, expected) == expected.keys(),
-          "published GitHub prerelease lacks the exact qualified inventory")
+          "published GitHub prerelease differs from its qualified inventory")
     check(tag_on_origin(queue, tag) == commit, f"origin tag {tag} changed during publication")
     return int(datetime.fromisoformat(metadata["published_at"]).timestamp())
 
@@ -128,6 +137,13 @@ def signer(directory):
 
 def catalog(directory, *args):
     invoke(TOOLS / "catalog", "--tool", signer(directory), *args, env=catalog_env())
+
+
+def stage_assets(queue, directory, request, ready):
+    if request["kind"] == "pre":
+        github_stage(queue, directory, request, ready)
+    else:
+        catalog(directory, "upload", request["tag"], directory / "release")
 
 
 def publish(queue, directory, request, ready, key):

@@ -221,7 +221,10 @@ class ReadyCutTest(unittest.TestCase):
         with patch.object(release_publish, "github_metadata", return_value=metadata), \
              patch.object(release_publish, "invoke", gh):
             with self.assertRaises(subprocess.CalledProcessError):
-                release_publish.github_publish(self.queue, self.root, commits, ready)
+                release_publish.github_stage(self.queue, self.root, commits, ready)
+            release_publish.github_stage(self.queue, self.root, commits, ready)
+            self.assertTrue(metadata["draft"])
+            self.assertEqual(calls, ["upload"])
             published = release_publish.github_publish(self.queue, self.root, commits, ready)
             self.assertEqual(release_publish.github_publish(self.queue, self.root, commits, ready), published)
             self.assertEqual(calls, ["upload", "edit"])

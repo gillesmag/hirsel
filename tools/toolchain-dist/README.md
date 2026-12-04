@@ -177,10 +177,11 @@ ancestor of main. It requests the current head if none is ready.
 and can continue an exact preparation. `cut promote TAG --key KEY`
 resumes one exact ready candidate, including a partially uploaded GitHub
 draft whose inventory matches. Use `cut stage-assets TAG` to pre-upload
-ready canary assets. After promotion the controller runs a public install
-on both Linux hosts and records request-to-install and commit-to-install
-elapsed time. `cut probe TAG` measures the local sealed candidate through
-the same clean installer, without publication.
+ready canary assets or prepare the exact prerelease draft. After
+promotion the controller runs a public install on both Linux hosts and
+records request-to-install and commit-to-install elapsed time.
+`cut probe TAG` measures the local sealed candidate through the same
+clean installer, without publication.
 
 Dispatch `release-macos.yml` for an existing tag, or dispatch it with
 `candidate_tag` and `candidate_commit` on an exact source ref while Linux

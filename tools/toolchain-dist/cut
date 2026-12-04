@@ -146,7 +146,7 @@ def parse_args():
         cut.add_argument("--key", type=Path, required=True)
     probe = commands.add_parser("probe", help="time fresh installs from a local ready candidate")
     probe.add_argument("tag")
-    staging = commands.add_parser("stage-assets", help="pre-upload ready canary assets without changing pointers")
+    staging = commands.add_parser("stage-assets", help="pre-upload ready assets without publishing a release")
     staging.add_argument("tag")
     status = commands.add_parser("status", help="show exact request, qualification and promotion state")
     status.add_argument("tag")
@@ -180,9 +180,9 @@ def main():
     if args.command == "promote":
         promote(queue, directory, request, args.key.resolve(strict=True), received_at)
     elif args.command == "stage-assets":
-        check(request["kind"] == "canary", "asset staging requires a rolling canary")
-        release_prepare.evidence(directory, request)
-        release_publish.catalog(directory, "upload", args.tag, directory / "release")
+        with queue.lock("promote"):
+            ready = release_prepare.evidence(directory, request)
+            release_publish.stage_assets(queue, directory, request, ready)
     elif args.command == "probe":
         ready = release_prepare.evidence(directory, request)
         hosts = release_publish.measure_hosts(directory, request, ready, public=False)
