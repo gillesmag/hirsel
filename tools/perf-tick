@@ -16,7 +16,7 @@ from perf_canary_state import write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIEFS = Path(os.environ.get("HIRSEL_BRIEFS") or Path.home() / ".local/share/hirsel-briefs")
+BRIEFS = Path(os.environ.get("HIRSEL_BRIEFS") or Path.home() / ".local/share/hirsel/evidence")
 
 
 def main():

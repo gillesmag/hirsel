@@ -23,7 +23,7 @@ done
 cd "$(dirname "$(readlink -f "$0")")/.."
 checkout=$PWD
 commit=$(git rev-parse HEAD)
-briefs=$(realpath -m -- "${HIRSEL_BRIEFS:-$HOME/.local/share/hirsel-briefs}")
+briefs=$(realpath -m -- "${HIRSEL_BRIEFS:-$HOME/.local/share/hirsel/evidence}")
 mkdir -p "$briefs/vopr/nightly"
 if [[ -n $existing_run ]]; then
   run=$existing_run

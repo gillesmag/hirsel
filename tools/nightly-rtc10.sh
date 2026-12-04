@@ -6,7 +6,7 @@ export PYTHONDONTWRITEBYTECODE=1
 export LLVM_SYS_231_PREFIX="$PWD/tools/buck2/toolchains/llvm-files"
 export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-results="${HIRSEL_BRIEFS:-$HOME/.local/share/hirsel-briefs}/rtc10/nightly"
+results="${HIRSEL_BRIEFS:-$HOME/.local/share/hirsel/evidence}/rtc10/nightly"
 mkdir -p "$results"
 run=$(mktemp -d "$results/$(date -u +%Y-%m-%dT%H%M%SZ)-XXXXXX")
 trap 'rm -rf -- "$run/bundle" "$run/store" "$run/frames.hirsel" "$run/inputs.json" "$run/realtime"' EXIT
