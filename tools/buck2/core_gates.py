@@ -153,6 +153,13 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-record-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**"])')))
+    out.append("\n" + call("hirsel_script_test", name="core-fleet-handoff-seed-9272",
+                            script="tools/tests/fleet_handoff.py", host=True, labels=["sentinel-only"],
+                            args=["buck-out/tmp/cargo-bin-exe/core-fleet-handoff-seed-9272/hirsel"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            extra_env={"HIRSEL_MEMORY_LIMIT": "4G"},
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/vendor/**", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel", "core/programs/hirsel.lock"])')))
     for engine in ("cranelift", "llvm"):
         name = "core-upgrade-origin-" + engine
         out.append("\n" + call("hirsel_script_test", name=name, script="core/tools/upgrade_origin_laws.py",
