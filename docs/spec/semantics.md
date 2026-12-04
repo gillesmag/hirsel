@@ -203,15 +203,17 @@ each key before its value; then the storage, a map's index included, is freed. E
 or entry is cleaned exactly once, and none of this hashes, probes or admits. Nothing
 else is iterable; scalars are read with `string.next_scalar` (SEM-3). A range `a..b` is
 half-open and `a..=b` closed; both are plain, iterate upward, and stop at the type's
-maximum without overflow. Its endpoints are typed as a binary operator's operands, the left
-giving the right its type ([LANG-21](language.md#lang-21-operators)), and have one integer
-type; a range of any other type is refused here, at the range. `for` gives a range no
-expected type, so two unsuffixed endpoints have none and are refused by
+maximum without overflow. Its endpoints are typed as a binary operator's operands and have
+one integer type: an endpoint that is a literal operand takes the other endpoint's type,
+whichever side it is on ([LANG-21](language.md#lang-21-operators)); a range of any other
+type is refused here, at the range. `for` gives a range no expected type, so two literal
+endpoints have none and are refused by
 [LANG-11](language.md#lang-11-typing-is-local). The source is frozen for the loop
 ([OWN-10](ownership.md#own-10-freezes)), so iteration never observes a change.
 
 ```hirsel
 fn sum(xs: List[u64]) -> u64 { let mut t: u64 = 0; for x in xs { t += x }; t }
+fn upto(n: u64) -> u64 { let mut t: u64 = 0; for i in 0 .. n { t += i }; t }
 fn three() -> u64 { let mut n: u64 = 0; for _ in 0u64..3 { n += 1 }; n }
 fn total(take m: Map[String, u64]) -> u64 {
   let mut t: u64 = 0

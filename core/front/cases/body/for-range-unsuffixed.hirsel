@@ -1,2 +1,7 @@
-// expect: refuse LANG-11 at 2:23
+// LANG-11/SEM-6: two literal endpoints have no type; when one endpoint synthesises its
+// type the other endpoint takes it, whichever side it is on (LANG-21).
+// expect: refuse LANG-11 at 4:23
 fn three() { for _ in 0..3 {} }
+fn upto(n: u64) { for _ in 0 .. n {} }
+fn closed(n: u64) { for _ in 0 ..= n {} }
+fn stepped(n: u64) -> u64 { let mut t: u64 = 0; for i in 0 .. n - 1 + 1 { t += i }; t }

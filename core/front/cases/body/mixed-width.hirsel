@@ -1,5 +1,8 @@
 // LANG-21: the spec's example; operands have one type, so no mixed widths; refused at
-// the operator.
-// expect: refuse LANG-21 at 5:34
-// expect: compared LANG-21 at 5:34 | u16 | u8
+// the operator. G-63 types a literal operand from the other side but never widens it.
+// expect: refuse LANG-21 at 7:34
+// expect: compared LANG-21 at 7:34 | u16 | u8
+// expect: refuse LANG-21 at 8:41
+// expect: compared LANG-21 at 8:41 | u64 | u8
 fn add(x: u8, y: u16) -> u16 { x + y }
+fn add_narrow(x: u8, y: u64) -> u64 { x + y }
