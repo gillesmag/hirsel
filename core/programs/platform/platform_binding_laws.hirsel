@@ -57,6 +57,28 @@ fn class_template_binding_identity(c: Clock, rnd: Random) -> Result[(), ()] wait
     Ok(())
 }
 
+@test
+fn class_template_secret_memory_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let recipe = bytes_of(32u64, 64u8)
+    let d = request_id(64u64)
+    let mut line = sealed_line(recipe)
+    line.memory = Some(67108864u64)
+    let a = approve_class_hub(mut r, clone(d), "memory", clone(recipe), take line)
+    let mut summary = summary_of(67108865u64, 0u64, launcher.no_grants())
+    summary.bindings = sealed_bindings(sealed_pin())
+    feed(mut r, [Admitted(a, clone(recipe), take summary, "")])
+    let denied = match status_of(mut r, d) {
+        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
+            why == "the template of Places `repos` exceeds its memory allowance",
+        _ => false,
+    }
+    expect(denied && !asked_assemble(r, a) && list.len(class_rows(r, "memory")) == 0u64,
+        "a matching Secret binding admitted a template one byte over its memory allowance")
+    unplug(mut r)
+    Ok(())
+}
+
 // G-33 (9311): an open line is a kind ceiling. A published template whose verified recipe
 // binds Clock and the own Store directory is held; one that binds Net is denied and holds
 // nothing, whatever its source tree claimed. Red when the open ceiling reads the tree's words
