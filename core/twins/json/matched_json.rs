@@ -566,6 +566,21 @@ fn quote(out: &mut Vec<u8>, s: &[u8]) {
 mod tests {
     use super::*;
     #[test]
+    fn sized_blob_does_not_grow_during_publication() {
+        for input in [
+            include_str!("../../corpus/m1/json/inputs/small.txt"),
+            include_str!("../../corpus/m1/json/inputs/normal.txt"),
+        ] {
+            for source in input.lines().skip(1) {
+                let reserved = size(source).unwrap();
+                let blob = Blob::parse(source).unwrap();
+                assert_eq!(blob.bytes.len(), reserved, "sizing must be exact");
+                assert_eq!(blob.bytes.capacity(), reserved, "publication must not grow");
+            }
+        }
+    }
+
+    #[test]
     fn indexed_preorder_and_duplicate_contract() {
         let s = r#"{"z":1,"a":2,"z":3}"#;
         let blob = Blob::parse(s).unwrap();

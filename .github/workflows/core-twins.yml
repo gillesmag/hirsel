@@ -29,7 +29,10 @@ jobs:
           cargo build --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins"
           python3 core/tools/verify.py --target-dir "${{ runner.temp }}/core-twins"
       - name: Check exact JSON reservation
-        run: cargo test --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins" tests::sized_blob_does_not_grow_during_publication -- --exact
+        run: |
+          set -o pipefail
+          cargo test --manifest-path core/twins/Cargo.toml --locked --offline -p m1-json --bin json-matched --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins" matched_json::tests::sized_blob_does_not_grow_during_publication -- --exact --format=terse |
+            grep -E '^test result: ok\. 1 passed; 0 failed;'
       - name: Build and compare release
         run: |
           cargo build --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --release --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins"
