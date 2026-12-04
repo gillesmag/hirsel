@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, check_cut, create_image, detach, publication_trace
+from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, attach, check_cut, create_image, detach, publication_trace
 
 
 class ApfsImageCommands(unittest.TestCase):
@@ -21,9 +21,39 @@ class ApfsImageCommands(unittest.TestCase):
 
     def registry(self, **images):
         return plistlib.dumps({'images': [
-            {'image-path': image, 'system-entities': [{'dev-entry': device}]}
-            for image, device in images.items()
+            {'image-path': image, 'system-entities': [{'dev-entry': node} for node in nodes.split()]}
+            for image, nodes in images.items()
         ]})
+
+    def test_remount_uses_the_physical_store_even_when_a_synthesized_slice_appears_first(self):
+        volume = self.image.parent / 'volume'
+        mounted = plistlib.dumps(dict(FilesystemType='apfs', MountPoint=str(volume),
+                                      DeviceNode='/dev/disk7s1',
+                                      APFSPhysicalStores=[{'APFSPhysicalStore': 'disk6s2'}]))
+        attached = plistlib.dumps({'system-entities': [
+            {'dev-entry': '/dev/disk7s1', 'mount-point': str(volume)},
+            {'dev-entry': '/dev/disk6s2'},
+        ]})
+        for nodes in ('/dev/disk7s1 /dev/disk6s2 /dev/disk6', '/dev/disk7s1 /dev/disk6s2'):
+            with self.subTest(nodes=nodes):
+                registry = self.registry(**{str(self.image): nodes})
+                with patch('apfs.command', side_effect=[attached, mounted, registry]) as command:
+                    self.assertEqual(attach(self.image, volume), '/dev/disk6')
+                self.assertEqual(command.call_args_list, [
+                    call('hdiutil', 'attach', '-nobrowse', '-mountpoint', volume, self.image),
+                    call('diskutil', 'info', '-plist', volume),
+                    self.info,
+                ])
+
+    def test_attach_refuses_a_mount_backed_by_an_unrelated_device(self):
+        volume = self.image.parent / 'volume'
+        mounted = plistlib.dumps(dict(FilesystemType='apfs', MountPoint=str(volume),
+                                      APFSPhysicalStores=[{'APFSPhysicalStore': 'disk6s2'}]))
+        registry = self.registry(**{str(self.image): '/dev/disk7', '/other.dmg': '/dev/disk6'})
+        with (patch('apfs.command', side_effect=[b'', mounted, registry]) as command,
+              self.assertRaisesRegex(ValueError, 'no longer bound')):
+            attach(self.image, volume)
+        self.assertFalse(any(args[:2] == ('hdiutil', 'detach') for args, _ in command.call_args_list))
 
     def test_create_retries_a_transient_busy_error(self):
         message = b'hdiutil: create failed - Resource busy\n'

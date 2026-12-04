@@ -24,6 +24,7 @@ FILE_SYNC = 'FULLFSYNC MANIFEST.tmp file 0 0'
 DIR_SYNC = 'FULLFSYNC . directory 0 0'
 MINUTES = {'qualification': (0,), 'deep': (180, 180, 180)}
 BUSY_DELAYS = (0.25, 0.5, 1, 2, None)
+DISK_NODE = re.compile(r'(/dev/disk[0-9]+)(?:s[0-9]+)?')
 
 
 def command(*args, **kwargs):
@@ -59,8 +60,9 @@ def image_attached(image, device):
     records = [row for row in info['images'] if Path(row['image-path']).resolve() == image]
     if not records:
         return False
-    require(len(records) == 1 and
-            records[0]['system-entities'][0].get('dev-entry') == device,
+    require(len(records) == 1, f'multiple attachments for {image}')
+    nodes = (DISK_NODE.fullmatch(row.get('dev-entry', '')) for row in records[0]['system-entities'])
+    require(any(node and node[1] == device for node in nodes),
             f'{image} is no longer bound to its attached device {device}')
     return True
 
@@ -89,21 +91,18 @@ def detach(image, device):
 
 
 def attach(image, volume):
-    attachment = plistlib.loads(command('hdiutil', 'attach', '-plist', '-nobrowse', '-mountpoint',
-                                        volume, image))['system-entities']
-    device = attachment[0]['dev-entry']
-    require(re.fullmatch(r'/dev/disk[0-9]+', device), f'invalid backing disk for {image}: {device}')
+    command('hdiutil', 'attach', '-nobrowse', '-mountpoint', volume, image)
+    info = plistlib.loads(command('diskutil', 'info', '-plist', volume))
+    require(info['FilesystemType'] == 'apfs' and Path(info['MountPoint']).resolve() == volume,
+            f'expected a mounted APFS image at {volume}')
+    # The first attach entity can be a synthesized APFS volume. Eject the physical
+    # backing disk, which survives the volume unmount phase of hdiutil detach.
+    stores = info['APFSPhysicalStores']
+    require(len(stores) == 1, f'expected a single APFS physical store at {volume}: {stores}')
+    node = DISK_NODE.fullmatch(f"/dev/{stores[0]['APFSPhysicalStore']}")
+    require(node, f'invalid APFS physical store at {volume}: {stores}')
+    device = node[1]
     require(image_attached(image, device), f'attachment of {image} to {device} was not registered')
-    try:
-        info = plistlib.loads(command('diskutil', 'info', '-plist', volume))
-        mounted = [row['dev-entry'] for row in attachment
-                   if 'mount-point' in row and Path(row['mount-point']).resolve() == volume]
-        require(info['FilesystemType'] == 'apfs' and Path(info['MountPoint']).resolve() == volume
-                and mounted == [info['DeviceNode']],
-                f'expected a mounted APFS image at {volume}')
-    except Exception:
-        detach(image, device)
-        raise
     return device
 
 
