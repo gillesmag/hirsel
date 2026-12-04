@@ -8,6 +8,8 @@ use hirsel_sdk::Schema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+mod attribution;
+pub use attribution::RetainedSymbol;
 mod calls;
 mod descriptor;
 mod frame;
@@ -152,7 +154,9 @@ impl Driver {
         profile: ComputeProfile,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
-        self.compile_compute_boundary(request, package, roots, None, kit, profile, None, meter)
+        self.compile_compute_boundary(
+            request, package, roots, None, kit, profile, None, None, meter,
+        )
     }
 
     /// Link the checked entry set behind the compute ABI v2 call boundary.
@@ -177,8 +181,37 @@ impl Driver {
             kit,
             profile,
             Some(input_bytes),
+            None,
             meter,
         )
+    }
+
+    /// Link the framed product and record the symbols retained by the final linker.
+    #[allow(clippy::too_many_arguments)]
+    pub fn measure_compute_abi(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        input_bytes: u32,
+        meter: &mut Meter,
+    ) -> io::Result<(Vec<u8>, Vec<RetainedSymbol>)> {
+        let mut symbols = Vec::new();
+        let (_, wasm) = self.compile_compute_boundary(
+            request,
+            package,
+            roots,
+            state,
+            kit,
+            profile,
+            Some(input_bytes),
+            Some(&mut symbols),
+            meter,
+        )?;
+        Ok((wasm, symbols))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -191,6 +224,7 @@ impl Driver {
         kit: &ComputeKit,
         profile: ComputeProfile,
         input_bytes: Option<u32>,
+        symbols: Option<&mut Vec<RetainedSymbol>>,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
         profile.admit(input_bytes.unwrap_or(0))?;
@@ -262,7 +296,9 @@ impl Driver {
                 ),
             )?;
             let store = crate::Store::cas(&store)?;
-            if let Some(wasm) = store.get(key)? {
+            if symbols.is_none()
+                && let Some(wasm) = store.get(key)?
+            {
                 hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
                     .map_err(io::Error::other)?;
                 hirsel_core_contained::compile::compute_descriptor(&wasm)
@@ -275,7 +311,7 @@ impl Driver {
                 return Ok((descriptor, wasm));
             }
             let mut wasm = raw::link(
-                &module, &exports, kit, profile, boundary, &revisions, &frames,
+                &module, &exports, kit, profile, boundary, &revisions, &frames, symbols,
             )?;
             wasm.extend(section);
             store.put_keyed(key, &wasm)?;
@@ -291,6 +327,7 @@ impl Driver {
                 raw::Boundary::Words,
                 &revisions,
                 &frames,
+                None,
             )?,
         ))
     }

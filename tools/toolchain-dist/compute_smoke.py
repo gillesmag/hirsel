@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check installed compute exports, parity and uncompressed release ceilings."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,22 @@ pub type Ledger: codec {
     named: Map[u32, String], descending: std.codec.Desc[u32], guaranteed: Result[u32, Never],
 }
 pub fn echo(take ledger: Ledger) -> Ledger { take ledger }
+pub fn batch(take packets: List[Bytes]) -> List[Bytes] {
+    result.unwrap(bound bytes 0 { take packets })
+}
+fn native_limit() -> u64 { runtime.root_limit() }
+fn native_relay() -> u64 { native_limit() }
+pub fn refused_host() -> u64 { native_relay() }
+pub fn selected() -> u64 {
+    if target.arch == (Wasm32 : target.Arch) { 37 } else { native_relay() }
+}
+pub fn refused_wait() -> u64 waits {
+    let (_clock, hand0) = provide.clock(0, 0)
+    let mut hand = hand0
+    let _ = clock.idle(mut hand)
+    1
+}
+
 pub fn expected() -> Bytes {
     let mut postings: List[LedgerPosting] = list.new()
     list.push(mut postings, Debit(0x01020304u32, 9u64))
@@ -132,6 +149,22 @@ assert.deepEqual(binding.rawInto.ledger.echo(short, expected.value, limits),
 assert.ok(short.every(byte => byte === 0xee));
 assert.deepEqual(into(binding.rawInto.ledger.echo, expected.value), expected);
 assert.deepEqual(binding.call.ledger.echo(value, limits), {tag: 'Returned', value});
+assert.deepEqual(binding.call.ledger.selected(limits), {tag: 'Returned', value: 37n});
+const packets = [Uint8Array.of(71, 31), new Uint8Array(), Uint8Array.of(9, 0, 62)];
+const batch = binding.call.ledger.batch(packets, limits);
+assert.deepEqual(batch, {tag: 'Returned', value: packets});
+assert.deepEqual(binding.call.ledger.batch([Uint8Array.of(255, 255)], limits),
+    {tag: 'Returned', value: [Uint8Array.of(255, 255)]});
+assert.deepEqual(other.call.ledger.batch([Uint8Array.of(12)], limits),
+    {tag: 'Returned', value: [Uint8Array.of(12)]});
+const transferred = await new Promise(resolve => {
+    const {port1, port2} = new MessageChannel();
+    port1.onmessage = ({data}) => { port1.close(); port2.close(); resolve(data); };
+    port2.postMessage(batch.value, batch.value.map(packet => packet.buffer));
+});
+assert.deepEqual(transferred, packets);
+assert.deepEqual(binding.call.ledger.batch(packets, limits), {tag: 'Returned', value: packets});
+
 const invalid = expected.value.slice();
 const at = invalid.length - 8;
 invalid[at] = 1;
@@ -153,8 +186,18 @@ assert.deepEqual(signatures(bytes), signatures(changed));
 
 
 def check_dx(compiler, scratch, node, tsc):
+    scratch = scratch / 'dx'
+    scratch.mkdir()
     package = scratch / 'app'
     package.mkdir()
+    native = scratch / 'native'
+    native.mkdir()
+    (scratch / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["app", "native"])\n')
+    (native / 'hirsel.hcfg').write_text(
+        'pkg_v1.Package(name: "app.example/native", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, '
+        'sources: [("native.hirsel", "native")], dependencies: [], program: Some(Program(grants: Some([Clock])))'
+        ')\n')
+    (native / 'native.hirsel').write_text('pub fn read_clock(clock: Clock) -> u64 { 7 }\n')
     env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
     identity = 'app.example/compute_dx@1'
 
@@ -173,12 +216,14 @@ def check_dx(compiler, scratch, node, tsc):
         shard + debit * 2u32 + credit * 3u32 + limits * 5u32 + class * 7u32
     }\n'''
     labels.write_text(source)
-    selected = ['ledger.echo', 'ledger.expected', 'labels.apply', 'ledger.abort_missing',
-                'ledger.abort_depth', 'ledger.abort_long', 'ledger.abort_private']
+    selected = ['ledger.echo', 'ledger.expected', 'ledger.batch', 'ledger.selected', 'labels.apply',
+                'ledger.abort_missing', 'ledger.abort_depth', 'ledger.abort_long', 'ledger.abort_private']
     manifest(selected)
+    subprocess.run([compiler, 'lock', scratch], cwd=scratch, env=env, check=True)
+    lock = (scratch / 'hirsel.lock').read_bytes()
 
     def run(command, output, entries=(), target='wasm32'):
-        return subprocess.run([compiler, *command, package, '--target', target,
+        return subprocess.run([compiler, *command, package, '--locked', '--target', target,
                                '--store', scratch / 'store', '-o', output, *entries],
                               cwd=scratch, env=env, capture_output=True)
 
@@ -193,11 +238,23 @@ def check_dx(compiler, scratch, node, tsc):
         (sdk, 'explicit', explicit(selected[::-1]), 'wasm32-unknown-unknown'),
     ):
         result = run(command, output, entries, target)
-        if result.returncode:
-            subprocess.run([compiler, 'check', package, '--store', scratch / 'store'],
-                           cwd=scratch, env=env)
         assert result.returncode == 0, result.stderr.decode()
     wasm = (scratch / 'declared.wasm').read_bytes()
+    measured = run(build, 'measured.wasm', ['--json'])
+    assert measured.returncode == 0, measured.stderr.decode()
+    report = json.loads(measured.stdout)
+    assert (scratch / 'measured.wasm').read_bytes() == wasm
+    assert (report['raw_bytes'], report['sha256']) == (len(wasm), hashlib.sha256(wasm).hexdigest())
+    assert report['exports'] == sorted(explicit(selected)[1::2])
+    compressed = report['compressed']
+    assert compressed['format'] == 'zstd' and compressed['level'] == 9
+    assert 0 < compressed['bytes'] < len(wasm)
+    symbols = report['retained_symbols']
+    assert any(row['name'] == 'hc_run' and row['section'] == 'code' for row in symbols)
+    assert any(row['section'] == 'data' and row['bytes'] > 0 for row in symbols)
+    definitions = {row.get('definition') for row in symbols}
+    assert f'{identity}/ledger/batch' in definitions
+    assert f'{identity}/ledger/native_limit' not in definitions
     assert wasm == (scratch / 'explicit.wasm').read_bytes() == (scratch / 'sdk/compute.wasm').read_bytes()
     for file in (scratch / 'sdk').iterdir():
         assert file.read_bytes() == (scratch / 'explicit' / file.name).read_bytes(), file.name
@@ -221,7 +278,10 @@ def check_dx(compiler, scratch, node, tsc):
     subprocess.run([node, scratch / 'consumer.mjs'], check=True)
     parity_agrees(compiler, package, scratch, env, 2, '--inputs', scratch / 'ledger-parity.json')
     for entries, diagnostic in (
-        (['ledger.missing'], 'invalid definition path'),
+        (['ledger.missing'], 'not found'),
+        (['ledger.refused_host'], f'{identity}/ledger/refused_host -> {identity}/ledger/native_relay -> '
+                                  f'{identity}/ledger/native_limit'),
+        (['ledger.refused_wait'], 'compute requires a closed synchronous function'),
         (['ledger.hidden'], 'compute requires a public function'),
         (['ledger.generic'], 'compute requires a closed synchronous function'),
         (['ledger.echo', 'ledger.echo'], 'duplicate compute export'),
@@ -233,11 +293,14 @@ def check_dx(compiler, scratch, node, tsc):
             flags = run(command, 'refused', explicit(entries))
             assert declared.returncode == flags.returncode == 2, (entries, declared, flags)
             assert declared.stderr == flags.stderr and diagnostic in declared.stderr.decode(), (entries, declared, flags)
+            if entries == ['ledger.refused_host']:
+                assert b'runtime.root_limit' in declared.stderr, declared.stderr
     # 16 pages are 1 MiB: the declared 1 MiB stack and the 1 MiB wire buffer cannot both fit.
     manifest(selected, ', compute: Some(Compute(memory_pages: 16, stack_bytes: 1048576))')
     for command in (build, sdk):
         refused = run(command, 'refused')
         assert refused.returncode == 2 and b'compute.memory_pages: 16 pages' in refused.stderr, refused
+    assert (scratch / 'hirsel.lock').read_bytes() == lock
 
 
 RESERVATION_CONSUMER = '''
@@ -401,6 +464,8 @@ pub fn rows(counter: Counter) -> List[(u64, u64)] {
 pub fn skewed(mut counter: Counter, key: u64) -> u64 {
     bump(mut counter, different(key))
 }
+pub fn inspect(counter: Counter, divisor: u64) -> u64 { map.len(counter.seen) / divisor }
+pub fn decline(mut counter: Counter) -> Result[(), u64] { Error(map.len(counter.seen)) }
 """
 
 
@@ -498,6 +563,48 @@ def parity(compiler, scratch, env):
           'and reports the seeded pair and frame divergences', flush=True)
 
 
+def check_machine_sdk(compiler, scratch, env, node):
+    root = 'app.example/parity@1/parity/'
+    entries = [part for name in ('open', 'spend', 'inspect', 'decline', 'rows')
+               for part in ('--entry', root + name)]
+    subprocess.run([compiler, 'sdk', 'ts', scratch / 'parity', '--target', 'wasm32',
+                    '--state', root + 'Counter', *entries, '-o', scratch / 'machine-sdk'],
+                   cwd=scratch, env=env, check=True)
+    (scratch / 'machine.mjs').write_text("""
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {load} from './machine-sdk/index.js';
+const wasm = await readFile(new URL('./machine-sdk/compute.wasm', import.meta.url));
+const binding = await load(wasm, {crypto: webcrypto});
+const limits = {bytes: 1_000_000n, steps: 10_000_000n};
+const first = binding.open.parity.open(7n, limits);
+const second = binding.open.parity.open(11n, limits);
+assert.equal(first.tag, 'Returned');
+assert.equal(second.tag, 'Returned');
+const machine = first.value, peer = second.value, held = machine.held;
+assert.ok(held > 0n);
+assert.deepEqual(machine.step.parity.decline(limits), {tag: 'Returned', value: {tag: 'Error', value: 1n}});
+assert.equal(machine.retired, false);
+const view = machine.view.parity.inspect(0n, limits);
+assert.equal(view.tag, 'Failed');
+assert.deepEqual(view.causes.map(({kind}) => kind), ['Division']);
+assert.equal(machine.retired, false);
+assert.equal(machine.held, held);
+assert.deepEqual(machine.view.parity.rows(limits), {tag: 'Returned', value: [[7n, 1n]]});
+const step = machine.step.parity.spend(7n, limits);
+assert.equal(step.tag, 'Failed');
+assert.deepEqual(step.causes.map(({kind}) => kind), ['Division']);
+assert.equal(machine.retired, true);
+assert.equal(machine.held, 0n);
+assert.deepEqual(peer.view.parity.rows(limits), {tag: 'Returned', value: [[11n, 1n]]});
+peer.close();
+assert.equal(peer.retired, false);
+assert.equal(peer.held, 0n);
+""")
+    subprocess.run([node, scratch / 'machine.mjs'], check=True)
+
+
 def check(compiler, work):
     with tempfile.TemporaryDirectory(prefix='compute-smoke-', dir=work) as temporary:
         scratch = Path(temporary)
@@ -571,3 +678,4 @@ if __name__ == '__main__':
             archive.extractall(scratch, filter='data')
         check_dx(root / 'hirsel', scratch, node, scratch / 'package/lib/tsc.js')
         parity(root / 'hirsel', scratch, env)
+        check_machine_sdk(root / 'hirsel', scratch, env, node)

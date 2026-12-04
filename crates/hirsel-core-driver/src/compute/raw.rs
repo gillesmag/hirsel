@@ -1,4 +1,5 @@
 //! Internal raw invocation of a selected, checked compute product.
+use super::attribution::{self, RetainedSymbol};
 use hirsel_core_ir::{CodeRow, Identity, Module, code_addresses, code_revision};
 use std::collections::BTreeMap;
 use std::io;
@@ -314,9 +315,11 @@ pub fn link_module(
         Boundary::Words,
         &revisions,
         &frames,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     module: &Module,
     exports: &[Identity],
@@ -325,6 +328,7 @@ pub(super) fn link(
     boundary: Boundary<'_>,
     revisions: &Revisions,
     frames: &Frames,
+    symbols: Option<&mut Vec<RetainedSymbol>>,
 ) -> io::Result<Vec<u8>> {
     let bytes = u64::from(profile.memory_pages) * 65536;
     let dir = tempfile::tempdir()?;
@@ -350,19 +354,22 @@ pub(super) fn link(
         Boundary::Words => &["raw_words", "raw_call"],
         Boundary::Frame { .. } => emit::ABI_FUNCTIONS,
     };
-    execute(
-        &linker,
-        kit.command(&linker)
-            .args(["-flavor", "wasm"])
-            .args(LINK_PROFILE)
-            .args(exports.iter().map(|name| format!("--export={name}")))
-            .arg(format!("--initial-memory={bytes}"))
-            .arg(format!("--max-memory={bytes}"))
-            .arg(bitcode)
-            .arg(kit.input("compute-rt.a")?)
-            .arg("-o")
-            .arg(&binary),
-    )
+    let mut command = kit.command(&linker);
+    command
+        .args(["-flavor", "wasm"])
+        .args(LINK_PROFILE)
+        .args(exports.iter().map(|name| format!("--export={name}")))
+        .arg(format!("--initial-memory={bytes}"))
+        .arg(format!("--max-memory={bytes}"))
+        .arg(bitcode)
+        .arg(kit.input("compute-rt.a")?)
+        .arg("-o")
+        .arg(&binary);
+    let map = dir.path().join("compute.map");
+    if symbols.is_some() {
+        command.arg("--Map").arg(&map);
+    }
+    execute(&linker, &mut command)
     // The linker places static data, so it is the one that knows the bytes needed.
     .map_err(|error| {
         match error.to_string().split_once("initial memory too small, ") {
@@ -381,5 +388,8 @@ pub(super) fn link(
         Boundary::Frame { .. } => check_compute_abi(&wasm, profile.memory_pages),
     }
     .map_err(io::Error::other)?;
+    if let Some(symbols) = symbols {
+        *symbols = attribution::symbols(&std::fs::read_to_string(map)?, module, wasm.len())?;
+    }
     Ok(wasm)
 }

@@ -535,6 +535,16 @@ freestanding runtime bitcode and feature policy. The build invokes those tools
 by installation-relative paths. It refuses a missing kit or a kit file that
 resolves outside the kit.
 
+With a Wasm32 build, `--json` writes a size report to standard output. It
+lists the selected exports and state, the artifact digest, and the raw and
+Zstandard level 9 byte counts for the complete module. It also lists retained
+code and data symbols from the final link. Code symbols for generated entry
+and step functions carry their Hirsel definition paths. Symbol ranges can
+overlap and exclude bytes with no symbol, such as section headers and the
+compute descriptor. Data without file storage has a memory address and no
+file offset. A measurement relinks to obtain the symbol ranges and writes
+the same stripped module as a regular build.
+
 ## Compute export roles
 
 A Wasm32 compute artifact may name one **state type** `S`: a value of `S`

@@ -88,10 +88,12 @@ fn build_selected(
     let (mut output, mut libraries, mut store, mut packages) = (None, None, None, None);
     let (mut locked, mut offline, mut frozen) = (false, false, false);
     let mut source = false;
+    let mut json = false;
     for opt in options {
         match opt {
             Opt::Target(v) if is_target(&v) => {}
             Opt::Emit(v) if !sdk && v == "wasm" => {}
+            Opt::Json if !sdk => json = true,
             Opt::Backend(v) if v == "llvm" => {}
             Opt::Release => {}
             Opt::SourceStd | Opt::SourceCore => source = true,
@@ -144,15 +146,46 @@ fn build_selected(
     if let Some((lock, workspace)) = pending_lock {
         lock.commit(&workspace)?;
     }
+    let mut driver = Driver::new(compiler).with_diagnostic_paths(diagnostic_paths);
+    let mut meter = Meter::new(false);
+    if json {
+        let (wasm, symbols) = driver.measure_compute_abi(
+            request,
+            &package,
+            &resolved,
+            state.as_ref(),
+            &kit,
+            profile,
+            WIRE_BYTES,
+            &mut meter,
+        )?;
+        let mut frame = Vec::with_capacity(zstd_safe::compress_bound(wasm.len()));
+        let level = 9;
+        let size = zstd_safe::compress(&mut frame, &wasm, level)
+            .map_err(|error| std::io::Error::other(zstd_safe::get_error_name(error)))?;
+        let mut roots: Vec<_> = resolved.iter().map(ToString::to_string).collect();
+        roots.sort_unstable();
+        let report = serde_json::json!({
+            "exports": roots,
+            "state": state.map(|definition| definition.to_string()),
+            "sha256": hirsel_core_ids::hex::encode(&Sha256::digest(&wasm)),
+            "raw_bytes": wasm.len(),
+            "compressed": {"format": "zstd", "level": level, "bytes": size},
+            "retained_symbols": symbols,
+        });
+        hirsel_pkg::fs::atomic_write(&output, &wasm)?;
+        println!("{}", report);
+        return Ok(());
+    }
     let (_, wasm) = build_wasm(
-        &mut Driver::new(compiler).with_diagnostic_paths(diagnostic_paths),
+        &mut driver,
         request,
         &package,
         &resolved,
         state.as_ref(),
         &kit,
         profile,
-        &mut Meter::new(false),
+        &mut meter,
     )?;
     if let ComputeOutput::Sdk { package } = output_kind {
         write_sdk(&output, &wasm, package)
