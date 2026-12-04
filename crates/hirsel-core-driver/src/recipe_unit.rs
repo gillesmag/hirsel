@@ -136,8 +136,9 @@ pub(in crate::native) fn prepare_std_unit(
 }
 
 pub(super) fn instance_builtins(instance: &crate::instances::InstanceBody) -> Vec<u32> {
-    instance
-        .slots
+    // The normal form puts external call slots (one signature each) first.
+    // A checked wrapper can have a name in the builtin table too.
+    instance.slots[instance.signatures.slots.len()..]
         .iter()
         .filter_map(|identity| builtin_semantics_number(&identity.definition))
         .collect()
@@ -150,15 +151,17 @@ pub(super) fn prepare_unit(
     sources: &hirsel_core_ir::source::SourcePositions<'_>,
 ) -> Unit {
     let (body, annex, module) = normal::prepare_assembly(original, function, sources);
-    unit(original, body, annex, module)
+    unit(body, annex, module)
 }
 
-fn unit(original: &Module, body: normal::EncodedBody, annex: Annex, module: Module) -> Unit {
+fn unit(body: normal::EncodedBody, annex: Annex, module: Module) -> Unit {
     let builtins = body
         .slots
         .iter()
-        .map(|slot| slot.identity(original))
-        .filter_map(|identity| builtin_semantics_number(&identity.definition))
+        .filter_map(|slot| match slot {
+            normal::Slot::Builtin(definition) => builtin_semantics_number(definition),
+            normal::Slot::External(_) => None,
+        })
         .collect();
     let annex_bytes = annex.encode();
     let code = BodyRef::loose(

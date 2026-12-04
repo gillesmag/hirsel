@@ -872,18 +872,23 @@ fn publish_adapter(
     let slots = body
         .slots
         .iter()
-        .map(|slot| {
-            let identity = slot.identity(module);
-            if let Some(number) = builtin_semantics_number(&identity.definition) {
-                return Ok(Binding::Builtin(number));
+        .map(|slot| match slot {
+            normal::Slot::Builtin(definition) => builtin_semantics_number(definition)
+                .map(Binding::Builtin)
+                .ok_or_else(|| NativeStop::Entry(format!("unknown adapter builtin {definition}"))),
+            normal::Slot::External(_) => {
+                let identity = slot.identity(module);
+                addresses
+                    .get(&identity)
+                    .copied()
+                    .map(Binding::External)
+                    .ok_or_else(|| {
+                        NativeStop::Entry(format!(
+                            "checked adapter missing {}",
+                            identity.definition
+                        ))
+                    })
             }
-            addresses
-                .get(&identity)
-                .copied()
-                .map(Binding::External)
-                .ok_or_else(|| {
-                    NativeStop::Entry(format!("checked adapter missing {}", identity.definition))
-                })
         })
         .collect::<Result<Vec<_>, _>>()?;
     let builtins = slots
