@@ -3,7 +3,6 @@
 //! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
 //! the old generation and attaches the new one only after the ingress has answered.
 use super::super::ingress::{Ingress, Notice};
-use super::super::place_key;
 use super::super::ready::{Readiness, ReadyEvent};
 use super::super::session::{Child, Event, Group, Role};
 use super::{ChildNotice, ChildSupervisor};
@@ -125,19 +124,13 @@ impl ChildSupervisor {
         let FrontEnd::Accepted(stream, sockets_max) = &process.front else {
             unreachable!("attachable")
         };
+        let binding = &self.listeners[group.name.as_str()];
         match ingress.attach(
-            self.listeners
-                .get(group.name.as_str())
-                .and_then(|l| l.socket.as_ref())
-                .map(|s| &s.listener),
+            binding.socket.as_ref().map(|socket| &socket.listener),
             stream,
             cut,
             *sockets_max,
-            if group.name == "certs@1" {
-                Some(group.name.as_str())
-            } else {
-                place_key(&group.name)
-            },
+            binding.key.as_deref(),
         ) {
             Ok(transfer) => {
                 if hirsel_rt_kernel::wake_phases::enabled() {

@@ -11,6 +11,8 @@ use std::os::fd::AsRawFd;
 
 pub(super) struct Listening {
     pub(super) incarnation: u64,
+    /// The Front route advertised when this binding's selected child is attached.
+    pub(super) key: Option<Box<str>>,
     /// None for a group with no listener (a class child): its only way in is its Place
     /// route, and its wake causes come from the Front.
     pub(super) socket: Option<Box<Socket>>,
@@ -32,9 +34,10 @@ impl Socket {
 }
 
 impl Listening {
-    pub(super) fn new(incarnation: u64, socket: Option<Box<Socket>>) -> Self {
+    fn new(incarnation: u64, key: Option<Box<str>>, socket: Option<Box<Socket>>) -> Self {
         Self {
             incarnation,
+            key,
             socket,
             reported: false,
             retiring: false,
@@ -88,7 +91,13 @@ impl ChildSupervisor {
         address: &str,
     ) -> Event {
         // An empty address binds no listener: the group is reached by its Place route.
-        self.bind_with(poll, group, || {
+        let key = if group.name == "certs@1" {
+            Some(group.name.as_str())
+        } else {
+            super::super::place_key(&group.name)
+        };
+        let key = key.map(Box::from);
+        self.bind_with(poll, group, key, || {
             (!address.is_empty())
                 .then(|| TcpListener::bind(address))
                 .transpose()
@@ -101,14 +110,16 @@ impl ChildSupervisor {
         poll: &Readiness,
         group: Group,
         listener: TcpListener,
+        key: Option<&str>,
     ) -> Event {
-        self.bind_with(poll, group, || Ok(Some(listener)))
+        self.bind_with(poll, group, key.map(Box::from), || Ok(Some(listener)))
     }
 
     fn bind_with(
         &mut self,
         poll: &Readiness,
         group: Group,
+        key: Option<Box<str>>,
         listener: impl FnOnce() -> io::Result<Option<TcpListener>>,
     ) -> Event {
         if let Some(held) = self.listeners.get(group.name.as_str()) {
@@ -139,7 +150,7 @@ impl ChildSupervisor {
         };
         self.listeners.insert(
             group.name.clone().into_boxed_str(),
-            Listening::new(group.incarnation, socket),
+            Listening::new(group.incarnation, key, socket),
         );
         self.bound(group)
     }

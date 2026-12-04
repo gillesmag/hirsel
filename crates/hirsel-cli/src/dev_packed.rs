@@ -176,6 +176,7 @@ impl Supervisor<'_> {
             packed => packed.insert(Packed::start(
                 &self.directory.root.join("launcher"),
                 &self.listener,
+                crate::launcher::place_key(&self.options.name),
                 self.directory.store_fd(),
                 self.options.platform_host.as_deref(),
                 self.options.timing,

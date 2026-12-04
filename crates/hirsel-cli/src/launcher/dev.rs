@@ -632,6 +632,7 @@ impl Packed {
     pub(crate) fn start(
         state: &Path,
         listener: &TcpListener,
+        key: Option<&str>,
         store_fd: RawFd,
         program: Option<&Path>,
         timing: DevTiming,
@@ -669,7 +670,7 @@ impl Packed {
             name: "dev".into(),
             incarnation: 1,
         };
-        launcher.bind_listener(group.clone(), listener.try_clone()?);
+        launcher.bind_listener(group.clone(), listener.try_clone()?, key);
         match launcher.take_events().as_slice() {
             [Event::Bound(_, _)] => {}
             events => return Err(io::Error::other(format!("dev bind: {events:?}"))),

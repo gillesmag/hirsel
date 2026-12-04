@@ -446,8 +446,10 @@ impl<I: Images> Launcher<I> {
 
     /// Bind `group` to `listener`, which its caller already holds, as `Request::Bind`
     /// binds an address.
-    pub(crate) fn bind_listener(&mut self, group: Group, listener: TcpListener) {
-        let event = self.supervisor.bind_listener(&self.poll, group, listener);
+    pub(crate) fn bind_listener(&mut self, group: Group, listener: TcpListener, key: Option<&str>) {
+        let event = self
+            .supervisor
+            .bind_listener(&self.poll, group, listener, key);
         self.emit(event);
     }
 
