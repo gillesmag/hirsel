@@ -1,0 +1,18 @@
+pkg_v1.Package(
+    name: "hirsel.ai/front",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [
+        ("front_v1.hirsel", "front_v1"),
+        ("front_plan.hirsel", "front_plan"),
+        ("main.hirsel", "main"),
+    ],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
+    schemas: Some([("front_v1.Config", "front_v1.witness")]),
+    tests: Some(Tests(sources: [("tests/plan.hirsel", "laws")], root_limit: Some(134217728),
+        grants: [], runs: [])),
+    program: Some(Program(module: Some("main"), grants: Some([ReadOnlyDir("."), Stdout, Stderr]))),
+)

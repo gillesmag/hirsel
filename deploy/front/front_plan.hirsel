@@ -1,0 +1,538 @@
+// The immutable Front plan. One function, `compile`, turns one bounded byte
+// snapshot into a Plan for startup, `--check-config` and reload alike. The
+// plan carries the exact router rows serving registers, so check and serve
+// resolve requests through the same index.
+/// Decoding limits of one front_v1 snapshot.
+pub fn limits() -> std.data.Limits noalloc {
+    std.data.Limits(input_bytes: CONFIG_BYTES_MAX, depth: 32, nodes: 65536, collection: 4096,
+        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 64,
+        validation_steps: 67108864, validation_bytes: 4194304)
+}
+
+pub const CONFIG_BYTES_MAX: u64 = 1048576
+
+pub type Row: shareable + send {
+    method: String,
+    pattern: String,
+    route: u64,
+}
+
+pub type Table: shareable + send {
+    name: String,
+    /// The router rows: every path of every unrefined route of the table, once
+    /// per registered method, so a method mismatch never falls through to a
+    /// broader route.
+    rows: List[Row],
+    index: std.router.RouteIndex,
+}
+
+pub type Endpoint: shareable + send {
+    id: String,
+    port: u16,
+    authority: String,
+}
+
+pub type Action: shareable + send =
+    Proxy(endpoint: Endpoint, failure: front_v1.Failure)
+    | Refuse(u16)
+    | Assets(name: String, dir: String, mount: String)
+    | File(name: String, dir: String, path: String, cap: u64, media: String)
+    | Sitemap(Bytes)
+
+pub type Query: shareable + send = Forbid | Keys(values: List[String], bare: List[String])
+
+pub type Route: shareable + send {
+    id: String,
+    table: u64,
+    methods: List[front_v1.Method],
+    query: Query,
+    query_name: Option[String],
+    action: Action,
+    admission: Option[String],
+    request_body_max: u64,
+    /// The static router cap. Head admission can lower it for the selected policy.
+    registration_body_max: u64,
+    response_body_max: Option[u64],
+    deadline_ms: u64,
+    strip_cookie: bool,
+    cache: front_v1.Cache,
+    gzip: Option[(String, front_v1.Gzip)],
+    /// The refined route selected inside this one, in declaration order.
+    refinements: List[u64],
+    refinement: Option[front_v1.Refinement],
+}
+
+pub type Intake: shareable + send {
+    id: String,
+    listener: front_v1.Listener,
+    source: front_v1.Source,
+    /// The required Host value, or None for any authority.
+    host: Option[String],
+    table: u64,
+    limits: front_v1.Limits,
+}
+
+pub type Plan: shareable + send {
+    /// sha256 of the configuration bytes, lowercase hex.
+    digest: String,
+    host: String,
+    intakes: List[Intake],
+    tables: List[Table],
+    routes: List[Route],
+    /// Additional request fields stripped alongside the reserved identity family.
+    strip: List[String],
+    cache: front_v1.CachePolicy,
+    admission: front_v1.Admission,
+}
+
+/// Decode and compile one snapshot. The witness's hook has already refused
+/// every reference, ambiguity and size error, so compilation is total.
+pub fn compile(input: Bytes) -> Result[Plan, std.data.Report] {
+    let cfg = std.data.decode(front_v1.witness(), input, limits())?
+    let mut digest = string.new()
+    let sum = std.sha256.hash(input)
+    let mut raw: Bytes = list.with_capacity(32)
+    for b in sum {
+        list.push(mut raw, b)
+    }
+    std.hex.encode(mut digest, raw)
+    Ok(build(cfg, take digest))
+}
+
+fn table_names(cfg: front_v1.Config) -> List[String] {
+    let mut names: List[String] = list.new()
+    for (_, intake) in cfg.intakes {
+        let mut seen = false
+        for n in names {
+            seen = seen || n == intake.table
+        }
+        if !seen {
+            list.push(mut names, string.from(intake.table))
+        }
+    }
+    take names
+}
+
+fn position(names: List[String], name: String) -> u64 noalloc {
+    for i in 0u64 .. list.len(names) {
+        if names[i] == name {
+            return i
+        }
+    }
+    0
+}
+
+fn method_name(m: front_v1.Method) -> String noalloc {
+    match m {
+        Get => "GET",
+        Head => "HEAD",
+        Post => "POST",
+        Put => "PUT",
+        Patch => "PATCH",
+        Delete => "DELETE",
+        Options => "OPTIONS",
+    }
+}
+
+fn route_index(cfg: front_v1.Config, id: String) -> u64 noalloc {
+    let mut i = 0u64
+    for (k, _) in cfg.routes {
+        if k == id {
+            return i
+        }
+        i += 1
+    }
+    0
+}
+
+fn build(cfg: front_v1.Config, take digest: String) -> Plan {
+    let names = table_names(cfg)
+    let mut routes: List[Route] = list.with_capacity(map.len(cfg.routes))
+    for (id, r) in cfg.routes {
+        list.push(mut routes, build_route(cfg, names, id, r))
+    }
+    attach_refinements(cfg, mut routes)
+    let tables = build_tables(cfg, names, routes)
+    let intakes = build_intakes(cfg, names)
+    Plan(digest: take digest, host: string.from(cfg.host), intakes: take intakes,
+        tables: take tables, routes: take routes, strip: strip_set(cfg), cache: clone(cfg.cache),
+        admission: clone(cfg.admission))
+}
+
+fn attach_refinements(cfg: front_v1.Config, mut routes: List[Route]) {
+    let mut i = 0u64
+    for (_, r) in cfg.routes {
+        if let Some((parent, _)) = r.refines {
+            let p = route_index(cfg, parent)
+            list.push(mut routes[p].refinements, i)
+            routes[p].registration_body_max = order.max(routes[p].registration_body_max,
+                routes[i].request_body_max)
+        }
+        i += 1
+    }
+}
+
+fn build_tables(cfg: front_v1.Config, names: List[String], routes: List[Route]) -> List[Table] {
+    let mut tables: List[Table] = list.with_capacity(list.len(names))
+    for t in 0u64 .. list.len(names) {
+        let rows = table_rows(cfg, routes, t)
+        let mut published: List[(String, String)] = list.with_capacity(list.len(rows))
+        for row in rows {
+            list.push(mut published, (string.from(row.method), string.from(row.pattern)))
+        }
+        // The hook admitted every pattern, so indexing cannot fail.
+        let index = result.unwrap(std.router.published_index(published))
+        list.push(mut tables,
+            Table(name: string.from(names[t]), rows: take rows, index: take index))
+    }
+    take tables
+}
+
+fn build_intakes(cfg: front_v1.Config, names: List[String]) -> List[Intake] {
+    let mut intakes: List[Intake] = list.with_capacity(map.len(cfg.intakes))
+    for (id, intake) in cfg.intakes {
+        list.push(mut intakes, build_intake(names, id, intake))
+    }
+    take intakes
+}
+
+// Hirsel gap: the checked native compiler reports a double-drop in a map loop
+// when this record's authority match is evaluated inside list.push.
+fn build_intake(names: List[String], id: String, intake: front_v1.Intake) -> Intake {
+    let host: Option[String] = match intake.authority {
+        ExactHost(h) => Some(string.from(h)),
+        AnyAuthority => None,
+    }
+    Intake(id: string.from(id), listener: clone(intake.listener), source: clone(intake.source),
+        host: take host, table: position(names, intake.table), limits: clone(intake.limits))
+}
+
+fn build_route(cfg: front_v1.Config, names: List[String], id: String, r: front_v1.Route) -> Route {
+    let d = view cfg.route_defaults
+    let methods: List[front_v1.Method] = match r.methods {
+        Some(ms) => clone(ms),
+        None => clone(d.methods),
+    }
+    let (query, query_name) = resolve_query(cfg, r)
+    let action = resolve_action(cfg, r.action)
+    let gzip = resolve_gzip(cfg, r)
+    let cap = front_v1.body_max(cfg, r)
+    let refinement: Option[front_v1.Refinement] = match r.refines {
+        Some((_, f)) => Some(clone(f)),
+        None => None,
+    }
+    Route(id: string.from(id), table: position(names, r.table), methods: take methods,
+        query: take query, query_name: take query_name, action: take action,
+        admission: clone(r.admission), request_body_max: cap, registration_body_max: cap,
+        response_body_max: r.response_body_max, deadline_ms: match r.deadline_ms {
+        Some(ms) => ms,
+        None => d.deadline_ms,
+    }, strip_cookie: r.cookie == Some(Strip), cache: match r.cache {
+        Some(c) => clone(c),
+        None => clone(d.cache),
+    }, gzip: take gzip, refinements: list.new(), refinement: take refinement)
+}
+
+fn resolve_query(cfg: front_v1.Config, route: front_v1.Route) -> (Query, Option[String]) {
+    match route.query {
+        Some(Named(q)) => {
+            let keys = option.unwrap(map.get(cfg.queries, q))
+            (Keys(values: clone(keys.values), bare: clone(keys.bare)), Some(string.from(q)))
+        },
+        _ => (Forbid, None),
+    }
+}
+
+fn resolve_action(cfg: front_v1.Config, action: front_v1.Action) -> Action {
+    match action {
+        Proxy(upstream: up, failure) => {
+            let u = option.unwrap(map.get(cfg.upstreams, up))
+            Proxy(endpoint: Endpoint(id: string.from(up), port: u.port,
+                authority: string.from(u.authority)), failure: clone(failure))
+        },
+        Refuse(s) => Refuse(s),
+        Assets(name) => {
+            let a = option.unwrap(map.get(cfg.assets, name))
+            Assets(name: string.from(name), dir: string.from(a.dir), mount: string.from(a.mount))
+        },
+        File(name) => {
+            let f = option.unwrap(map.get(cfg.files, name))
+            File(name: string.from(name), dir: string.from(f.dir), path: string.from(f.path),
+                cap: f.cap, media: string.from(f.media))
+        },
+        Sitemap(paths) => Sitemap(sitemap(cfg.host, paths)),
+    }
+}
+
+fn resolve_gzip(cfg: front_v1.Config, r: front_v1.Route) -> Option[(String, front_v1.Gzip)] {
+    let Some(g) = r.transform else {
+        return None
+    }
+    let gz = option.unwrap(map.get(cfg.transforms, g))
+    Some((string.from(g), clone(gz)))
+}
+
+fn table_rows(cfg: front_v1.Config, routes: List[Route], t: u64) -> List[Row] {
+    // Register the same patterns for every supported method; only head admission
+    // can pick the method policy of the most specific path and its refinements.
+    let mut rows: List[Row] = list.new()
+    let mut i = 0u64
+    for (_, r) in cfg.routes {
+        if routes[i].table == t && option.is_none(r.refines) {
+            for p in r.paths {
+                let pattern = front_v1.path_text(p)
+                for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+                    list.push(mut rows,
+                        Row(method: string.from(method), pattern: string.from(pattern), route: i))
+                }
+            }
+        }
+        i += 1
+    }
+    take rows
+}
+
+fn strip_set(cfg: front_v1.Config) -> List[String] {
+    let mut out: List[String] = list.new()
+    for f in cfg.forwarding.strip {
+        add_unique(mut out, f)
+    }
+    for (_, intake) in cfg.intakes {
+        if let RestrictedConnector(field, ..) = intake.source {
+            add_unique(mut out, field)
+        }
+    }
+    list.sort_ordered(mut out)
+    take out
+}
+
+fn add_unique(mut out: List[String], name: String) {
+    for n in out {
+        if front_v1.ascii_equal(n, name) {
+            return
+        }
+    }
+    list.push(mut out, string.from(name))
+}
+
+fn sitemap(host: String, paths: List[String]) -> Bytes {
+    let mut xml = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
+    for path in paths {
+        string.push(mut xml, "<url><loc>https://")
+        string.push(mut xml, host)
+        for byte in string.as_bytes(path) {
+            match byte {
+                b'&' => string.push(mut xml, "&amp;"),
+                b'<' => string.push(mut xml, "&lt;"),
+                b'>' => string.push(mut xml, "&gt;"),
+                _ => string.push_char(mut xml, option.unwrap(char.from_u32(int.widen(byte)))),
+            }
+        }
+        string.push(mut xml, "</loc></url>")
+    }
+    string.push(mut xml, "</urlset>")
+    string.into_bytes(take xml)
+}
+
+/// Whether a client request field may reach the route's upstream. The reserved
+/// identity family, configured strips and connector fields never do; cookies
+/// do not on a cookie-stripping route. Hop-by-hop fields are std's.
+pub fn forwarded(plan: Plan, route: u64, name: Bytes) -> bool {
+    let Some(text) = string.view_utf8(name) else {
+        return false
+    }
+    if front_v1.reserved(text) {
+        return false
+    }
+    for s in plan.strip {
+        if front_v1.ascii_equal(s, text) {
+            return false
+        }
+    }
+    !(plan.routes[route].strip_cookie && front_v1.ascii_equal(text, "cookie"))
+}
+
+/// The outcome of selecting a route for one request head.
+pub type Selection: send =
+    Admit(u64)
+    /// A refusal status. 405 carries the selected route's Allow value.
+    | Refused(status: u16, allow: Option[String])
+
+/// Select the route for a request head on an intake. Order: authority (421),
+/// canonical target (400), route (404/405 from the rows), refinement, query
+/// (400), route method (405).
+pub fn select(plan: Plan, intake: u64, method: Bytes, target: Bytes, authority: Option[View[
+    Bytes]]) -> Selection {
+    let i = view plan.intakes[intake]
+    if let Some(host) = i.host {
+        let ok = match authority {
+            Some(a) => std.http1.equal_ascii(a, string.as_bytes(host)),
+            None => false,
+        }
+        if !ok {
+            return Refused(status: 421, allow: None)
+        }
+    }
+    let n = list.len(target)
+    let mut q = n
+    for k in 0u64 .. n {
+        if target[k] == b'?' {
+            q = k
+            break
+        }
+    }
+    let path = list.slice(target, 0, q)
+    if !front_v1.request_path(path) {
+        return Refused(status: 400, allow: None)
+    }
+    let mut segments: List[String] = list.new()
+    if let Error(_) = std.router.request_segments(mut segments, path) {
+        return Refused(status: 400, allow: None)
+    }
+    let table = view plan.tables[i.table]
+    let Some(row) = std.router.route_key(table.index, b"GET", segments) else {
+        return Refused(status: 404, allow: None)
+    }
+    let mut chosen = table.rows[row].route
+    for f in plan.routes[chosen].refinements {
+        let Some(shape) = plan.routes[f].refinement else {
+            continue
+        }
+        if refined(segments, table.rows[row].pattern, shape) {
+            chosen = f
+            break
+        }
+    }
+    let r = view plan.routes[chosen]
+    let query = if q < n {
+        Some(list.slice(target, q + 1, n))
+    } else {
+        None
+    }
+    if !query_allowed(r.query, query) {
+        return Refused(status: 400, allow: None)
+    }
+    let Some(name) = string.view_utf8(method) else {
+        return Refused(status: 405, allow: Some(allow(r.methods)))
+    }
+    for m in r.methods {
+        if method_name(m) == name {
+            return Admit(chosen)
+        }
+    }
+    Refused(status: 405, allow: Some(allow(r.methods)))
+}
+
+pub fn allow(methods: List[front_v1.Method]) -> String {
+    let mut out = string.new()
+    for m in methods {
+        if string.byte_len(out) != 0 {
+            string.push(mut out, ", ")
+        }
+        string.push(mut out, method_name(m))
+    }
+    take out
+}
+
+// The origin parses the identity and version. Keep even a malformed identity
+// on its metadata path when the suffix and the separator after the major match.
+fn refined(segments: List[String], pattern: String, shape: front_v1.Refinement) -> bool {
+    let raw = string.as_bytes(pattern)
+    let mut prefix = 0u64
+    for b in raw {
+        if b == b'/' {
+            prefix += 1
+        }
+    }
+    let from = prefix - 1
+    let count = list.len(segments)
+    if count < from + 3 || !std.string.contains(segments[count - 3], "@") {
+        return false
+    }
+    for i in from .. count - 3 {
+        if std.string.contains(segments[i], "@") {
+            return false
+        }
+    }
+    let version = view segments[count - 2]
+    for denied in shape.exclude_versions {
+        if version == denied {
+            return false
+        }
+    }
+    for suffix in shape.suffixes {
+        if segments[count - 1] == suffix {
+            return true
+        }
+    }
+    false
+}
+
+fn query_allowed(rule: Query, query: Option[View[Bytes]]) -> bool {
+    let Some(q) = query else {
+        return true
+    }
+    let Keys(values, bare) = rule else {
+        return false
+    }
+    let len = list.len(q)
+    let mut at = 0u64
+    while at < len {
+        let mut end = at
+        while end < len && q[end] != b'&' {
+            end += 1
+        }
+        let mut equals = at
+        while equals < end && q[equals] != b'=' {
+            equals += 1
+        }
+        let key = list.slice(q, at, equals)
+        let list_ = if equals == end {
+            bare
+        } else {
+            values
+        }
+        let mut ok = false
+        for k in list_ {
+            ok = ok || string.as_bytes(k) == key
+        }
+        if !ok || (end < len && end + 1 == len) {
+            return false
+        }
+        at = end + 1
+    }
+    true
+}
+
+/// Attribute the client address for a parsed head (std.http.SourcePolicy).
+/// A TCP peer is its own source. A restricted connector must supply exactly
+/// one canonical IP in its field; anything else is 400.
+pub fn attribute(plan: Plan, intake: u64, raw: Bytes, head: std.http1.Head,
+    peer: std.http.TransportPeer) -> Result[Ip, u16] {
+    let field: View[String] = match (view plan.intakes[intake].source, peer) {
+        (TransportPeer, IpPeer(ip)) => return Ok(std.net.unmap_v4(ip)),
+        (RestrictedConnector(field, ..), UnixPeer) => field,
+        _ => return Error(400),
+    }
+    let mut source: Option[Ip] = None
+    for k in 0u64 .. head.count {
+        let f = head.fields[k]
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), string.as_bytes(
+            field)) {
+            if source != None {
+                return Error(400)
+            }
+            match std.net.parse_canonical_ip(list.slice(raw, f.value.start, f.value.end)) {
+                Some(ip) => {
+                    source = Some(std.net.unmap_v4(ip))
+                },
+                None => return Error(400),
+            }
+        }
+    }
+    match source {
+        Some(ip) => Ok(ip),
+        None => Error(400),
+    }
+}

@@ -1,0 +1,86 @@
+pub fn main(argv: Args, files: Dir, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    if args.len(argv) == 2 {
+        let flag = option.unwrap(args.get(argv, 0))
+        if flag == "--check-config" {
+            let path = option.unwrap(args.get(argv, 1))
+            return check_file(files, path, out, err)
+        }
+    }
+    let _ = stderr.write(err, "Usage: hirsel-front --check-config FILE\n")
+    Error(Exit(status: 64))
+}
+
+fn check_file(files: Dir, path: String, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let mut snapshot: Bytes = list.new()
+    if let Error(_) = std.file.read_bounded(files, mut snapshot, path,
+        front_plan.CONFIG_BYTES_MAX) {
+        let _ = stderr.write(err, "Cannot read Front config within its byte limit\n")
+        return Error(Exit(status: 66))
+    }
+    match front_plan.compile(snapshot) {
+        Ok(plan) => {
+            stdout.write(out, summary(plan)) ?=> |_| Exit(status: 74)
+            Ok(())
+        },
+        Error(report) => {
+            let mut message = string.new()
+            std.data.push_report(mut message, report)
+            for issue in report.issues {
+                let span = issue.primary.span
+                string.push(mut message, "\n\(issue.code) bytes \(span.start)..\(span.end)")
+            }
+            string.push(mut message, "\n")
+            let _ = stderr.write(err, message)
+            Error(Exit(status: 65))
+        },
+    }
+}
+
+fn summary(plan: front_plan.Plan) -> String {
+    let mut out = string.from("sha256=\(plan.digest)\n")
+    for intake in plan.intakes {
+        let binding = match intake.listener {
+            Unix(grant, path, backlog) => "unix \(grant)/\(path) backlog=\(backlog)",
+            TcpPair(port, backlog) => "tcp-pair port=\(port) backlog=\(backlog)",
+        }
+        string.push(mut out,
+            "intake \(intake.id) table=\(plan.tables[intake.table].name) \(binding) sockets=\(intake.limits.sockets)\n")
+    }
+    for route in plan.routes {
+        let action = match route.action {
+            Proxy(endpoint, ..) => "proxy \(endpoint.id) \(endpoint.authority):\(endpoint.port)",
+            Refuse(status) => "refuse \(status)",
+            Assets(name, dir, mount) => "assets \(name) grant=\(dir) mount=\(mount)",
+            File(name, dir, path, ..) => "file \(name) grant=\(dir) path=\(path)",
+            Sitemap(_) => "sitemap",
+        }
+        let query = match route.query_name {
+            Some(name) => name,
+            None => "forbid",
+        }
+        let max = match route.response_body_max {
+            Some(n) => "\(n)",
+            None => "unlimited",
+        }
+        let admission = match route.admission {
+            Some(name) => name,
+            None => "-",
+        }
+        let methods = front_plan.allow(route.methods)
+        let table = plan.tables[route.table].name
+        for child in route.refinements {
+            string.push(mut out, "\(table) \(plan.routes[child].id) refines \(route.id)\n")
+        }
+        string.push(mut out,
+            "\(table) \(route.id) \(methods) \(action) query=\(query) admission=\(admission) request=\(route.request_body_max) response=\(max) deadline_ms=\(route.deadline_ms)\n")
+    }
+    for table in plan.tables {
+        for row in table.rows {
+            if row.method == "GET" {
+                string.push(mut out,
+                    "\(table.name) \(row.pattern) -> \(plan.routes[row.route].id)\n")
+            }
+        }
+    }
+    take out
+}
