@@ -172,7 +172,7 @@ fn window_request(mut hd: Head[(), Qh], key: Bytes, stream: StreamId, deny: bool
 type WindowProbe: send {
     submitted: Receiver[u32],
     ack: Sender[()],
-    joined: Receiver[bool],
+    staged: Receiver[(bool, bool)],
     messages: PublisherInbox,
     wire: Receiver[WireEvent],
     head: Latest[store.Snapshot],
@@ -182,25 +182,25 @@ type WindowProbe: send {
 
 fn window_probe(take p: WindowProbe) -> (PublisherInbox, Receiver[WireEvent], bool, bool,
     bool) waits {
-    let WindowProbe(submitted: take submitted, ack: take ack, joined: take witness,
+    let WindowProbe(submitted: take submitted, ack: take ack, staged: take witness,
         messages: take messages, wire: take delivery, head: take head, expect,
         visibility: take seen) = take p
     let _ = result.unwrap(channel.receive(submitted))
     let (_, take control) = provide.clock(0u64, 0u64)
     let mut ticks = take control
     let _ = clock.idle(mut ticks)
-    let sealed = store.version(latest.read(head)) == expect
-    let joined = match channel.try_receive(witness) {
+    let (sealed, joined) = match channel.try_receive(witness) {
         Ok(value) => value,
-        Error(_) => false
+        Error(_) => (false, false),
     }
     // Grants, fences, R, content, commit and call replies all cross this one FIFO.
     // Reject every message, including future kinds, and any direct owner delivery.
     let silent = match (channel.try_receive(event_messages(messages)), channel.try_receive(
         delivery)) {
-        (Error(Empty), Error(Empty)) => latest.read(seen.round).at == expect - 2u64 && latest.read(
-            seen.fast).latest == seen.fast_fence && latest.read(seen.slow).latest ==
-            seen.slow_fence && latest.read(seen.grant).seq == seen.grant_seq,
+        (Error(Empty), Error(Empty)) => store.version(latest.read(head)) == expect - 2u64 &&
+            latest.read(seen.round).at == expect - 2u64 && latest.read(seen.fast).latest ==
+            seen.fast_fence && latest.read(seen.slow).latest == seen.slow_fence && latest.read(
+            seen.grant).seq == seen.grant_seq,
         _ => false
     }
     result.unwrap(channel.send(ack, ()))
@@ -356,10 +356,10 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     }
     let store.FixtureSyncLatch(submitted: take submitted, release: take ack,
         forwarder: take forward) = store.fixture_hold_group(mut hd.db, tasks)
-    let (notice, joined): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let (notice, staged): (Sender[(bool, bool)], Receiver[(bool, bool)]) = channel.new(1u64)
     let probe = task.spawn(tasks, bytes 65536u64, WindowProbe(submitted: take submitted,
-        ack: take ack, joined: take joined, messages: take inbox, wire: take calls_from,
-        head: take following, expect: initial + 2u64, visibility: WindowRegisters(
+        ack: take ack, staged: take staged, messages: take inbox, wire: take calls_from,
+        head: latest.handle(following), expect: initial + 2u64, visibility: WindowRegisters(
         round: latest.handle(audience.rounds.round), fast: latest.handle(audience.fast.fence),
         slow: latest.handle(audience.slow.fence), grant: latest.handle(audience.registers.grant),
         grant_seq: audience.registers.grant_seq, fast_fence: audience.registers.fast_fence,
@@ -371,7 +371,9 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
         Some(w) => list.len(w.waiters) == 1u64,
         None => false
     }
-    let _ = channel.try_send(notice, matched)
+    let staged_window = held_events(hd.held) == 2u64 && store.main_commit_version(hd.db) ==
+        initial + 2u64
+    let _ = channel.try_send(notice, (staged_window, matched))
     result.unwrap(gate(mut hd))
     let (take received, take direct, sealed, retried, silent) = result.unwrap(task.join(take probe))
     if !sealed || !retried {
@@ -383,6 +385,9 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
     }
     if !silent {
         return Error("pre-durable visibility escaped the head")
+    }
+    if store.version(latest.read(following)) != initial + 2u64 {
+        return Error("acknowledged event window did not advance the Store follower")
     }
     let reader = result.unwrap(store.reader(hd.db, 0u64))
     let (head_in, _unused): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
