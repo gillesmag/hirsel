@@ -256,7 +256,7 @@ class ProjectionVolumeTest(unittest.TestCase):
                 self.assertEqual(launch.call_args.args[0], 'prepare_directory')
                 self.assertEqual(json.loads(runtime.read_text()), {
                     'projection_volume_bytes': size,
-                    'projection_store_bytes': 1536 << 20,
+                    'projection_store_bytes': 3 << 30,
                     'public_reads': public_reads,
                 })
 
