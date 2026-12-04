@@ -289,27 +289,36 @@ fn permit_claim() -> Bytes {
 }
 
 /// bug: a signed move to a group whose wake row is `Dirty` commits its assignment generation and drops its `Permit`, so every retry of that generation is a no-op and the group never launches under the move (S16-F3).
-/// oracle: RUNNER-SPEC §14.12.2 and fleet.md FLT-2: the move's claim commits on the group's row with the wake, and the launch it starts carries it as the move envelope. Group "a" on node 7 is woken by the operator (`Dirty(1)`); the move of "a" as Place 1 at generation 1 then commits nothing (`Busy`, the ledger holds no assignment), and once "a" stops `Clean` the same signed move starts one serving launch whose envelope is exactly the claim and the ledger holds "a" at generation 1.
+/// oracle: RUNNER-SPEC §14.12.2 and fleet.md FLT-2: a signed genesis order starts Place 1 on node 7 at `Dirty(1)`. A signed generation 2 move is Busy and preserves the assignment and wake row. After the group stops Clean, the same signed move starts one child with the Permit and advances the assignment to generation 2.
 @test
 fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut r = rig_on(take db, rnd, launcher.fake(), config, Now(wall_ms: T0, mono_ns: SECOND_NS))
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     add(mut r, "a", "t")
-    op_wake(mut r, "a")
-    expect(is_dirty(r, "a", 1u64), "move: the operator wake did not leave a Dirty(1)")
+    let genesis = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64,
+        generation: 1u64)
+    let started = must(assign(mut r.h, genesis, signed_a_7_1_1()), "genesis")
+    pump(mut r, take started)
+    expect(is_dirty(r, "a", 1u64), "move: the genesis order did not leave a Dirty(1)")
     let before = launches(r, "a")
-    let moved = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64)
+    let moved = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 2u64)
     let claim = permit_claim()
     let sig = fleet_signed_by_key(rnd, move_message(moved, claim))
     let busy = match assigned(assign_move(mut r.h, moved, claim, sig)) {
-        Busy(_) => true,
+        Busy(1u64) => true,
         _ => false
     }
     let NodeAnswer(held) = observe_answer(mut r, NodeAsk) else {
         fail("move: no ledger")
     }
-    expect(busy && list.len(held.assignments) == 0u64 && launches(r, "a") == before,
-        "move: a move onto a Dirty group was not Busy or committed its generation")
+    expect(busy && list.len(held.assignments) == 1u64 && held.assignments[0].group == "a" &&
+        held.assignments[0].place == 1u64 && held.assignments[0].generation == 1u64 && launches(r,
+        "a") == before && is_dirty(r, "a", 1u64),
+        "move: a move onto a Dirty group was not Busy or changed its assignment or wake")
     idle_stop(mut r, "a", None)
     expect(is_clean(r, "a"), "move: the group did not stop Clean")
     let reqs = must(assign_move(mut r.h, moved, claim, sig), "move after Clean")
@@ -328,7 +337,7 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("move: no ledger after the move")
     }
     expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "a" &&
-        ledger.assignments[0u64].generation == 1u64, "move: the ledger does not hold the move")
+        ledger.assignments[0u64].generation == 2u64, "move: the ledger does not hold the move")
     Ok(())
 }
 
