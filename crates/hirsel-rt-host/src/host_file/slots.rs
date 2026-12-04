@@ -1,5 +1,5 @@
 //! Owned host files by generational slot.
-use super::File;
+use super::{BTreeMap, File, Installed};
 
 /// The largest slot generation: keys stay below `DIR_READ_ONLY` (bit 62).
 const LAST_GENERATION: u32 = (1 << 30) - 1;
@@ -100,5 +100,45 @@ impl Slots {
             .collect();
         live.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         live.into_iter().map(|(_, file)| file).collect()
+    }
+}
+
+/// A run-local resource map built by its first insert. Only insert names the
+/// value destructor, so a run that never holds this kind carries none of it.
+pub struct LazyMap<T>(Option<Box<Installed<BTreeMap<u64, T>>>>);
+
+impl<T> Default for LazyMap<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> LazyMap<T> {
+    pub(crate) fn get(&self, key: &u64) -> Option<&T> {
+        self.0.as_ref()?.get(key)
+    }
+    pub(crate) fn get_mut(&mut self, key: &u64) -> Option<&mut T> {
+        self.0.as_mut()?.get_mut(key)
+    }
+    #[cfg(feature = "unit-check")]
+    pub fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|resources| resources.is_empty())
+    }
+    pub(super) fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |resources| resources.len())
+    }
+    pub(crate) fn contains_key(&self, key: &u64) -> bool {
+        self.get(key).is_some()
+    }
+    pub fn insert(&mut self, key: u64, value: T) -> Option<T> {
+        self.0
+            .get_or_insert_with(|| Box::new(Installed::new(BTreeMap::new())))
+            .insert(key, value)
+    }
+    pub(crate) fn remove(&mut self, key: &u64) -> Option<T> {
+        self.0.as_mut()?.remove(key)
+    }
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
     }
 }

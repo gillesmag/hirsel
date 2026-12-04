@@ -1,4 +1,5 @@
 //! Native Compiler queue and socket custody at the two host ABI entry points.
+#![cfg(target_os = "linux")]
 hirsel_guard::install!();
 use hirsel_core_rt as _;
 use hirsel_rt_host::{
@@ -208,6 +209,8 @@ fn library_input_queue_custody_and_hcl2() {
     assert_eq!(active.read(&mut [0]).unwrap(), 0);
     await_retirement(binding.handle);
 
+    stopped_generation_retires_input(&config, &manifest, binding.handle, charged);
+
     let (expected, facts) = check(&mut ctx, None, &ordinary);
     assert_eq!(expected.value, 0, "{}", String::from_utf8_lossy(&facts));
     assert!(
@@ -247,4 +250,50 @@ fn library_input_queue_custody_and_hcl2() {
     assert_eq!(cancelled.read(&mut [0]).unwrap(), 0);
     assert!(files.sockets.is_empty());
     assert_eq!(usage(), (0, 0));
+}
+
+fn stopped_generation_retires_input(config: &Config, manifest: &[u8], binding: u64, charged: u64) {
+    use hirsel_rt_kernel::{
+        process::MainResult,
+        run_stop::{EndReason, Execution, run_contained_worker},
+    };
+    use std::sync::mpsc::{SyncSender, sync_channel};
+    struct Arguments<'a> {
+        peer: SyncSender<UnixStream>,
+        manifest: &'a [u8],
+    }
+    unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainResult) -> u8 {
+        unsafe {
+            let args = &*(*cfg).state.cast::<Arguments>();
+            let files = hirsel_rt_host::host_file::files(ctx);
+            let (peer, key) = pair(&mut *ctx, &mut *files);
+            args.peer.send(peer).unwrap();
+            check(&mut *ctx, Some(key), args.manifest);
+        }
+        1
+    }
+    let generation = Execution::contained();
+    let (send, receive) = sync_channel(1);
+    let mut args = Arguments {
+        peer: send,
+        manifest,
+    };
+    let config = Config {
+        state: ptr::from_mut(&mut args).cast(),
+        ..*config
+    };
+    std::thread::scope(|scope| {
+        let generation = &generation;
+        let stop = scope.spawn(move || {
+            let mut peer = receive.recv_timeout(Duration::from_secs(8)).unwrap();
+            credit(&mut peer);
+            assert_eq!(unsafe { queue_usage(binding) }, (1, charged));
+            assert!(generation.request_host_stop());
+            assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        });
+        let result = unsafe { run_contained_worker(generation, &config, entry) };
+        assert_eq!(result, Err(EndReason::HostStop));
+        stop.join().unwrap();
+    });
+    await_retirement(binding);
 }

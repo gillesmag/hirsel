@@ -10,6 +10,7 @@ use std::{
 
 mod served;
 mod slots;
+pub use slots::LazyMap;
 use slots::Slots;
 
 #[derive(Clone, Copy)]
@@ -141,46 +142,6 @@ impl Resources {
     unsafe fn close(&mut self, context: *mut Context) {
         // SAFETY: the run owns the registry and pins the context through cleanup.
         unsafe { (self.close)(&mut self.files, context) }
-    }
-}
-
-/// A run-local resource map built by its first insert. Only insert names the
-/// value destructor, so a run that never holds this kind carries none of it.
-pub struct LazyMap<T>(Option<Box<Installed<BTreeMap<u64, T>>>>);
-
-impl<T> Default for LazyMap<T> {
-    fn default() -> Self {
-        Self(None)
-    }
-}
-
-impl<T> LazyMap<T> {
-    pub(crate) fn get(&self, key: &u64) -> Option<&T> {
-        self.0.as_ref()?.get(key)
-    }
-    pub(crate) fn get_mut(&mut self, key: &u64) -> Option<&mut T> {
-        self.0.as_mut()?.get_mut(key)
-    }
-    #[cfg(feature = "unit-check")]
-    pub fn is_empty(&self) -> bool {
-        self.0.as_ref().is_none_or(|resources| resources.is_empty())
-    }
-    fn len(&self) -> usize {
-        self.0.as_ref().map_or(0, |resources| resources.len())
-    }
-    pub(crate) fn contains_key(&self, key: &u64) -> bool {
-        self.get(key).is_some()
-    }
-    pub fn insert(&mut self, key: u64, value: T) -> Option<T> {
-        self.0
-            .get_or_insert_with(|| Box::new(Installed::new(BTreeMap::new())))
-            .insert(key, value)
-    }
-    pub(crate) fn remove(&mut self, key: &u64) -> Option<T> {
-        self.0.as_mut()?.remove(key)
-    }
-    pub(crate) fn clear(&mut self) {
-        self.0 = None;
     }
 }
 
@@ -369,6 +330,7 @@ pub(crate) type TlsSessions = LazyMap<Box<dyn crate::net::SecureStream>>;
 #[repr(C)]
 pub struct Files {
     pub sockets: hirsel_core_net::Sockets,
+    pub(crate) compiler_inputs: LazyMap<Box<crate::host::compiler::StagedCall>>,
     pub(crate) udp_sockets: LazyMap<crate::udp_net::Resource>,
     pub(crate) datagrams: LazyMap<crate::unix_net::Datagram>,
     pub(crate) exec_pipes: LazyMap<crate::exec_runtime::HandleCharge>,
@@ -722,6 +684,7 @@ impl Files {
     pub(crate) fn with_registry(registry: Registry) -> Self {
         Self {
             sockets: Default::default(),
+            compiler_inputs: LazyMap::default(),
             udp_sockets: LazyMap::default(),
             datagrams: LazyMap::default(),
             exec_pipes: LazyMap::default(),
@@ -748,6 +711,7 @@ impl Files {
     pub fn owned_handles(&self) -> usize {
         self.registry.owned_count()
             + self.sockets.len()
+            + self.compiler_inputs.len()
             + self.udp_sockets.len()
             + self.datagrams.len()
             + self.exec_pipes.len()
@@ -758,6 +722,7 @@ impl Files {
 
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub unsafe fn close_all(&mut self, context: *mut Context) {
+        self.compiler_inputs.clear();
         self.sockets = hirsel_core_net::Sockets::default();
         self.udp_sockets.clear();
         self.tls_sessions.clear();

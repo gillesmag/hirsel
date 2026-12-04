@@ -26,7 +26,7 @@ pub struct Call {
 
 impl Call {
     /// # Safety
-    /// The caller pins and serializes the Unit table until this call drops.
+    /// The caller pins and serializes the Unit table during provider issue.
     pub unsafe fn library_input(sockets: *mut hirsel_core_net::Sockets, key: u64) -> Self {
         Self {
             receiver: Some(LibraryReceiver { sockets, key }),
@@ -47,19 +47,18 @@ pub unsafe fn queue_usage(handle: u64) -> (usize, u64) {
     (queue.admitted, queue.bytes)
 }
 
-/// The checked call owns this Unit key until the job takes the stream.
+/// The Unit retains this key until successful job admission.
 struct LibraryReceiver {
     sockets: *mut hirsel_core_net::Sockets,
     key: u64,
 }
 
-impl Drop for LibraryReceiver {
+/// An admitted task can disappear with its whole stack at generation end.
+pub(crate) struct StagedCall(pub(crate) Call);
+
+impl Drop for StagedCall {
     fn drop(&mut self) {
-        // SAFETY: the adapter pins the Unit table through delivery or pre-issue cancellation.
-        let sockets = unsafe { &mut *self.sockets };
-        if sockets.is_library_receiver(self.key) {
-            sockets.release(self.key);
-        }
+        self.0.cancel_pending();
     }
 }
 
@@ -239,7 +238,7 @@ impl Lane {
         let receiver = if operation == COMPILER_CHECK_LIBRARY_INPUT {
             let handle = call.receiver.take().ok_or((1, Vec::new()))?;
             // SAFETY: only the issuing task accesses its pinned table. On failure
-            // the guard closes any receiver still held by the Unit.
+            // the caller retires the key if the Unit still owns it.
             Some(
                 unsafe { (&mut *handle.sockets).take_library_receiver(handle.key) }
                     .map_err(|error| (1, error.to_string().into_bytes()))?,
@@ -432,20 +431,28 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
 
 pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
     let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
-    if let Some(pending) = call.pending.take() {
-        pending.cancelled.store(true, Ordering::Release);
-        pending.state.lock().unwrap().0.take();
-        let binding = unsafe { &*(row.handle as *const Binding) };
-        let mut q = binding.0.queue.lock().unwrap();
-        if let Some(index) = q
-            .jobs
-            .iter()
-            .position(|job| Arc::ptr_eq(&job.completion, &pending))
-        {
-            let removed = q.jobs.remove(index);
-            drop(q);
-            drop(removed);
+    call.cancel_pending();
+    hirsel_rt_kernel::provider::Outcome::CANCELLED
+}
+
+impl Call {
+    fn cancel_pending(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            pending.cancelled.store(true, Ordering::Release);
+            pending.state.lock().unwrap().0.take();
+            let Some(lane) = pending.lane.upgrade() else {
+                return;
+            };
+            let mut q = lane.queue.lock().unwrap();
+            if let Some(index) = q
+                .jobs
+                .iter()
+                .position(|job| Arc::ptr_eq(&job.completion, &pending))
+            {
+                let removed = q.jobs.remove(index);
+                drop(q);
+                drop(removed);
+            }
         }
     }
-    hirsel_rt_kernel::provider::Outcome::CANCELLED
 }

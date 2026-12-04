@@ -527,9 +527,16 @@ pub unsafe extern "C" fn hirsel_core_compiler_check_library_input(
     site: u64,
 ) -> Outcome {
     unsafe {
-        let sockets = &raw mut (*files(context)).sockets;
+        let unit = files(context);
+        let sockets = &raw mut (*unit).sockets;
         let call = crate::host::compiler::Call::library_input(sockets, receiver);
-        compiler_call(
+        let staged = Box::new(crate::host::compiler::StagedCall(call));
+        let id = ptr::from_ref(&*staged).addr() as u64;
+        (*unit).compiler_inputs.insert(id, staged);
+        // Only this task borrows the boxed call. Other tasks may grow the map
+        // while it parks. Unit teardown owns it if the stack never returns.
+        let call = &mut (*unit).compiler_inputs.get_mut(&id).unwrap().0;
+        let outcome = compiler_call(
             context,
             compiler,
             COMPILER_CHECK_LIBRARY_INPUT,
@@ -537,7 +544,12 @@ pub unsafe extern "C" fn hirsel_core_compiler_check_library_input(
             reply,
             site,
             call,
-        )
+        );
+        (*unit).compiler_inputs.remove(&id);
+        if (*sockets).is_library_receiver(receiver) {
+            (*sockets).release(receiver);
+        }
+        outcome
     }
 }
 
@@ -561,7 +573,7 @@ pub unsafe extern "C" fn hirsel_core_check_library(
             *input,
             output,
             site,
-            crate::host::compiler::Call::default(),
+            &mut crate::host::compiler::Call::default(),
         )
     }
 }
@@ -586,7 +598,7 @@ pub unsafe extern "C" fn hirsel_core_compile_module(
             *input,
             output,
             site,
-            crate::host::compiler::Call::default(),
+            &mut crate::host::compiler::Call::default(),
         )
     }
 }
@@ -612,7 +624,7 @@ pub unsafe extern "C" fn hirsel_core_compiler_evaluate(
             *input,
             output,
             site,
-            crate::host::compiler::Call::default(),
+            &mut crate::host::compiler::Call::default(),
         )
     }
 }
@@ -646,7 +658,7 @@ pub unsafe extern "C" fn hirsel_core_admit_module(
             input,
             ptr::null_mut(),
             site,
-            call,
+            &mut call,
         )
     }
 }
@@ -675,7 +687,7 @@ pub unsafe extern "C" fn hirsel_core_compiler_read_source(
             *content,
             output,
             site,
-            call,
+            &mut call,
         )
     }
 }
@@ -687,7 +699,7 @@ unsafe fn compiler_call(
     buffer: hirsel_rt_kernel::process::View,
     output: *mut Buffer,
     site: u64,
-    mut call: crate::host::compiler::Call,
+    call: &mut crate::host::compiler::Call,
 ) -> Outcome {
     unsafe {
         let mut row = request(
@@ -700,14 +712,14 @@ unsafe fn compiler_call(
                 capacity: 0,
             },
         );
-        row.path = (&raw mut call).cast();
+        row.path = ptr::from_mut(call).cast();
         row.handle = hirsel_core_capability_handle(context, compiler);
         let provider = hirsel_core_capability_provider(context, compiler);
         let outcome = crate::provider::hirsel_core_host(context, provider, &mut row);
         if outcome.status != 0 {
             return outcome;
         }
-        let mut reply = call.reply;
+        let reply = &mut call.reply;
         if operation == COMPILER_EVALUATE
             && outcome.error == IoError::OK
             && matches!(outcome.value, 0 | 12 | 13 | 14)
@@ -736,7 +748,7 @@ unsafe fn compiler_call(
                 ..Default::default()
             };
         }
-        install_reply(context, &reply, output, outcome)
+        install_reply(context, reply, output, outcome)
     }
 }
 
