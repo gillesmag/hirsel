@@ -628,9 +628,11 @@ deletes the pending row and writes the outcome under the same key in
 `triggers.fetch_pending` and `triggers.fetch_outcome` in a transaction.
 
 Runs using `steps` retain their cap in `store.steps.caps` and their step rows
-in `store.steps.rows` after terminal settlement. The step rows retain started
-requests and finished results, including callback errors. With the step ID and
-the callback's result and error types, `steps.recorded` reads a finished result.
+in `store.steps.rows` after terminal settlement. A started step holds the
+request fingerprint, attempt number, and first start time. A finished step
+holds the fingerprint and the result, including a callback error. With the
+step ID and the callback's result and error types, `steps.recorded` reads a
+finished result.
 
 For a named schedule, read `runner.schedules` with `--key NAME`, or call
 `schedule.status` in a Place transaction. The schedule keeps its next anchor,
@@ -642,11 +644,11 @@ was still unsettled. Each settled tick trims the oldest events under
 At zero, the schedule still keeps its next alarm and last run ID.
 
 For fire attempts, search the host's configured OTLP collector for
-`trigger.fire` spans. The `hirsel.record` attribute carries the fire result,
-entry ordinal, attempt number, lateness and retry delay. Export depends on the
+[`trigger.fire` spans](../../programs/runner/RUNNER-SPEC.md#telemetry). The
+`hirsel.record` attribute carries the fire result, entry ordinal, attempt
+number, lateness and retry delay. Export depends on the
 [host telemetry settings](../../../docs/spec/launch.md#the-telemetry-unit) and
-sampling. The spans are diagnostic telemetry outside the Store, so they cannot
-serve as a durable record of every trigger transition.
+sampling. Runner writes these diagnostic spans outside the Store.
 
 ### Claimed work
 
