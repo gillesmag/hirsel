@@ -370,7 +370,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
         exec_compatible_with = _compile_constraints(harness),
         visibility = ["PUBLIC"],
     )
-    if package_name == "hirsel-core-rt":
+    if name == "hirsel-core-rt-unittest":
         # Cross harness is opt-in, not a host test/tool or a shipping archive.
         # Same sources/deps as the ordinary harness, with real ARM cfg/std/link.
         native.rust_binary(
