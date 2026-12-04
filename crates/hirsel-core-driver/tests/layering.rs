@@ -46,6 +46,8 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-host-tools", Class::Implementation),
     ("hirsel-client-tap", Class::Implementation),
     ("hirsel-launch", Class::Implementation),
+    ("hirsel-resolver", Class::Implementation),
+    ("hirsel-tls", Class::Implementation),
     ("hirsel-native-link", Class::Implementation),
     ("hirsel-pkg", Class::Implementation),
     // Toolchain releases: `hirsel version`, `hirsel upgrade` and `hirsel-install`.
@@ -201,6 +203,15 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Ok(());
     }
     let allowed = match (source, target) {
+        _ if to == "hirsel-resolver" => {
+            matches!(from, "hirsel-core-net" | "hirsel-launch") && kind == Kind::Production
+        }
+        _ if from == "hirsel-resolver" => to == "hirsel-core-ids" && kind == Kind::Production,
+        _ if to == "hirsel-tls" => {
+            matches!(from, "hirsel-cli" | "hirsel-http" | "hirsel-rt-host")
+                && kind == Kind::Production
+        }
+        _ if from == "hirsel-tls" => false,
         _ if from == "hirsel-cli" => {
             kind == Kind::Production
                 && matches!(
@@ -289,6 +300,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 "hirsel-core-ids"
                     | "hirsel-core-ir"
                     | "hirsel-core-layout"
+                    | "hirsel-guard"
                     | "hirsel-mod"
                     | "hirsel-observation-format"
             ) && kind == Kind::Production
@@ -711,6 +723,26 @@ fn layering_controls() {
     assert!(check_edge("hirsel-core-driver", "hirsel-core-net", Kind::Production).is_ok());
     assert!(check_edge("hirsel-core-front", "hirsel-core-net", Kind::Production).is_err());
     assert!(check_edge("hirsel-core-net", "hirsel-core-rt", Kind::Production).is_err());
+    for (from, to) in [
+        ("hirsel-core-net", "hirsel-resolver"),
+        ("hirsel-launch", "hirsel-resolver"),
+        ("hirsel-resolver", "hirsel-core-ids"),
+        ("hirsel-cli", "hirsel-tls"),
+        ("hirsel-http", "hirsel-tls"),
+        ("hirsel-rt-host", "hirsel-tls"),
+        ("hirsel-native-link", "hirsel-guard"),
+    ] {
+        assert!(check_edge(from, to, Kind::Production).is_ok());
+        assert!(check_edge(from, to, Kind::Build).is_err());
+    }
+    for (from, to) in [
+        ("hirsel-core-driver", "hirsel-resolver"),
+        ("hirsel-core-driver", "hirsel-tls"),
+        ("hirsel-resolver", "hirsel-core-net"),
+        ("hirsel-tls", "hirsel-core-ids"),
+    ] {
+        assert!(check_edge(from, to, Kind::Production).is_err());
+    }
     assert!(check_edge("hirsel-guard", "hirsel-core-ids", Kind::Production).is_err());
     assert!(
         check_edge(
