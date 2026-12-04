@@ -1782,8 +1782,15 @@ fn started_under(r: Rig, group: String, assembly: Bytes) -> bool {
 
 // L2's rollout arm observes the operator decision, launcher Starts and Front wake.
 @test
-fn class_rollout_approved_template(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 8u64)
+fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let mut prefix = string.with_capacity(64u64)
+    string.push(mut prefix, "platform-class-rollout-")
+    let directory = result.unwrap(host.mkdtemp(d, mut prefix))
+    let options = store.writer_opening(Directory, 1074790400u64, store.default_settings())
+    let db = result.unwrap(store.open(tasks, directory, c, rnd, options))
+    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
+    let mut r = rig_on(take db, rnd, launcher.fake(), settings(Some(8u64), Some(1000u64)), now)
     live_hub(mut r, "hub")
     op_wake(mut r, "hub")
     let hub = last(r, "hub")
@@ -1875,15 +1882,16 @@ fn class_rollout_approved_template(c: Clock, rnd: Random) -> Result[(), ()] wait
     expect(found_waking(sought_as(mut r, cold)) && started_under(r, cold, new_image) &&
         !started_under(r, cold, old_image), "L2: a cold wake started the superseded template")
     expect_progress(mut r, new_image, 2u32, 1u32, 1u32)
-    let mut again = restart(take r, 8u64)
+    let mut again = reopen_rollout_catalog(take r, directory, c, tasks)
     expect_progress(mut again, new_image, 2u32, 1u32, 1u32)
     expect(found_waking(sought_as(mut again, sleeping)), "R4: no wake for the existing Store")
     let mut installed: Option[launcher.Child] = None
     for l in again.sent {
         if l.group.name == sleeping {
             match l.mode {
-                InstallMode(gen, ClassInstall(1u64, 1u64, 2u64, binding), _) => {
-                    expect(l.assembly == new_image && list.len(binding) == 32u64,
+                InstallMode(gen, ClassInstall(1u64, 1u64, 2u64, binding, candidate), _) => {
+                    expect(l.assembly == new_image && binding == old_image && candidate ==
+                        result.unwrap(runner.identity_digest(describe_of(new_image))),
                         "L2: the cold install did not bind the approved assembly and predecessor")
                     installed = Some(launcher.Child(group: clone(l.group), role: Install(gen)))
                 },
@@ -1895,14 +1903,23 @@ fn class_rollout_approved_template(c: Clock, rnd: Random) -> Result[(), ()] wait
     let Some(installer) = installed else {
         fail("R4: the existing cold Store was not installed")
     }
-    let mut handed = restart(take again, 8u64)
+    let mut handed = reopen_rollout_catalog(take again, directory, c, tasks)
     expect_progress(mut handed, new_image, 2u32, 1u32, 1u32)
+    let stale = launcher.Child(group: launcher.Group(name: string.from(installer.group.name),
+        incarnation: installer.group.incarnation - 1u64), role: installer.role)
+    let ignored = apply(mut handed, Got(Placed(take stale, PlaceInstalled(99u64, false))))
+    pump(mut handed, take ignored)
+    expect_progress(mut handed, new_image, 2u32, 1u32, 1u32)
+    expect(!started_under(handed, sleeping, new_image),
+        "R4: an install reply from another incarnation published the new assembly")
     let mut installed_events: List[launcher.Event] = list.new()
     list.push(mut installed_events, Placed(clone(installer), PlaceInstalled(2u64, false)))
     for e in launcher.end(mut handed.f, installer, Code(0i32), None) {
         list.push(mut installed_events, clone(e))
     }
     feed(mut handed, take installed_events)
+    let repeated = apply(mut handed, Got(Placed(clone(installer), PlaceInstalled(99u64, false))))
+    pump(mut handed, take repeated)
     expect(started_under(handed, sleeping, new_image) && !started_under(handed, sleeping,
         old_image), "R4: the persisted cold install did not serve only the approved assembly")
     answer_opened(mut handed, sleeping, 2u64)
@@ -1925,6 +1942,9 @@ fn class_rollout_approved_template(c: Clock, rnd: Random) -> Result[(), ()] wait
     at_wall(mut handed, due)
     expect(is_clean(handed, sibling) && list.len(gens(handed, sibling)) == before_due,
         "L2: a due wake restarted a child whose approved template failed")
+    let Rig(h: take final_host, ..) = take handed
+    result.unwrap(store.close(close(take final_host)))
+    result.unwrap(host.remove_tree(d, prefix))
     Ok(())
 }
 

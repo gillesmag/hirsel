@@ -9,8 +9,8 @@ fn pin_start(mut tx: store.Tx, t: Tables, g: GroupRow, gen: u64, assembly: Bytes
     let Some(expires) = int.checked_add(now_s, retention) else {
         return Error(Denied("host.recording.retention_days: pin expiry overflows"))
     }
-    st(store.put(mut tx, t.pins, recording_id(g.incarnation, gen), Pin(assembly: clone(assembly),
-        expires: expires)))
+    st(store.put(mut tx, t.pins, recording_id(g.incarnation, gen),
+        Pin(assembly: clone(assembly), expires: expires)))
 }
 
 // The collection roots, from one snapshot: each group's current and retained assemblies,
@@ -54,7 +54,10 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
             match store.next(read_handle, mut rows) {
                 Ok(Some((_, d))) => match d.outcome {
                     Preparing => list.push(mut roots, clone(d.assembly)),
-                    ColdInstalling(_) => list.push(mut roots, clone(d.assembly)),
+                    ColdInstalling(_) => {
+                        list.push(mut roots, clone(d.old_assembly))
+                        list.push(mut roots, clone(d.assembly))
+                    },
                     Pending => list.push(mut roots, clone(d.assembly)),
                     Undecided(_) => list.push(mut roots, clone(d.assembly)),
                     _ => (),

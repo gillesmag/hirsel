@@ -332,9 +332,6 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
             _ => return Error(Busy(d.old)),
         }
     }
-    if option.is_none(g.store_id) || g.activation == 0u64 || list.len(g.class_binding) != 32u64 {
-        return Error(Denied("the previous class template has no verified Store predecessor"))
-    }
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name), store.copy_env(built),
@@ -349,13 +346,20 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
             } else {
                 mark_dirty(mut tx, env.0, env.1)?
             }
+            let id = selected.store_id ?=> |_| Missing("class install StoreId")
+            if selected.activation == 0u64 || list.len(selected.class_binding) != 32u64 {
+                return Error(
+                    Denied("the previous class template has no verified Store predecessor"))
+            }
+            let cold = ColdInstall(due: due, store_id: id, activation: selected.activation,
+                predecessor: clone(selected.class_binding), claim: start_claim(selected))
             let d = DeployRow(request: None, class_rollout: Some(clone(env.2.selection)),
                 attempt: fresh_attempt(mut tx, env.0)?, assembly: clone(env.2.assembly),
                 image: clone(env.2.digest), old_assembly: clone(selected.assembly),
                 old_binding: None, old_claim: claim_for_generation(selected, gen), cold_due: None,
                 binding: None, new_retained: retains(selected, env.2.assembly), digest: list.new(),
                 release: list.new(), activation: 0u64, old: gen, candidate: 0u64,
-                outcome: ColdInstalling(due), cutover_pause_ms: 0u64, row_history: None,
+                outcome: ColdInstalling(take cold), cutover_pause_ms: 0u64, row_history: None,
                 describe: list.new(), retry_of: None, fetch_ns: None, assemble_ns: None,
                 preview: operator.no_preview())
             put_deploy(mut tx, env.0, env.1, d, StoreClass)?
@@ -368,11 +372,19 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
 
 fn send_class_install(mut h: Host, name: String, g: GroupRow, row: DeployRow, mut out: List[
     launcher.Request]) -> Result[bool, Refused] {
-    let Some((hi, lo)) = g.store_id else {
-        return Error(Missing("class install StoreId"))
+    let ColdInstalling(cold) = row.outcome else {
+        return Error(Missing("class install intent"))
     }
+    let Some(candidate) = view row.class_rollout else {
+        return Error(Missing("approved class binding"))
+    }
+    if !matches_cold_predecessor(g, row, cold) {
+        return Error(Denied("the class install predecessor changed"))
+    }
+    let (hi, lo) = cold.store_id
     let mode: launcher.Mode = InstallMode(row.old,
-        ClassInstall(g.activation, hi, lo, clone(g.class_binding)), start_claim(g))
+        ClassInstall(cold.activation, hi, lo, clone(cold.predecessor), clone(candidate.binding)),
+        clone(cold.claim))
     list.push(mut out, helper_launch(name, g, row.assembly, take mode))
     let mut v = vol_read(h, name)
     v.class_install = Some(row.old)
@@ -380,6 +392,11 @@ fn send_class_install(mut h: Host, name: String, g: GroupRow, row: DeployRow, mu
     vol_put(mut h, name, take v)
     dequeue(mut h, name)
     Ok(true)
+}
+
+fn matches_cold_predecessor(g: GroupRow, row: DeployRow, cold: ColdInstall) -> bool {
+    g.assembly == row.old_assembly && g.store_id == Some(cold.store_id) && g.activation ==
+        cold.activation && g.class_binding == cold.predecessor && start_claim(g) == cold.claim
 }
 
 fn cold_class_reply(mut h: Host, g: launcher.Group, gen: u64, reply: runner.HostReply, now: Now,
@@ -404,14 +421,16 @@ fn cold_class_reply(mut h: Host, g: launcher.Group, gen: u64, reply: runner.Host
                 return Ok(false)
             }
             let mut d = found
-            let wake_due: Option[Option[u64]] = match d.outcome {
-                ColdInstalling(due) => Some(due),
-                _ => None,
+            let due: Option[u64] = {
+                let ColdInstalling(cold) = view d.outcome else {
+                    return Ok(false)
+                }
+                if d.old != env.2 || !matches_cold_predecessor(group, d, cold) {
+                    return Ok(false)
+                }
+                cold.due
             }
-            let Some(due) = wake_due else {
-                return Ok(false)
-            }
-            if d.old != env.2 || !mark_clean(mut tx, env.0, name, env.2, due)? {
+            if !mark_clean(mut tx, env.0, name, env.2, due)? {
                 return Ok(false)
             }
             if let Some(at) = env.3 {

@@ -1325,3 +1325,17 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     unplug(mut r)
     Ok(())
 }
+
+fn reopen_rollout_catalog(take r: Rig, directory: Dir, clock: Clock, tasks: Tasks) -> Rig waits {
+    let Rig(h: take h, f: take f, now: now, starts: _, sent: _, asked: _, d: _, a: a, req: take req,
+        conn: _, conns: conns, got: _) = take r
+    let rnd = h.random
+    result.unwrap(store.close(close(take h)))
+    let db = result.unwrap(store.open(tasks, directory, clock, rnd,
+        store.writer_opening(Directory, 1074790400u64, store.default_settings())))
+    let mut again = rig_on(take db, rnd, f, settings(Some(8u64), Some(1000u64)), now)
+    again.a = a
+    again.req = take req
+    again.conns = conns
+    take again
+}

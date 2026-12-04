@@ -544,6 +544,7 @@ pub(super) fn spawn_child(
                     activation,
                     store: (hi, lo),
                     binding,
+                    ..
                 } => {
                     command.arg(format!("--hirsel-store-id={hi:016x}{lo:016x}"));
                     command.arg(format!(

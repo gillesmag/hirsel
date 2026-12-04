@@ -65,13 +65,21 @@ pub type GroupRow: codec + send {
 // naming OLD's activation (launch.md "When the host starts").
 pub type Probe: codec + send = ProbeNew | ProbeOld
 
+pub type ColdInstall: codec + send {
+    due: Option[u64],
+    store_id: (u64, u64),
+    activation: u64,
+    predecessor: Bytes,
+    claim: Bytes,
+}
+
 pub type DeployOutcome: codec + send =
     Preparing
     | Pending
     | Installed
     | Failed(String)
     | Undecided(Probe)
-    | ColdInstalling(Option[u64])
+    | ColdInstalling(ColdInstall)
 
 // A deploy attempt's record (launch.md "Hot deploy"). `Preparing` is durable before any
 // helper child or export command: it names NEW's assembly and image digest and OLD's gen,

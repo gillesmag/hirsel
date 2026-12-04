@@ -19,6 +19,7 @@ pub(crate) enum InstallKind {
         activation: u64,
         store: (u64, u64),
         binding: Vec<u8>,
+        candidate: Vec<u8>,
     },
 }
 
@@ -170,12 +171,14 @@ impl Wire for Mode {
                         activation,
                         store,
                         binding,
+                        candidate,
                     } => {
                         w.u32(2);
                         w.u64(*activation);
                         w.u64(store.0);
                         w.u64(store.1);
                         w.bytes(binding);
+                        w.bytes(candidate);
                     }
                 }
                 w.bytes(envelope);
@@ -226,6 +229,7 @@ impl Wire for Mode {
                         activation: r.u64()?,
                         store: (r.u64()?, r.u64()?),
                         binding: r.bytes()?,
+                        candidate: r.bytes()?,
                     },
                     _ => return Err(malformed("install kind tag")),
                 },
