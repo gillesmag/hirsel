@@ -466,7 +466,7 @@ fn csim_posting_scan(
     db: Db,
     p: Postings[u64, u64],
 ) -> Result[Result[List[(u64, u64)], Error], String] waits {
-    let rd = match reader(db, READER_PIN_MIN) {
+    let rd = match reader(db) {
         Ok(rd) => rd,
         Error(e) => return Ok(Error(e)),
     }
