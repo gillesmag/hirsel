@@ -43,6 +43,15 @@ def source_inputs(work, root_package):
 
 
 class ToolchainPackages(unittest.TestCase):
+    def test_vendored_store_is_what_the_pins_regenerate(self):
+        """Bug: core/vendor keeps an entry no in-tree pin reaches (or lacks one a pin does), so
+        the next repin's regenerate deletes or adds entries that repin never touched.
+        Oracle: toolchain_pins.py's own regenerate over the checked-in pins."""
+        compiler = Path(os.environ['HIRSEL_PACK_COMPILER']).resolve()
+        check = subprocess.run([sys.executable, ROOT / 'core/tools/toolchain_pins.py', compiler, '--check'],
+                               cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
     def test_pack_member_with_authority(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

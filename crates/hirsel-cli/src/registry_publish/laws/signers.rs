@@ -842,11 +842,7 @@ impl Fixture {
     fn verify_package(&self, signed: &[(Value, Vec<u8>, String)]) -> (Option<i32>, String, String) {
         let dir = self.dir.path().join("verify");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("hirsel.hcfg"),
-            "pkg_v1.Package(name: \"local/verify\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [(\"ssh\", Published(package: \"hirsel.ai/ssh\", major: 1, root: \"sha256:a88a6d53e9963a5257e45a71d2ab74396b82203d0bb2a1730869e7abd4851f64\", locator: Store, authority: [])), (\"std\", Toolchain(package: \"std\", major: 1, authority: []))])\n",
-        )
-        .unwrap();
+        fs::write(dir.join("hirsel.hcfg"), include_str!("verify/hirsel.hcfg")).unwrap();
         let mut source = VERIFIERS.to_owned();
         for (subject, intent, proof) in signed {
             let msg = hirsel_core_ids::hex::encode(intent);

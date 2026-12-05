@@ -7,7 +7,7 @@ The compiler embeds core/vendor, refusing at build time a copy that does not has
 and resolution reads a vendored root from it before any store, so a pinned package and
 everything it binds is read offline and never fetched.
 
-    toolchain_pins.py HIRSEL [--package-store CACHE] [--add PACKAGE SOURCE [ADD-ARGS...]]
+    toolchain_pins.py HIRSEL [--package-store CACHE] [--check | --add PACKAGE SOURCE [ADD-ARGS...]]
 
 With --add, `hirsel add SOURCE ADD-ARGS` first binds SOURCE in a copy of core/programs/PACKAGE,
 checking that package's closure as for any package; the tool writes the bound manifest back and
@@ -19,7 +19,11 @@ table must agree with the new pins when an external package reaches them through
 package. For a repin in that graph, first fetch and vendor the direct pins in a standalone
 package, then build a refresh driver with those entries and the updated toolchain manifests.
 The vendored store holds library entries only: a commit record
-names where a copy came from, and the toolchain trusts the copy by its root alone."""
+names where a copy came from, and the toolchain trusts the copy by its root alone.
+
+With --check, the tool writes nothing and exits non-zero naming each entry core/vendor holds,
+lacks or holds differently from the store it would write, so a regenerate on a clean tree
+is a no-op."""
 
 import argparse
 import shutil
@@ -38,6 +42,8 @@ except ModuleNotFoundError:
 PROGRAMS = ROOT / "core/programs"
 VENDOR = ROOT / "core/vendor"
 DOC_CANARY = ROOT / "bench/perf-canary/doc"
+# Packages outside the workspaces whose pins core/vendor holds: their tests check them offline.
+PINNED_FIXTURES = [ROOT / "crates/hirsel-cli/src/registry_publish/laws/verify/hirsel.hcfg"]
 
 
 class PinError(Exception):
@@ -67,7 +73,7 @@ def toolchain_manifests(compiler, helpers):
 def pins(compiler, manifests):
     """Each pinned identity `(package, major)` with its root, refusing two roots for one."""
     found = {}
-    manifests = [*manifests, DOC_CANARY / "hirsel.hcfg"]
+    manifests = [*manifests, DOC_CANARY / "hirsel.hcfg", *PINNED_FIXTURES]
     packages = [(manifest, hcfg.read(manifest, "pkg_v1.Package", compiler)) for manifest in manifests]
     for manifest, package in packages:
         for alias, binding in package["dependencies"]:
@@ -98,12 +104,32 @@ def cohort(directory, pinned):
         f"    dependencies: [\n{bindings}    ],\n)\n")
 
 
+def entries(store):
+    """Each `<2>/<62>` entry of a store directory with its content."""
+    return {path.relative_to(store).as_posix(): path.read_bytes()
+            for path in sorted(store.glob("*/*"))} if store.is_dir() else {}
+
+
+def drift(written, held):
+    """What core/vendor (`held`) holds that the regenerated store (`written`) does not, lacks,
+    or holds with other content, one line per entry."""
+    fresh, kept = entries(written), entries(held)
+    return ([f"holds {name}, which no in-tree pin reaches" for name in sorted(kept.keys() - fresh.keys())]
+            + [f"lacks {name}" for name in sorted(fresh.keys() - kept.keys())]
+            + [f"holds other content as {name}" for name in sorted(fresh.keys() & kept.keys())
+               if fresh[name] != kept[name]])
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--package-store", type=Path)
+    parser.add_argument("--check", action="store_true",
+                        help="write nothing; fail naming each entry core/vendor would change")
     parser.add_argument("--add", nargs=argparse.REMAINDER, metavar="PACKAGE SOURCE")
     arguments = parser.parse_args(argv)
+    if arguments.check and arguments.add:
+        raise PinError("--check writes nothing, so it takes no --add")
     compiler = arguments.compiler.resolve()
     with tempfile.TemporaryDirectory(prefix="toolchain-pins-") as scratch:
         scratch = Path(scratch)
@@ -126,23 +152,33 @@ def main(argv):
         manifests = toolchain_manifests(compiler, helpers)
         manifests.extend(directory / "hirsel.hcfg" for directory in standalone)
         pinned = pins(compiler, manifests)
-        if not pinned:
+        if not pinned and not arguments.check:
             shutil.rmtree(VENDOR, ignore_errors=True)
             return
-        for workspace in (PROGRAMS, DOC_CANARY):
-            run([compiler, "fetch", workspace, "--locked", "--libraries", ROOT / "core", *store])
-        for directory in standalone:
-            run([compiler, "fetch", directory, "--locked", *store])
-        work = scratch / "cohort"
-        cohort(work, pinned)
-        run([compiler, "lock", ".", *store], cwd=work)
-        run([compiler, "vendor", ".", "--output", "store", *store], cwd=work)
-        staged = VENDOR.with_name("vendor.new")
+        # --check fetches nothing: HIRSEL embeds this tree's core/vendor, so the cohort resolves
+        # offline exactly when every pin's closure is vendored, and a pin that is not fails it.
+        if not arguments.check:
+            for workspace in (PROGRAMS, DOC_CANARY):
+                run([compiler, "fetch", workspace, "--locked", "--libraries", ROOT / "core", *store])
+            for directory in standalone:
+                run([compiler, "fetch", directory, "--locked", *store])
+        staged = scratch / "vendor" if arguments.check else VENDOR.with_name("vendor.new")
         shutil.rmtree(staged, ignore_errors=True)
         staged.mkdir()
-        for shard in (work / "store").iterdir():
-            if len(shard.name) == 2 and shard.is_dir():
-                shutil.copytree(shard, staged / shard.name)
+        if pinned:
+            work = scratch / "cohort"
+            cohort(work, pinned)
+            run([compiler, "lock", ".", *store], cwd=work)
+            run([compiler, "vendor", ".", "--output", "store", *store], cwd=work)
+            for shard in (work / "store").iterdir():
+                if len(shard.name) == 2 and shard.is_dir():
+                    shutil.copytree(shard, staged / shard.name)
+        if arguments.check:
+            changes = drift(staged, VENDOR)
+            if changes:
+                raise PinError("core/vendor is not the store the in-tree pins vendor; run "
+                               "core/tools/toolchain_pins.py HIRSEL:\n  " + "\n  ".join(changes))
+            return
         shutil.rmtree(VENDOR, ignore_errors=True)
         staged.rename(VENDOR)
     for key, root in sorted(pinned.items()):

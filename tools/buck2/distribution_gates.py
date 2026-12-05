@@ -239,7 +239,12 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_toolchain_packages", name="place-starter-packages",
                             packages=[f":toolchain-package-{package}" for package in ("store", "runner", "jwtbind")]))
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-packages", script="tools/tests/toolchain_packages.py",
-                            data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"], exclude = ["core/std/tests/**"]) + ["//tools/toolchain-dist:hcfg.py", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg"]'),
+                            # The vendored-store law regenerates core/vendor from every in-tree pin.
+                            data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg", "core/programs/**/hirsel.hcfg", '
+                                     '"core/hosts/**/hirsel.hcfg", "core/vendor/**"], '
+                                     'exclude = ["core/std/tests/**"]) + ["//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", '
+                                     '"core/programs/toolchain-packages.hcfg", "core/tools/toolchain_pins.py", "crates/hirsel-cli/src/registry_publish/laws/verify/hirsel.hcfg", '
+                                     '"//bench/perf-canary:doc-hirsel.hcfg"]'),
                             files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_PACK_PROGRAMS": "//tools/toolchain-dist:toolchain_programs.py",
                                        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"},
