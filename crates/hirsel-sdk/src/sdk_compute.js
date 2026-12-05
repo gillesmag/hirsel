@@ -21,7 +21,6 @@ function snapshot(source) {
   return new Uint8Array(new Uint8Array(source));
 }
 
-// Raised for a trap or an invalid ABI projection; the instance is retired.
 export class EngineFault extends Error {
   constructor(message, cause) {
     super(message, {cause});
@@ -90,6 +89,9 @@ function instance(module, descriptor) {
     checkSpan(at, n);
     return new Uint8Array(buffer, at, n);
   }
+  // Rebuilt only when the result span moves, so a steady encoded call allocates nothing.
+  let outAt, outN, outView;
+  const out = (at, n) => at === outAt && n === outN ? outView : (outAt = at, outN = n, outView = new Uint8Array(buffer, at, n));
   abi(rest() === 0, 'invalid idle control');
   function details(status) {
     const first = control(3);
@@ -129,17 +131,19 @@ function instance(module, descriptor) {
     }
     throw fault('unterminated detail sequence');
   }
-  return {e, memory, control, checkSpan, span, rest, held, details};
+  return {e, memory, control, checkSpan, span, out, rest, held, details};
 }
 
 export async function load(source, {crypto = globalThis.crypto} = {}) {
+  let binary, module;
   if (typeof Response !== 'undefined' && source instanceof Response) {
     if (!source.ok) throw new Error('unsuccessful compute response');
-    source = await source.arrayBuffer();
-  }
-  const binary = snapshot(source);
+    // Streaming lets the engine cache code by URL. The module is used only once the digest matches.
+    (module = WebAssembly.compileStreaming(source.clone())).catch(() => {});
+    binary = new Uint8Array(await source.arrayBuffer());
+  } else binary = snapshot(source);
   if (await digest(crypto, binary) !== artifactHash) throw new Error('compute artifact digest mismatch');
-  const module = await WebAssembly.compile(binary);
+  module = await (module ?? WebAssembly.compile(binary));
   const sections = WebAssembly.Module.customSections(module,'hirsel.compute.v2');
   if (sections.length !== 1) throw new Error('missing or repeated compute descriptor');
   const {descriptor, sha256} = JSON.parse(utf8.decode(sections[0]));
@@ -217,7 +221,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
       checkSpan(at, n);
       if (plan) return {tag:'Returned',value:result(span(at, n))};
       if (n > typedLength.call(dest)) return {tag:'Refused',error:{kind:'Destination',required:n}};
-      for (let i = 0; i < n; i++) dest[i] = memory[at + i];
+      dest.set(seat.live.out(at, n));
       return n;
     } catch (error) {
       if (error instanceof EngineFault) {

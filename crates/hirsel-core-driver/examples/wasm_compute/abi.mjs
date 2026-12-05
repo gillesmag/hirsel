@@ -369,6 +369,10 @@ if (process.argv[4]) {
     const mismatch = binary.slice();
     mismatch[mismatch.length-1] ^= 1;
     await assert.rejects(load(mismatch), /digest mismatch/);
+    // A Response compiles from its stream and is still refused unless its digest matches.
+    const served = bytes => new Response(bytes, {headers:{'Content-Type':'application/wasm'}});
+    await assert.rejects(load(served(mismatch)), /digest mismatch/);
+    assert.ok((await load(served(binary))).open);
     const limits = {bytes:1400000n,steps:10000000n};
     const original = WebAssembly.Instance;
     let memory, inject, instances = 0;

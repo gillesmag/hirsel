@@ -1434,8 +1434,11 @@ Names reserved by TypeScript or the generated `limits` argument gain a `$`
 prefix. Unnamed arguments use `$arg` followed by their zero-based position.
 
 `load(source)` accepts a byte array, array buffer or successful Response and
-returns a promise for one binding. It verifies the complete module's SHA-256
-digest and the canonical JSON descriptor digest before instantiation. The
+returns a promise for one binding. A Response is compiled with
+`WebAssembly.compileStreaming`, so it must be served as `application/wasm`;
+bytes are compiled with `WebAssembly.compile`. It verifies the complete
+module's SHA-256 digest and the canonical JSON descriptor digest before
+instantiation. The
 `hirsel.compute.v2` custom section maps each dense entry ID to its path, code
 revision, role, parameter and result schemas, SEM-10 storage and schema fingerprints.
 It records the physical profile and wire and traversal limits. The
@@ -1472,7 +1475,7 @@ The guest decodes every argument, rejects trailing input, calls the selected
 function, measures the result and encodes it within the output cap. Nominal
 conversions participate in decode. A successful typed call returns owned bytes
 for each byte field. A successful encoded call writes the encoded result to the
-start of `dest` and returns its byte length as a number. It leaves the rest of
+start of `dest` with one bulk copy and returns its byte length as a number. It leaves the rest of
 `dest` alone. Any other outcome is returned as the object described below. A
 `dest` shorter than the result is refused with
 `{tag: 'Refused', error: {kind: 'Destination', required}}`. In that case `dest`
