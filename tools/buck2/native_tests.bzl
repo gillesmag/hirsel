@@ -4,7 +4,7 @@ load(":platforms.bzl", "budget_constraint")
 load(":test_requirements.bzl", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES")
 load(":rust_rules.bzl", "TESTS_ON_HOST", "native_tool_inputs", _request = "request", _rust_test = "rust_test", _suite = "suite", _test_platform = "test_platform")
 
-def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = [], included_pool = []):
+def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = [], harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = [], included_pool = []):
     harness = harness or owner + "-unittest"
     cwd = cwd or "crates/" + owner
     if files_env == None:
@@ -50,7 +50,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
     if delegated_cgroup:
         _rust_test(
             name = name,
-            args = [case_filter, "--ignored", "--exact"],
+            args = delegated_cgroup + ["--ignored", "--exact"],
             labels = ["local-execution", "requires-cgroup"],
             exec_compatible_with = [budget_constraint("host")],
             pool = False,

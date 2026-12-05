@@ -195,11 +195,12 @@ def ignored_buck_runners(root, rules):
     }
     for rule, attrs in rules:
         if rule == 'hirsel_core_driver_native_test' and passes_ignored(macros[rule]):
-            args = [literal(attrs, 'case_filter', 'native::tests::'), '--ignored']
+            if delegated := literal(attrs, 'delegated_cgroup', []):
+                args = [*delegated, '--ignored', '--exact']
+            else:
+                args = [literal(attrs, 'case_filter', 'native::tests::'), '--ignored']
             for excluded in literal(attrs, 'exclude', []):
                 args.extend(['--skip', excluded])
-            if literal(attrs, 'delegated_cgroup', False):
-                args.append('--exact')
             owner = literal(attrs, 'owner', 'hirsel-core-driver')
             runners[literal(attrs, 'harness', f'{owner}-unittest')].append((literal(attrs, 'name'), args))
         if rule == 'hirsel_core_llvm_native_test':
