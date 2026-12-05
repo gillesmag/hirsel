@@ -113,7 +113,7 @@ ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "
 INVARIANTS = {
     "StoreRetention": ["RetainReachable", "SnapReadable", "ImageComplete", "AckedDurable",
                        "IdleReachesNoFrame", "ProbeClaim", "Progress", "CellsListed", "IdleProgress",
-                       "ListedKept"],
+                       "ListedKept", "LiveCoversCells"],
     "StoreDirectReplay": ["StampDisjoint", "CounterCovers"],
     "StoreBucketFollower": ["HeadComplete", "ProtectedClosure", "WholeCapture", "AckSelected", "NoExpiredValue",
                             "NoFalseReclaim", "MissingVerdict"],

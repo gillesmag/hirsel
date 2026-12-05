@@ -17,6 +17,8 @@ StoreRetention v2164 idle_selected_only    retention_fork   IdleProgress       a
 StoreRetention v2164 idle_ignores_forks    retention_fork   RetainReachable    the idle predicate ignores a fork child whose head is Tiered (§13.6 "Tiered-idle cuts": every branch head)
 StoreRetention v2164 build_unlisted        retention_build  RetainReachable    a build step writes its frames into a pack outside the cut's list, as 3220's live child_cut_tiered did (§13.10a "Hot Tiered builds": no build writes a pack outside a cut)
 StoreRetention v2164 graft_stale_root      retention_build  RetainReachable    the graft publishes an untouched collection's staging-time root after a build cut's probe moved it (§13.10a "Re-base rule", review 3228 F3)
+StoreRetention v2164 graft_queues_pin    retention_build  LiveCoversCells    the graft queues the dropped build pin's frames as released, so a drain files frames main still names (§13.10a "Publish": only the superseded source's Cold base goes to deferred_frees; review 3231)
+StoreRetention v2164 build_replace_frees_shared retention_build LiveCoversCells a build cut that replaces the pin releases every frame of the old pin, including those the new pin still names (§13.10a "Hot Tiered builds", review 3228 F7)
 StoreCatchUp   v2161 fold_superseded       catchup          HolderNoCorrupt    a demotion folds the reopened overlay into its empty root (§13.7 D-D7-5)
 StoreCatchUp   v2161 steps_after_tail      catchup          NoFalseCorrupt     catch-up applies a round's steps after its frames, not at their versions (§3.5a "Replay")
 StoreCatchUp   v2161 lease_drops_segments  catchup          InstallExact       the export lease keeps no segment a cut covered (§3.5a "Copy the tail")

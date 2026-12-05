@@ -448,7 +448,13 @@ Cut(op, sel, dr, pg) ==
         \* §13.8: Tiered -> Memory hands the old Cold root to the queue.
         addMem == IF op = "toMemory" THEN {r \in {head.refs[x] : x \in Keys} \cup {head.u} : r.k = "C"} ELSE {}
         \* The graft supersedes the source: its old Cold base goes to the queue.
-        addGraft == IF op = "graft" THEN {r \in {head.refs[x] : x \in Keys} : r.k = "C"} ELSE {}
+        \* Mutant graft_queues_pin also queues the dropped pin's frames as released,
+        \* though main now names the ones the working map kept.
+        addGraft == IF op = "graft"
+                    THEN {r \in {head.refs[x] : x \in Keys} : r.k = "C"}
+                         \cup (IF Mutant = "graft_queues_pin"
+                               THEN {r \in RootRefs(gen.build) : r.k = "C"} ELSE {})
+                    ELSE {}
         \* `delete_branch`: the child's released Cold roots no published holder shares.
         keepRefs == {hRefs0[x] : x \in Keys} \cup {uRef0}
                     \cup (IF buildOn THEN {buildRefs0[x] : x \in Keys} ELSE {})
@@ -555,9 +561,22 @@ Cut(op, sel, dr, pg) ==
                      \cup (IF pinOn THEN {pinRefs3[x] : x \in Keys} ELSE {})
                      \cup (IF forkOn THEN {forkRefs3[x] : x \in Keys} ELSE {})
                      \cup (IF imgOn THEN {imgRefs3[x] : x \in Keys} ELSE {})
+        \* A frame this cut's probe relocates is moved, not replaced (§13.6
+        \* "Relocation moves cells"), so the old head is compared after Move.
         replaced == {r \in {gen.hrefs[x] : x \in Keys} \cup {gen.hu} :
-                        r.k = "C" /\ r \notin holderOut /\ r \notin added}
-        killed == {r \in drained \cup replaced : r \notin holderOut}
+                        r.k = "C" /\ Move(r) \notin holderOut /\ r \notin added}
+        \* §13.6 "Deferred frees": a drain files the frame it reads as an edge the
+        \* dropping branch replaced, and only sharing with a pin or fork diverts the
+        \* kill (to a cell). No rule checks main's head, so a drained frame main
+        \* names is filed too. The model's other holders (the build pin, the image)
+        \* carry no watermark, so a frame they share stays unfiled.
+        mainOut == {hRefs3[x] : x \in Keys} \cup {uRef3}
+        \* Mutant build_replace_frees_shared: a build cut that replaces the pin
+        \* releases every frame of the old pin, also those the new pin still names.
+        freedPin == IF Mutant = "build_replace_frees_shared" /\ op = "build"
+                    THEN {r \in RootRefs(gen.build) : r.k = "C"} ELSE {}
+        killed == {r \in replaced : r \notin holderOut}
+                  \cup {r \in drained : r \notin holderOut \ mainOut} \cup freedPin
         \* §13.6 "Filing a kill" against B_new: dead when no holder watermark is
         \* above the stamp, else into the newest holder's cell.
         wOld == Watermarks(gen.pin.on, gen.pin.w, gen.fork.on, gen.fork.w)
@@ -853,6 +872,20 @@ NoTendRebase == ~(stg.on /\ \E x \in Keys : head.refs[x] # stg.from[x] /\ stg.he
 \* that retires a pack deletes its cells; one that kept them would later subtract
 \* from a pack nothing lists (review 3177 F3).
 CellsListed == \A c \in gen.cells : c.p \in gen.listed
+
+\* P6 (§13.6 "Deadlist cells", "Filing a kill", "Dropping"; §13.10a "Hot Tiered
+\* builds"): `live` covers its cells and the frames no drift may under-count. A cell
+\* holds "payload bytes of killed frames ... in `live`'s unit ... that a holder may
+\* still reach", so its frame has not left `live`; a frame "leaves `live` on one
+\* chain at most", and "if the parent's head still reaches it, it is in `live`".
+\* The build pin "shares no page with main" and "is never promoted", so it is not
+\* the historical pin of the under-count drift ("What drifts"), and no rule kills
+\* a frame it names. Pins and the image are left out: a promotion's copies and a
+\* pin landing behind filed kills are the spec's known under-counts.
+LiveCoversCells ==
+    /\ \A c \in gen.cells : c.s \in gen.live[c.p]
+    /\ \A r \in {gen.hrefs[x] : x \in Keys} \cup {gen.hu} \cup RootRefs(gen.fork) \cup RootRefs(gen.build) :
+          r.k = "C" => r.s \in gen.live[r.p]
 
 \* P5 (§13.6 "Progress", v2.164; review 3177 F2): a Tiered-idle cut that keeps its
 \* progress and lists a class-3/4 pack retires at least one, selected or not.
