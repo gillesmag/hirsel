@@ -18,3 +18,16 @@ fn wrong_socket(s: Socket) { upgraded(s) }
 // expect: compared LANG-11 at 3:26 | bool | u16
 // expect: compared LANG-11 at 4:43 | 0 arguments | 1 argument
 // expect: compared LANG-11 at 13:39 | core@1/core/Socket | std@1/upgrade/Socket
+// Bug (Network 4482): a call of a function given the scalar its type-suffixed sibling
+// takes named only the signature. LANG-7's available note names the sibling.
+fn narrow_min(a: f32, b: f32) -> f32 { float.min(a, b) }
+// expect: refuse LANG-11 at 23:50
+// expect: message LANG-11 at 23:50 | expected `f64`, found `f32`; available: `float.min_f32` takes `f32`
+// expect: compared LANG-11 at 23:50 | f32 | f64
+// expect: refuse LANG-11 at 23:53
+// expect: message LANG-11 at 23:53 | expected `f64`, found `f32`; available: `float.min_f32` takes `f32`
+// expect: compared LANG-11 at 23:53 | f32 | f64
+// The f64 result against the written f32 names no sibling: `f64` suffixes none.
+// expect: refuse LANG-11 at 23:40
+// expect: message LANG-11 at 23:40 | expected `f32`, found `f64`. Expected signature
+// expect: compared LANG-11 at 23:40 | f64 | f32

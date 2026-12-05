@@ -12,9 +12,57 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && self.list_literal_item(self.bare(found)).is_some()
         {
             format!("{message}: {INLINE_SPELLING}")
+        } else if let Some(sibling) = self.suffixed_sibling(found) {
+            format!(
+                "{message}; available: `{sibling}` takes `{}`",
+                self.shown(found)
+            )
         } else {
             message
         }
+    }
+
+    /// LANG-7's available note for a call into a type-suffixed family: the function
+    /// beside the callee whose name is the callee's with `_` and the found scalar type
+    /// (`float.min_f32` beside `float.min`), when it takes that type.
+    fn suffixed_sibling(&self, found: TyId) -> Option<String> {
+        let Some(calls::DiagnosticCallee::Named(f)) = self.diagnostic_callee else {
+            return None;
+        };
+        if !matches!(self.t.kind(found), TyKind::Scalar(_)) {
+            return None;
+        }
+        let path = &self.p.fns[f].path.0;
+        let name = format!("{}_{}", path.name, self.shown(found));
+        let sibling = self.p.fns.iter().find(|g| {
+            let other = &g.path.0;
+            other.name == name
+                && (&other.package, &other.modules) == (&path.package, &path.modules)
+                && g.params.iter().any(|parameter| parameter.ty == found)
+        })?;
+        let index = self.p.index;
+        let from = self.p.modules[self.at.module as usize].id;
+        if sibling.site.module == from {
+            return Some(name);
+        }
+        // An extension of a core module is read through the core module's name.
+        let extends = match &path.modules[..] {
+            [module] => index
+                .symbols
+                .find(module)
+                .is_some_and(|module| index.core_module(module).is_some()),
+            _ => false,
+        };
+        let head = (!extends)
+            .then(|| index.package_head(from, sibling.site.module))
+            .flatten();
+        let spelling = head
+            .into_iter()
+            .chain(path.modules.iter().map(String::as_str))
+            .chain(std::iter::once(name.as_str()))
+            .collect::<Vec<_>>()
+            .join(".");
+        Some(spelling)
     }
 
     /// LANG-11 for an argument that determines a type parameter differently from an
