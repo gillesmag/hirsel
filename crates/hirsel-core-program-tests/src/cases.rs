@@ -171,7 +171,7 @@ pub(crate) fn run_case(path: &Path) -> Vec<String> {
     run_source_case(path, source)
 }
 
-fn run_source_case(path: &Path, source: String) -> Vec<String> {
+pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
     let (index, modules) = program_inputs(&source);
     let mut p = Program::declare(&index, &modules);
     let main = index

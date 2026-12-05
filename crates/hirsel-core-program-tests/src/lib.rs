@@ -246,6 +246,8 @@ mod cases;
 mod float_simd;
 #[cfg(test)]
 mod loops;
+#[cfg(test)]
+mod own_shapes;
 
 #[cfg(test)]
 mod residue_soundness;
