@@ -43,6 +43,9 @@ WORKERS = (*CHECK_WORKERS, "tests")
 FULL_TEST_SHARDS = 8
 TEST_SHARD_JOBS = 2
 SCRATCH = Path("/dev/shm/hirsel-main-sentinel")
+# Full tests can outgrow /dev/shm, so their scratch is on disk. Keep it short: tests bind
+# AF_UNIX sockets under TMPDIR/hirsel-action-<pid>-<start>-<id>/, and sun_path holds 107 bytes.
+TESTS_SCRATCH = Path("/var/tmp/hirsel-sentinel")
 FIRST_PARTY = "//... - //third-party/..."
 CHECKED = {"rust_library", "rust_binary"}
 BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_check", "_pic_staticlib",
@@ -458,7 +461,7 @@ def unit_name(track):
 
 def worker_scratch(track):
     if track == "tests":
-        return SHARE / "tests-scratch"
+        return TESTS_SCRATCH
     return SCRATCH.with_name(f"{SCRATCH.name}-{track}")
 
 
@@ -469,7 +472,7 @@ def start_worker(track, sha):
     if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
         return
     cleanup = (
-        ["--property=ExecStopPost=/usr/bin/rm -rf -- %h/.local/share/hirsel-main-sentinel/tests-scratch"]
+        [f"--property=ExecStopPost=/usr/bin/rm -rf -- {worker_scratch(track)}"]
         if track == "tests" else []
     )
     done = subprocess.run(
