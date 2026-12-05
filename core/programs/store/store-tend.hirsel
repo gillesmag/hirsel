@@ -820,15 +820,13 @@ fn layout_quantum(
             run: placed_run,
             at: take at,
         ) => {
-            let (
-                take known,
-                take placing,
-                placed,
-            ) = failure_result_from_rep(if placed_run == 0 {
-                manifest.place_layout_units(candidate, blobs, at, units)
-            } else {
-                manifest.place_layout_units(candidate, data_pages, at, units)
-            })?
+            let (take known, take placing, placed) = failure_result_from_rep(
+                if placed_run == 0 {
+                    manifest.place_layout_units(candidate, blobs, at, units)
+                } else {
+                    manifest.place_layout_units(candidate, data_pages, at, units)
+                },
+            )?
             if !placed {
                 return Ok(Placing(
                     candidate: take known,

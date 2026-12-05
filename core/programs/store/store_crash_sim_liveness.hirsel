@@ -791,4 +791,3 @@ fn tend_cut_survives_power_cut_with_commits_between_quanta(
     }
     Ok(())
 }
-
