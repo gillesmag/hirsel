@@ -204,10 +204,14 @@ fn finish(
         if chosen != Unchanged && !varies(fields) {
             list.push(mut fields, (b"Vary", b"Accept-Encoding"))
         }
-        // Hirsel gap: a gzip HEAD reply would carry the encoded length, which only the GET
-        // pays to compute, and std.http cannot send a fixed reply without Content-Length
-        // (http.hirsel:129 `response_measured`). HEAD keeps identity framing plus Vary.
-        if let (Compress, Some(n), false) = (chosen, size, head) {
+        if let (Compress, Some(n)) = (chosen, size) {
+            // A HEAD sends the GET's fields without the encoded length, which only the GET
+            // pays to compute.
+            if head {
+                let mut response = std.http.response_unmeasured(status, no_body)?
+                encoded_fields(mut response, take fields)?
+                return Ok(Reply(take response))
+            }
             return compress(body, tasks, take upstream, status, n, take fields, gzip, failure)
         }
     }
@@ -387,6 +391,16 @@ fn compress(
         Error(CodecFailed(_)) => return std.http.empty_reply(500, true),
     }
     let mut response = std.http.response(status, take output, false)?
+    encoded_fields(mut response, take fields)?
+    std.http.hold_read(mut response, take permit, None)
+    Ok(Reply(take response))
+}
+
+/// The upstream fields of a gzip reply, with a strong ETag weakened, and its encoding.
+fn encoded_fields(
+    mut response: std.http.Response,
+    take fields: List[(Bytes, Bytes)],
+) -> Result[(), std.http.ResponseError] {
     for (name, value) in fields {
         let strong = std.http1.equal_ascii(name, b"etag")
             && list.len(value) >= 2
@@ -404,9 +418,7 @@ fn compress(
         mut response,
         std.http.copy_bytes(b"Content-Encoding"),
         std.http.copy_bytes(b"gzip"),
-    )?
-    std.http.hold_read(mut response, take permit, None)
-    Ok(Reply(take response))
+    )
 }
 
 fn gzipped(plain: Bytes, level: u8) -> Bytes {

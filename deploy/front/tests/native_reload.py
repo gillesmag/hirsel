@@ -281,11 +281,14 @@ def compression(origin):
         assert (status, body) == (200, large), (coding, status)
         assert "Content-Encoding" not in headers and headers["ETag"] == '"v1"', headers
         assert "accept-encoding" in headers["Vary"].lower(), headers
-    # HEAD sends no body: the next response on its connection parses from its first byte.
+    # HEAD sends the GET's fields (RFC 9110 9.3.2) without the encoded length, and no body:
+    # the next response on its connection parses from its first byte.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         send(sock, "HEAD", "/text/large", "gzip")
         status, headers, body = read_full(incoming, "HEAD")
         assert status == 200 and body == b"", headers
+        assert headers["Content-Encoding"] == "gzip" and headers["ETag"] == 'W/"v1"', headers
+        assert "accept-encoding" in headers["Vary"].lower() and "Content-Length" not in headers, headers
         send(sock, "GET", "/text/small", "gzip")
         status, headers, body = read_full(incoming)
     assert (status, body) == (200, TEXTS["/text/small"]), status
