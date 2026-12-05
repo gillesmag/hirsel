@@ -365,7 +365,10 @@ type Join: send {
 type JoinSubscribe: send {
     sub: u32,
     generation: u64,
-    input: SubscriptionInput
+    input: SubscriptionInput,
+    // The generation handle whose plans render this subscription, for an app HTTP read. The
+    // publisher resets it when another generation's Registry already replaced that one.
+    plan: Option[u64]
 }
 
 // v2.22: how many `complete`s the owner has taken from its inbox, published only while it

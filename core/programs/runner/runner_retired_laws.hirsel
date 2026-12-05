@@ -1507,7 +1507,7 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
         outbox,
         Released(Release(version: None, snapshot: None, owed: no_owed())),
     ))
-    let first = JoinSubscribe(sub: 7u32, generation: 1, input: failed_read_sub())
+    let first = JoinSubscribe(sub: 7u32, generation: 1, input: failed_read_sub(), plan: None)
     result
         .unwrap(try_input(
         outbox,

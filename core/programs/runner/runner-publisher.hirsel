@@ -128,6 +128,15 @@ fn publisher_of[G: send, H: shareable + inert + send](
     }
 }
 
+// Whether an app HTTP read's plans belong to a generation a switch replaced. Every plan
+// published before the first switch is current, and none after it precedes its Registry here.
+fn replaced_plan(plan: Option[u64], serving: Option[u64]) -> bool noalloc {
+    match (plan, serving) {
+        (Some(planned), Some(current)) => planned != current,
+        _ => false,
+    }
+}
+
 fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
     take r: Registry[G, H],
     take h: Arc[H],
@@ -192,6 +201,9 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
         subs: subscriptions(),
     )
     let mut joined: List[Joiner] = list.new()
+    // The handle of the generation whose Registry this publisher took at its last
+    // Regenerate; none before the first switch.
+    let mut serving: Option[u64] = None
     let mut waiting: List[Replies] = list.new()
     let mut relay: List[Option[RelayTell]] = list.new()
     let mut minted = 0u64
@@ -276,9 +288,11 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                     if let Ok(take boxed) = channel.try_receive(next) {
                         let PublisherGeneration(
                             registry: take activated,
+                            handle,
                             retire: take retired,
                         ) = box.unbox(take boxed)
                         b.r = take activated
+                        serving = Some(handle)
                         reset_subscriptions(mut b.subs, mut owes, at)
                         retire_generation(take retired)
                     }
@@ -431,17 +445,24 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                                 sub: sub,
                                 generation: generation,
                                 input: take input,
+                                plan,
                             ) = take f
-                            subscribe(
-                                mut mode,
-                                mut b,
-                                mut joined,
-                                mut owes,
-                                minted,
-                                sub,
-                                generation,
-                                take input,
-                            )
+                            // A read whose plans a switch replaced before it joined is reset,
+                            // so its client asks again and binds the successor's plans.
+                            if replaced_plan(plan, serving) {
+                                reset_session(mut b.subs, mut owes, minted, at)
+                            } else {
+                                subscribe(
+                                    mut mode,
+                                    mut b,
+                                    mut joined,
+                                    mut owes,
+                                    minted,
+                                    sub,
+                                    generation,
+                                    take input,
+                                )
+                            }
                         }
                     },
                     Error(_) => {

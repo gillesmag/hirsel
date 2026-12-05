@@ -285,7 +285,7 @@ fn local_enter[S: codec, M: codec](
         fence: None,
         progress: Some(DrainInbox(take progress)),
         taken: Some(take closed),
-        first: Some(JoinSubscribe(sub: LOCAL_SUB, generation: 1u64, input: take input)),
+        first: Some(JoinSubscribe(sub: LOCAL_SUB, generation: 1u64, input: take input, plan: None)),
         http_credit: None,
     )
     if let Error(_) = send_input(handle.publisher, Joined(take join)) {

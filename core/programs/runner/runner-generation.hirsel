@@ -62,6 +62,8 @@ type GenerationRetire[G: send]: send {
 // replaced generation, which it hands on once it no longer reads it.
 type PublisherGeneration[G: send, H: shareable + inert + send]: send {
     registry: Registry[G, H],
+    // The activated generation's handle.
+    handle: u64,
     retire: GenerationRetire[G],
 }
 
@@ -302,7 +304,7 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
             )
             match channel.send(
                 ports.publisher,
-                box.new(PublisherGeneration(registry: take queries, retire: take retired)),
+                box.new(PublisherGeneration(registry: take queries, handle, retire: take retired)),
             ) {
                 Ok(()) => {
                     let _ = send_input(head.out, Regenerate)

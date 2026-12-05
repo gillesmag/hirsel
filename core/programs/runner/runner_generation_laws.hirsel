@@ -1201,6 +1201,7 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
         box
             .new(PublisherGeneration(
             registry: take next,
+            handle: 0u64,
             retire: GenerationRetire(handle: 0u64, sessions: None, applied: take ignored_ack),
         )),
     ))

@@ -1203,6 +1203,7 @@ type HttpConnectionRetirement[A: send]: send {
     // promoted from it serves.
     routes: Arc[HttpRoutes],
     tables: Option[Arc[Map[u32, String]]],
+    plan: Option[u64],
 }
 
 fn http_needs_retirement[A: send](ended: HttpConnectionRetirement[A]) -> bool {
@@ -1245,9 +1246,9 @@ fn http_connection_plan[G: send, H: shareable + inert + send, A: send](
         Some(link) => Some(box.new(copy_http_sessions(link))),
         None => None,
     }
-    let tables = match view conn.reads {
-        Some(access) => Some(http_read_tables(access)),
-        None => None,
+    let (tables, plan) = match view conn.reads {
+        Some(access) => (Some(http_read_tables(access)), access.plan),
+        None => (None, None),
     }
     let cleanup = HttpConnectionRetirement(
         relay: take relay,
@@ -1256,6 +1257,7 @@ fn http_connection_plan[G: send, H: shareable + inert + send, A: send](
         producer: take producer,
         routes: arc.share(conn.routes),
         tables: take tables,
+        plan,
     )
     std.http.ConnectionPlan(state: take conn, retire: Some(take cleanup))
 }

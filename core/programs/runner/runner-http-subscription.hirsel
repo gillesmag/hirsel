@@ -12,6 +12,8 @@ pub opaque resource type HttpReadAccess: send {
     err: Stderr,
     // The Store whose main branch the publisher serves; it makes every Hirsel-Position (B-13).
     held: store.StoreId,
+    // The generation whose plans this endpoint's reads render, for a Place front's state.
+    plan: Option[u64],
 } drop(access) {
     let _ = try_input(access.publisher, Drained)
 }
@@ -200,17 +202,20 @@ fn http_read_labels(
         read_bytes: read_bytes,
         err: err,
         held,
+        plan: None,
     ))
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
-    http_read_labelled(original, arc.share(original.tables))
+    http_read_labelled(original, arc.share(original.tables), original.plan)
 }
 
-// An endpoint of the same publisher that names tables by a generation's labels.
+// An endpoint of the same publisher that names tables by the labels of the generation
+// `plan`.
 fn http_read_labelled(
     original: HttpReadAccess,
     take tables: Arc[Map[u32, String]],
+    plan: Option[u64],
 ) -> HttpReadAccess {
     result
         .unwrap(HttpReadAccess(
@@ -220,6 +225,7 @@ fn http_read_labelled(
         read_bytes: original.read_bytes,
         err: original.err,
         held: original.held,
+        plan,
     ))
 }
 
@@ -327,6 +333,7 @@ fn http_join(
     take ports: HttpJoinPorts,
     take input: SubscriptionInput,
     take credit: Option[HttpBatchCredit],
+    plan: Option[u64],
 ) -> Result[(), Refusal] {
     let HttpJoinPorts(
         telling: take telling,
@@ -356,7 +363,7 @@ fn http_join(
         fence: Some(latest.handle(owner.fence)),
         progress: Some(DrainInbox(take progress)),
         taken: None,
-        first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)),
+        first: Some(JoinSubscribe(sub: 0u32, generation: 1u64, input: take input, plan)),
         http_credit: take boxed,
     )
     try_input(owner.publisher, Joined(take join)) ?=> |_| Overloaded
@@ -405,7 +412,7 @@ fn http_subscribe(
         true,
     )?
     let (take owner, take ports) = http_owner(access.publisher, 3u64)?
-    http_join(owner, take ports, take input, None)?
+    http_join(owner, take ports, take input, None, access.plan)?
     Ok(take owner)
 }
 
@@ -663,6 +670,8 @@ type HttpStreamSite: send {
     inbox_size: u64,
     routes: Arc[HttpRoutes],
     held: store.StoreId,
+    // The generation whose plans `routes` holds.
+    plan: Option[u64],
 }
 
 pub type HttpHandoffBudget: send {
@@ -823,6 +832,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
             inbox_size: inbox_size,
             routes: arc.share(held.routes),
             held: reads.held,
+            plan: held.plan,
         )))
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[
@@ -833,7 +843,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
         let endpoint = match view state.generation {
             Some(
                 HttpHold(generation: Some(current), ..),
-            ) => http_read_labelled(reads, arc.share(current.labels)),
+            ) => http_read_labelled(reads, arc.share(current.labels), Some(current.handle)),
             _ => http_read_endpoint(reads),
         }
         http_enable_reads(mut state, take endpoint)
@@ -1116,6 +1126,7 @@ fn http_stream_loop(
                     site.frame_limit,
                     json_keys,
                     replace(mut credit, None),
+                    site.plan,
                 )
                 match take started {
                     Ok(()) => {
@@ -1434,6 +1445,7 @@ fn http_stream_join(
     frame_limit: u64,
     json_keys: bool,
     take credit: Option[HttpBatchCredit],
+    plan: Option[u64],
 ) -> Result[(), Refusal] {
     let input = http_subscription_input(
         take caller,
@@ -1444,7 +1456,7 @@ fn http_stream_join(
         frame_limit,
         json_keys,
     )?
-    http_join(owner, take ports, take input, take credit)
+    http_join(owner, take ports, take input, take credit, plan)
 }
 
 fn http_stream_gate(owner: HttpOwner, version: u64, retry_s: u64) -> Option[std.http.ReleaseGate] {

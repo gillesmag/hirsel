@@ -338,7 +338,7 @@ fn wire_apply_subscribe[G: send](
     let taken = latest.new(arc.new(Taken(n: 0u64)))
     s.seat.sub_generation += 1u64
     let generation = s.seat.sub_generation
-    let first = Some(JoinSubscribe(sub: sub, generation: generation, input: take input))
+    let first = Some(JoinSubscribe(sub: sub, generation: generation, input: take input, plan: None))
     let join = if s.seat.marked {
         let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
         s.seat.mark = Some(take closing)

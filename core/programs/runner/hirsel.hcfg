@@ -853,6 +853,14 @@ pkg_v1.Package(
                 "runner@1/runner/switched_http_serves_early_state_from_replaced_generation",
                 TestRun(root_limit: Some(268435456)),
             ),
+            (
+                "runner@1/runner/switched_http_stops_open_subscription",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/switched_http_stops_subscription_from_early_state",
+                TestRun(root_limit: Some(268435456)),
+            ),
         ],
         refusals: Some([
             "refusals/ctx-escape.hirsel",
