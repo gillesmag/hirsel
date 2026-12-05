@@ -209,6 +209,10 @@ pub fn main(
                 }
                 let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
                 sess.n_relay = 262144u64
+                // Each granted call runs in its session owner, within n_granted,
+                // which must hold the entry's allowance plus its watcher and task
+                // record (RUNNER-SPEC §3 "WebSocket serving memory").
+                sess.n_granted = 262144u64
                 let cfg: runner.PlaceSetup[
                     PlaceGrant,
                     PlaceTables,

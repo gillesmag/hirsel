@@ -156,11 +156,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "225e14729784"
 
-[reds."//:core-embed-place-laws"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "6170b21788f3"
-
 [reds."//:core-event-order"]
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
