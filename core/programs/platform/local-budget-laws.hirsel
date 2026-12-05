@@ -202,3 +202,58 @@ fn test_local_small_place_budget(
 ) -> Result[(), String] waits {
     law_local_small_place_budget(parent, clock, random, tasks, net, trace_sink)
 }
+
+fn failing_place(
+    take _supplied: local.Supplied,
+) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
+    fail("the place's maker failed")
+}
+
+// §14.9 "Ends": a start that fails while its shard decides it (here a `fail` in the
+// place's maker) answers the route waiting on it with a named failure that carries the
+// cause, and the session still stops. Wrong implementation: the shard's task ends, nothing
+// answers the admission it held, and the route and the stop wait forever.
+pub fn law_local_start_fail(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> bool waits {
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let run = start_local_sized(
+        dir,
+        take dir_name,
+        failing_place,
+        60000u64,
+        1048576u64,
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+    )
+    let named = match local.route(run.door, A) {
+        Error(Failed(why)) => string.find(why, 0u64, "the place's maker failed") != None,
+        _ => false,
+    }
+    end_local(parent, take run) && named
+}
+
+@test
+fn test_local_start_fail(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    if law_local_start_fail(parent, clock, random, tasks, net, trace_sink) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

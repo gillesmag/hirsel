@@ -131,7 +131,10 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     }
     let Some(
         helpers,
-    ) = int.checked_mul(shard_overhead(max_places, partition.shard)?, partition.units) else {
+    ) = int.checked_mul(
+        shard_overhead(max_places, partition.shard)? + watch_overhead(),
+        partition.units,
+    ) else {
         return Error(Full)
     }
     let Some(total) = int.checked_add(need, helpers) else {

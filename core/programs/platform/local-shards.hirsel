@@ -104,8 +104,31 @@ type ShardSeed[
 
 type Shard {
     to: Client[ShardCommand],
-    running: Task[()],
+    // The watcher that starts the shard's task and joins it.
+    watcher: Task[()],
     room: u64,
+    // Why the shard's task failed, once its watcher reported it; it then decides nothing.
+    failed: Option[String],
+}
+
+// Where a shard's watcher reports the shard's failure.
+type Deaths: send {
+    index: u64,
+    deaths: Sender[(u64, String)],
+    wake: Sender[In],
+}
+
+type ShardWatch[
+    T: cross,
+    G: send,
+    H: shareable + inert + send,
+    S: send,
+    A: shareable + send,
+]: send {
+    seed: ShardSeed[T, G, H, S, A],
+    tasks: Tasks,
+    allowance: u64,
+    report: Deaths,
 }
 
 type PlaceNotice: send {
@@ -225,14 +248,31 @@ fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: sha
     make: Make[T, G, H, S, A],
     copy_seed: fn(T) -> T,
 ) -> Factory[T] {
+    // The shard runs as a unit under a watcher in the host's unit, which joins it.
     let launch = fn(
         take entry: ShardLaunch[T],
+        take report: Deaths,
         tasks: Tasks,
         allowance: u64,
     ) -> Result[Task[()], Refused] {
         let seed: ShardSeed[T, G, H, S, A] = ShardSeed(launch: take entry, make: clone(make))
-        let run: fn(take ShardSeed[T, G, H, S, A]) -> () waits = run_shard
-        Ok(task.spawn_unit(tasks, bytes allowance, take seed, run) ?=> |_| Full)
+        let watched = ShardWatch(
+            seed: take seed,
+            tasks: tasks,
+            allowance: allowance,
+            report: take report,
+        )
+        let watch: fn(take ShardWatch[T, G, H, S, A]) -> () waits = watch_shard
+        let helper_header = option.unwrap(charge.task(bytes[()], 0u64))
+        Ok(
+            task.try_spawn(
+                tasks,
+                bytes allowance + helper_header + SHARD_WATCH_BYTES,
+                take watched,
+                watch,
+            )
+                ?=> |_| Full,
+        )
     }
     Factory(launch: take launch, copy_seed: copy_seed)
 }
@@ -269,6 +309,7 @@ fn start_shards[T: cross](
     net: Net,
     telemetry: Telemetry,
     me: Sender[In],
+    deaths: Sender[(u64, String)],
 ) -> Result[(List[Shard], Task[()]), Refused] waits {
     let share = place_bytes / units
     let helper_header = option.unwrap(charge.task(bytes[()], 0u64))
@@ -281,7 +322,7 @@ fn start_shards[T: cross](
         Inbox[runner.PlaceEvent],
     ) = conn.new(256u64, bytes 0u64) ?=> |_| Full
     let mut shards: List[Shard] = list.new()
-    for _ in 0u64 .. units {
+    for index in 0u64 .. units {
         let (
             ready,
             commands,
@@ -301,14 +342,75 @@ fn start_shards[T: cross](
             events: conn.client(events),
             ready: take ready,
         )
-        let running = (maker.launch)(take launch, tasks, allowance)?
+        let report = Deaths(index: index, deaths: channel.sender(deaths), wake: channel.sender(me))
+        let watcher = (maker.launch)(take launch, take report, tasks, allowance)?
         let to = conn.receive(commands) ?=> |_| Full
-        list.push(mut shards, Shard(to: take to, running: take running, room: share))
+        list.push(mut shards, Shard(to: take to, watcher: take watcher, room: share, failed: None))
     }
     let forward = ForwardPlaces(from: take event_in, to: channel.sender(me))
     let forwarding = task.try_spawn(tasks, bytes 65536u64, take forward, forward_places)
         ?=> |_| Full
     Ok((take shards, take forwarding))
+}
+
+// A watcher's own bytes beside the shard it starts: the joined causes' text until the
+// actor takes it.
+const SHARD_WATCH_BYTES: u64 = 16384u64
+
+// What each shard's watcher adds to the host's own bytes: its task and its own room.
+fn watch_overhead() -> u64 {
+    option.unwrap(charge.task(bytes[()], 0u64)) + SHARD_WATCH_BYTES
+}
+
+// A shard's task that fails (a `fail` in a start's maker or in start_made, or in a pin op)
+// answers nothing more, and the places it ran end with it. Its watcher reports the failure,
+// so the actor answers the start, the pin ops and the places it held rather than waiting
+// on them. `deaths` has room for every shard's one report, so the report never waits; the
+// wake may be dropped when the actor's inbox is full, and the actor then reads the report
+// after the message it is handling.
+fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
+    take w: ShardWatch[T, G, H, S, A],
+) -> () waits {
+    let ShardWatch(
+        seed: take seed,
+        tasks: tasks,
+        allowance: allowance,
+        report: take report,
+    ) = take w
+    let Deaths(index: index, deaths: take deaths, wake: take wake) = take report
+    let run: fn(take ShardSeed[T, G, H, S, A]) -> () waits = run_shard
+    // A shard that could not start drops its ready client unsent, which start_shards reads.
+    let Ok(take running) = task.spawn_unit(tasks, bytes allowance, take seed, run) else {
+        return
+    }
+    let why = match task.join(take running) {
+        Ok(()) => return,
+        Error(Failed(causes)) => shard_failure(causes),
+        Error(Cancelled(causes)) => shard_failure(causes),
+    }
+    if let Ok(()) = channel.try_send(deaths, (index, take why)) {
+        let _ = channel.try_send(wake, ShardEnded)
+    }
+}
+
+// Hirsel gap: std has no public text for a cause chain (refuse.cause_name is private).
+fn shard_failure(causes: Causes) -> String {
+    let mut why = string.from("local: the shard failed: ")
+    for cause in causes {
+        match cause.kind {
+            Fail(text) => string.push(mut why, text),
+            Overflow => string.push(mut why, "Overflow"),
+            Bounds => string.push(mut why, "Bounds"),
+            Division => string.push(mut why, "Division"),
+            Unwrap => string.push(mut why, "Unwrap"),
+            Cancelled => string.push(mut why, "Cancelled"),
+            Capacity(_) => string.push(mut why, "Capacity"),
+            OutOfTime => string.push(mut why, "OutOfTime"),
+            Stack => string.push(mut why, "Stack"),
+        }
+        break
+    }
+    why
 }
 
 fn forward_places(take relay: ForwardPlaces) -> () waits {
@@ -322,7 +424,9 @@ fn forward_places(take relay: ForwardPlaces) -> () waits {
 fn most_room(shards: List[Shard]) -> u64 {
     let mut best = 0u64
     for i in 1u64 .. list.len(shards) {
-        if shards[i].room > shards[best].room {
+        let better = option.is_some(shards[best].failed)
+            || (option.is_none(shards[i].failed) && shards[i].room > shards[best].room)
+        if better {
             best = i
         }
     }

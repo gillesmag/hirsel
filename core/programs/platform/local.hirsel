@@ -28,7 +28,7 @@ pub type Supplied: send {
 // The constructor ties the plain maker to its concrete PlaceConfig. Its
 // dispatch stays in the actor; only the maker and a copied seed enter a shard.
 pub opaque type Factory[T: cross]: send {
-    launch: own[send] fn(take ShardLaunch[T], Tasks, u64) -> Result[Task[()], Refused],
+    launch: own[send] fn(take ShardLaunch[T], take Deaths, Tasks, u64) -> Result[Task[()], Refused],
     copy_seed: fn(T) -> T,
 }
 
@@ -220,6 +220,8 @@ type In: send =
     | Peek(u64, Sender[Result[Lease, Refused]])
     | Unload(u64, Sender[Result[Unloaded, Refused]])
     | Nudge(u64)
+    // A shard's watcher reported a failure in the actor's `deaths`.
+    | ShardEnded
     | Marked(u64, Sender[Marks])
     | WatchMarks(u64, Sender[()], Sender[u64])
     | UnwatchMarks(u64, u64)
@@ -266,7 +268,10 @@ type Actor {
     driving: platform.Driver,
     shards: List[Shard],
     next_job: u64,
-    admitting: bool,
+    // The job whose start a shard is deciding; admissions are serialized.
+    admitting: Option[u64],
+    // Each failed shard's index and cause, from its watcher.
+    deaths: Receiver[(u64, String)],
     pending: List[Launch],
     root: Dir,
     backing: PlaceBacking,
@@ -539,18 +544,23 @@ fn workdir_of(mut a: Actor, name: String) -> Option[Dir] waits {
 // Admissions are serialized because placement uses the exact charges already
 // accepted. The actor keeps serving other requests while a shard decides.
 fn dispatch_start(mut a: Actor) waits {
-    while !a.admitting && list.len(a.pending) != 0u64 {
+    while option.is_none(a.admitting) && list.len(a.pending) != 0u64 {
         let mut launch = list.remove(mut a.pending, 0u64)
-        let Some(i) = job_index(a, launch.job) else {
+        let job = launch.job
+        let Some(i) = job_index(a, job) else {
             fail("local: missing pending child")
         }
         let shard = most_room(a.shards)
         a.kids[i].shard = shard
+        if let Some(take why) = clone(a.shards[shard].failed) {
+            admit_place(mut a, i, None, Failed(take why))
+            continue
+        }
         launch.available = a.shards[shard].room
         if let Error(_) = conn.try_send(a.shards[shard].to, Start(take launch)) {
             admit_place(mut a, i, None, Stopping)
         } else {
-            a.admitting = true
+            a.admitting = Some(job)
         }
     }
 }
@@ -570,7 +580,7 @@ fn admit_place(
     take admitted: Option[(Client[()], u64)],
     take why: Refused,
 ) waits {
-    a.admitting = false
+    a.admitting = None
     let mut events: List[launcher.Event] = list.new()
     match take admitted {
         Some((take stop_to, charge)) => {
@@ -1063,6 +1073,51 @@ fn report_retired(mut a: Actor, name: String, mut events: List[launcher.Event]) 
     a.retiring = take kept
 }
 
+// A failed shard's task ended with every place it ran (their handles were the shard's), so
+// the start it was deciding, the pin ops it held and its places are answered here: none of
+// them will hear from the shard again.
+fn shards_ended(mut a: Actor) waits {
+    while let Ok((index, take why)) = channel.try_receive(a.deaths) {
+        a.shards[index].failed = Some(string.from(why))
+        let mut kept: List[InflightPin] = list.new()
+        while let Some(take op) = list.pop(mut a.pin_ops) {
+            if op.shard == index {
+                let InflightPin(charge: charge, reply: take pin_reply, ..) = take op
+                a.shards[index].room += charge
+                reply_pin_error(take pin_reply, Failed(string.from(why)))
+            } else {
+                list.push(mut kept, take op)
+            }
+        }
+        a.pin_ops = take kept
+        let mut i = 0u64
+        while i < list.len(a.kids) {
+            if a.kids[i].shard != index {
+                i += 1u64
+                continue
+            }
+            let job = a.kids[i].job
+            if a.admitting == Some(job) {
+                admit_place(mut a, i, None, Failed(string.from(why)))
+            } else if queued(a, job) {
+                i += 1u64
+            } else {
+                on_down(mut a, i, Error(Missing(string.from(why))))
+            }
+        }
+    }
+}
+
+// A queued start has no shard yet.
+fn queued(a: Actor, job: u64) -> bool noalloc {
+    for l in a.pending {
+        if l.job == job {
+            return true
+        }
+    }
+    false
+}
+
 fn on_shard(mut a: Actor, take event: runner.PlaceEvent) waits {
     match take event {
         PinAnswered(req, take answer) => on_pin_answered(mut a, req, take answer),
@@ -1250,6 +1305,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         },
         (_, None) => None,
     }
+    let (deaths_to, deaths): (Sender[(u64, String)], Receiver[(u64, String)]) = channel.new(units)
     let (
         shards,
         forwarding_places,
@@ -1266,6 +1322,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         net,
         telemetry,
         me,
+        deaths_to,
     ) {
         Ok(take made) => take made,
         Error(take why) => {
@@ -1295,7 +1352,8 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         driving: take timers,
         shards: take shards,
         next_job: 0u64,
-        admitting: false,
+        admitting: None,
+        deaths: take deaths,
         pending: list.new(),
         root: root,
         backing: take backing,
@@ -1389,6 +1447,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
                 on_unload(mut a, id, take reply)
             },
             Nudge(id) => on_nudge(mut a, id),
+            ShardEnded => (),
             Marked(id, take reply) => {
                 let _ = channel.try_send(reply, marks_of(a, id))
             },
@@ -1439,6 +1498,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
                 }
             },
         }
+        shards_ended(mut a)
         dispatch_start(mut a)
         if a.halting && list.len(a.kids) == 0u64 {
             break
@@ -1476,9 +1536,9 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     platform.stop(take ended_timers)
     let _ = store.close(platform.close(take ended_host))
     for take shard in take ending_shards {
-        let Shard(to: take to, running: take running, ..) = take shard
+        let Shard(to: take to, watcher: take watcher, ..) = take shard
         let _ = conn.send(to, Shutdown)
-        let _ = task.join(take running)
+        let _ = task.join(take watcher)
     }
     if let Some(take svc) = take ending_journal {
         let _ = store.close_journal_service(take svc)
