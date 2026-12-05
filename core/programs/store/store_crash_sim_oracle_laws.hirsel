@@ -432,6 +432,7 @@ fn test_csim_oracle_d6_rot(tasks: Tasks, c: Clock) -> Result[(), String] waits {
 
 // Plan seeds whose scripted rot hits s/j-1 and s/p-1.
 const OC_ROT_JOURNAL: u64 = 18
+
 const OC_ROT_PACK: u64 = 19
 
 // A complete reply-only commit leaves the sequence model at the previous prefix.

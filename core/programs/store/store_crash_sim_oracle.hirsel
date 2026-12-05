@@ -104,7 +104,7 @@ fn csim_note(mut ev: CsimEvidence, take r: std.sim.world.Receipt, worlds: u64) {
             }
             ev.journal = take kept
         },
-        Acknowledged | Rotted => {
+            Acknowledged | Rotted => {
             if csim_journal_segment(r.path) {
                 list.push(
                     mut ev.journal,
