@@ -37,7 +37,6 @@ pub fn archive_pump(
     mut schedule: ArchiveSchedule,
     d: Deliveries,
     db: store.Db,
-    claim: MaintenanceClaim,
     clock: Clock,
 ) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
@@ -78,9 +77,6 @@ pub fn archive_pump(
         return Error(Storage)
     }
     let job = platform.operator.ArchiveExpiryLaunch(
-        control: platform.operator.CatalogStore(hi: claim.control.hi, lo: claim.control.lo),
-        node: claim.node,
-        incarnation: claim.incarnation,
         lineage: platform.operator.ArchiveMaintenanceLineage(
             binding: clone(binding),
             store_id: platform.operator.CatalogStore(

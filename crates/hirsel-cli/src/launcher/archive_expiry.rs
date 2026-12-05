@@ -35,12 +35,7 @@ impl Expiry {
         use super::session::Wire;
         let job = ArchiveExpiryLaunch::decode(body)?;
         let lineage = &job.lineage;
-        if job.node == 0
-            || job.incarnation == 0
-            || lineage.op_ms == 0
-            || lineage.binding.id == 0
-            || lineage.binding.attachment_epoch == 0
-        {
+        if lineage.op_ms == 0 || lineage.binding.id == 0 || lineage.binding.attachment_epoch == 0 {
             return Err(io::Error::other(
                 "invalid Fleet archive maintenance designation",
             ));

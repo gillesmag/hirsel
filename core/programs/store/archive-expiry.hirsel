@@ -187,8 +187,8 @@ pub fn archive_expire(
     expire_archive_head(mut src, parent, Some(settings.keep_from), approved, scratch, op_ms)
 }
 
-// The maintenance owner reads its live claim before requesting a fresh plan.
-// Apply takes the exact ETag and boundaries it approved under that claim.
+// A plan depends only on the head and the immutable objects it names. Apply
+// takes the exact ETag and boundaries it approved; that CAS is the only fence.
 pub fn managed_archive_expire(
     mut src: s3.Client,
     parent: StoreId,

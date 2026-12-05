@@ -1757,26 +1757,25 @@ error, or disagreement with elapsed monotonic time produces `TimeUnavailable`.
 The controller cannot issue a proof on that observation. A replay of an older
 proof can only attest its original lower bound.
 
-The controller exposes its maintenance claim on the local Fleet socket. The
-maintenance process pins its launching node and incarnation. A Directory
-controller holds the control Store writer lock throughout that tenure. A
-shared controller also reads the control head on every claim check and
-compares its StoreId and writer claim with the ones it acquired at election.
-An unavailable head, a restarted controller or a different writer fences
-the check.
+The controller checks its maintenance claim before it selects an archive
+launch or signs an archive decision. A Directory controller holds the control
+Store writer lock throughout that tenure. A shared controller also reads the
+control head on each check and compares its StoreId and writer claim with the
+ones it acquired at election. An unavailable head, a restarted controller or a
+different writer fences the request.
 
 For each active or retired lineage, the owner presents Fleet time to the
-archive, checks its pinned claim, and asks Store to calculate an exact expiry
-plan. The plan carries the archive head ETag. Election after minting allows
-the plan to settle if its conditional write succeeds. After a conflict or
-an undecided result, the owner must check its claim again before minting
-another plan.
+archive and asks Store to calculate an exact expiry plan. The plan carries the
+archive head ETag, and its conditional write is the only fence. Election after
+minting allows the plan to settle if that write succeeds. A successor's first
+head write refuses it. After a conflict or an undecided result, the process
+stops, and a later pass mints a fresh plan from the head it reads.
 
 The controller scans committed archive inventory by binding ID and attachment
 epoch. Retiring a Place leaves its archive row available to the scan. Each
-launch names the control Store, controller incarnation, signed decision's sink
-and source StoreId, sealed expiry-role generation, and per-operation budget.
+launch names the signed decision's sink and source StoreId, sealed expiry-role
+generation, and per-operation budget.
 The launcher runs one expiry process at a time and resolves that generation
 for its own vault recipient. The process opens the archive with its designated
-expiry credential and network grant. A subsequent pass starts a new process
-and checks the live claim again.
+expiry credential and network grant. A subsequent pass starts a new process,
+which mints its plan from the current head.

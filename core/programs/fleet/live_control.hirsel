@@ -763,8 +763,9 @@ pub type DrainReceipt: codec + key + send {
     controller_incarnation: u64
 }
 
-// Pinned once by the fenced maintenance process. Every mint verifies the same
-// controller incarnation and, on shared control, the same object writer claim.
+// Pinned at election. Before it selects an archive launch or signs an archive
+// decision, the controller confirms it and, on shared control, the same object
+// writer claim against a fresh head.
 pub type MaintenanceClaim: codec + key + send {
     control: store.StoreId,
     node: u64,
@@ -788,8 +789,6 @@ pub type OperatorAsk: codec + send =
     | PlaceRestored(RestorePlacement)
     | ReadFleetTime
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
-    | ReadMaintenanceClaim(u64, u64)
-    | CheckMaintenanceClaim(MaintenanceClaim)
     | SignArchiveDecision(Bytes)
     | SelectArchiveLaunch(Bytes)
 
@@ -845,8 +844,6 @@ pub fn operator(
     let incarnation = host_links.local_incarnation(hub)
     match ask {
         // The controller process checks this request against its open authority.
-        ReadMaintenanceClaim(_, _) => MaintenanceFenced,
-        CheckMaintenanceClaim(_) => MaintenanceFenced,
             SignArchiveDecision(_) | SelectArchiveLaunch(_) => MaintenanceFenced,
         ReadFleetTime => {
             if !host_links.can_configure(hub) {

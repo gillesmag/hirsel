@@ -24,13 +24,8 @@ pub fn archive_expiry_main(
     let codec: std.codec.Codec[platform.operator.ArchiveExpiryLaunch] = std.codec.of()
     let job = std.codec.decode(codec, body) ?=> |_| Exit(status: 64)
     let target = view job.lineage
-    let Some(claim) = read_maintenance_claim(n, c, job.node, job.incarnation) else {
-        return Error(refuse(err, "archive maintenance", "controller tenure ended", 75))
-    }
-    if claim.control.hi != job.control.hi
-        || claim.control.lo != job.control.lo
-        || target.op_ms == 0 {
-        return Error(refuse(err, "archive maintenance", "invalid control Store or budget", 75))
+    if target.op_ms == 0 {
+        return Error(refuse(err, "archive maintenance", "invalid budget", 75))
     }
     let Some((net, cred)) = runner.fleet_archive_expiry_rights() else {
         return Error(refuse(err, "archive maintenance", "missing sealed expiry role", 77))
@@ -46,7 +41,7 @@ pub fn archive_expiry_main(
     let mut sink = archive_expiry_client(net, cred, c, r, tasks, take home, target.op_ms)
         ?=> |_| Exit(status: 74)
     let parent = store.StoreId(hi: target.store_id.hi, lo: target.store_id.lo)
-    let _ = expire_archive_lineage(n, c, claim, mut sink, parent, scratch, target.op_ms)
+    let _ = expire_archive_lineage(n, c, mut sink, parent, scratch, target.op_ms)
         ?=> |why| refuse(err, "archive maintenance", store.refusal_name(why), 75)
     Ok(())
 }

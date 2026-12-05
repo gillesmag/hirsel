@@ -200,9 +200,6 @@ pub type ArchiveMaintenanceLineage: codec + send {
 }
 
 pub type ArchiveExpiryLaunch: codec + send {
-    control: CatalogStore,
-    node: u64,
-    incarnation: u64,
     lineage: ArchiveMaintenanceLineage,
 }
 

@@ -353,36 +353,11 @@ fn current_archive_owner(
     }
 }
 
-// The maintenance process pins the node and incarnation supplied by its launch.
-pub fn read_maintenance_claim(
-    n: Net,
-    c: Clock,
-    node: u64,
-    incarnation: u64,
-) -> Option[live.MaintenanceClaim] waits {
-    match exchange(n, c, ReadMaintenanceClaim(node, incarnation)) {
-        Some(
-            MaintenanceCurrent(take claim),
-        ) if claim.node == node && claim.incarnation == incarnation => Some(take claim),
-        _ => None,
-    }
-}
-
-// Only the same local controller process and a current shared-head GET can
-// confirm its pinned claim. Never refresh the expected claim from this reply.
-pub fn check_maintenance_claim(n: Net, c: Clock, expected: live.MaintenanceClaim) -> bool waits {
-    match exchange(n, c, CheckMaintenanceClaim(clone(expected))) {
-        Some(MaintenanceCurrent(observed)) => observed == expected,
-        _ => false,
-    }
-}
-
-// The controller that launched this maintenance task supplies its expected
-// tenure once. Each active or retired lineage goes through the same Store head.
+// Each active or retired lineage goes through the same Store head. The plan
+// carries that head's ETag, and its conditional write is the only fence.
 pub fn expire_archive_lineage(
     n: Net,
     c: Clock,
-    expected: live.MaintenanceClaim,
     mut sink: s3.Client,
     parent: store.StoreId,
     scratch: Dir,
@@ -395,9 +370,6 @@ pub fn expire_archive_lineage(
         return Error(Missing("Fleet time lower bound"))
     }
     store.record_archive_time(mut sink, parent, take proof, op_ms)?
-    if !check_maintenance_claim(n, c, expected) {
-        return Error(Conflict("Fleet archive maintenance owner changed"))
-    }
     let proposed = store.managed_archive_expire(mut sink, parent, None, scratch, op_ms)?
     store.managed_archive_expire(mut sink, parent, Some(take proposed.plan), scratch, op_ms)
 }
