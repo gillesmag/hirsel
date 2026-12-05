@@ -44,34 +44,6 @@ def buck_host_triple(reads):
     return host
 
 
-# The wasm32 parity sweep's corpora: the data each reads beside the libraries, and its
-# shard count, so each leaf runs in a few minutes. `smoke` is tier M's fixed leaf; the
-# rest are the nightly full sweep.
-WASM_PARITY = {
-    "smoke": ("core_ir,frame", ["crates/hirsel-core-ir/samples/**"], 1),
-    "front-cases": ("front_cases", ["core/front/cases/**"], 4),
-    "awfy": ("awfy", ["bench/awfy/hirsel/**"], 1),
-    "langarena": ("langarena", ["core/langarena/**"], 3),
-}
-
-
-def wasm_parity_gates(out, call, Raw):
-    """`test-wasm-parity-*`: the evaluator, native x86_64 and the C-path wasm32 compute
-    module agree on every corpus entry (crates/hirsel-core-driver/examples/wasm_parity)."""
-    for name, (corpora, globs, shards) in WASM_PARITY.items():
-        data = Raw(f'glob({["core/core/**", "core/std/**", *globs]!r}, exclude = ["**/__pycache__/**"]) + '
-                   '["tools/tests/wasm_parity.py", "crates/hirsel-core-driver/examples/wasm_parity/exclusions.json", '
-                   '"crates/hirsel-core-driver/examples/wasm_compute/frame.hirsel"]')
-        for shard in range(shards):
-            out.append("\n" + call(
-                "hirsel_script_test", name=f"test-wasm-parity-{name}" + (f"-{shard}" if shards > 1 else ""),
-                script="tools/tests/wasm_parity.py", data=data, host=True,
-                args=[corpora] + ([f"{shard}/{shards}"] if shards > 1 else []),
-                files_env={"HIRSEL_WASM_PARITY": "//:hirsel-core-driver-example-wasm_parity",
-                           "HIRSEL_COMPUTE_INSTALL": "//:wasm32-compute-install",
-                           "HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"}))
-
-
 def compute_kit_gate(out, call, Raw, host):
     kit = "//:wasm32-compute-kit"
     clang = '$(location toolchains//:clang)'
@@ -107,10 +79,42 @@ def compute_kit_gate(out, call, Raw, host):
                                        "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
                                        "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
                             extra_env={"HIRSEL_JOBS": "1", "HIRSEL_NATIVE_TARGET": host}))
-    wasm_parity_gates(out, call, Raw)
     out.append("\n" + call("alias", name="wasm32-dist-compute-kit", actual=Raw(
         'select({"//tools/buck2:dist_floor_arm": ":wasm32-compute-kit-arm64", "DEFAULT": ":wasm32-compute-kit"})')))
     return "//:wasm32-dist-compute-kit"
+
+
+# The wasm32 parity sweep's corpora: (target suffix, corpus, shards, data). std_laws and front_cases
+# shard per DECISIONS 2026-11-30 23:5xZ (16 and 8; 8 std shards ran 13-16 min on Kiln RE).
+WASM_PARITY_LIBRARIES = ["core/core/**", "core/std/**"]
+WASM_PARITY = (
+    # data_decode's vector generator reads the config schemas and two program schemas.
+    ("std", "std_laws", 16, ["crates/hirsel-config-schema/schemas/**", "crates/hirsel-config-schema/fixtures/**",
+                             "core/programs/platform/host-settings.hirsel",
+                             "core/programs/runner/edge-policy-schema.hirsel"]),
+    ("front", "front_cases", 8, ["core/front/cases/**"]),
+    # Tier M's fixed leaf (tools/ci/tiers.py FIXED): the CoreIR samples and the G4 UI-frame program.
+    ("smoke", "core_ir,frame", 1, ["crates/hirsel-core-ir/samples/**",
+                                   "crates/hirsel-core-driver/examples/wasm_compute/frame.hirsel"]),
+    ("packages", "packages", 1, ["core/programs/**", "core/vendor/**"]),
+    ("awfy", "awfy", 1, ["bench/awfy/hirsel/**"]),
+    ("langarena", "langarena", 3, ["core/langarena/**"]),
+)
+
+
+def wasm_parity_gates(out, call, Raw):
+    """Eval == x86_64 native == Wasmtime per export over each corpus (examples/wasm_parity.rs).
+    `--keep-going` so a red shard still reports every mismatch it holds."""
+    for suffix, corpus, shards, data in WASM_PARITY:
+        for shard in range(1, shards + 1):
+            name = f"core-wasm-parity-{suffix}" + (f"-{shard}" if shards > 1 else "")
+            globs = json.dumps(WASM_PARITY_LIBRARIES + data)
+            out.append("\n" + call(
+                "hirsel_script_test", name=name, script="//:hirsel-core-driver-example-wasm_parity",
+                args=["--corpus", corpus, "--keep-going"] + (["--shard", f"{shard}/{shards}"] if shards > 1 else []),
+                data=Raw(f'glob({globs}) + ["crates/hirsel-core-driver/examples/wasm_parity/exclusions.json"]'),
+                files_env={"HIRSEL_COMPUTE_INSTALL": "//:wasm32-compute-install",
+                           "HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"}))
 
 
 def crate_archives(buck, lock, registry, call):
@@ -329,6 +333,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         out.append("\n" + call("hirsel_std_release", name=name, triple=triple, hirsel="//:hirsel-cli-bin-hirsel"))
     host = buck_host_triple(reads)
     compute_kit = compute_kit_gate(out, call, Raw, host)
+    wasm_parity_gates(out, call, Raw)
     out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-dist-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
@@ -440,13 +445,13 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_script_test", name="fleet-archive-maintenance",
                             script="tools/tests/fleet_archive_maintenance.py", host=True,
                             data=Raw(f'glob({helper_patterns!r} + ["tools/tests/fixtures/fleet-archive-maintenance/*.hirsel"], exclude = ["core/core/tests/**", "core/std/tests/**"]) + {archive_test_data!r}'),
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
+                            files_env={"HIRSEL_COMPUTE_INSTALL": "//:wasm32-compute-install",
                                        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-link-grant", script="tools/tests/fleet_link_grant.py", host=True,
                             data=["core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
                                   "tools/tests/store_archive_server.py", "//tools/toolchain-dist:hcfg.py",
                                   "//tools/toolchain-dist:product.hcfg"],
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
+                            files_env={"HIRSEL_COMPUTE_INSTALL": "//:wasm32-compute-install",
                                        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-journal", script="tools/tests/fleet_journal_law.py", host=True,
                             data=["core/tools/operator_fixture.py",

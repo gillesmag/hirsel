@@ -1,15 +1,21 @@
 //! Tree-enumerated pure packages, AWFY benchmarks, and LangArena tasks for wasm32 parity.
-use super::corpora::{CorpusReport, DEFAULT_PROFILE, Exclusions, Filter, LARGE_PROFILE};
+use super::corpora::{CorpusReport, DEFAULT_PROFILE, Exclusions, Filter, profile_for};
 use super::exec::{Outcome, ParityEnv, SourceCall, run_source_batch};
 use hirsel_config_schema::pkg_v1;
-use hirsel_core_driver::CheckRequest;
+use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{CapturedSource, ModuleSource, PackageManifest};
 use hirsel_pkg::{
     package_resolve::Resolution, package_store::PackageStore, package_workspace::Workspace,
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, error::Error, fmt::Write as _, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+};
 
 // ---------------------------------------------------------------------------
 // Corpus 4: Pure authority:[] packages under core/programs/*
@@ -110,119 +116,39 @@ pub fn run_packages(
             report.excluded += 1;
             report
                 .excluded_items
-                .push((pkg_dir_name.clone(), reason.clone()));
+                .push((pkg_dir_name.clone(), reason.to_string()));
             continue;
         }
 
-        let workspace = Workspace::discover(dir)
-            .map_err(|e| format!("{pkg_dir_name}: {e}"))?
-            .ok_or_else(|| format!("{pkg_dir_name}: missing workspace"))?;
-        let selected = workspace.selected()?.clone();
-        let store = PackageStore::new(None)?;
-        let resolution = Resolution::resolve(workspace, store, false)
-            .map_err(|e| format!("{pkg_dir_name}: resolve: {e}"))?;
-        let mut pkg_dir = resolution.package_dir(
-            &selected,
-            true,
-            hirsel_core_driver::installation::installed_packages,
-        )?;
-
-        // Collect all @test functions per module from test sources and append thin scalar wrappers.
-        let mut roots = Vec::new();
-        let mut calls = Vec::new();
-        let mut wrappers_by_module: BTreeMap<Vec<String>, String> = BTreeMap::new();
-        let pkg_id = pkg_dir.package.package.clone();
-        let root_limit = manifest
-            .tests
-            .as_ref()
-            .and_then(|t| t.root_limit)
-            .unwrap_or(64 << 20);
-
-        for src in &mut pkg_dir.package.sources {
-            let is_test = src.captured.as_ref().is_some_and(|c| c.test);
-            if !is_test {
+        // A package that fails to resolve or check is one failing item; the sweep goes on.
+        let temp = tempfile::tempdir()?;
+        let (request, pkg_id, roots, calls, profile) = match prepare_package(
+            &libraries,
+            pkg_dir_name,
+            dir,
+            manifest,
+            exclusions,
+            temp.path(),
+            &mut report.excluded_items,
+        ) {
+            Ok(Some(batch)) => batch,
+            Ok(None) => {
+                report.excluded += 1;
+                report.excluded_items.push((
+                    pkg_dir_name.clone(),
+                    "all @test functions excluded as non-pure".into(),
+                ));
                 continue;
             }
-            let text = String::from_utf8(src.read()?.to_vec())?;
-            let tests = find_test_functions(&text);
-            let stripped = strip_test_annotations(&text);
-            if let Some(cap) = &mut src.captured {
-                cap.bytes = stripped.into_bytes().into();
-                cap.test = false;
-            }
-            for (fn_name, waits) in tests {
-                let key = format!("{pkg_dir_name}:{fn_name}");
-                if waits {
-                    report.excluded_items.push((
-                        key,
-                        "async waits @test function (requires host scheduler/capabilities)".into(),
-                    ));
-                    continue;
+            Err(err) => {
+                report.executed += 1;
+                report.failed += 1;
+                report.failures.push(format!("{pkg_dir_name}: {err}"));
+                if !filter.keep_going {
+                    break;
                 }
-                if let Some(reason) = exclusions.packages.get(&key) {
-                    report.excluded_items.push((key, reason.clone()));
-                    continue;
-                }
-                let wrapper_name = format!("__parity_{fn_name}");
-                let buf = wrappers_by_module.entry(src.modules.clone()).or_default();
-                writeln!(
-                    buf,
-                    "\npub fn {wrapper_name}() -> u64 {{\n    match {fn_name}() {{\n        Ok(()) => 0,\n        Error(_) => 1,\n    }}\n}}"
-                )?;
-                let mod_path = src.modules.join("/");
-                let def = DefPath::from_full(&format!(
-                    "{}@{}/{mod_path}/{wrapper_name}",
-                    pkg_id.name, pkg_id.version
-                ))
-                .unwrap();
-                roots.push(def.clone());
-                calls.push(SourceCall {
-                    label: key,
-                    export: def,
-                    args: vec![],
-                    limit: root_limit,
-                    expected: Some(Outcome::Returned(vec![0])),
-                });
+                continue;
             }
-        }
-
-        if roots.is_empty() {
-            report.excluded += 1;
-            report.excluded_items.push((
-                pkg_dir_name.clone(),
-                "all @test functions excluded as non-pure".into(),
-            ));
-            continue;
-        }
-
-        let temp = tempfile::tempdir()?;
-        for (modules, code) in wrappers_by_module {
-            let fname = format!("__parity_{}.hirsel", modules.join("_"));
-            let path = temp.path().join(&fname);
-            fs::write(&path, &code)?;
-            pkg_dir.package.sources.push(ModuleSource {
-                package_path: None,
-                file: path,
-                modules,
-                signatures: false,
-                foreign: None,
-                captured: Some(CapturedSource {
-                    bytes: code.into_bytes().into(),
-                    name: Some(fname),
-                    on_disk: true,
-                    test: false,
-                }),
-            });
-        }
-
-        let mut request =
-            CheckRequest::from_app(pkg_dir, Some(&libraries), &temp.path().join("store"))?;
-        request.entry = None;
-
-        let profile = if root_limit > (64 << 20) {
-            LARGE_PROFILE
-        } else {
-            DEFAULT_PROFILE
         };
 
         report.executed += 1;
@@ -244,6 +170,130 @@ pub fn run_packages(
         }
     }
     Ok(report)
+}
+
+/// One package's check request and its scalar `@test` wrappers; `None` when every test is
+/// excluded.
+#[allow(clippy::type_complexity)]
+fn prepare_package(
+    libraries: &Path,
+    pkg_dir_name: &str,
+    dir: &Path,
+    manifest: &pkg_v1::Package,
+    exclusions: &Exclusions,
+    temp: &Path,
+    excluded_items: &mut Vec<(String, String)>,
+) -> Result<
+    Option<(
+        CheckRequest,
+        PackageId,
+        Vec<DefPath>,
+        Vec<SourceCall>,
+        ComputeProfile,
+    )>,
+    Box<dyn Error>,
+> {
+    // core/programs is the toolchain workspace: its members are the toolchain packages.
+    let workspace = Workspace::discover(dir)?
+        .ok_or("missing workspace")?
+        .with_library_root(Some(libraries));
+    let selected = workspace.selected()?.clone();
+    let store = PackageStore::new(None)?;
+    let resolution =
+        Resolution::resolve(workspace, store, false).map_err(|e| format!("resolve: {e}"))?;
+    let mut pkg_dir = resolution.package_dir(
+        &selected,
+        true,
+        hirsel_core_driver::installation::installed_packages,
+    )?;
+
+    // Collect all @test functions per module from test sources and append thin scalar wrappers.
+    let mut roots = Vec::new();
+    let mut calls = Vec::new();
+    let mut wrappers_by_module: BTreeMap<Vec<String>, String> = BTreeMap::new();
+    let pkg_id = pkg_dir.package.package.clone();
+    let root_limit = manifest
+        .tests
+        .as_ref()
+        .and_then(|t| t.root_limit)
+        .unwrap_or(64 << 20);
+
+    for src in &mut pkg_dir.package.sources {
+        let is_test = src.captured.as_ref().is_some_and(|c| c.test);
+        if !is_test {
+            continue;
+        }
+        let text = String::from_utf8(src.read()?.to_vec())?;
+        let tests = find_test_functions(&text);
+        let stripped = strip_test_annotations(&text);
+        if let Some(cap) = &mut src.captured {
+            cap.bytes = stripped.into_bytes().into();
+            cap.test = false;
+        }
+        for (fn_name, waits) in tests {
+            let key = format!("{pkg_dir_name}:{fn_name}");
+            if waits {
+                excluded_items.push((
+                    key,
+                    "async waits @test function (requires host scheduler/capabilities)".into(),
+                ));
+                continue;
+            }
+            if let Some(reason) = exclusions.packages.get(&key) {
+                excluded_items.push((key, reason.to_string()));
+                continue;
+            }
+            let wrapper_name = format!("__parity_{fn_name}");
+            let buf = wrappers_by_module.entry(src.modules.clone()).or_default();
+            writeln!(
+                buf,
+                "\npub fn {wrapper_name}() -> u64 {{\n    match {fn_name}() {{\n        Ok(()) => 0,\n        Error(_) => 1,\n    }}\n}}"
+            )?;
+            let mod_path = src.modules.join("/");
+            let def = DefPath::from_full(&format!(
+                "{}@{}/{mod_path}/{wrapper_name}",
+                pkg_id.name, pkg_id.version
+            ))
+            .unwrap();
+            roots.push(def.clone());
+            calls.push(SourceCall {
+                label: key,
+                export: def,
+                args: vec![],
+                limit: root_limit,
+                expected: Some(Outcome::Returned(vec![0])),
+            });
+        }
+    }
+
+    if roots.is_empty() {
+        return Ok(None);
+    }
+
+    for (modules, code) in wrappers_by_module {
+        let fname = format!("__parity_{}.hirsel", modules.join("_"));
+        let path = temp.join(&fname);
+        fs::write(&path, &code)?;
+        pkg_dir.package.sources.push(ModuleSource {
+            package_path: None,
+            file: path,
+            modules,
+            signatures: false,
+            foreign: None,
+            captured: Some(CapturedSource {
+                bytes: code.into_bytes().into(),
+                name: Some(fname),
+                on_disk: true,
+                test: false,
+            }),
+        });
+    }
+
+    let mut request = CheckRequest::from_app(pkg_dir, Some(&libraries), &temp.join("store"))?;
+    request.entry = None;
+
+    let profile = profile_for(root_limit);
+    Ok(Some((request, pkg_id, roots, calls, profile)))
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +360,9 @@ pub fn run_awfy(
         report.enumerated += 1;
         if let Some(reason) = exclusions.awfy.get(name) {
             report.excluded += 1;
-            report.excluded_items.push((name.clone(), reason.clone()));
+            report
+                .excluded_items
+                .push((name.clone(), reason.to_string()));
             continue;
         }
         let (inner, input): (u64, String) = match name.as_str() {
@@ -501,7 +553,7 @@ pub fn run_langarena(
         report.enumerated += 1;
         if let Some(reason) = exclusions.langarena.get(&task.name) {
             report.excluded += 1;
-            report.excluded_items.push((task.name, reason.clone()));
+            report.excluded_items.push((task.name, reason.to_string()));
             continue;
         }
         let module = langarena_module_for(&task.name)?.to_owned();

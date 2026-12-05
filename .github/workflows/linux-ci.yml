@@ -408,6 +408,24 @@ jobs:
         id: edge-prep-run
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.edge-prep.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-qns-prep //:core-edge-latency-prep
+      - name: Select the wasm32 parity gate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: wasm-parity
+        run: |
+          # Without a base every gate runs; otherwise when the compute packages, the wasm32 backend,
+          # its kit or the parity sweep changes. Every shard runs in tier N; front_cases 7/8 (39 programs,
+          # about 2 min on RE) is the fixed shard here because it is green on main.
+          if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
+              core/programs/wasm_laws core/programs/compute crates/hirsel-core-driver/src/compute \
+              tools/native-toolchain/wasm32 tools/native-toolchain/build-compute-kit \
+              crates/hirsel-core-driver/examples/wasm_parity.rs crates/hirsel-core-driver/examples/wasm_parity \
+              tools/buck2/distribution_gates.py | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run the fixed wasm32 parity shard front_cases 7/8 (Eval == x86_64 native == Wasmtime)
+        id: wasm-parity-run
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.wasm-parity.outputs.run == 'true' && !inputs.release_cut) }}
+        run: .buck2/bin/buck2 test -j4 //:core-wasm-parity-front-7
       - name: Apply and recheck driver diagnostic fixes
         id: diagnostic-fixes
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
@@ -487,7 +505,8 @@ jobs:
             "diagnostic-fixes": "${{ steps.diagnostic-fixes.outcome }}", "fleet-sim": "${{ steps.fleet-sim.outcome }}",
             "crash-sim": "${{ steps.crash-sim.outcome }}", "evaluator-probe": "${{ steps.evaluator-probe.outcome }}",
             "sdk-ceiling": "${{ steps.sdk-ceiling.outcome }}", "fmt-full-tree": "${{ steps.fmt-full-tree.outcome }}",
-            "checkbox-wire": "${{ steps.checkbox-wire-run.outcome }}", "vscode": "${{ steps.vscode-run.outcome }}"}
+            "checkbox-wire": "${{ steps.checkbox-wire-run.outcome }}", "vscode": "${{ steps.vscode-run.outcome }}",
+            "wasm-parity": "${{ steps.wasm-parity-run.outcome }}"}
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
 
   deploy-golden-path:

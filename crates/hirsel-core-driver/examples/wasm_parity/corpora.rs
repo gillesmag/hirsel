@@ -5,7 +5,7 @@ use super::exec::{
 };
 use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
 use hirsel_core_eval as eval;
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_ir::{FuncId, Identity, Param, text};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
 use serde::{Deserialize, Serialize};
@@ -17,14 +17,52 @@ use std::{
     process::Command,
 };
 
+/// Why an item is out of the sweep and which area lifts it; both are required.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exclusion {
+    pub reason: String,
+    pub owner: String,
+}
+
+impl std::fmt::Display for Exclusion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (owner {})", self.reason, self.owner)
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Exclusions {
-    pub core_ir: BTreeMap<String, String>,
-    pub front_cases: BTreeMap<String, String>,
-    pub std_laws: BTreeMap<String, String>,
-    pub packages: BTreeMap<String, String>,
-    pub awfy: BTreeMap<String, String>,
-    pub langarena: BTreeMap<String, String>,
+    pub core_ir: BTreeMap<String, Exclusion>,
+    pub front_cases: BTreeMap<String, Exclusion>,
+    pub std_laws: BTreeMap<String, Exclusion>,
+    pub packages: BTreeMap<String, Exclusion>,
+    pub awfy: BTreeMap<String, Exclusion>,
+    pub langarena: BTreeMap<String, Exclusion>,
+}
+
+impl Exclusions {
+    /// Refuse an entry with an empty reason or owner.
+    pub fn check(&self) -> Result<(), String> {
+        for (corpus, entries) in [
+            ("core_ir", &self.core_ir),
+            ("front_cases", &self.front_cases),
+            ("std_laws", &self.std_laws),
+            ("packages", &self.packages),
+            ("awfy", &self.awfy),
+            ("langarena", &self.langarena),
+        ] {
+            for (key, entry) in entries {
+                if entry.reason.trim().is_empty() || entry.owner.trim().is_empty() {
+                    return Err(format!(
+                        "exclusion {corpus}/{key} needs a reason and an owner"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -39,6 +77,7 @@ pub struct CorpusReport {
     pub excluded_items: Vec<(String, String)>,
 }
 
+/// `shard_index` is 1-based, as in `full-tests --shard I/N`.
 pub struct Filter {
     pub substr: Option<String>,
     pub shard_index: usize,
@@ -53,7 +92,7 @@ impl Filter {
                 return false;
             }
         }
-        ordinal % self.shard_total == self.shard_index
+        ordinal % self.shard_total == self.shard_index - 1
     }
 }
 
@@ -63,11 +102,23 @@ pub const DEFAULT_PROFILE: ComputeProfile = ComputeProfile {
     cleanup_bytes: 32 * 1024,
 };
 
-pub const LARGE_PROFILE: ComputeProfile = ComputeProfile {
-    memory_pages: 2048, // 128 MiB
-    stack_bytes: 512 * 1024,
-    cleanup_bytes: 32 * 1024,
-};
+/// Linear memory for a batch whose largest byte budget is `limit`: the budget the evaluator
+/// and native enforce, plus the fixed extents compute admission reserves (machine stack,
+/// value stack, cleanup), and never less than DEFAULT_PROFILE. A wasm32 HostMemory stop
+/// inside that budget is a disagreement, not a sizing artefact.
+pub fn profile_for(limit: u64) -> ComputeProfile {
+    let extents = u64::from(hirsel_core_contained::compile::C_STACK_BYTES)
+        + u64::from(DEFAULT_PROFILE.stack_bytes)
+        + u64::from(DEFAULT_PROFILE.cleanup_bytes);
+    let pages = limit
+        .saturating_add(extents)
+        .div_ceil(65536)
+        .clamp(u64::from(DEFAULT_PROFILE.memory_pages), 65536);
+    ComputeProfile {
+        memory_pages: pages as u32,
+        ..DEFAULT_PROFILE
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Corpus 1: crates/hirsel-core-ir/samples/*.core
@@ -96,7 +147,7 @@ pub fn run_core_ir(
         report.enumerated += 1;
         if let Some(reason) = exclusions.core_ir.get(&name) {
             report.excluded += 1;
-            report.excluded_items.push((name, reason.clone()));
+            report.excluded_items.push((name, reason.to_string()));
             continue;
         }
         let source = fs::read_to_string(path)?;
@@ -142,7 +193,7 @@ pub fn run_core_ir(
             }
             let fn_key = format!("{name}:f{f_idx}");
             if let Some(reason) = exclusions.core_ir.get(&fn_key) {
-                report.excluded_items.push((fn_key, reason.clone()));
+                report.excluded_items.push((fn_key, reason.to_string()));
                 continue;
             }
             let mut scalar_ok = true;
@@ -340,7 +391,7 @@ pub fn run_front_cases(
         report.enumerated += 1;
         if let Some(reason) = exclusions.front_cases.get(&rel) {
             report.excluded += 1;
-            report.excluded_items.push((rel, reason.clone()));
+            report.excluded_items.push((rel, reason.to_string()));
             continue;
         }
         if orig_source.lines().any(|l| l == "// library: runner") {
@@ -351,20 +402,28 @@ pub fn run_front_cases(
             ));
             continue;
         }
-        if orig_source
+        // A case that expects a refusal does not build as a whole program on any engine, and
+        // one with a source fixture is a package the sweep's single-module build does not hold.
+        let shape = if orig_source
             .lines()
             .any(|l| l.starts_with("// expect: refuse "))
         {
+            Some("expects a refusal, so no engine builds the whole case")
+        } else if orig_source.lines().any(|l| l.starts_with("// fixture: ")) {
+            Some("names a `// fixture:` package the single-module build does not hold")
+        } else {
+            None
+        };
+        if let Some(reason) = shape {
             report.excluded += 1;
-            report.excluded_items.push((
-                rel,
-                "refuses on purpose; compute admits only a package with no diagnostics".into(),
-            ));
+            report.excluded_items.push((rel, reason.into()));
             continue;
         }
         let mut names = BTreeSet::new();
         let mut parsed_calls = Vec::new();
         let mut non_scalar = false;
+        let mut waits = 0usize;
+        let mut excluded_lines = 0usize;
         for line in orig_source
             .lines()
             .filter_map(|l| l.strip_prefix("// expect: run "))
@@ -379,6 +438,20 @@ pub fn run_front_cases(
             else {
                 continue;
             };
+            // As for std laws: a `waits` function is not a closed synchronous compute export.
+            if is_waits_fn(orig_source, fn_name.trim()) {
+                waits += 1;
+                continue;
+            }
+            // An excluded run line is keyed `case:function`, so the case's other lines still run.
+            let fn_key = format!("{rel}:{}", fn_name.trim());
+            if let Some(reason) = exclusions.front_cases.get(&fn_key) {
+                report
+                    .excluded_items
+                    .push((format!("{rel}:{}", call_str.trim()), reason.to_string()));
+                excluded_lines += 1;
+                continue;
+            }
             let mut args = Vec::new();
             for a in args_str.split(',').filter(|a| !a.trim().is_empty()) {
                 match parse_scalar_arg_str(a) {
@@ -396,11 +469,17 @@ pub fn run_front_cases(
             parsed_calls.push((call_str.trim().to_owned(), fn_name.trim().to_owned(), args));
         }
         if non_scalar || names.is_empty() {
+            let reason = if non_scalar || waits + excluded_lines == 0 {
+                "takes host capability or non-scalar argument in expect: run".into()
+            } else if excluded_lines == 0 {
+                format!("all {waits} run line(s) call a `waits` function")
+            } else {
+                format!(
+                    "every run line is excluded ({excluded_lines}) or calls a `waits` function ({waits})"
+                )
+            };
             report.excluded += 1;
-            report.excluded_items.push((
-                rel,
-                "takes host capability or non-scalar argument in expect: run".into(),
-            ));
+            report.excluded_items.push((rel, reason));
             continue;
         }
 
@@ -456,10 +535,6 @@ pub fn run_front_cases(
             entry: None,
             manifest: None,
         };
-        let roots: Vec<DefPath> = names
-            .iter()
-            .map(|n| DefPath::from_full(&format!("app@1/main/{n}")).unwrap())
-            .collect();
         let calls: Vec<SourceCall> = parsed_calls
             .into_iter()
             .map(|(call_str, fn_name, args)| SourceCall {
@@ -472,18 +547,12 @@ pub fn run_front_cases(
             .collect();
 
         report.executed += 1;
-        match run_source_batch(env, request, &app_pkg_id, &roots, &calls, DEFAULT_PROFILE) {
-            Ok(fails) if fails.is_empty() => report.passed += 1,
-            Ok(fails) => {
-                report.failed += 1;
-                for f in fails {
-                    report.failures.push(format!("{}: {}", f.label, f.detail));
-                }
-            }
-            Err(err) => {
-                report.failed += 1;
-                report.failures.push(format!("{rel}: {err}"));
-            }
+        let fails = run_isolating(env, &request, &app_pkg_id, &calls);
+        if fails.is_empty() {
+            report.passed += 1;
+        } else {
+            report.failed += 1;
+            report.failures.extend(fails);
         }
         if !filter.keep_going && report.failed > 0 {
             break;
@@ -537,7 +606,7 @@ pub fn run_std_laws(
         report.enumerated += 1;
         if let Some(reason) = exclusions.std_laws.get(&stem) {
             report.excluded += 1;
-            report.excluded_items.push((stem, reason.clone()));
+            report.excluded_items.push((stem, reason.to_string()));
             continue;
         }
         let mut source = fs::read_to_string(path)?;
@@ -608,7 +677,7 @@ pub fn run_std_laws(
                 if is_pure {
                     let fn_key = format!("{stem}:{fn_name}");
                     if let Some(reason) = exclusions.std_laws.get(&fn_key) {
-                        report.excluded_items.push((fn_key, reason.clone()));
+                        report.excluded_items.push((fn_key, reason.to_string()));
                     } else {
                         pure_cases.push((
                             fn_name.to_owned(),
@@ -681,18 +750,19 @@ pub fn run_std_laws(
             existing.signatures = false;
             target_mod
         } else {
-            let module = format!("wasm_parity_{stem}");
-            let file = temp.path().join(format!("{module}.hirsel"));
+            // The law's own module, `std.tests.<stem>`, as the std law runner checks it: some
+            // laws read their definitions' paths (codec schema paths and fingerprints).
+            let file = temp.path().join(format!("{stem}.hirsel"));
             fs::write(&file, source)?;
             std_pkg.sources.push(ModuleSource {
                 package_path: None,
                 file,
-                modules: vec![module.clone()],
+                modules: vec!["tests".into(), stem.clone()],
                 signatures: false,
                 foreign: None,
                 captured: None,
             });
-            module
+            format!("tests/{stem}")
         };
 
         let all_calls: Vec<SourceCall> = pure_cases
@@ -712,33 +782,12 @@ pub fn run_std_laws(
         let mut file_failed = false;
         report.executed += 1;
         for chunk in all_calls.chunks(MAX_BATCH_ROOTS) {
-            let chunk_roots: Vec<DefPath> = chunk
-                .iter()
-                .map(|c| c.export.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            match run_source_batch(
-                env,
-                request.clone(),
-                &std_pkg_id,
-                &chunk_roots,
-                chunk,
-                DEFAULT_PROFILE,
-            ) {
-                Ok(fails) if fails.is_empty() => {}
-                Ok(fails) => {
-                    file_failed = true;
-                    for f in fails {
-                        report.failures.push(format!("{}: {}", f.label, f.detail));
-                    }
-                }
-                Err(err) => {
-                    file_failed = true;
-                    report.failures.push(format!("std.{stem}: {err}"));
-                    if !filter.keep_going {
-                        break;
-                    }
+            let fails = run_isolating(env, &request, &std_pkg_id, chunk);
+            if !fails.is_empty() {
+                file_failed = true;
+                report.failures.extend(fails);
+                if !filter.keep_going {
+                    break;
                 }
             }
         }
@@ -752,4 +801,53 @@ pub fn run_std_laws(
         }
     }
     Ok(report)
+}
+
+/// Each failing comparison of a batch of laws. A batch that does not build is split into
+/// its exports, so one export wasm32 refuses does not hide the other laws' comparisons.
+fn run_isolating(
+    env: &ParityEnv,
+    request: &CheckRequest,
+    package: &PackageId,
+    calls: &[SourceCall],
+) -> Vec<String> {
+    let roots: Vec<DefPath> = calls
+        .iter()
+        .map(|c| c.export.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let limit = calls.iter().map(|c| c.limit).max().unwrap_or(0);
+    match run_source_batch(
+        env,
+        request.clone(),
+        package,
+        &roots,
+        calls,
+        profile_for(limit),
+    ) {
+        Ok(fails) => fails
+            .into_iter()
+            .map(|f| format!("{}: {}", f.label, f.detail))
+            .collect(),
+        Err(err) if roots.len() == 1 => vec![format!("{}: {err}", calls[0].label)],
+        Err(err) => {
+            eprintln!(
+                "{}: a batch of {} exports did not build ({err}); building each alone",
+                calls[0].label,
+                roots.len()
+            );
+            roots
+                .iter()
+                .flat_map(|root| {
+                    let alone: Vec<SourceCall> = calls
+                        .iter()
+                        .filter(|c| &c.export == root)
+                        .cloned()
+                        .collect();
+                    run_isolating(env, request, package, &alone)
+                })
+                .collect()
+        }
+    }
 }

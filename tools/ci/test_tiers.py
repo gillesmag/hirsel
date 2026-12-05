@@ -161,6 +161,13 @@ class TierMPlan(unittest.TestCase):
         selected, _ = tiers.select(self.FIXED, affected, "c0ffee" * 7)
         self.assertEqual(set(selected), affected | self.FIXED)
 
+    def test_the_wasm_parity_shards_are_never_planned(self):
+        # The fixed smoke leaf shares the nightly-only prefix and still runs.
+        fixed = self.FIXED | {"//:core-wasm-parity-smoke"}
+        affected = {"//:a1", "//:core-wasm-parity-std-3", "//:core-wasm-parity-front-1"}
+        selected, _ = tiers.select(fixed, affected, "c0ffee" * 7)
+        self.assertEqual(selected, ["//:a1", "//:core-wasm-parity-smoke", "//:f1", "//:f2"])
+
     def test_an_unplannable_affected_set_never_runs_the_universe(self):
         self.assertEqual(tiers.select(self.FIXED, None, "")[0], ["//:f1", "//:f2"])
 

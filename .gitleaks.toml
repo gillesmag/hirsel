@@ -39,3 +39,10 @@ condition = "AND"
 paths = ['^crates/hirsel-pkg/src/public_registry\.json$']
 regexTarget = "secret"
 regexes = ['^rwdIgW0t0iNMEmbGMP1ITHVmJQVikWfmpSF89kgMimA=$']
+
+[[allowlists]]
+description = "std law name core/std/tests/secret_kdf.hirsel kd5_argon2_charges, keyed stem:fn in the wasm32 parity exclusions, not a credential"
+condition = "AND"
+paths = ['^crates/hirsel-core-driver/examples/wasm_parity/exclusions\.json$']
+regexTarget = "secret"
+regexes = ['^kd5_argon2_charges$']

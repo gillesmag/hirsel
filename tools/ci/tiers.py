@@ -78,7 +78,7 @@ FIXED = (
     "//:store-restore-directory", "//:store-archive-recovery", "//:store-host-recovery",
     "//:core-sdk-recovery", "//:hirsel-cli-unittest", "//:hirsel-pkg-unittest",
     "//:hirsel-core-net-unittest", "//:test-wasm32-compute-dx",
-    "//:hirsel-core-program-tests-test-wasm_differential", "//:test-wasm-parity-smoke",
+    "//:hirsel-core-program-tests-test-wasm_differential", "//:core-wasm-parity-smoke",
 )
 DESCRIPTION = 140
 # More affected leaves than this beyond the fixed set make tier M run the fixed set only (B1 measured
@@ -88,6 +88,10 @@ DEFERRED = "the rest is ci/nightly's"
 # Affected leaves tier M still runs past CAP: a change to the evaluator, IR, layout or either backend
 # affects far more than CAP leaves, and the differential is the cheap check that all three agree.
 PAST_CAP = ("//:hirsel-core-program-tests-test-native_differential",)
+# Affected leaves tier M never plans: the wasm32 parity sweep's shards (29 of them follow any core/std
+# or compute driver change). Tier N runs them all; tier M runs the fixed smoke leaf, plus front_cases
+# 7/8 from linux-ci.yml's wasm-parity path gate.
+NIGHTLY_ONLY = ("//:core-wasm-parity-",)
 
 
 def run(*command):
@@ -202,7 +206,7 @@ def select(fixed, extra, base):
     """(sorted leaves, source) for tier M: the fixed set, plus the affected set when it is small."""
     if extra is None:
         return sorted(fixed), f"fixed set only: tools/affected failed; {DEFERRED}"
-    added = extra - fixed
+    added = {label for label in extra - fixed if not label.startswith(NIGHTLY_ONLY)}
     if len(added) > CAP:
         kept = added & set(PAST_CAP)
         return sorted(fixed | kept), f"fixed set{' and ' + ', '.join(sorted(kept)) if kept else ''} only: " \

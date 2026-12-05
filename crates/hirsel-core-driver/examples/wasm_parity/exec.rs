@@ -582,6 +582,7 @@ pub fn run_wasm_module(
     Ok(out)
 }
 
+#[derive(Clone)]
 pub struct SourceCall {
     pub label: String,
     pub export: DefPath,

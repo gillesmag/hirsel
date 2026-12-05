@@ -20,12 +20,12 @@ fn absolute_input(path: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut checkout: Option<PathBuf> = None;
-    let mut kit_path: Option<PathBuf> = None;
+    let mut install_path: Option<PathBuf> = None;
     let mut runtime_path: Option<PathBuf> = None;
     let mut cc_path: Option<PathBuf> = None;
     let mut corpus = String::from("all");
     let mut filter_sub: Option<String> = None;
-    let mut shard_index = 0usize;
+    let mut shard_index = 1usize;
     let mut shard_total = 1usize;
     let mut keep_going = false;
     let mut emit: Option<PathBuf> = None;
@@ -35,7 +35,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--checkout" => checkout = Some(PathBuf::from(args.next().ok_or("--checkout value")?)),
-            "--kit" => kit_path = Some(PathBuf::from(args.next().ok_or("--kit value")?)),
+            "--install" => {
+                install_path = Some(PathBuf::from(args.next().ok_or("--install value")?))
+            }
             "--runtime" => {
                 runtime_path = Some(PathBuf::from(args.next().ok_or("--runtime value")?))
             }
@@ -43,11 +45,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--corpus" => corpus = args.next().ok_or("--corpus value")?,
             "--filter" => filter_sub = Some(args.next().ok_or("--filter value")?),
             "--shard" => {
-                let s = args.next().ok_or("--shard K/N")?;
-                let (i, n) = s.split_once('/').ok_or("--shard expects K/N")?;
+                let s = args.next().ok_or("--shard I/N")?;
+                let (i, n) = s.split_once('/').ok_or("--shard expects I/N")?;
                 shard_index = i.parse()?;
                 shard_total = n.parse()?;
-                if shard_total == 0 || shard_index >= shard_total {
+                if shard_index == 0 || shard_index > shard_total {
                     return Err(format!("invalid shard {s}").into());
                 }
             }
@@ -65,9 +67,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             .or_else(|| std::env::var_os("HIRSEL_PARITY_CHECKOUT").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from(".")),
     )?;
-    let kit_dir = kit_path
-        .or_else(|| std::env::var_os("HIRSEL_COMPUTE_KIT").map(PathBuf::from))
-        .ok_or("missing --kit or HIRSEL_COMPUTE_KIT")?;
+    // An installation (//:wasm32-compute-install): the kit at `compute/` links with its
+    // `bin/ld.lld`.
+    let kit_dir = absolute_input(
+        install_path
+            .or_else(|| std::env::var_os("HIRSEL_COMPUTE_INSTALL").map(PathBuf::from))
+            .ok_or("missing --install or HIRSEL_COMPUTE_INSTALL")?,
+    )?
+    .join("compute");
     let runtime_archive = absolute_input(
         runtime_path
             .or_else(|| std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").map(PathBuf::from))
@@ -81,7 +88,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         checkout.join("crates/hirsel-core-driver/examples/wasm_parity/exclusions.json");
     let exclusions = fs::read_to_string(&exclusions_path)
         .map_err(|error| format!("{}: {error}", exclusions_path.display()))?;
-    let exclusions: Exclusions = serde_json::from_str(&exclusions)?;
+    let exclusions: Exclusions = serde_json::from_str(&exclusions)
+        .map_err(|error| format!("{}: {error}", exclusions_path.display()))?;
+    exclusions.check()?;
 
     let env = ParityEnv {
         checkout,
