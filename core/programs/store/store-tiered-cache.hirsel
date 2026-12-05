@@ -67,7 +67,10 @@ pub type TieredCache: send {
     warm_bumps: u64,
     // Set when this open could not tell whether a hint exists: it then
     // gives no body, so it never replaces a hint it has not read.
-    warm_mute: bool
+    warm_mute: bool,
+    // Cold faults: lookups that found no frame here, so the caller loads it
+    // from its pack (§13.8 "Cold faults").
+    loads: u64
 }
 
 pub const WARM_KEY: String = "warm"
@@ -308,6 +311,7 @@ pub fn new_tiered_cache(shared: u64) -> TieredCache {
         warm_era: 0,
         warm_bumps: 0,
         warm_mute: false,
+        loads: 0,
     )
 }
 
@@ -346,7 +350,10 @@ pub fn tiered_cache_lookup(
             Ok(Some(take retained))
         },
         Some(Error(take problem)) => Error(take problem),
-        None => Ok(None),
+        None => {
+            pager_cache.loads += 1
+            Ok(None)
+        },
     }
 }
 

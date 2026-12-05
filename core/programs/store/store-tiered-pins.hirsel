@@ -25,7 +25,9 @@ pub type TieredPins: send {
     partition: u64,
     // Deliveries installed since the pins were last emptied: the call's
     // demands so far, which set its next attempt's sibling window.
-    demands: u64
+    demands: u64,
+    // The frames those deliveries loaded from packs (§13.8 "Cold faults").
+    faults: u64
 }
 
 // The sibling window of a forward or backward scan's first demand (§13.3).
@@ -48,6 +50,7 @@ pub fn empty_tiered_pins(root: TieredPinRoot, partition: u64) -> TieredPins {
         retained: 0,
         partition: partition,
         demands: 0,
+        faults: 0,
     )
 }
 

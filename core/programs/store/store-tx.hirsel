@@ -8,6 +8,9 @@ pub opaque scoped type Tx {
     clock: Option[u64],
     // The call's telemetry sink, for `tx_scope`.
     sink: Option[Telemetry],
+    // A `look`'s Cold faults so far, for `tiered_faults`; None in a writer
+    // call.
+    faults: Option[u64],
 }
 
 /// Attach the caller's encoded result allowance to a transaction before invoking its body.
@@ -32,6 +35,13 @@ pub fn bind_sent_by(mut tx: Tx, session: CallId) {
 
 pub fn bound_sent_by(tx: Tx) -> Option[CallId] {
     tx.sent_by
+}
+
+/// The Tiered frames this `look` has loaded from packs so far: its demands'
+/// cache misses, over every attempt (§13.8 "Cold faults"). On the attempt
+/// that decides the look it is the look's total. None in a writer call.
+pub fn tiered_faults(tx: Tx) -> Option[u64] noalloc {
+    tx.faults
 }
 
 pub opaque scoped type WriteIndexes {
@@ -99,6 +109,7 @@ pub fn apply_body[R](
         sent_by: None,
         clock: Some(draft.info.at),
         sink: draft.sink,
+        faults: None,
     )
     let result = body(mut tx)
     let Tx(inner: take completed, ..) = take tx
@@ -227,6 +238,7 @@ pub fn rollback_writes_on_error[R, E](
             sent_by: tx.sent_by,
             clock: tx.clock,
             sink: tx.sink,
+            faults: tx.faults,
         )
         let result = body(mut draft)
         let Tx(inner: take ready, ..) = take draft
@@ -251,6 +263,7 @@ pub fn rollback_writes_on_overrun[R, E](
             sent_by: tx.sent_by,
             clock: tx.clock,
             sink: tx.sink,
+            faults: tx.faults,
         )
         match (
             bound steps steps {
@@ -394,6 +407,7 @@ pub fn attempt_output[K, O, R, E](
             sent_by: tx.sent_by,
             clock: tx.clock,
             sink: tx.sink,
+            faults: tx.faults,
         ),
         take key,
         take initial,
@@ -428,6 +442,7 @@ pub fn timed_child_output[K, O, R, E](
             sent_by: draft.rows.sent_by,
             clock: draft.rows.clock,
             sink: draft.rows.sink,
+            faults: draft.rows.faults,
         )
         bound steps steps {
             run_output_draft(take child, take key, take initial, body)

@@ -1139,6 +1139,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             (
+                "store@1/store/test_tiered_faults_count_the_cold_path",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
                 "store@1/store/test_fetch_many_cold_keys_rerun_once",
                 TestRun(root_limit: Some(536870912)),
             ),

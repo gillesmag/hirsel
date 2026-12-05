@@ -275,7 +275,7 @@ fn cold_look[E: inert, R](
         } else {
             Some(pager.tiered_attempt(partition, 0))
         }
-        let looked = look_attempt(s, Some(100000000), env, body, attempt, pins.frames)
+        let looked = look_attempt(s, Some(100000000), env, body, attempt, pins.frames, pins.faults)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             fail("cold look: the snapshot is Tiered")
         }

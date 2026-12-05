@@ -398,6 +398,7 @@ pub fn tiered_pager_point(
     owner: types.StoreKey,
     demand: pager.TieredPointDemand,
 ) -> Result[pager.TieredPointDelivery, types.Failure] waits {
+    let loaded = private_cache.loads
     let width = 1 + list.len(demand.paths)
     let mut found: List[List[Arc[format.TieredFrame]]] = list.new()
     let mut failed: List[Option[(format.TieredTarget, types.Failure)]] = list.new()
@@ -676,6 +677,7 @@ pub fn tiered_pager_point(
         held: held,
         failure: take failure,
         grant: clone(demand.grant),
+        faults: private_cache.loads - loaded,
     ))
 }
 

@@ -70,7 +70,7 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
         8,
     )
     let no_frames: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let _ = look_attempt(s, Some(PROJECTOR_LAW_STEPS), 0u64, admission_quick, attempt, no_frames)
+    let _ = look_attempt(s, Some(PROJECTOR_LAW_STEPS), 0u64, admission_quick, attempt, no_frames, 0)
     let Some(state) = pager.call_attempt_finish(take attempt) else {
         fail("admission: a bounded call over a Tiered image takes an attempt record")
     }

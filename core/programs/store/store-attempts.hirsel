@@ -450,7 +450,7 @@ pub fn look_scoped[R](
         } else {
             None
         }
-        let looked = look_attempt_scoped(s, steps, body, attempt, pins.frames)
+        let looked = look_attempt_scoped(s, steps, body, attempt, pins.frames, pins.faults)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             return Ok(take looked)
         }
@@ -544,6 +544,7 @@ fn look_attempt[E: inert, R](
     body: fn(Tx, E) -> R,
     attempt: Option[core.Cell[pager.TieredTouchSet]],
     pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    faults: u64,
 ) -> Looked[R] {
     look_attempt_scoped(
         s,
@@ -553,6 +554,7 @@ fn look_attempt[E: inert, R](
         },
         attempt,
         pins,
+        faults,
     )
 }
 
@@ -562,6 +564,7 @@ fn look_attempt_scoped[R](
     body: scoped[view] fn(Tx) -> R,
     attempt: Option[core.Cell[pager.TieredTouchSet]],
     pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    faults: u64,
 ) -> Looked[R] {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
@@ -599,6 +602,7 @@ fn look_attempt_scoped[R](
                     sent_by: None,
                     clock: s.clock,
                     sink: None,
+                    faults: Some(faults),
                 )
                 body(tx)
             }

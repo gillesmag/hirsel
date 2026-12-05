@@ -113,6 +113,7 @@ pub fn tiered_install_delivery(
         frames: take frames,
         held: held,
         failure: take failure,
+        faults: faults,
         ..,
     ) = take delivered
     let mut kept: Map[u64, ()] = map.new()
@@ -145,6 +146,7 @@ pub fn tiered_install_delivery(
         pending = Some(take refused)
     }
     pins.demands += 1
+    pins.faults += faults
     Ok(fit)
 }
 

@@ -585,6 +585,7 @@ pub fn clock_key(at_ms: u64) -> Bytes      // FF FF FF FF ++ BE64(at_ms)
 pub fn clock_key_time(key: Bytes) -> Option[u64]
 pub type Plan { n_e: u64, s_e: u64, reply_max: u64, trace: Option[std.telemetry.Scope] }   // AN1: the body's byte and step allowances, and the longest reply; trace: the call's scope (Telemetry)
 pub fn tx_scope(tx: Tx) -> Option[std.telemetry.Scope] noalloc   // the scope of the attempt the body runs in; None for an untraced plan
+pub fn tiered_faults(tx: Tx) -> Option[u64] noalloc   // §13.8 "Cold faults": a look's Tiered frames loaded from packs so far; None in a writer call
 pub type Stop = Raised(u32) | OutOfSteps(u64) | OutOfBytes(Capacity) | Conflict(String)
     | ReplyMax(Capacity)   // the reply passed plan.reply_max: requested is its length, available is reply_max; OutOfBytes is the body's own bytes
 pub type Receipt { ticket: Ticket, reply: Bytes }   // AM3: the first delivery, no read-back; AN1
@@ -5237,6 +5238,7 @@ A failure is `Corrupt` for that read. It is never a value, and nothing is delete
     - No term of §1.1 or of this section changes. The plan's C + K + D + P stay reserved as open reserved them. `probe_budget` and `free_budget` do not bound the load, so its quanta grow in number with the collection's Cold bytes.
     - On a memory store there is no Cold slot, so nothing is loaded or pinned.
   - On a memory store, `set_residency` returns `Tiered(Memory)` before looking up the collection.
+- **Cold faults.** A **Cold fault** is one Tiered frame, PAGE or BLOB, that a demand's batch did not find in the pager's RAM cache, so the pager loaded it from its pack (NVMe or a GET). A direct capture with no pager starts each demand with an empty cache. The pager counts it at its cache lookup, the one point where a Tiered read becomes a load, and a delivery carries the count of its batch. A `look` sums its deliveries over its attempts, and `tiered_faults(tx)` returns that sum. On the attempt that decides the look it is the look's total, because that attempt latches no miss. A frame the pin map or the cache already held is no fault, and a warm-up step, a hint or a cut's load is never charged to a look. The count depends on the cache, so it is a diagnostic, the one exception to L62: a body that returns it returns a value a warm cache changes. A writer call's Tx has `None`, so no committed value, reply or re-execution can read it.
 
 ### 13.10 Backend and residency refusals
 

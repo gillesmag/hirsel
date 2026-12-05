@@ -80,7 +80,9 @@ pub type TieredPointDelivery: send {
     // these. 0 for a lone path's frames with nothing after them.
     held: u64,
     failure: Option[(format.TieredTarget, types.Failure)],
-    grant: Option[Arc[TieredReaderGrant]]
+    grant: Option[Arc[TieredReaderGrant]],
+    // The frames this demand loaded from packs, not found in the cache.
+    faults: u64
 }
 
 // PagerKick only wakes a pager blocked on its inbox so that it looks at the
