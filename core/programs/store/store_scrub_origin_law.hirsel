@@ -109,7 +109,8 @@ fn disk_test_scrub_restart_origins(
 
 // TEND-7 carries a name a scrub covers, so a tour begun after a tended cut
 // planned its removals, before the install, still reads every name it leased
-// to the end with no fault.
+// to the end with no fault. Once the tour ends, the next cut unlinks every
+// leased name its generation does not list.
 fn scrub_begun_mid_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
@@ -148,6 +149,30 @@ fn scrub_begun_mid_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     if list.len(faults) != 0 {
         return Error(MigrationFault)
     }
+    let leased: List[u64] = clone(tour.lease.packs)
     drop(take tour)
+    scrub_fill(mut db, t, 1, 2)?
+    let _ = checkpoint(mut db)?
+    let mut gone = 0u64
+    for seq in leased {
+        let present = failure_result_from_rep(journal.disk_exists(
+            path,
+            failure_result_from_rep(manifest.paged_pack_path(seq))?,
+        ))?
+        let listed = option
+            .is_some(manifest.disk_index_get(
+            manifest.pack_locations(disk_state(db).packs).packs,
+            seq,
+        ))
+        if present != listed {
+            return Error(MigrationFault)
+        }
+        if !present {
+            gone += 1
+        }
+    }
+    if gone == 0 {
+        return Error(MigrationFault)
+    }
     close(take db)
 }

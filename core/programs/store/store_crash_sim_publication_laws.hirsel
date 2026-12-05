@@ -369,6 +369,7 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
 // before the publishing page, with commits landing between the request and
 // the install.
 const O5_PROJECTOR_POINTS: u64 = 5
+
 // Seeded crashes each point may try for one that leaves its work open.
 const O5_PROJECTOR_CRASHES: u64 = 8
 

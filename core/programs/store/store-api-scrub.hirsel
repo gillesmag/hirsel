@@ -44,20 +44,17 @@ pub type ScrubReport: send {
     faults: List[Fault]
 }
 
-pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error] waits {
+pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error] {
     begin_scrub_with_mode(mut db, Device)
 }
 
-pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error] waits {
+pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error] {
+    // A tour reads the installed packs. A cut in flight or a queued removal
+    // of a name it leases holds that name (STORE-SPEC TEND-7).
     healthy(db)?
     if !is_disk(db) {
         return Error(NotFound)
     }
-    // A cut past Retire has planned the removal of the names this tour would
-    // lease, and the Remove quantum does not yet re-check live leases (STORE-SPEC
-    // TEND-7, the scrub lease row), so the tour waits for that cut and its
-    // removals, as an export does.
-    settle_maintenance(mut db)?
     let next_stamp = failure_result_from_rep(catalog
         .stamp_after(pages.holder_next_node(db.holders)))?
     let (

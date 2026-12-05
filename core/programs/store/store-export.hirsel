@@ -219,7 +219,10 @@ fn begin_copy(
     take attempt: Bytes,
     activation: Option[u64],
 ) -> Result[ExportCopy, DeployError] waits {
-    deploy_result(settle_maintenance(mut db))?
+    // The lease names the installed generation's packs beside the MANIFEST
+    // read from disk, so the cut in flight installs first. A queued removal
+    // of a leased name holds it (STORE-SPEC TEND-7).
+    deploy_result(finish_tended_cut(mut db))?
     deploy_result(healthy(db))?
     if !is_disk(db) || list.len(attempt) != 16 {
         return Error(ExportMismatch)

@@ -49,6 +49,9 @@ type TendState {
     flight: Option[CutFlight],
     removals: List[RemovalName],
     removed: u64,
+    // Names a live lease covered at their Remove quantum (TEND-7). The next
+    // install queues them again: the carried set of AP16 step 6.
+    held: List[RemovalName],
     // 0 the cut, 1 removal, 2 projector work: the class the last call served.
     served: u8,
     next_projector: u64,
@@ -70,6 +73,7 @@ fn tend_state() -> TendState {
         flight: None,
         removals: list.new(),
         removed: 0,
+        held: list.new(),
         served: 2,
         next_projector: 0,
         quiet: map.new(),
@@ -881,21 +885,66 @@ fn queue_removals(mut db: Db, take plan: journal.DiskRemovals, receipts: List[u6
     for generation in receipts {
         list.push(mut db.tend.removals, RemoveReceipt(generation: generation))
     }
+    list.append(mut db.tend.removals, replace(mut db.tend.held, list.new()))
+}
+
+// TEND-7: a name an export lease, scrub tour or Tiered read inventory that is
+// live at the Remove quantum covers. A lease taken after the cut's Retire
+// still reads the generation that plan delisted. An archive hold is not
+// checked here: only a cut takes or moves one, over its installed
+// generation, and a queued name is outside that generation and below its
+// `first_live`.
+fn removal_leased(db: Db, name: RemovalName) -> bool {
+    let state = disk_state(db)
+    let lease = transfer.active_lease(state.transfer)
+    let scrubs = manifest.pack_scrubs(state.packs)
+    match name {
+        RemovePack(seq) => {
+            let reads = pager.disk_compaction(state.tiered).held
+            manifest.pack_leased(lease, seq)
+                || manifest.scrub_leased(scrubs, seq)
+                || manifest.tiered_leased(reads, seq)
+        },
+        RemoveSegment(seq) => {
+            if let Some(held) = lease {
+                if seq >= held.first {
+                    return true
+                }
+            }
+            for tour in scrubs {
+                if let Some((from, through)) = tour.segments {
+                    if seq >= from && seq <= through {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        RemoveReceipt(..) => false,
+    }
 }
 
 fn removals_owed(db: Db) -> u64 {
     list.len(db.tend.removals) - db.tend.removed
 }
 
-// TEND-7: one Remove quantum unlinks at most `rows` names of published
-// removal plans, and always at least one.
+// TEND-7: one Remove quantum takes at most `rows` names of published
+// removal plans, and always at least one. It unlinks each name no live lease
+// covers and holds the others for the next install.
 fn remove_quantum(mut db: Db, rows: u64) -> Result[u64, Error] waits {
     let d = log_directory(db)?
     let mut name = string.new()
     let mut done = 0u64
     // Bounded by `rows` and by the names queued.
     while db.tend.removed < list.len(db.tend.removals) && (done == 0 || done < rows) forever {
-        let removed = match db.tend.removals[db.tend.removed] {
+        let owed = db.tend.removals[db.tend.removed]
+        if removal_leased(db, owed) {
+            list.push(mut db.tend.held, owed)
+            db.tend.removed += 1
+            done += 1
+            continue
+        }
+        let removed = match owed {
             RemovePack(seq) => manifest.remove_numbered(d, "p-", seq, false, mut name),
             RemoveSegment(seq) => manifest.remove_numbered(d, "j-", seq, true, mut name),
             RemoveReceipt(generation) => {
@@ -1091,20 +1140,6 @@ fn requested_pin(mut db: Db) -> HolderDelta {
 fn finish_tended_cut(mut db: Db) -> Result[(), Error] waits {
     let mut none: Option[Map[u64, page_layout.PagePtr]] = None
     let _ = finish_cut_flight(mut db, seal_page_manifest_file, mut none)?
-    Ok(())
-}
-
-// Before an export lease or a scrub begins, the cut in flight installs and
-// every published name is unlinked, so no removal plan predates a lease.
-fn settle_maintenance(mut db: Db) -> Result[(), Error] waits {
-    if !is_disk(db) {
-        return Ok(())
-    }
-    finish_tended_cut(mut db)?
-    // Bounded by the queued names; each quantum unlinks one or more.
-    while removals_owed(db) != 0 forever {
-        let _ = remove_quantum(mut db, db.limits.frame)?
-    }
     Ok(())
 }
 
