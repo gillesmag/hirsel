@@ -312,7 +312,7 @@ impl Own<'_> {
                         } else {
                             self.drop(now, q, strong, seen);
                         }
-                        self.drop_shadows(m, now, q, bound, &own, seen);
+                        self.drop_shadows(now, q, bound, &own, seen);
                     }
                 }
             }

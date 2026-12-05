@@ -45,13 +45,6 @@ theorem dropShadow_sub (P : Prog) (s : AState) (q t : Pl) (own : List Pl) :
   · exact Bits.or_mono _ _ b
   · exact ⟨id, id⟩
 
-theorem dropBoundShadow_sub (P : Prog) (s : AState) (q t : Pl) :
-    Sub P s (dropBoundShadow P s q t) := by
-  unfold dropBoundShadow
-  split
-  · exact dropPlace_sub ..
-  · exact Sub.refl ..
-
 /-- The current binding of the join overlaps the place being dropped. -/
 def BoundTo (P : Prog) (σ : Store) (t q : Pl) : Prop :=
   ∃ v y, P.paramOf t = some v ∧ σ.bind v = some y ∧ overlap (y.app t.path) q = true
@@ -80,12 +73,18 @@ def isBound (P : Prog) (own : List Pl) (routed : Bool) (r : Pl) : Bool :=
     | .bind q t _ _ => q == r && own.contains t
     | .pair .. => false
 
+/-- The marked join places a drop of `r` marks: those with no finer marked place over
+`r`. -/
+def keptMarks (P : Prog) (own : List Pl) (bound : Bool) (s : AState) (r : Pl) : List Pl :=
+  (shadowMarks P own bound s r).filter fun t => !(shadowMarks P own bound s r).any (P.finer r t)
+
 theorem dropName_eq (P : Prog) (own : List Pl) (routed strong : Bool) (s : AState) {r : Pl}
     (h : r.cut = false) (ht : r ∈ P.tracked) :
     dropName P own routed strong s r =
-      ((P.shadow r).filter fun t => !own.any fun o => overlap o t).foldl
+      (keptMarks P own (isBound P own routed r)
+          (if isBound P own routed r then dropBound P s r own else dropPlace P s r strong) r).foldl
         (fun s t =>
-          if isBound P own routed r then dropShadow P s r t own else dropBoundShadow P s r t)
+          if isBound P own routed r then dropShadow P s r t own else dropPlace P s t false)
         (if isBound P own routed r then dropBound P s r own else dropPlace P s r strong) := by
   have hc : (!r.cut && P.tracked.contains r) = true := by
     simp [h, ht]
@@ -104,7 +103,7 @@ theorem dropName_sub (P : Prog) (own : List Pl) (routed strong : Bool) (s : ASta
       · exact dropPlace_sub ..
     · split
       · exact dropShadow_sub ..
-      · exact dropBoundShadow_sub ..
+      · exact dropPlace_sub ..
   · unfold dropName
     rw [ifNeg hc]
     exact Sub.refl P s
@@ -225,20 +224,116 @@ structure Dropped (P : Prog) (σ : Store) (own : List Pl) (y : Pl) (s : AState) 
   hung : ∀ d, Hangs P σ.loan (P.lent y) d →
     DCur P σ s d ∧ ∀ t, t ∈ P.shadow d → DCur P σ s t
   shadow : ∀ t, t ∈ P.shadow y → BoundTo P σ t y →
-    DCur P σ s t ∨ ∃ o, o ∈ own ∧ overlap o t = true ∧ DCur P σ s o
+    DCur P σ s t ∨ (∃ o, o ∈ own ∧ overlap o t = true ∧ DCur P σ s o) ∨
+      ∃ u, u ∈ P.tracked ∧ P.finer y t u = true ∧ DCur P σ s u
 
 theorem Dropped.mono {P : Prog} {σ : Store} {own : List Pl} {y : Pl} {s s' : AState}
     (hs : Sub P s s') (h : Dropped P σ own y s) : Dropped P σ own y s' where
   self := h.self.mono hs
   hung := fun d hd => ⟨(h.hung d hd).1.mono hs, fun t ht => ((h.hung d hd).2 t ht).mono hs⟩
   shadow := fun t ht hb => by
-    rcases h.shadow t ht hb with hd | ⟨o, ho, hot, hd⟩
+    rcases h.shadow t ht hb with hd | ⟨o, ho, hot, hd⟩ | ⟨u, hu, hf, hd⟩
     · exact Or.inl (hd.mono hs)
-    · exact Or.inr ⟨o, ho, hot, hd.mono hs⟩
+    · exact Or.inr (Or.inl ⟨o, ho, hot, hd.mono hs⟩)
+    · exact Or.inr (Or.inr ⟨u, hu, hf, hd.mono hs⟩)
 
 theorem dropPlace_dcur {P : Prog} {σ : Store} {s : AState} (h : Abs P σ s) (q : Pl)
     (strong : Bool) : DCur P σ (dropPlace P s q strong) q :=
   (mark_dcur strong h (List.mem_singleton.mpr rfl)).mono (invalidate_sub ..)
+
+/-! ## Finer join places -/
+
+theorem finer_iff {P : Prog} {q t u : Pl} : P.finer q t u = true ↔
+    t.cut = false ∧ u.cut = false ∧ u.root = t.root ∧ t.steps.length < u.steps.length ∧
+      t.steps <+: u.steps ∧ ∃ v, P.paramOf t = some v ∧ ∀ x, x ∈ P.under v → x.cut = false →
+        overlap (x.app t.path) q = true → inside (x.app u.path) q = true := by
+  unfold Prog.finer
+  cases hp : P.paramOf t with
+  | none => simp
+  | some v =>
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
+      List.isPrefixOf_iff_prefix, List.all_eq_true, Bool.or_eq_true, Option.some.injEq,
+      exists_eq_left']
+    constructor
+    · rintro ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩
+      refine ⟨h1, h2, h3, h4, h5, fun x hx hc ho => ?_⟩
+      rcases h6 x hx with (h | h) | h
+      · rw [hc] at h
+        cases h
+      · rw [ho] at h
+        cases h
+      · exact h
+    · rintro ⟨h1, h2, h3, h4, h5, h6⟩
+      refine ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, fun x hx => ?_⟩
+      cases hc : x.cut
+      · cases ho : overlap (x.app t.path) q
+        · exact Or.inl (Or.inr rfl)
+        · exact Or.inr (h6 x hx hc ho)
+      · exact Or.inl (Or.inl rfl)
+
+theorem finer_len {P : Prog} {q : Pl} (t u : Pl) (h : P.finer q t u = true) :
+    t.steps.length < u.steps.length :=
+  (finer_iff.mp h).2.2.2.1
+
+theorem finer_trans {P : Prog} {q : Pl} (t u w : Pl) (h1 : P.finer q t u = true)
+    (h2 : P.finer q u w = true) : P.finer q t w = true := by
+  obtain ⟨c1, cu, r1, l1, p1, v, hv, f1⟩ := finer_iff.mp h1
+  obtain ⟨_, cw, r2, l2, p2, v', hv', f2⟩ := finer_iff.mp h2
+  rw [paramOf_root r1, hv] at hv'
+  cases hv'
+  refine finer_iff.mpr ⟨c1, cw, r2.trans r1, Nat.lt_trans l1 l2, p1.trans p2, v, hv,
+    fun x hx hc ho => f2 x hx hc ?_⟩
+  have hi := f1 x hx hc ho
+  exact overlap_iff.mpr ⟨(inside_iff.mp hi).1, Or.inr (inside_iff.mp hi).2⟩
+
+theorem le_foldr_max {α : Type} (f : α → Nat) : ∀ {l : List α} {a : α}, a ∈ l →
+    f a ≤ l.foldr (fun x m => max (f x) m) 0
+  | _ :: _, _, .head _ => Nat.le_max_left _ _
+  | _ :: _, _, .tail _ h => Nat.le_trans (le_foldr_max f h) (Nat.le_max_right _ _)
+
+/-- From `a` in `l`, a `b` in `l` that is `a` or above it, with nothing in `l` above `b`. -/
+theorem top_of {α : Type} (l : List α) (R : α → α → Bool) (f : α → Nat)
+    (hf : ∀ a b, R a b = true → f a < f b)
+    (htr : ∀ a b c, R a b = true → R b c = true → R a c = true) (k : Nat) :
+    ∀ a, a ∈ l → l.foldr (fun x m => max (f x) m) 0 - f a ≤ k →
+      ∃ b, b ∈ l ∧ (b = a ∨ R a b = true) ∧ l.any (R b) = false := by
+  induction k with
+  | zero =>
+    intro a ha hk
+    by_cases hc : l.any (R a) = true
+    · obtain ⟨c, hc, hac⟩ := List.any_eq_true.mp hc
+      have h1 := hf a c hac
+      have h2 := le_foldr_max f hc
+      omega
+    · exact ⟨a, ha, Or.inl rfl, Bool.eq_false_iff.mpr hc⟩
+  | succ k ih =>
+    intro a ha hk
+    by_cases hc : l.any (R a) = true
+    · obtain ⟨c, hc, hac⟩ := List.any_eq_true.mp hc
+      have h1 := hf a c hac
+      have h2 := le_foldr_max f hc
+      obtain ⟨b, hb, hcb, htop⟩ := ih c hc (by omega)
+      refine ⟨b, hb, Or.inr ?_, htop⟩
+      rcases hcb with rfl | hcb
+      · exact hac
+      · exact htr a c b hac hcb
+    · exact ⟨a, ha, Or.inl rfl, Bool.eq_false_iff.mpr hc⟩
+
+/-- A marked join place is marked, or leaves the mark to a finer one that is. -/
+theorem kept_or_finer {P : Prog} {own : List Pl} {bound : Bool} {s : AState} {r t : Pl}
+    (ht : t ∈ shadowMarks P own bound s r) :
+    t ∈ keptMarks P own bound s r ∨
+      ∃ u, u ∈ keptMarks P own bound s r ∧ P.finer r t u = true := by
+  obtain ⟨b, hb, hab, htop⟩ := top_of (shadowMarks P own bound s r) (P.finer r)
+    (fun u => u.steps.length) finer_len finer_trans _ t ht (Nat.le_refl _)
+  have hk : b ∈ keptMarks P own bound s r := List.mem_filter.mpr ⟨hb, by simp [htop]⟩
+  rcases hab with rfl | hab
+  · exact Or.inl hk
+  · exact Or.inr ⟨b, hk, hab⟩
+
+theorem mem_keptMarks {P : Prog} {own : List Pl} {bound : Bool} {s : AState} {r t : Pl}
+    (ht : t ∈ keptMarks P own bound s r) : t ∈ P.tracked :=
+  (mem_shadow.mp (List.mem_filter.mp (List.mem_filter.mp ht).1).1).1
 
 theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
     {routed strong : Bool} {y : Pl} (hwf : P.wf = true) (h : Abs P σ s)
@@ -249,22 +344,29 @@ theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
   cases hbd : isBound P own routed y with
   | false =>
     simp only [Bool.false_eq_true, ite_false]
-    have hf : ∀ s t, Sub P s (dropBoundShadow P s y t) := fun s t => dropBoundShadow_sub ..
+    have hf : ∀ s t, Sub P s (dropPlace P s t false) := fun s t => dropPlace_sub ..
     have hA : Abs P σ (mark P s [y] Bits.drops strong) := h.grow (mark_sub ..)
-    have hsub := foldl_sub hf ((P.shadow y).filter fun t => !own.any fun o => overlap o t)
+    have h0 : Abs P σ (dropPlace P s y strong) := h.grow (dropPlace_sub ..)
+    have hsub := foldl_sub hf (keptMarks P own false (dropPlace P s y strong) y)
       (dropPlace P s y strong)
+    have hkept : ∀ u, u ∈ keptMarks P own false (dropPlace P s y strong) y →
+        DCur P σ ((keptMarks P own false (dropPlace P s y strong) y).foldl
+          (fun s t => dropPlace P s t false) (dropPlace P s y strong)) u := fun u hu =>
+      foldl_mem (Q := fun s => DCur P σ s u) hf (fun _ _ hs hq => hq.mono hs) _ _ hu
+        fun s1 hs1 => dropPlace_dcur (h0.grow hs1) u false
     refine ⟨(dropPlace_dcur h y strong).mono hsub, fun d hd => ?_, fun t ht hb => ?_⟩
     · obtain ⟨h1, h2⟩ := invalidate_dcur hwf hA (fun _ hb => hb) hd
       exact ⟨h1.mono hsub, fun t ht => (h2 t ht).mono hsub⟩
     · by_cases hov : (own.any fun o => overlap o t) = true
       · obtain ⟨o, ho, hot⟩ := List.any_eq_true.mp hov
-        exact Or.inr ⟨o, ho, hot, ((hown o ho).mono (dropPlace_sub ..)).mono hsub⟩
-      · refine Or.inl (foldl_mem (Q := fun s => DCur P σ s t) hf
-          (fun _ _ hs hq => hq.mono hs) _ _
-          (List.mem_filter.mpr ⟨ht, by simpa using hov⟩) fun s0 hs0 => ?_)
-        have h0 := h.grow ((dropPlace_sub ..).trans hs0)
-        simp only [dropBoundShadow, mayBind_of_bound h0 hb, ite_true]
-        exact dropPlace_dcur h0 t false
+        exact Or.inr (Or.inl ⟨o, ho, hot, ((hown o ho).mono (dropPlace_sub ..)).mono hsub⟩)
+      · have hm : t ∈ shadowMarks P own false (dropPlace P s y strong) y :=
+          List.mem_filter.mpr ⟨ht, by
+            simp only [Bool.eq_false_iff.mpr hov, mayBind_of_bound h0 hb]
+            rfl⟩
+        rcases kept_or_finer hm with hk | ⟨u, hu, hfin⟩
+        · exact Or.inl (hkept t hk)
+        · exact Or.inr (Or.inr ⟨u, mem_keptMarks hu, hfin, hkept u hu⟩)
   | true =>
     simp only [ite_true]
     obtain ⟨hrt, t0, p0, g0, hcell, _⟩ := isBound_true hbd
@@ -281,21 +383,33 @@ theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
     have hdb : dropBound P s y own = invalidate P (boundSt P s y own) (P.lent y) := by
       rw [dropBound_eq, ifPos hany]
     rw [hdb]
-    have hsub := foldl_sub hf ((P.shadow y).filter fun t => !own.any fun o => overlap o t)
+    have hsub := foldl_sub hf (keptMarks P own true
+      (invalidate P (boundSt P s y own) (P.lent y)) y)
       (invalidate P (boundSt P s y own) (P.lent y))
     have hsb : Sub P s (invalidate P (boundSt P s y own) (P.lent y)) :=
       (boundSt_sub ..).trans (invalidate_sub ..)
+    have hkept : ∀ u, u ∈ keptMarks P own true
+        (invalidate P (boundSt P s y own) (P.lent y)) y →
+        DCur P σ ((keptMarks P own true (invalidate P (boundSt P s y own) (P.lent y)) y).foldl
+          (fun s t => dropShadow P s y t own)
+          (invalidate P (boundSt P s y own) (P.lent y))) u := fun u hu =>
+      foldl_mem (Q := fun s => DCur P σ s u) hf (fun _ _ hs hq => hq.mono hs) _ _ hu
+        fun s1 hs1 => dropShadow_dcur hwf (h.grow (hsb.trans hs1)) hy hrj u
     refine ⟨((boundSt_dcur hwf h hy hrj).mono (invalidate_sub ..)).mono hsub,
       fun d hd => ?_, fun t ht _ => ?_⟩
     · obtain ⟨h1, h2⟩ := invalidate_dcur hwf hB (fun _ hb => hb) hd
       exact ⟨h1.mono hsub, fun t ht => (h2 t ht).mono hsub⟩
     · by_cases hov : (own.any fun o => overlap o t) = true
       · obtain ⟨o, ho, hot⟩ := List.any_eq_true.mp hov
-        exact Or.inr ⟨o, ho, hot, ((hown o ho).mono hsb).mono hsub⟩
-      · refine Or.inl (foldl_mem (Q := fun s => DCur P σ s t) hf
-          (fun _ _ hs hq => hq.mono hs) _ _
-          (List.mem_filter.mpr ⟨ht, by simpa using hov⟩) fun s0 hs0 => ?_)
-        exact dropShadow_dcur hwf (h.grow (hsb.trans hs0)) hy hrj t
+        exact Or.inr (Or.inl ⟨o, ho, hot, ((hown o ho).mono hsb).mono hsub⟩)
+      · have hm : t ∈ shadowMarks P own true
+            (invalidate P (boundSt P s y own) (P.lent y)) y :=
+          List.mem_filter.mpr ⟨ht, by
+            simp only [Bool.eq_false_iff.mpr hov]
+            rfl⟩
+        rcases kept_or_finer hm with hk | ⟨u, hu, hfin⟩
+        · exact Or.inl (hkept t hk)
+        · exact Or.inr (Or.inr ⟨u, mem_keptMarks hu, hfin, hkept u hu⟩)
 
 /-! ## The act -/
 
@@ -356,7 +470,8 @@ theorem drop_sound {P : Prog} {σ σ' : Store} {s : AState} {a : Nat} {y : Pl}
   · have hsh : t ∈ P.shadow y :=
       mem_shadow.mpr ⟨ht, x.app t.path,
         mem_expand.mpr ⟨v, hpar, x, (h.binds v x hbv).1, rfl⟩, overlap_of_inside hin hp⟩
-    rcases hQ.shadow t hsh ⟨v, x, hpar, hbv, overlap_of_inside hin hp⟩ with hdc | ⟨o, ho, hot, hdc⟩
+    rcases hQ.shadow t hsh ⟨v, x, hpar, hbv, overlap_of_inside hin hp⟩ with
+      hdc | ⟨o, ho, hot, hdc⟩ | ⟨u, hu, hfin, hdc⟩
     · exact ⟨t, ht, rfl, hin, hdc⟩
     · cases hj : P.jname a with
       | none =>
@@ -372,5 +487,11 @@ theorem drop_sound {P : Prog} {σ σ' : Store} {s : AState} {a : Nat} {y : Pl}
         subst hx
         exact ⟨rj, (mem_shadow.mp hrj.shadow).1, hrt,
           inside_congr hrj.root hrj.steps hp, hrj.only o ho ▸ hdc⟩
+    · -- `u` is finer than `t` and lies over `y` from where the join points.
+      obtain ⟨_, _, hur, _, _, v', hpar', hall⟩ := finer_iff.mp hfin
+      rw [hpar] at hpar'
+      cases hpar'
+      have hx := h.binds v x hbv
+      exact ⟨u, hu, hur, inside_trans (hall x hx.1 hx.2 (overlap_of_inside hin hp)) hp, hdc⟩
 
 end Hirsel.CoreIR.Own

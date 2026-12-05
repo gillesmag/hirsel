@@ -325,13 +325,15 @@ impl Own<'_> {
     /// Place `q` was just dropped, through the joins `via` when `bound`: mark the join
     /// places that may be it. A join place overlapping one dropped through the join is
     /// that drop's: `Two(..)` dropping `*v.case1.0` leaves `*v` and `*v.case1.1`
-    /// undropped. A join place that holds a finer marked place of its own join lying
-    /// whole over `q` leaves the mark to it: dropping `*w`, which `*v.1` passed on, marks
+    /// undropped. A join place `t` that holds a finer marked place `u` of its own join
+    /// leaves the mark to it when, from every place the join may point at where `t`
+    /// reaches `q`, `u` lies whole over `q`: dropping `*w`, which `*v.1` passed on, marks
     /// `*v.1` and leaves `*v` and `*v.0` undropped. Any use or drop reaching `q` through
-    /// `*v` overlaps `*v.1`, so it still sees the drop.
+    /// `*v` overlaps `*v.1`, so it still sees the drop. One place the join may point at
+    /// where `u` misses `q` keeps `t` marked: from there, `q` is reached through `t`
+    /// alone.
     pub(super) fn drop_shadows(
         &self,
-        m: &Module,
         now: &mut [u8],
         q: usize,
         bound: bool,
@@ -345,23 +347,30 @@ impl Own<'_> {
             .copied()
             .filter(|&t| !held(t) && (bound || self.may_bind(now, q, t)))
             .collect();
-        let over_q = |u: &Pl| {
-            !u.cut
-                && self.n.vals[self.joins[u.root - self.roots]]
-                    .iter()
-                    .any(|src| {
+        let dropped_q = &tracked[q];
+        let over = |t: &Pl, u: &Pl| {
+            self.n.vals[self.joins[t.root - self.roots]]
+                .iter()
+                .filter(|src| !src.cut)
+                .all(|src| {
+                    let at = |p: &Pl| {
                         let mut x = src.clone();
-                        x.steps.extend(u.steps.iter().copied());
-                        !src.cut && covers(m, self.b, &x, &tracked[q])
-                    })
+                        x.steps.extend(p.steps.iter().copied());
+                        x
+                    };
+                    let x = at(u);
+                    !overlap(&at(t), dropped_q)
+                        || (x.root == dropped_q.root && dropped_q.steps.starts_with(&x.steps))
+                })
         };
         let finer = |t: &Pl| {
             !t.cut
                 && marks.iter().map(|&u| &tracked[u]).any(|u| {
-                    u.root == t.root
+                    !u.cut
+                        && u.root == t.root
                         && u.steps.len() > t.steps.len()
                         && u.steps.starts_with(&t.steps)
-                        && over_q(u)
+                        && over(t, u)
                 })
         };
         for &t in marks.iter().filter(|&&t| !finer(&tracked[t])) {

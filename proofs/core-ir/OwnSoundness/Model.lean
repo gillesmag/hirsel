@@ -541,10 +541,25 @@ def mayBind (P : Prog) (s : AState) (q t : Pl) : Bool :=
     | some (.bind q' t' _ _) => !(q' == q && t' == t) || (s.bits i).anyD
     | _ => true
 
-def dropBoundShadow (P : Prog) (s : AState) (q t : Pl) : AState :=
-  if mayBind P s q t then dropPlace P s t false else s
+/-- `own_flow.rs` `drop_shadows`'s `finer`: join place `u` is a finer place of `t`'s join,
+and from every place the join may point at where `t` reaches `q`, `u` lies whole over
+`q`. -/
+def Prog.finer (P : Prog) (q t u : Pl) : Bool :=
+  !t.cut && !u.cut && u.root == t.root && decide (t.steps.length < u.steps.length) &&
+    t.steps.isPrefixOf u.steps &&
+    match P.paramOf t with
+    | some v => (P.under v).all fun x =>
+        x.cut || !overlap (x.app t.path) q || inside (x.app u.path) q
+    | none => false
 
-/-- `own.rs` `Act::Drop`, for one name `r` of the address. -/
+/-- `own_flow.rs` `drop_shadows`: the join places that may be `r`, not overlapping the
+join the drop goes through, and, when the drop is not through a join bound to `r`, that
+may be bound to it. -/
+def shadowMarks (P : Prog) (own : List Pl) (bound : Bool) (s : AState) (r : Pl) : List Pl :=
+  (P.shadow r).filter fun t => !own.any (fun o => overlap o t) && (bound || mayBind P s r t)
+
+/-- `own.rs` `Act::Drop`, for one name `r` of the address. A marked join place with a
+finer marked place over `r` leaves the mark to it (`own_flow.rs` `drop_shadows`). -/
 def dropName (P : Prog) (own : List Pl) (routed strong : Bool) (s : AState) (r : Pl) :
     AState :=
   if !r.cut && P.tracked.contains r then
@@ -553,8 +568,9 @@ def dropName (P : Prog) (own : List Pl) (routed strong : Bool) (s : AState) (r :
       | .bind q t _ _ => q == r && own.contains t
       | .pair .. => false
     let s := if bound then dropBound P s r own else dropPlace P s r strong
-    ((P.shadow r).filter fun t => !own.any fun o => overlap o t).foldl (fun s t =>
-      if bound then dropShadow P s r t own else dropBoundShadow P s r t) s
+    let marks := shadowMarks P own bound s r
+    (marks.filter fun t => !marks.any (P.finer r t)).foldl (fun s t =>
+      if bound then dropShadow P s r t own else dropPlace P s t false) s
   else s
 
 /-- `own.rs` `Act::Drop`. -/

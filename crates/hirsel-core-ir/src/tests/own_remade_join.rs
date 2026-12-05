@@ -218,4 +218,54 @@ fn f2 = n2 g2 extern
     let unnamed = module("a0 field 0", beside, "  drop a2 t1\n");
     let err = wf::module(&load("beside", &unnamed)).unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
+    // The finer join place must lie over the dropped place from every place the join
+    // may be. Here `*v5` is `s0.x` or all of `s0`: `*v5.b` lies over `s0.x.b` from the
+    // first only, so from `s0` the field write revives `s0.b`, not `s0.x.b`, and the
+    // whole drop through `*v5` drops `s0.x.b` twice.
+    let either = r#"core v1
+type t0 = resource "p@0/m/R" drop f1 { id: u64 }
+type t1 = own "p@0/m/P" { a: t0, b: t0 }
+type t2 = own "p@0/m/Q" { x: t1, y: t1 }
+sig g0 = (ptr, bool, ptr) -> ()
+sig g1 = (ptr) -> ()
+inst n0 = p@0/m/f [] []
+inst n1 = p@0/m/R [] []
+fn f0 = n0 g0 {
+  slot s0 = t2
+  addr a0 = s0 : t2
+  addr a1 = v0 : t2
+  addr a2 = a0 field 0 : t1
+  addr a3 = a2 field 1 : t0
+  addr a4 = v5 : t1
+  addr a5 = a4 field 1 : t0
+  addr a6 = v2 : t0
+b0(v0: ptr, v1: bool, v2: ptr):
+  v3: u64 = held_size t2
+  live s0
+  address a0
+  address a1
+  copy a0, a1, v3
+  address a2
+  address a3
+  address a6
+  branch v1, b1, b2
+b1:
+  v4: ptr = pointer a2
+  jump b3(v4)
+b2:
+  v6: ptr = pointer a0
+  jump b3(v6)
+b3(v5: ptr):
+  address a4
+  address a5
+  drop a3 t0
+  v7: u64 = held_size t0
+  copy a5, a6, v7
+  drop a4 t1
+  return
+}
+fn f1 = n1 g1 extern
+"#;
+    let err = wf::module(&load("either", either)).unwrap_err();
+    assert!(err.contains("may be dropped already"), "{err}");
 }

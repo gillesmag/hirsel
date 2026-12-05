@@ -123,6 +123,11 @@ the place it points at, or nothing.
 - **Join places are not places of the machine.** A join's root is the pass's name for
   where its parameter points; only places below the join roots are dropped or left
   dangling (`Dangles`).
+- **A finer join place takes the mark.** A drop marks the join places that may be the
+  place dropped, except one with a finer marked place of its own join (`Prog.finer`)
+  that lies whole over the dropped place from every place the join may point at where
+  the coarser one reaches it. The coarser one is left undropped; any use or drop that
+  reaches the dropped place through it overlaps the finer one.
 - **Entry.** Nothing is dropped and no borrow is in force. A join's parameter points at
   nothing until an edge binds it. Any other parameter points only at a place it names,
   and one that names a single place points at it (`Initial`).
@@ -237,7 +242,8 @@ escape exclusion and requires an explicit decision for each new Rust action.
 | `boundDrop`, `bindD` | `bound_drop` | R1 |
 | `dropBound` | `drop_bound` | R1 |
 | `Prog.same`, `shadowDrop`, `dropShadow` | `drop_shadow` | R1 |
-| `Prog.own`, `dropName`, `applyDrop` | `Act::Drop` in `apply` | R1 |
+| `mayBind`, `shadowMarks`, `Prog.finer`, `keptMarks` | `may_bind`, `drop_shadows` | R1 |
+| `Prog.own`, `dropName`, `applyDrop` | `Act::Drop` in `apply`, `drop_shadows` | R1 |
 | `endAll`, `renew` | `end`, `Act::Write` and `Act::Begin` in `apply` | |
 | `touches`, `havoc` | `Act::Write` in `apply` | |
 | `applyWrite` | `Act::Write` in `apply` | |
@@ -253,7 +259,7 @@ escape exclusion and requires an explicit decision for each new Rust action.
 | `Store`, `PSt`, `Fault`, `Den`, `Hangs`, `ActStep`, `Step`, `Initial` | the machine; the module comment of `own.rs` describes it | |
 | `Abs`, `Inv` | the proof's invariant | |
 | `dfs_spec`, `hangs_reach` | `invalidate` reaches every view an anchor leaves dangling | OWN-20 |
-| `drop_sound` | `Act::Drop` in `apply`, `drop_bound`, `drop_shadow` | R1, OWN-20 |
+| `drop_sound` | `Act::Drop` in `apply`, `drop_bound`, `drop_shadow`, `drop_shadows` | R1, OWN-20 |
 | `write_sound`, `begin_sound`, `dead_sound` | `Act::Write`, `Act::Begin`, `Act::Dead` in `apply` | |
 | `act_sound` | `apply`, one act | R1, R2, R3, OWN-20 |
 | `enter_sound` | `transfer`, one edge | R1, R2 |
