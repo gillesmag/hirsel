@@ -163,10 +163,7 @@ pub fn prepare_tiered_writes(
             first_stamp,
             mut draw,
         ))?
-        let whole = match op.trim {
-            Some(_) => true,
-            None => false,
-        }
+        let whole = option.is_some(op.trim)
         restore_planned_edges(
             mut staged.root,
             id,
@@ -177,14 +174,7 @@ pub fn prepare_tiered_writes(
             mut draw,
         )?
         list.push(mut deltas, Some(delta))
-        note_planned_collection(
-            mut touched,
-            id,
-            match op.trim {
-                Some(_) => true,
-                None => false
-            },
-        )?
+        note_planned_collection(mut touched, id, option.is_some(op.trim))?
         tiered_seek(attempt, SeekOperation)
     }
     let freed = planned_freed(base, staged, touched, first_stamp, visible)?

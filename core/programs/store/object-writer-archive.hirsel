@@ -407,10 +407,7 @@ pub fn archive_settle_attached_lane(
     c: Option[Clock],
 ) -> (ObjectJournalSession, Result[ArchiveObservedState, types.Failure]) waits {
     let mut active = take lane
-    let is_attached = match history.register_attach(active.register) {
-        Some(_) => true,
-        None => false,
-    }
+    let is_attached = option.is_some(history.register_attach(active.register))
     if !is_attached {
         let obs = archive_observed_now(active, c)
         return (take active, Ok(obs))

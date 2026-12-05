@@ -207,10 +207,7 @@ fn decode_room_value[V: codec](format: std.codec.Codec[V], raw: Bytes) -> RoomCo
     let result = bound bytes room_decode_bytes(list.len(raw)) {
         isolate(
             scoped fn() -> bool {
-                match std.codec.decode(format, raw) {
-                    Ok(_) => true,
-                    Error(_) => false
-                }
+                result.is_ok(std.codec.decode(format, raw))
             },
         )
     }

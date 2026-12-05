@@ -118,10 +118,7 @@ fn claim_quotas_reclaim_their_own_scope() -> Result[(), Error] waits {
         deleted += work.deleted_rows
         passes += 1
     }
-    let ship_gone = match keyed_policy(ordered, b"ship")? {
-        None => true,
-        Some(_) => false
-    }
+    let ship_gone = option.is_none(keyed_policy(ordered, b"ship")?)
     if deleted != 1
         || !ship_gone
         || claim_law_expiry(ordered, claim_quota_key(b"pay", b"alice", b"p1"))? != Some(100100) {
@@ -203,10 +200,7 @@ fn claim_sweep_bounds_a_full_op_of_many_keys() -> Result[(), Error] waits {
         deleted += work.deleted_rows
         passes += 1
     }
-    let gone = match keyed_policy(db, b"bulk")? {
-        None => true,
-        Some(_) => false
-    }
+    let gone = option.is_none(keyed_policy(db, b"bulk")?)
     if deleted != keys || !gone || accounts(db).logical != base {
         fail("the sweep left rows, index entries, counts or bytes of the unbound op")
     }

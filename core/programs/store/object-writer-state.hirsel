@@ -129,10 +129,7 @@ pub fn prepare_worker(
         Some(handle) => Some(host_stream.slot_link(handle)?),
         None => None,
     }
-    let attached = match link {
-        Some(_) => true,
-        None => false,
-    }
+    let attached = option.is_some(link)
     // An attached Place has no idle head poll: the service's `reg` GET
     // stands in for it (§12.11.13). Instead its timer slot holds the reply
     // relay task started once open finishes.

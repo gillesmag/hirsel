@@ -190,7 +190,7 @@ fn history_write_page_cut_direct(
         let retained = if record.class >= 3 {
             match page_layout.lookup(lists.roots.packs, types.key_word(seq)) {
                 Some(_) => true,
-                None => false,
+                None => false
             }
         } else {
             record.live != 0

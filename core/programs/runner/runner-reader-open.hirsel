@@ -259,10 +259,7 @@ fn reader_wire_hello(
         deadline,
     ) = take opening
     let identity = unexpired(head.clock, take binding_result)
-    let refused = match view identity {
-        Error(_) => true,
-        Ok(_) => false,
-    }
+    let refused = result.is_err(view identity)
     if refused {
         let _ = port_send(to, wire_event(HelloBound(take identity, None)))
         return

@@ -34,10 +34,7 @@ pub fn limits_valid(l: LimitsRep) -> Option[String] {
 }
 
 pub fn limits_fit(l: LimitsRep) -> bool {
-    match limits_valid(l) {
-        Some(_) => false,
-        None => true,
-    }
+    option.is_none(limits_valid(l))
 }
 
 pub fn same_limits(a: LimitsRep, b: LimitsRep) -> bool {

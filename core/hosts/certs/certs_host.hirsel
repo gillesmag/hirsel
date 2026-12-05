@@ -250,14 +250,8 @@ fn supervise(
     let raw_ended = run_place(take halting)
     // Sample before cancelling the carrier so a carrier that returns during shutdown
     // cannot turn a graceful stop into exit 75.
-    let graceful = match channel.try_receive(was_stopped) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
-    let carrier_lost = match channel.try_receive(losing) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let graceful = result.is_ok(channel.try_receive(was_stopped))
+    let carrier_lost = result.is_ok(channel.try_receive(losing))
     task.cancel(mut relaying)
     let _ = task.join(take relaying)
     let mut carrier_task = take carrying

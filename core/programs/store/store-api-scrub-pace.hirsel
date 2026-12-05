@@ -331,10 +331,7 @@ pub fn begin_scrub_pacer(db: Db, now_ms: u64) -> Result[ScrubPacer, Error] waits
 }
 
 pub fn scrub_pacer_status(pacer: ScrubPacer, now_ms: u64) -> ScrubStatus {
-    let active = match pacer.tour {
-        Some(_) => true,
-        None => false,
-    }
+    let active = option.is_some(pacer.tour)
     let (checked, estimated_bytes, faults) = if active {
         (pacer.tour_checked, pacer.tour_estimated_bytes, pacer.tour_faults)
     } else {

@@ -967,10 +967,7 @@ pub fn main(
             clock,
             tasks,
             random,
-            record_readiness: match flight_settings {
-                Some(_) => true,
-                None => false,
-            },
+            record_readiness: option.is_some(flight_settings),
             origins: list.new(),
             web: take site,
         ),

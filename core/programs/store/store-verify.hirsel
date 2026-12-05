@@ -578,12 +578,7 @@ fn verify_teardown(db: Db) waits {
         return
     }
     if let Some(state) = view db.disk {
-        assert(
-            match queue_accounting(state).poison {
-                Some(_) => false,
-                None => true
-            },
-        )
+        assert(option.is_none(queue_accounting(state).poison))
         if let Some(d) = disk_directory(state) {
             match failure_result_from_rep(capture.read_only_manifest(d)) {
                 Ok(

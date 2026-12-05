@@ -2239,13 +2239,6 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-fn is_ok[T](r: Result[T, Refused]) -> bool {
-    match r {
-        Ok(_) => true,
-        Error(_) => false
-    }
-}
-
 @test
 fn collection_accepts_group_bind_events_before_collected(
     c: Clock,

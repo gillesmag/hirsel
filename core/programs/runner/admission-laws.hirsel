@@ -1612,10 +1612,7 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
             Some(Batch(_, _, _, _, _, _)) => true,
             _ => false,
         }
-        let dropped = match wire_step(mut owner, mut work, WDropped) {
-            Ok(_) => true,
-            Error(_) => false,
-        }
+        let dropped = result.is_ok(wire_step(mut owner, mut work, WDropped))
         let reset = match result.unwrap(wire_take_output(owner, mut work)) {
             Some(
                 Reset(_, _, _, ds, _),

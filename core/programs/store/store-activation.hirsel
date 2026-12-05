@@ -130,13 +130,11 @@ fn stage_system_table[K, V](
     key: std.codec.Key[K],
     value: std.codec.Codec[V],
 ) -> Result[Table[K, V], Error] {
-    let exists = match pages.get_page_row(
+    let exists = option
+        .is_some(pages.get_page_row(
         plan.schema.roots.catalog,
         failure_result_from_rep(catalog.table_key(name))?,
-    ) {
-        Some(_) => true,
-        None => false
-    }
+    ))
     if !exists {
         stage_create_table(mut plan, name, key, value)?
     }
@@ -658,7 +656,7 @@ fn session_contract_exists(tree: pages.PageTree) -> bool {
     let key = SESSION_CONTRACT_KEY
     match pages.get_page_row(tree, bytebuf.as_bytes(key)) {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 

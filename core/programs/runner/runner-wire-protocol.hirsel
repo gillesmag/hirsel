@@ -573,10 +573,7 @@ fn filter_content[T](
 ) {
     let mut kept = 0u64
     for index in 0u64 .. list.len(items) {
-        let listed = match sub_generation(stamps, sub_of(items[index])) {
-            Some(_) => true,
-            None => false
-        }
+        let listed = option.is_some(sub_generation(stamps, sub_of(items[index])))
         if listed == present {
             list.swap(mut items, kept, index)
             kept += 1u64

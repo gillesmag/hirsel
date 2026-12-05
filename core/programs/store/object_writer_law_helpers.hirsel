@@ -69,10 +69,7 @@ pub fn reclaim_law_barrier(mut lane: ObjectJournalSession) -> Result[(), types.F
 }
 
 pub fn reclaim_still_pending(parked: ObjectJournalStart) -> bool {
-    match parked.reclaim {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(parked.reclaim)
 }
 
 pub fn reclaim_law_cursor(parked: ObjectJournalStart) -> manifest.SweepCursor {

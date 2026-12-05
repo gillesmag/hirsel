@@ -44,10 +44,7 @@ fn history_check_list_pack(
                 offsets,
             )
             if let Some(take staged) = history.pack_stream_staged(mut stream) {
-                let verified = match view checked {
-                    Ok(_) => true,
-                    Error(_) => false,
-                }
+                let verified = result.is_ok(view checked)
                 pack_cache_finish_checkpoint(mut local, item, path, take staged, verified)
             }
             return take checked

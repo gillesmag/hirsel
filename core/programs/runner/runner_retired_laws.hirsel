@@ -576,10 +576,7 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     if let Error(_) = send_input(to, Halt) {
         return false
     }
-    let stopped = match task.join(take publishing) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let stopped = result.is_ok(task.join(take publishing))
     l_keep = None
     let _ = (f_from, g_from, n_from, k_from)
     stopped
@@ -1297,14 +1294,8 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         owe_to(mut answers, 999u64, gone, take row)
     }
     let _ = send_input(to, Released(Release(version: None, snapshot: None, owed: take answers)))
-    let trapped = match task.join(take publishing) {
-        Ok(_) => false,
-        Error(_) => true,
-    }
-    let refused = match send_input(to, Drained) {
-        Error(_) => true,
-        Ok(_) => false
-    }
+    let trapped = result.is_err(task.join(take publishing))
+    let refused = result.is_err(send_input(to, Drained))
     let at = latest.read(register).at
     let _ = (s_from, take s_to)
     before
@@ -1426,10 +1417,7 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     if let Error(_) = send_input(to, Halt) {
         return false
     }
-    let stopped = match task.join(take publishing) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let stopped = result.is_ok(task.join(take publishing))
     let _ = (s_from, x_from, y_from)
     stopped && s != 0u64 && x != 0u64 && y != 0u64 && at_c && at_b
 }

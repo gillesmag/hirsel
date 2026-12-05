@@ -35,8 +35,8 @@ pub fn get[T](t: Table[T], k: u64) -> Option[View[T]] in t {
 // unchanged and the row comes back.
 pub fn put[T](mut t: Table[T], k: u64, take v: T) -> Result[(), (Capacity, T)] {
     let absent = match map.get(t.rows, k) {
-        None => true,
         Some(_) => false,
+        None => true
     }
     if absent {
         if let Error(c) = map.try_reserve(mut t.rows, 1) {

@@ -495,10 +495,7 @@ pub fn scrub_leased(scrubs: List[Arc[ScrubLease]], seq: u64) -> bool {
 pub fn prune_scrubs(mut scrubs: List[Arc[ScrubLease]]) {
     let mut slot = 0u64
     while slot < list.len(scrubs) limit list.len(scrubs) {
-        let ended = match arc.with_unique(mut scrubs[slot], fn(mut _held: ScrubLease) {}) {
-            Some(_) => true,
-            None => false
-        }
+        let ended = option.is_some(arc.with_unique(mut scrubs[slot], fn(mut _held: ScrubLease) {}))
         if ended {
             let _ = list.swap_remove(mut scrubs, slot)
         } else {

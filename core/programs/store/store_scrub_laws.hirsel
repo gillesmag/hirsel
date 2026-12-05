@@ -415,13 +415,11 @@ fn leased_scrub_across_cut(
             path,
             failure_result_from_rep(manifest.paged_pack_path(seq))?,
         ))?
-        let listed = match manifest.disk_index_get(
+        let listed = option
+            .is_some(manifest.disk_index_get(
             manifest.pack_locations(disk_state(db).packs).packs,
             seq,
-        ) {
-            Some(_) => true,
-            None => false
-        }
+        ))
         if present != listed {
             return Error(MigrationFault)
         }
@@ -1137,10 +1135,8 @@ fn repair_listing(db: Db, path: Dir) -> Result[(u64, u64), Error] waits {
 }
 
 fn repair_listed(db: Db, seq: u64) -> bool {
-    match manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq) {
-        Some(_) => true,
-        None => false
-    }
+    option
+        .is_some(manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq))
 }
 
 fn repair_rows_are(db: Db, t: Table[u64, u64], rows: u64, add: u64) -> Result[bool, Error] waits {

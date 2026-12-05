@@ -213,10 +213,8 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     // requires a fresh, strictly increasing id for a successor, and "The owner
     // asks for removal" posts deferred successors only after the removals.
     work.state.writes.check = Some(4u64)
-    let unsubscribed = match wire_step(mut owner, mut work, WClient(Unsubscribe(8u32), 0u64)) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let unsubscribed = result
+        .is_ok(wire_step(mut owner, mut work, WClient(Unsubscribe(8u32), 0u64)))
     let successor_10: ServicePlan = PlannedSubscribe(
         10u32,
         SubscriptionInput(
@@ -228,15 +226,10 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
             caller: arc.new(law_caller(1u64)),
         ),
     )
-    let successor = match wire_step(mut owner, mut work, WPrepared(box.new(take successor_10))) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let successor = result
+        .is_ok(wire_step(mut owner, mut work, WPrepared(box.new(take successor_10))))
     let held = successor && unsubscribed && held_quiet(from)
-    let sent = match wire_step(mut owner, mut work, WSent) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let sent = result.is_ok(wire_step(mut owner, mut work, WSent))
     wire_flush_send(mut owner, mut work)
     let flushed = sent
         && match (
@@ -253,10 +246,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     // A Reset made while the writer holds a unit keeps the session joined until it is sent.
     work.state.writes.check = Some(5u64)
     let reset: ServicePlan = ResumeReset
-    let reset_made = match wire_step(mut owner, mut work, WPrepared(box.new(take reset))) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let reset_made = result.is_ok(wire_step(mut owner, mut work, WPrepared(box.new(take reset))))
     let lease_kept = reset_made && !join_retired(Some(latest.handle(closed))) && held_quiet(from)
     let _ = wire_step(mut owner, mut work, WSent)
     wire_flush_send(mut owner, mut work)
@@ -415,11 +405,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
             && group_sub(groups[0u64]) == 1u32,
         _ => false,
     }
-    let sent = sent_complete
-        && match wire_step(mut owner, mut work, WSent) {
-            Ok(_) => true,
-            Error(_) => false
-        }
+    let sent = sent_complete && result.is_ok(wire_step(mut owner, mut work, WSent))
     let woke = match channel.try_receive(plain_messages(from_pub)) {
         Ok(Command(Drained)) => true,
         _ => false
@@ -494,10 +480,7 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
             caller: arc.new(law_caller(1u64)),
         ),
     )
-    let applied = match wire_step(mut owner, mut work, WPrepared(box.new(take subscribe))) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let applied = result.is_ok(wire_step(mut owner, mut work, WPrepared(box.new(take subscribe))))
     let not_refused_full = wire_no_end(work.state.writes.output)
     let draining = task.spawn(
         tasks,
@@ -537,15 +520,9 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let mut admit_sent = false
     if let Some(take to) = take told {
         let admit = Admit(who: 7u64, round: latest.handle(rounds))
-        admit_sent = match channel.try_send(to, take admit) {
-            Ok(_) => true,
-            _ => false
-        }
+        admit_sent = result.is_ok(channel.try_send(to, take admit))
     }
-    let polled = match wire_step(mut owner, mut work, WPoll(false)) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let polled = result.is_ok(wire_step(mut owner, mut work, WPoll(false)))
     let not_refused = wire_no_end(work.state.writes.output)
     let generation = match take carried {
         Some(take f) => if f.sub == 1u32 {

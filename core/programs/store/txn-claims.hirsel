@@ -527,10 +527,7 @@ pub fn plan_claim_sweep(
             None => None
         },
     }
-    let inclusive = match cursor.revisit {
-        Some(_) => true,
-        None => false
-    }
+    let inclusive = option.is_some(cursor.revisit)
     let keyed_slot: u64 = int.widen(KEYED_OPS)
     let sweep_tree = view roots.keyed[keyed_slot]
     let mut ops = page_layout.cursor_open(sweep_tree.root, take seek, inclusive, false)

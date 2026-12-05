@@ -4,7 +4,7 @@ fn promotion_has_overlay(tree: pages.PageTree, collection: u32) -> bool {
     }
     match std.omap.get(overlay.collections, collection) {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 

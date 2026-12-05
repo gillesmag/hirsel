@@ -1204,10 +1204,7 @@ fn http_needs_retirement[A: send](ended: HttpConnectionRetirement[A]) -> bool {
         }
     }
     let state: Option[Bytes] = http_retire_subject(latest.read(ended.register))
-    match state {
-        Some(_) => true,
-        None => false
-    }
+    option.is_some(state)
 }
 
 fn http_retire_connection[A: send](take ended: HttpConnectionRetirement[A]) waits {

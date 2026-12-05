@@ -208,10 +208,7 @@ fn tiered_touch_entry(mut a: TieredTouchSet, take t: TieredTouch) -> bool {
             None => None,
         }
     }
-    let admitted = match stop {
-        Some(_) => false,
-        None => true,
-    }
+    let admitted = option.is_none(stop)
     a.intent = Some(TieredIntent(stamp: stamp, total: total, stop: take stop, source: a.source))
     tiered_settle(mut a)
     admitted
@@ -343,10 +340,7 @@ pub fn tiered_touch(
 
 fn tiered_stopped_entry(mut a: TieredTouchSet, take nothing: ()) -> bool {
     tiered_settle(mut a)
-    match a.stopped {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(a.stopped)
 }
 
 pub fn tiered_stopped(attempt: core.Cell[TieredTouchSet]) -> bool {

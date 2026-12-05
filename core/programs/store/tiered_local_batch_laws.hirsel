@@ -14,10 +14,7 @@ fn local_batch_serve(take fixture: LocalBatchFixture) -> LocalBatchCounts waits 
     let LocalBatchFixture(port: take port, first: take first, second: take second) = take fixture
     let mut server = take port
     let mut counts = LocalBatchCounts(opens: 0, closes: 0, peak: 0)
-    let missing_second = match second {
-        None => true,
-        Some(_) => false
-    }
+    let missing_second = option.is_none(second)
     let mut file_serial = 0u64
     let mut open_files: Map[u64, bool] = map.new()
     // Unbounded: walks a cursor until its rows run out.

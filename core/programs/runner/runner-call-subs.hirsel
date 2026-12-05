@@ -852,10 +852,7 @@ pub fn law_subscription_drops_expired_row(
     }
     let dropped = list.len(after.rows) == 0u64 && host.wall_ms(clock) >= expires_at
     fixture.close(take c)
-    let stopped = match fixture.end(take f, 5000u64) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let stopped = result.is_ok(fixture.end(take f, 5000u64))
     let mut db = result
         .unwrap(store.memory(
         clock,

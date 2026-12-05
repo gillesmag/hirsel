@@ -1298,14 +1298,8 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(
                 mut _resp: std.http.Responder,
                 _s: (),
             ) -> Result[std.http.Outcome, std.http.HandlerError] {
-                let cookie_seen = match std.http.field(req, b"cookie") {
-                    Some(_) => true,
-                    None => false
-                }
-                let source_seen = match std.http.field(req, b"x-real-ip") {
-                    Some(_) => true,
-                    None => false
-                }
+                let cookie_seen = option.is_some(std.http.field(req, b"cookie"))
+                let source_seen = option.is_some(std.http.field(req, b"x-real-ip"))
                 if cookie_seen
                     || source_seen
                     || std.http.transport_peer(req) == IpPeer(V4(192u8, 0u8, 2u8, 99u8)) {

@@ -343,7 +343,7 @@ pub fn live_need_budget_exact_once(
     }
     let has_val_before = match map.get(book(s).values, 0u32) {
         Some(_) => true,
-        None => false,
+        None => false
     }
     if book(s).version != 0u64 || has_val_before {
         fail("NeedBudget exposed post-state book before funding")

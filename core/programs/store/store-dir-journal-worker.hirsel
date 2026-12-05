@@ -564,10 +564,7 @@ fn log_unit_run(
                 order.min(cadence_spec.small_groups, int.saturating_add(small_groups, 1))
             }
         }
-        let rotate_now = match rotate_target {
-            Some(_) => true,
-            None => false
-        }
+        let rotate_now = option.is_some(rotate_target)
         let load_end = groups >= int.widen(cadence_spec.end_groups)
         let time_end = match end_due {
             Some(due) => group_bytes != 0 && host.mono_ns(clock) >= due,

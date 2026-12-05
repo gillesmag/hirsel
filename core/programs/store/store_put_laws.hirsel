@@ -55,13 +55,11 @@ fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
         val,
         txn.tx_frame_bytes(tx.inner),
     ))?
-    let exists = match page_layout.collection_child(
+    let exists = option
+        .is_some(page_layout.collection_child(
         txn.tx_roots(tx.inner).collections.root,
         list.slice(p, 0, 4),
-    ) {
-        Some(_) => true,
-        None => false,
-    }
+    ))
     if !exists {
         let height = txn.tree_height(txn.tx_roots(tx.inner).collections)
         let mut draw = failure_result_from_rep(txn.reserve_ids(mut tx.inner, height))?

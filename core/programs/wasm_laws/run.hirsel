@@ -479,14 +479,11 @@ fn least(f: Foreign[laws.Box], fits: fn(Foreign[laws.Box], u64) -> bool) -> u64 
 // Each attempt starts from a live instance, so no attempt pays an instantiation.
 fn spin_fits(f: Foreign[laws.Box], n: u64) -> bool {
     let _ = native.count(f)
-    match (
+    result.is_ok((
         bound steps n {
             native.spin(f, 10000)
         }
-    ) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    ))
 }
 
 fn trap_fits(f: Foreign[laws.Box], n: u64) -> bool {

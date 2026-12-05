@@ -216,10 +216,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](
     }
     if let ReaderHead(_) = s.head {
         let reads = entry_reads(r, key)
-        let is_room = match room_entry {
-            Some(_) => true,
-            None => false,
-        }
+        let is_room = option.is_some(room_entry)
         let is_primary = match reads {
             Primary => true,
             Follower(_) => false,

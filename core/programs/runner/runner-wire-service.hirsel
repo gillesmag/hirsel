@@ -1905,10 +1905,7 @@ fn wire_step_input[G: send](
     mut input: ServiceInput,
     mut frame: Option[Frame],
 ) -> Result[(), u16] {
-    s.seat.holding = match work.state.writes.check {
-        Some(_) => true,
-        None => false
-    }
+    s.seat.holding = option.is_some(work.state.writes.check)
     match input {
         WSent => {
             wire_sent(mut s, mut work);

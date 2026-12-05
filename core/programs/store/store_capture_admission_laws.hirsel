@@ -74,10 +74,7 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     let Some(state) = pager.call_attempt_finish(take attempt) else {
         fail("admission: a bounded call over a Tiered image takes an attempt record")
     }
-    let stopped = match state.stopped {
-        Some(_) => true,
-        None => false,
-    }
+    let stopped = option.is_some(state.stopped)
     if stopped || map.len(state.stamps) != 0 {
         fail("admission: a constant body makes no demand")
     }

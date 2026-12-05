@@ -25,10 +25,7 @@ fn replication_writer(
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
     let mut options = result
         .unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
-    options.create = match expected {
-        Some(_) => false,
-        None => true,
-    }
+    options.create = option.is_none(expected)
     options.expect = expected
     options.claim_auth = Some(bucket_law_adopt_auth())
     let (

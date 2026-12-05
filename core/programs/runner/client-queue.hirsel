@@ -64,11 +64,7 @@ pub fn claim[T: codec, E: codec](
         after = Some(seen.version)
         let mut offered = false
         for row in seen.rows {
-            offered = offered
-                || match row.value {
-                    Some(_) => true,
-                    None => false,
-                }
+            offered = offered || option.is_some(row.value)
         }
         if !offered {
             continue

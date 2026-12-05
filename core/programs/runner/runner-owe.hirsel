@@ -208,10 +208,7 @@ fn keep_joiner_ends(mut j: Joiner, take ended: List[TerminalUpdate]) {
 }
 
 fn joiner_is_reset(j: Joiner) -> bool {
-    match joiner_reset(j) {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(joiner_reset(j))
 }
 
 fn reader_reset_age(o: Owe, j: Joiner) -> Option[u64] {

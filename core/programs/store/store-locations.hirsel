@@ -446,7 +446,7 @@ pub fn change_list_root(
 pub fn map_has_location(known: PageLocations, stamp: u64) -> bool {
     match disk_index_get(known.frames, stamp) {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 

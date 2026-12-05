@@ -901,10 +901,7 @@ pub fn object_journal_fresh_probe(
     mut lane: ObjectJournalSession,
     due: u64,
 ) -> Result[(), types.Failure] waits {
-    let is_attached = match history.register_attach(lane.register) {
-        Some(_) => true,
-        None => false,
-    }
+    let is_attached = option.is_some(history.register_attach(lane.register))
     if !is_attached {
         return history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, due)
     }
@@ -1016,10 +1013,7 @@ pub fn paused_stream(lane: ObjectJournalSession) -> View[Option[host_stream.Slot
 }
 
 pub fn paused_terminal(lane: ObjectJournalSession) -> bool {
-    match history.register_terminal(lane.register) {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(history.register_terminal(lane.register))
 }
 
 pub fn paused_deadline(lane: ObjectJournalSession) -> u64 {

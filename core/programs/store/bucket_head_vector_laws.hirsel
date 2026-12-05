@@ -42,10 +42,7 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         list.push(mut attempt4, int.narrow(0x40 + i))
     }
     let dec1 = failure_result_from_rep(history.history_decode_head(raw))?
-    let genesis_has_origin = match dec1.head.origin {
-        Some(_) => true,
-        None => false,
-    }
+    let genesis_has_origin = option.is_some(dec1.head.origin)
     if !history.history_pair_matches(dec1.head.pair, first.pair) || genesis_has_origin {
         fail("genesis current-format head did not round-trip with no ORIGIN")
     }

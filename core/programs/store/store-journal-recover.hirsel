@@ -43,10 +43,7 @@ fn select_directory_prefix(
             Some(h) => Some(h.prev_end),
             None => failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), seq))?
         }
-        let final_item = match following {
-            None => true,
-            Some(_) => false
-        }
+        let final_item = option.is_none(following)
         let scanned = journal_scan(
             mut source,
             path,

@@ -489,10 +489,7 @@ fn scrub_segment_end(
 // journal frame up to its durable END boundary.
 fn scrub_next_segment(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
     let (seq, min_end) = tour.segments[tour.seg_position]
-    let unopened = match tour.seg_open {
-        Some(_) => false,
-        None => true,
-    }
+    let unopened = option.is_none(tour.seg_open)
     if unopened {
         let Some(dir) = tour.d else {
             return Error(Lost)
@@ -578,10 +575,7 @@ fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
         None => None,
     }
     let class = tour.packs[tour.position].class
-    let unopened = match tour.open {
-        Some(_) => false,
-        None => true
-    }
+    let unopened = option.is_none(tour.open)
     if unopened {
         let expected = failure_result_from_rep(manifest.scrub_pack_pointers(tour.known, seq))?
         let (take path, take checked_input, context, provenance) = if let Some(row) = foreign {

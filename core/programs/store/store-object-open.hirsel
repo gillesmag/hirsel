@@ -737,10 +737,7 @@ fn history_open_with[T](
         pager.JournalReplay,
     ) -> Result[T, Error],
 ) -> Result[(history.HistoryRegister, pager.JournalReplay, T, Bytes), Error] waits {
-    let has_slot = match link {
-        Some(_) => true,
-        None => false,
-    }
+    let has_slot = option.is_some(link)
     let (holder, take selected) = match opening {
         Some(
             mut read_source,

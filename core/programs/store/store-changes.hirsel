@@ -523,14 +523,8 @@ fn defer_replay_overlays(
             continue
         }
         let key = catalog.prefix(id)?
-        let has_before = match page_layout.lookup(before.root, key) {
-            Some(_) => true,
-            None => false,
-        }
-        let has_after = match page_layout.lookup(after.root, key) {
-            Some(_) => true,
-            None => false,
-        }
+        let has_before = option.is_some(page_layout.lookup(before.root, key))
+        let has_after = option.is_some(page_layout.lookup(after.root, key))
         if has_before || has_after {
             list.push(
                 mut deferred,

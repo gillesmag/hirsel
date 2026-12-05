@@ -27,10 +27,7 @@ fn descriptor_page(wire: Bytes) -> Bytes {
 }
 
 fn valid_descriptor(wire: Bytes) -> bool {
-    match page_layout.decode(descriptor_page(wire), CollectionMap) {
-        Ok(_) => true,
-        _ => false,
-    }
+    result.is_ok(page_layout.decode(descriptor_page(wire), CollectionMap))
 }
 
 fn malformed_descriptor(wire: Bytes) -> bool {
@@ -1069,10 +1066,7 @@ fn retain_law_slice(
     swept: bool,
     message: String,
 ) -> Result[(), Error] waits {
-    let got = match retain_step(mut db, limit)? {
-        Some(_) => true,
-        None => false,
-    }
+    let got = option.is_some(retain_step(mut db, limit)?)
     cell_law_require(got == swept, message)
 }
 

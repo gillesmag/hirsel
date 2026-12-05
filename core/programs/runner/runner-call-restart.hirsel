@@ -320,10 +320,7 @@ pub fn law_fixture_granted(
         _ => false
     }
     // The client stays open across end: the drain ends its session, so the next call is Closed.
-    let bare_stopped = match fixture.end(take without_wire, 5000u64) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let bare_stopped = result.is_ok(fixture.end(take without_wire, 5000u64))
     let after_end = match fixture.call(mut d, ping_entry, 9u64, 2000u32) {
         Error(Closed) => true,
         _ => false
@@ -483,10 +480,7 @@ pub fn law_client_live_stream(
     }
     want(client.bound_caller(c) == caller, "the idle anonymous session was replaced")
     client.close(take c)
-    let stopped = match fixture.end(take f, 5000u64) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let stopped = result.is_ok(fixture.end(take f, 5000u64))
     first && second && stopped
 }
 
@@ -753,10 +747,7 @@ pub fn law_client_positions_stored(
     let fourth = committed_client(result.unwrap(client.call(mut d, stored, 16u64, 2000u32)).answer)
     client.close(take d)
     let through_client = stored_after_unrecorded(third, computed_again, granted_again, fourth)
-    let stopped = match fixture.end(take f, 5000u64) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let stopped = result.is_ok(fixture.end(take f, 5000u64))
     through_fixture && through_client && stopped
 }
 

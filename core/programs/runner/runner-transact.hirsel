@@ -113,10 +113,7 @@ fn ran_result[R, E](
     error: std.codec.Codec[E],
     available: u64,
 ) -> Ran {
-    let kept = match res {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let kept = result.is_ok(res)
     let mut out: Bytes = list.new()
     match std.codec.put_result(mut out, res, reply, error) {
         Ok(()) => {

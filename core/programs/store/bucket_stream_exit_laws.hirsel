@@ -166,10 +166,7 @@ fn exit_l90_e_export_run(
     let Some(a1) = attach1 else {
         fail("L90-E(1): export with empty sealed dropped ATTACH")
     }
-    let still_live1 = match a1.live {
-        Some(_) => true,
-        None => false,
-    }
+    let still_live1 = option.is_some(a1.live)
     if !still_live1 || a1.settles == 0 {
         fail("L90-E(1): export with empty sealed did not settle keeping ATTACH")
     }

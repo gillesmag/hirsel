@@ -384,10 +384,8 @@ pub fn insert_row(
     let first = stamp_after(ids)?
     let mut next_stamp = first
     let collection_key = list.slice(p, 0, 4)
-    let exists = match page_layout.collection_child(roots.collections.root, collection_key) {
-        Some(_) => true,
-        None => false,
-    }
+    let exists = option
+        .is_some(page_layout.collection_child(roots.collections.root, collection_key))
     if !exists {
         define_collection(mut roots.collections, list.word_be(p, 0), 1, first, mut next_stamp)?
     }

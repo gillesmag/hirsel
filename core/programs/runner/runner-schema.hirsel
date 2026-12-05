@@ -516,7 +516,7 @@ fn selection_arg(name: String) -> Option[(SelectionArg, View[String])] in name {
 pub fn is_selection_arg(arg: String) -> bool {
     match selection_arg(arg) {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 

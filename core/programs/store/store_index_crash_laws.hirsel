@@ -206,12 +206,7 @@ fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Erro
             return Ok(false)
         }
     }
-    Ok(
-        match failure_result_from_rep(catalog.next_bytes(mut stored))? {
-            None => true,
-            Some(_) => false,
-        },
-    )
+    Ok(option.is_none(failure_result_from_rep(catalog.next_bytes(mut stored))?))
 }
 
 fn index_build_read(

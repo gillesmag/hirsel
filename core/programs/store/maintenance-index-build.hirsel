@@ -32,10 +32,7 @@ pub fn resident_rows_after(
         }
         list.push(mut out, (take key, types.copied(raw)?))
     }
-    let done = match catalog.next_bytes(mut rows)? {
-        Some(_) => false,
-        None => true,
-    }
+    let done = option.is_none(catalog.next_bytes(mut rows)?)
     Ok((take out, done))
 }
 

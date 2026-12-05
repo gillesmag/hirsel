@@ -23,10 +23,7 @@ fn l62_bounded_resolve(
     let ran = bound steps steps {
         let _ = pager.tiered_resolve_cold(attempt, visible, target)
     }
-    let finished = match ran {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let finished = result.is_ok(ran)
     (pager.tiered_finish(take attempt), finished)
 }
 

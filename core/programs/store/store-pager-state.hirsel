@@ -306,10 +306,7 @@ pub fn take_worker(mut state: DiskPagerState) -> Option[Task[()]] {
 }
 
 pub fn has_worker(state: DiskPagerState) -> bool {
-    match state.worker {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(state.worker)
 }
 
 pub fn dirty_cut(state: DiskPagerState) -> View[TieredDirty] in state {
@@ -391,10 +388,7 @@ pub fn await_warmup(state: PagerState) -> Warmup waits {
 }
 
 pub fn has_requests(state: PagerState) -> bool {
-    match state.pager {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(state.pager)
 }
 
 pub fn close_requests(mut state: PagerState) {

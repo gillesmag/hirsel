@@ -387,10 +387,7 @@ pub fn law_local_one_head(
     let a = result.unwrap(channel.receive(ports))
     let b = result.unwrap(channel.receive(ports))
     let started = change_is_up(run.changes)
-    let once = match channel.try_receive(run.changes) {
-        Error(_) => true,
-        Ok(_) => false
-    }
+    let once = result.is_err(channel.try_receive(run.changes))
     let _ = take release_to
     let _ = take second_to
     let _ = task.join(take first)
@@ -681,10 +678,7 @@ pub fn law_local_start_full(
         Error(Full) => true,
         _ => false,
     }
-    let never_up = match channel.try_receive(run.changes) {
-        Error(_) => true,
-        Ok(_) => false
-    }
+    let never_up = result.is_err(channel.try_receive(run.changes))
     end_local(parent, take run) && full && never_up
 }
 
@@ -1584,10 +1578,7 @@ fn local_shard_full(
         Error(Full) => true,
         _ => false
     }
-    let admitted = match local.route(d, small) {
-        Ok(_) => true,
-        _ => false
-    }
+    let admitted = result.is_ok(local.route(d, small))
     let _ = local.stop(take made)
     result.unwrap(std.dir.remove_all(parent, path))
     if !refused || !admitted {
@@ -1816,7 +1807,7 @@ fn local_sibling_stays_parked(
     }
     let b_serving = match local.peek(d, b) {
         Ok(_) => true,
-        Error(_) => false,
+        Error(_) => false
     }
     let a_after = local.marks(d, a)
     let b_after = local.marks(d, b)

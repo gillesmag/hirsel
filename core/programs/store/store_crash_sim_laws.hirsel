@@ -1774,10 +1774,7 @@ fn twin_commit(
             }
         }
     }
-    let followed = match branch_follower_slot(db.followers, id) {
-        Some(_) => true,
-        None => false,
-    }
+    let followed = option.is_some(branch_follower_slot(db.followers, id))
     let on = Branch(store: db.store, id: id)
     let outcome = run_on(mut db, on, Some(steps), copy_env(job), twin_body)
         ?=> |e| csim_error_name(e)

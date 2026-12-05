@@ -445,10 +445,7 @@ pub fn history_decode_head_attach(
         return Error(format.disk_fault("head", at, Malformed))
     }
     // Format 11: ORIGIN is absent at genesis epoch 1 and required at epoch >= 2.
-    let has_origin = match origin {
-        Some(_) => true,
-        None => false,
-    }
+    let has_origin = option.is_some(origin)
     if (epoch == 1 && has_origin) || (epoch >= 2 && !has_origin) {
         return Error(format.disk_fault("head", config.end, Malformed))
     }

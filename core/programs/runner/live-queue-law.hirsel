@@ -467,7 +467,7 @@ pub fn live_retained_failures_bounds_age_and_acknowledge(tasks: Tasks) -> Result
     }
     let has_i3_arg = match pending_arguments_authorized(s, i3) {
         Some(_) => true,
-        None => false,
+        None => false
     }
     if !has_i1_arg || !has_i2_arg || has_i3_arg {
         fail("retained argument bytes mismatch")

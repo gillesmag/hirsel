@@ -268,7 +268,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         }
         let already_planned = match map.get(stores, spec.store) {
             Some(_) => true,
-            None => false,
+            None => false
         }
         if store_owned(h, spec.store) || already_planned {
             return Error(StackConflict("duplicate Store directory \(spec.store)"))

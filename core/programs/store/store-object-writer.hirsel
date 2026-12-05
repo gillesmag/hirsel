@@ -1436,10 +1436,7 @@ fn object_cut_work(
     let mut next_stamp = failure_result_from_rep(catalog
         .stamp_after(pages.holder_next_node(db.holders)))?
     let cache_dir = object_writer.cache_directory(object_state(db))
-    let check_target = match target {
-        Some(_) => true,
-        None => false,
-    }
+    let check_target = option.is_some(target)
     // The damaged packs this round's account selects (§11.17), copied as the
     // Directory cut copies them. Out of memory, the cut selects no damage and
     // the set stays (U13).

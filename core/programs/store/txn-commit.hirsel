@@ -499,10 +499,7 @@ pub fn finish_stage[R, A, Info, Event, Outcome, Failure](
         },
         None => None,
     }
-    let keyed_writes = match keyed {
-        Some(_) => true,
-        None => false
-    }
+    let keyed_writes = option.is_some(keyed)
     let mut admits_rows = stream_edits.count_word != 0 || keyed_writes
     if !admits_rows {
         for slot in 0u64 .. pages.data_row_count(operations) {
@@ -560,10 +557,7 @@ pub fn prepare_metered_pages(
     }
     let first = prepared.first_stamp
     let mut draw = first
-    let memory_only = match attempt {
-        Some(_) => true,
-        None => false,
-    }
+    let memory_only = option.is_some(attempt)
     if !memory_only && !pages.draft_has_chunks(prepared.ops) {
         prepared.inline_plan = plan_inline_draft(prepared, base, mut draw)?
     }

@@ -1178,10 +1178,7 @@ fn test_grant_attempts_of_public(
     let (arrive, _arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(4u64)
     let (absent, _) = mn_grants(report, arrive, None, false, false)
     let without = runner.grant_task(tasks, store.copy_env(h), take absent)
-    let none_when_absent = match runner.grant_attempts_of(without) {
-        None => true,
-        Some(_) => false,
-    }
+    let none_when_absent = option.is_none(runner.grant_attempts_of(without))
     runner.stop_grants(Some(take without))
     let (with_attempt, _) = mn_grants(report, arrive, None, true, false)
     let running = runner.grant_task(tasks, store.copy_env(h), take with_attempt)

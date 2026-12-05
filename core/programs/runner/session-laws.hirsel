@@ -81,15 +81,13 @@ pub fn law_subscription_room_refunded() -> bool {
     }
     let _ = result.unwrap(channel.try_receive(from))
     let after_drop: Bytes = list.with_capacity(128u64)
-    let readmitted = match subscription_hold(
+    let readmitted = result
+        .is_ok(subscription_hold(
         mut quota,
         store.Caller(issuer: 1u8, subject: list.new()),
         list.new(),
         take after_drop,
-    ) {
-        Ok(_) => true,
-        _ => false
-    }
+    ))
     refused && readmitted
 }
 

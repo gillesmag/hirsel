@@ -877,10 +877,7 @@ fn start_admission(
     }
     // A recording group's every image carries the recording runtime, so each serving start
     // can record (launch.md "Recording a group").
-    let recording = match g.record {
-        Some(_) => true,
-        None => false,
-    }
+    let recording = option.is_some(g.record)
     let approvals = launcher.Approvals(
         recording: recording,
         foreign: clone(foreign),

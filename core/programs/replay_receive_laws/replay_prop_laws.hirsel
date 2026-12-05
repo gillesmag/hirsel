@@ -834,10 +834,7 @@ fn boundary() -> Result[(), String] {
     }
     let copy_refused = result.unwrap(
         bound bytes 64 {
-            match replay.try_copy(w) {
-                Error(_) => true,
-                Ok(_) => false,
-            }
+            result.is_err(replay.try_copy(w))
         },
     )
     if !copy_refused || replay.seen(w, max - 4095) != Duplicate {

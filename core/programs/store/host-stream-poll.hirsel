@@ -2,10 +2,7 @@
 // out-of-band head reports and orphan-row head poll (STORE-SPEC §12.11.6,
 // §12.11.12, §12.11.13).
 fn stream_is_latched(lane: StreamLane) -> bool {
-    match lane.latched {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(lane.latched)
 }
 
 // Processes out-of-band head reports from Places: settle completions (rule a),
@@ -316,10 +313,7 @@ fn stream_mark_stalled(mut s: StreamService, store: types.StoreKey, epoch: u64) 
 
 fn stream_reap_closed_slots(mut s: StreamService) {
     for i in 0u64 .. list.len(s.slots) {
-        let has_inbox = match s.slots[i].inbox {
-            Some(_) => true,
-            None => false,
-        }
+        let has_inbox = option.is_some(s.slots[i].inbox)
         if has_inbox && stream_slot_closed(mut s.slots[i]) {
             stream_reap_slot(mut s, i)
         }

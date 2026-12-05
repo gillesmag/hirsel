@@ -1076,10 +1076,7 @@ fn wire_owner_install[C: send](mut st: WireRow[C], take work: WireWork) {
 }
 
 fn wire_step_ok(answer: Result[Option[Frame], u16]) -> bool noalloc {
-    match answer {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    result.is_ok(answer)
 }
 
 // The flush a step owes at its end, if it may.

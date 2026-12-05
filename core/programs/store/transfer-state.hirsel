@@ -28,10 +28,7 @@ pub fn active_lease(state: TransferState) -> View[Option[Arc[manifest.ExportLeas
 }
 
 pub fn leased(state: TransferState) -> bool {
-    match state.lease {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(state.lease)
 }
 
 pub fn start_lease(mut state: TransferState, take held: Arc[manifest.ExportLease]) {

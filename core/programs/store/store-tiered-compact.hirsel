@@ -235,13 +235,11 @@ fn compact_fold(
 pub fn prune_tiered_leases(mut held: List[Arc[pages.TieredReadInventory]]) {
     let mut slot = 0u64
     while slot < list.len(held) limit list.len(held) {
-        let ended = match arc.with_unique(
+        let ended = option
+            .is_some(arc.with_unique(
             mut held[slot],
             fn(mut _inventory: pages.TieredReadInventory) {},
-        ) {
-            Some(_) => true,
-            None => false
-        }
+        ))
         if ended {
             let _ = list.swap_remove(mut held, slot)
         } else {

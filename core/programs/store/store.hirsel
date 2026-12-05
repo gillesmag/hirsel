@@ -450,10 +450,7 @@ pub fn fence_level(db: Db) -> u32 {
 }
 
 pub fn is_disk(db: Db) -> bool {
-    match db.disk {
-        Some(_) => true,
-        None => false
-    }
+    option.is_some(db.disk)
 }
 
 fn disk_state(db: Db) -> View[DiskState] in db {
@@ -862,10 +859,7 @@ pub fn conclude(
     take output: Bytes,
     reserve: Reserve,
 ) -> Result[Served, ServeError] waits {
-    let has_credit = match pending_run.completion.keyed {
-        Some(_) => true,
-        None => false
-    }
+    let has_credit = option.is_some(pending_run.completion.keyed)
     match reserve {
         Claim if !has_credit => return Error(Before(Missing("claim"), None)),
         Resident if has_credit => return Error(Before(Missing("terminal credit"), None)),
@@ -2054,10 +2048,7 @@ fn disk_cut_with_limit_emitted(
         open: open_number(db),
         mark: Journal(db.frame_seq, 0, 0),
     )
-    let observe = match timing {
-        Some(_) => true,
-        None => false,
-    }
+    let observe = option.is_some(timing)
     let started = if observe {
         host.mono_ns(db.clock)
     } else {
@@ -2318,10 +2309,7 @@ fn disk_cut_with_limit_emitted(
     db.accounting.tiered = settled_tiered
     db.accounting.page_resident = resident_pages
     db.accounting.settled = db.accounting.changes
-    let wants_emitted = match view emitted_out {
-        Some(_) => true,
-        None => false,
-    }
+    let wants_emitted = option.is_some(view emitted_out)
     if wants_emitted {
         emitted_out = Some(replace(mut staged.emitted, map.new()))
     }

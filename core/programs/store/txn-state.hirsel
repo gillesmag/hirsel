@@ -193,10 +193,7 @@ pub fn current_tx_view[Event: inert + shareable + send](
             )
         },
     }
-    let memory_only = match tx.attempt {
-        Some(_) => true,
-        None => false,
-    }
+    let memory_only = option.is_some(tx.attempt)
     let layers = list.len(tx.below)
     // Unbounded: advances the view one layer per pass through a helper.
     while v.layer < layers forever {

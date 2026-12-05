@@ -387,10 +387,7 @@ fn outcome_bytes(outcome: runner.Outcome) -> Bytes {
 }
 
 fn empty(inbox: Receiver[runner.HeadInput]) -> bool {
-    match channel.try_receive(inbox) {
-        Ok(_) => false,
-        Error(_) => true,
-    }
+    result.is_err(channel.try_receive(inbox))
 }
 
 // The value of a Returned(Ok(v)), from the std codec.

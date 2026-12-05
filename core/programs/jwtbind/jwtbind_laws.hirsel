@@ -565,25 +565,21 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         "L69: a repeated kid is refused",
     )
     check(
-        match mac_verifier(
+        result
+            .is_ok(mac_verifier(
             mac_issuer(std.jwt.allow(Hs256)),
             mac_keys(mac_key("k1", a_times(32u64), "verify")),
             c,
-        ) {
-            Ok(_) => true,
-            _ => false
-        },
+        )),
         "L69: a 32-byte verify key under HS256 is accepted",
     )
     check(
-        match mac_verifier(
+        result
+            .is_ok(mac_verifier(
             mac_issuer(std.jwt.allow(Hs384)),
             mac_keys(mac_key("k1", a_times(48u64), "verify")),
             c,
-        ) {
-            Ok(_) => true,
-            _ => false
-        },
+        )),
         "L69: a 48-byte verify key under HS384 is accepted",
     )
     let _ = take hand
@@ -903,10 +899,7 @@ fn current(v: PublicVerifier) -> PublicGrant {
 }
 
 fn pending(seen: Receiver[u64]) -> bool {
-    match channel.try_receive(seen) {
-        Ok(_) => true,
-        _ => false,
-    }
+    result.is_ok(channel.try_receive(seen))
 }
 
 // L66 jwt_rotation: set {k1}; a k2 token is Rejected inside the confirmed window and starts no

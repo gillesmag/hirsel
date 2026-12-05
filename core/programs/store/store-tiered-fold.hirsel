@@ -467,10 +467,7 @@ pub fn fold_materialize_row(
     mut next_stamp: u64,
     mut effects: Option[List[TieredFoldEffect]],
 ) -> Result[page_layout.Slot, types.Failure] waits {
-    let record = match effects {
-        Some(_) => true,
-        None => false,
-    }
+    let record = option.is_some(effects)
     let (
         take ready,
         following_stamp,
@@ -519,10 +516,7 @@ pub fn fold_materialize_trim(
     mut next_stamp: u64,
     mut effects: Option[List[TieredFoldEffect]],
 ) -> Result[page_layout.Slot, types.Failure] waits {
-    let record = match effects {
-        Some(_) => true,
-        None => false,
-    }
+    let record = option.is_some(effects)
     let (
         take ready,
         following_stamp,

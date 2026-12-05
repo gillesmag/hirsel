@@ -442,14 +442,7 @@ fn settle_draft[R, A](
         Ready(take ready, take plan) => (take ready, take plan),
         OverLimit(take rejected, problem) => return Ok((OverLimit(take rejected, problem), None)),
     }
-    let cut = txn.settlement_cut(
-        db.accounting,
-        admitted.tiered,
-        match admitted.frame {
-            Some(_) => true,
-            None => false
-        },
-    )
+    let cut = txn.settlement_cut(db.accounting, admitted.tiered, option.is_some(admitted.frame))
     Ok((Ready(take admitted, take publication), Some(cut)))
 }
 

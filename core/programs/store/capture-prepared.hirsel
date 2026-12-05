@@ -535,10 +535,7 @@ pub fn prepared_name_bytes(p: PreparedState) -> u64 {
 }
 
 pub fn prepared_locked(p: PreparedState) -> bool {
-    match p.lock {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(p.lock)
 }
 
 pub fn prepared_segment_count(p: PreparedState) -> u64 {

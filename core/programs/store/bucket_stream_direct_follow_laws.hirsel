@@ -340,10 +340,7 @@ fn df_l90_8_run(
     let Some(a_direct) = attach_after_direct else {
         fail("L90-8: ATTACH missing after 8th migration")
     }
-    let is_direct = match a_direct.live {
-        None => true,
-        Some(_) => false,
-    }
+    let is_direct = option.is_none(a_direct.live)
     if !is_direct || list.len(a_direct.sealed) != 8 {
         fail("L90-8: expected live == None and 8 sealed tails after 8th migration")
     }
@@ -407,10 +404,7 @@ fn df_l90_8_run(
     let Some(a_cut) = attach_after_cut else {
         fail("L90-8: ATTACH dropped on normal open-time cut")
     }
-    let resumed_live = match a_cut.live {
-        Some(_) => true,
-        None => false,
-    }
+    let resumed_live = option.is_some(a_cut.live)
     if !resumed_live || list.len(a_cut.sealed) != 0 {
         fail("L90-8: open-time cut did not consume sealed tails and resume streaming")
     }

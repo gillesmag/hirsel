@@ -1068,10 +1068,7 @@ fn lcu_crash_phase(
 fn lcu_crash_state(mut db: Db) -> Result[Option[u32], Error] waits {
     let t = system_table(db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let indexes = index_catalog(db, t.id)?
-    let other = match system_table(db, "other", std.codec.key_u64(), std.codec.of_u64()) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let other = result.is_ok(system_table(db, "other", std.codec.key_u64(), std.codec.of_u64()))
     // OLD and NEW both hold "other"; only NEW holds by_v.
     if !other || list.len(indexes) > 1 {
         fail("catch-up crash: neither OLD's catalog nor NEW's")

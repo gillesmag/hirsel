@@ -276,14 +276,8 @@ pub fn tx_tiered_count[Event: inert + shareable + send](
     )
     // Unbounded: walks a cursor until its rows run out.
     while let Some((key, value)) = std.omap.next(mut cursor) forever {
-        let had = match tx_page_row(tx, key)? {
-            Some(_) => true,
-            None => false,
-        }
-        let has = match value {
-            Some(_) => true,
-            None => false,
-        }
+        let had = option.is_some(tx_page_row(tx, key)?)
+        let has = option.is_some(value)
         if had && !has {
             total -= 1
         } else if has && !had {

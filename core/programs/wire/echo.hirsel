@@ -107,30 +107,17 @@ fn echo(
             },
             Wait => {}
         }
-        let notice: Option[Notice] = if std.wsock.drained(writer)
+        let notice: Option[
+            Notice,
+        ] = if std.wsock.drained(writer)
             && !ping
-            && (
-                match close {
-                    None => true,
-                    Some(_) => false
-                }
-            )
-            && (
-                match held {
-                    None => true,
-                    Some(_) => false
-                }
-            ) {
+            && (option.is_none(close))
+            && (option.is_none(held)) {
             match channel.receive(rx) {
                 Ok(take n) => Some(take n),
                 Error(_) => break
             }
-        } else if (
-            match held {
-                None => true,
-                Some(_) => false
-            }
-        ) {
+        } else if (option.is_none(held)) {
             match channel.try_receive(rx) {
                 Ok(take n) => Some(take n),
                 Error(_) => None
@@ -194,13 +181,7 @@ fn echo(
             },
             None => {}
         }
-        if closing
-            && (
-                match alarm {
-                    None => true,
-                    Some(_) => false
-                }
-            ) {
+        if closing && (option.is_none(alarm)) {
             let end = match std.wsock.until(time, clock, Never) {
                 At(_, deadline) => deadline,
                 Never => host.mono_ns(clock)

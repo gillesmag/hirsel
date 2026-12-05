@@ -139,10 +139,8 @@ fn compact_check_rows(
 }
 
 fn compact_listed(db: Db, seq: u64) -> bool {
-    match manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq) {
-        Some(_) => true,
-        None => false,
-    }
+    option
+        .is_some(manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs, seq))
 }
 
 fn compact_dead_pack(db: Db) -> bool {

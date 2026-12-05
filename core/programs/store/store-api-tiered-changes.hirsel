@@ -1,8 +1,5 @@
 fn snapshot_paged(s: Snapshot) -> bool {
-    match s.roots.collections.paging {
-        Some(_) => true,
-        None => false
-    }
+    option.is_some(s.roots.collections.paging)
 }
 
 // `changes` between two Snapshots of one open (§1.5).

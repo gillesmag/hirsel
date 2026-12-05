@@ -87,7 +87,7 @@ fn http_position_version(held: Option[store.StoreId], text: Bytes) -> Result[u64
 fn http_freshness_sent(req: std.http.Request) -> bool {
     match std.http.field(req, b"hirsel-freshness") {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 

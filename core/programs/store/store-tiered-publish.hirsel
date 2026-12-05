@@ -203,10 +203,7 @@ pub fn fold_cut_roots(
     let mut folded = false
     let mut filed: Map[(u32, u64, u64), ()] = map.new()
     for slot in 0u64 .. list.len(roots) {
-        let overlaid = match roots[slot].collections.replay {
-            Some(_) => true,
-            None => false,
-        }
+        let overlaid = option.is_some(roots[slot].collections.replay)
         // The promoted root materializes after its resolution (§13.5 step 3).
         if overlaid && promote != Some(slot) {
             let source = tx_page_source(pager, roots[slot].collections)?

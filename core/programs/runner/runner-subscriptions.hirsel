@@ -991,10 +991,7 @@ fn add_subscription(
 ) -> Result[(), Capacity] {
     subs.serial += 1u64
     let id = SubId(who: who, sub: sub, serial: subs.serial)
-    let live = match sharing {
-        Some(_) => true,
-        None => false
-    }
+    let live = option.is_some(sharing)
     let saved = box.new(take input)
     let routes = match take sharing {
         Some((take key, take image)) => match shared_view_serial(subs.views, key) {

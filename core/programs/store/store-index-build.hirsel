@@ -533,10 +533,7 @@ fn stage_incarnation(
         plan.staged_map,
         plan.schema.roots.collections,
         plan.first_table,
-        match plan.row_builds {
-            Some(_) => true,
-            None => false
-        },
+        option.is_some(plan.row_builds),
     )
     let built = rewrite_build(
         plan.schema.roots.collections,
