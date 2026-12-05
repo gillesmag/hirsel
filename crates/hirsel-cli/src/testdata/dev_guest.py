@@ -53,11 +53,11 @@ rewrite(root / "hostplace/hirsel.hcfg", [
 # An install only runs configuration. Joining the task returns its 16 MiB before
 # the serving task takes its reserve from the same budget.
 rewrite(root / "hostplace/main.hirsel", [
-    ("pub fn main(directory: Dir,", "pub fn main(c: Compiler, pool: Loader, directory: Dir,"),
-    ("\nfn serve(directory: Dir,", "\nfn serve(c: Compiler, pool: Loader, directory: Dir,"),
-    ("        let config = serving(take setup, clock, args)?", '''        let compiled = task.spawn(tasks, bytes 16777216u64, (c, pool, web), compile_guest)
-        result.unwrap(task.join(take compiled))
-        let config = serving(take setup, clock, args)?'''),
+    ("pub fn main(\n    directory: Dir,", "pub fn main(\n    c: Compiler,\n    pool: Loader,\n    directory: Dir,"),
+    ("\nfn serve(\n    directory: Dir,", "\nfn serve(\n    c: Compiler,\n    pool: Loader,\n    directory: Dir,"),
+    ("            let config = serving(take setup, clock, args, errors)?", '''            let compiled = task.spawn(tasks, bytes 16777216u64, (c, pool, web), compile_guest)
+            result.unwrap(task.join(take compiled))
+            let config = serving(take setup, clock, args, errors)?'''),
 ], '''
 fn compile_guest(take input: (Compiler, Loader, Dir)) -> () waits {
     let (c, pool, web) = input
