@@ -57,6 +57,9 @@ jobs:
             ~/.cargo/git/db
           key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      # A shard's Buck outputs outgrow the stock runner disk (run 47501757532: 3 of 16 shards).
+      - name: Free the runner disk
+        run: tools/toolchain-dist/free-runner-disk
       - name: Prepare pinned build tools
         run: |
           rustup toolchain install --no-self-update
@@ -102,6 +105,9 @@ jobs:
             ~/.cargo/git/db
           key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      # A shard's Buck outputs outgrow the stock runner disk (run 47501757532: 3 of 16 shards).
+      - name: Free the runner disk
+        run: tools/toolchain-dist/free-runner-disk
       - name: Prepare pinned build tools
         run: |
           rustup toolchain install --no-self-update

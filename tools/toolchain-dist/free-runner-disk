@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Free a GitHub-hosted Ubuntu runner's root disk for a Linux toolchain build in
 # IMAGE, then pull IMAGE. The build runs in that container, so the host keeps
-# only docker, git and the runner. Every removal finishes before this returns.
+# only docker, git and the runner. Without IMAGE it only frees the disk, for a
+# Buck build on the host (Linux full's shards). Every removal finishes before this returns.
 #
-#   tools/toolchain-dist/free-runner-disk IMAGE
+#   tools/toolchain-dist/free-runner-disk [IMAGE]
 #
 # On ubuntu-24.04-arm (20261122) this frees about 21 GiB: dotnet 6.6, hostedtoolcache
 # 3.6, swift 3.5, the preloaded docker images 2.6, jvm 1.5, powershell 1.4, az 1.3.
 # The x86-64 image also carries android and ghc.
 set -euo pipefail
-image=$1
+image=${1:-}
 # Prune before the pull so it cannot race the new image's layers.
 docker image prune --all --force > /dev/null
 shopt -s nullglob
@@ -19,8 +20,10 @@ for path in /usr/share/dotnet /opt/hostedtoolcache /usr/share/swift /usr/lib/jvm
   sudo rm -rf "$path" &
   pids+=($!)
 done
-docker pull "$image" &
-pids+=($!)
+if [[ -n "$image" ]]; then
+  docker pull "$image" &
+  pids+=($!)
+fi
 for pid in "${pids[@]}"; do
   wait "$pid"
 done
