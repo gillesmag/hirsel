@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from std_native import ROOT
 from store_crash_tests import bridge_env, checked, compile_damage, count_cuts, entry_grants
 from store_freeze_corpus import current_format
+from store_r6 import manifest_exists
 from store_tests import inputs
 
 # Disk scenarios cover Directory cuts, migrations, branches, Sums/Many index
@@ -251,7 +252,7 @@ def run_reopen(args):
         # never silently open. Check one saved non-empty case and allow the
         # green night to replace last-green-w2 with the new format.
         refused = True
-        sample = next((c for c in cases if (saved / c['id'] / 'fs' / 'MANIFEST').is_file()), None)
+        sample = next((c for c in cases if manifest_exists(saved / c['id'] / 'fs')), None)
         if sample is not None:
             run_env = dict(env, HIRSEL_W2_LOAD_DIR=str(saved / sample['id']))
             ran = subprocess.run(

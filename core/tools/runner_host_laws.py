@@ -25,6 +25,7 @@ from runner_host import (
     welcome_n_place,
 )
 from store_crash_tests import checked
+from store_r6 import manifest_exists, select_manifest
 from store_tests import place_fixture, runner_manifest as manifest
 
 
@@ -162,10 +163,8 @@ def host_law(args, root, work, engine, name):
         register = create(store=live)
 
         def store_id(directory):
-            # STORE-SPEC §2.2 puts the two little-endian words at bytes 32 and 40.
-            header = (directory / 'MANIFEST').read_bytes()
-            assert header[16:24] == b'HIRSTORE'
-            return ''.join(f'{int.from_bytes(header[offset:offset + 8], "little"):016x}' for offset in (32, 40))
+            # STORE-SPEC §2.2: the store key of the MANIFEST slot the store selects.
+            return ''.join(f'{word:016x}' for word in select_manifest(directory)[0])
 
         with running_host():
             outcome(register, f'{name}:register')
@@ -294,7 +293,7 @@ def host_law(args, root, work, engine, name):
         assert registered['activation'] == '0', registered
         assert int(deployed['activation']) > 0, ('the deploy did not publish a later activation', deployed)
         assert ready()['n_place'] == new_n_place, 'NEW started with the wrong allowance'
-        assert (launch_store / 'live' / 'MANIFEST').is_file(), 'place opened outside --workdir'
+        assert manifest_exists(launch_store / 'live'), 'place opened outside --workdir'
         # The same request again reports its one outcome and starts nothing new.
         again, resent = outcome([*deploy, '--request-id', request], f'{name}:resend')
         assert (again, resent) == (request, deployed), 'a resent request changed its outcome'

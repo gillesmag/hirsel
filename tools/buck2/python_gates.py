@@ -261,7 +261,7 @@ def python_gates(out, reads, root):
         ("test-store-crash-sim-gate", "tools/tests/test_store_crash_sim_gate.py",
          ["tools/tests/store_crash_sim_gate.py"]),
         ("test-runner-partition", "tools/tests/runner_partition.py",
-         ["core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/runner_host.py",
+         ["core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/store_r6.py", "core/tools/runner_host.py",
           "core/tools/runner_rest.py", "core/tools/frame_vectors.py", "core/tools/operator_fixture.py",
           "core/tools/store_tests.py", "core/tools/store_disk_tests.py", "core/tools/store_journal_tests.py",
           "core/tools/gate_evaluator.py", "core/tools/sdk_package.py",

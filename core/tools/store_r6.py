@@ -1,7 +1,9 @@
 """Independent AP3/AP14 frame accounting for the fixed R6 workload."""
 from collections import Counter
+import ctypes
 from dataclasses import dataclass
-from struct import unpack_from
+from functools import cache
+from struct import pack, unpack_from
 
 PACK_HEADER = 72
 FRAME_HEADER = 16
@@ -42,18 +44,211 @@ def frames(raw):
         offset = end
 
 
+# The two MANIFEST slots (store-manifest.hirsel MANIFEST_A/MANIFEST_B).
+SLOTS = ('MANIFEST.a', 'MANIFEST.b')
+MANIFEST_FIXED = 244
+META_LIMIT = 16777216
+MANIFEST_LIMIT = MANIFEST_FIXED + META_LIMIT
+ORIGIN_KIND = 0x0071
+ORIGIN_PAYLOAD = 150
+UNKNOWN_ROOM = 1048576
+SLOT_FILE_LIMIT = PACK_HEADER + FRAME_HEADER + MANIFEST_LIMIT + 20 + FRAME_HEADER + ORIGIN_PAYLOAD + UNKNOWN_ROOM
+# disk_kind_limit's fixed rows. Kinds outside it (history, archive and stream
+# kinds) take the unknown-kind rule; none belongs in a MANIFEST file.
+KIND_LIMIT = {
+    0x0001: 56, 0x0011: 16777280, 0x0012: 8, 0x0013: 281, 0x0021: 8384, 0x0022: 16711688,
+    0x0023: 1048576 - 16, 0x0031: MANIFEST_LIMIT, 0x0040: 24, 0x0070: 4, 0x0071: ORIGIN_PAYLOAD,
+    0x0080: 164, 0x0081: 1048832, 0x0082: 2097480, 0x0083: 20, 0x0084: 16715784, 0x0085: 16715784,
+    0x0086: 1048832, 0x0087: 16715784, 0x0088: 1048832, 0x0089: 16715784, 0x008B: 1048832,
+}
+# disk_page_kind's known kinds: any of these except the expected 0x0031 is corrupt.
+PAGE_KNOWN = {0x0011, 0x0012, 0x0013, 0x0021, 0x0022, 0x0023, 0x0031, 0x0040, 0x0060, 0x0070,
+              *range(0x0080, 0x0086)}
+
+
+class SlotCorrupt(ValueError):
+    """The store's Corrupt failure: the slot is invalid and the other slot decides."""
+
+
+class SlotRefused(ValueError):
+    """The store's NewStore/Unsupported failure: selection stops, as the store's does."""
+
+
+@cache
+def xxh3():
+    digest = ctypes.CDLL('libxxhash.so.0').XXH3_64bits
+    digest.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    digest.restype = ctypes.c_uint64
+    assert digest(b'', 0) == 0x2D06800538D394C2
+    return digest
+
+
+def frame(name, ctx, raw, at):
+    """disk_frame_bytes: the frame head rules, its kind limit and its checksum."""
+    if at > len(raw) or len(raw) - at < FRAME_HEADER:
+        raise SlotCorrupt(f'{name}@{at}: truncated frame head')
+    kind, flags, size, check = unpack_from('<HHIQ', raw, at)
+    if kind == 0:
+        raise SlotCorrupt(f'{name}@{at}: frame kind 0')
+    if flags & 0xFFFE:
+        raise SlotCorrupt(f'{name}@{at}: frame flags {flags}')
+    limit = KIND_LIMIT.get(kind)
+    if (size > limit) if limit is not None else (flags & 1 == 0 and size > 65536):
+        raise SlotCorrupt(f'{name}@{at}: frame kind {kind:#06x} is {size} bytes')
+    if size > len(raw) - at - FRAME_HEADER:
+        raise SlotCorrupt(f'{name}@{at}: truncated frame')
+    end = at + FRAME_HEADER + size
+    sealed = pack('<QQBQQ', *ctx, at) + raw[at:at + 8] + raw[at + FRAME_HEADER:end]
+    if xxh3()(sealed, len(sealed)) != check:
+        raise SlotCorrupt(f'{name}@{at}: frame checksum')
+    return kind, flags, at + FRAME_HEADER, end
+
+
+def read_header(name, raw):
+    """disk_read_header for role 1 (MANIFEST): the store key and file seq."""
+    if len(raw) < PACK_HEADER:
+        raise SlotCorrupt(f'{name}: truncated header')
+    hi, lo, seq = unpack_from('<QQ', raw, 32) + unpack_from('<Q', raw, 56)
+    kind, flags, _, end = frame(name, (hi, lo, 1, seq), raw, 0)
+    if KIND_LIMIT.get(kind) is None and flags & 1:
+        raise SlotRefused(f'{name}: unsupported header kind {kind:#06x}')
+    if kind != 1 or end != PACK_HEADER or raw[16:24] != b'HIRSTORE' or raw[28] != 1 or raw[30:32] != bytes(2):
+        raise SlotCorrupt(f'{name}: header')
+    disk_format, = unpack_from('<I', raw, 24)
+    if disk_format != DISK_FORMAT:
+        raise SlotRefused(f'R6 expected a format-{DISK_FORMAT} MANIFEST, found format {disk_format} in {name}')
+    if raw[29] or unpack_from('<Q', raw, 48)[0]:
+        raise SlotRefused(f'{name}: unsupported header feature or epoch')
+    if unpack_from('<Q', raw, 64)[0]:
+        raise SlotCorrupt(f'{name}: header previous end')
+    return hi, lo, seq
+
+
+def origin_valid(payload, flags, store):
+    """decode_restore_origin and restore_origin_from_payload."""
+    if len(payload) != ORIGIN_PAYLOAD or flags != 1 or unpack_from('<QQ', payload) == store:
+        return False
+    binding, = unpack_from('<Q', payload, 16)
+    base, unit = unpack_from('<Q', payload, 45)[0], unpack_from('<Q', payload, 61)[0]
+    capture, incarnation = payload[109:125], payload[126:142]
+    stamp, = unpack_from('<Q', payload, 142)
+    if base == 0 or unit == 0 or payload[44] > 1 or (binding and capture != bytes(16)):
+        return False
+    blank = incarnation == bytes(16)
+    return {0: blank and stamp == 0, 1: not blank and stamp != 0 and binding != 0,
+            2: not blank and stamp == 0 and binding != 0}.get(payload[125], False)
+
+
+def read_slot(directory, name):
+    """read_manifest_slot: None when absent, else (generation, store key,
+    MANIFEST payload, has origin).
+
+    Raises SlotCorrupt where the store's slot is SlotCorrupt and SlotRefused
+    (or OSError) where the store's read fails outright."""
+    try:
+        raw = (directory / name).read_bytes()
+    except FileNotFoundError:
+        return None
+    if len(raw) > SLOT_FILE_LIMIT:
+        raise SlotCorrupt(f'{name}: larger than a MANIFEST file can be')
+    # disk_read_page_manifest
+    hi, lo, seq = read_header(name, raw)
+    ctx = (hi, lo, 1, seq)
+    found = origin = None
+    fence = room = 0
+    at = PACK_HEADER
+    while at < len(raw):
+        kind, flags, start, end = frame(name, ctx, raw, at)
+        payload = raw[start:end]
+        if kind == 0x0070:
+            if fence or flags != 1 or len(payload) != 4 or not unpack_from('<I', payload)[0]:
+                raise SlotCorrupt(f'{name}@{at}: fence')
+            fence, = unpack_from('<I', payload)
+        elif kind == ORIGIN_KIND:
+            if origin is not None or not origin_valid(payload, flags, (hi, lo)):
+                raise SlotCorrupt(f'{name}@{at}: restore origin')
+            origin = payload
+        elif kind == 1:
+            raise SlotCorrupt(f'{name}@{at}: second header')
+        elif kind == 0x0031:
+            if flags != 1 or found is not None:
+                raise SlotCorrupt(f'{name}@{at}: MANIFEST frame')
+            found = manifest_payload(name, payload, seq)
+        elif kind in PAGE_KNOWN:
+            raise SlotCorrupt(f'{name}@{at}: kind {kind:#06x} in a MANIFEST')
+        elif flags:
+            raise SlotRefused(f'{name}@{at}: unsupported kind {kind:#06x}')
+        else:
+            room += end - at
+            if room > UNKNOWN_ROOM:
+                raise SlotCorrupt(f'{name}@{at}: unknown frames past their room')
+        at = end
+    if fence > 2:
+        raise SlotRefused(f'{name}: unsupported fence {fence}')
+    if found is None:
+        raise SlotCorrupt(f'{name}: no MANIFEST frame')
+    return seq, (hi, lo), found, origin is not None
+
+
+def manifest_payload(name, payload, seq):
+    """decode_page_manifest's leading checks (generation, limits, account sum)."""
+    if len(payload) > MANIFEST_LIMIT or len(payload) < 72:
+        raise SlotCorrupt(f'{name}: MANIFEST payload length {len(payload)}')
+    generation, _, meta, inline, _ = unpack_from('<QIIII', payload)
+    if generation != seq:
+        raise SlotCorrupt(f'{name}: generation {generation} in file seq {seq}')
+    memory, tiered = unpack_from('<QQ', payload, 56)
+    if inline > 1024 or len(payload) > MANIFEST_FIXED + meta or memory + tiered >= 1 << 64:
+        raise SlotCorrupt(f'{name}: MANIFEST limits')
+    return payload
+
+
+def select_manifest(directory):
+    """select_manifest_slot (store-manifest.hirsel): both valid, B only when
+    its generation is strictly higher; one valid, that one; neither, A's
+    corruption, else B's, else not found. Returns (header store key, payload,
+    has origin) of the selected slot."""
+    read = []
+    for name in SLOTS:
+        try:
+            read.append(read_slot(directory, name))
+        except SlotCorrupt as corrupt:
+            read.append(corrupt)
+    a, b = read
+    valid_a, valid_b = (isinstance(slot, tuple) for slot in read)
+    if valid_a and valid_b:
+        return b[1:] if b[0] > a[0] else a[1:]
+    if valid_a:
+        return a[1:]
+    if valid_b:
+        return b[1:]
+    if a is not None:
+        raise a
+    if b is not None:
+        raise b
+    raise FileNotFoundError(f'{directory} has neither MANIFEST slot')
+
+
+def manifest_exists(directory):
+    """manifest_exists: either slot opens for reading."""
+    for name in SLOTS:
+        try:
+            with (directory / name).open('rb'):
+                return True
+        except FileNotFoundError:
+            pass
+    return False
+
+
 class Manifest:
     def __init__(self, directory):
         self.directory = directory
         self.packs = {}
         self.pages = {}
         self.pack_rows = {}
-        raw = (directory / 'MANIFEST').read_bytes()
-        kind, version, width = unpack_from('<HHI', raw, PACK_HEADER)
-        disk_format, = unpack_from('<I', raw, 24)
-        if disk_format != DISK_FORMAT or (kind, version, width) != (0x0031, 1, len(raw) - PACK_HEADER - FRAME_HEADER):
-            raise ValueError(f'R6 expected a format-{DISK_FORMAT} MANIFEST, found format {disk_format}')
-        manifest = raw[PACK_HEADER + FRAME_HEADER:]
+        _, manifest, origin = select_manifest(directory)
+        if origin:
+            raise ValueError('R6 expected a store with no restore origin')
         self.next_stamp = unpack_from('<Q', manifest, NEXT_STAMP)[0]
         self.next_pack = unpack_from('<Q', manifest, NEXT_PACK)[0]
         branches, branch_id, name_length = unpack_from('<IIH', manifest, BRANCHES)
