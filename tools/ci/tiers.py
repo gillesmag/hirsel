@@ -18,6 +18,8 @@ that is, it is newer than the newest commit carrying a completed `ci/main` or a 
 `ci/sentinel` (the host sentinel's complete run of the whole universe at that one SHA, under this
 file's known-reds rule with that SHA's baseline). A commit's age
 is its committer date, which `land-main.sh`'s rebase sets at landing.
+It is posted by every tier-M main run and by watchdog.yml from GitHub's schedule, the one clock off
+the host whose timer (cadence.py) dispatches both tiers.
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
 and are listed; a label outside the baseline turns it red, naming the label, the window and the

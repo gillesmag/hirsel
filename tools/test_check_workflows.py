@@ -187,20 +187,40 @@ class CiReachCensusTests(unittest.TestCase):
 
     def test_known_reds_rot(self):
         data = {'areas': {'//:law-': 'V'},
-                'reds': {'//:law-a': {'ticket': 'T'}, '//:renamed': {'ticket': 'T'}, '//:law-c': {'ticket': ''},
-                         'gate:h2spec': {'ticket': 'FIG-1'}, 'gate:gone': {'ticket': 'FIG-2'}}}
+                'reds': {'//:law-a': {'ticket': 'a/T.md'}, '//:renamed': {'ticket': 'T.md'}, '//:law-c': {'ticket': ''},
+                         'gate:h2spec': {'ticket': 'T.md#reds'}, 'gate:gone': {'ticket': 'T.md'}}}
         problems = check_ci_reach.known_red_problems(data, REACH_UNIVERSE, gates={'h2spec'})
         self.assertEqual(len(problems), 3, problems)
         self.assertTrue(any('`gate:gone`' in p and 'no test target, workflow step id or job' in p for p in problems),
                         problems)
         self.assertTrue(any('`//:renamed`' in p and 'not in the full-tests universe' in p for p in problems), problems)
-        self.assertTrue(any('`//:law-c`' in p and 'names no ticket' in p for p in problems), problems)
+        self.assertTrue(any('`//:law-c`' in p and 'is not `<path>.md' in p for p in problems), problems)
         self.assertIn('unrecognised shape', check_ci_reach.known_red_problems({'red': 'x'}, REACH_UNIVERSE)[0])
-        laws = {'reds': {label: {'ticket': 'T'} for label in (
+        laws = {'reds': {label: {'ticket': 'T.md'} for label in (
             'law:runner@1/runner/test_wire_session', 'law:hirsel.ai/fleet@1:infra', 'law:board:infra',
             'law:runner/test_wire_session', 'law:runner@1')}}
         problems = check_ci_reach.known_red_problems(laws, REACH_UNIVERSE)
         self.assertEqual(sorted(p.split('`')[1] for p in problems), ['law:runner/test_wire_session', 'law:runner@1'])
+
+    def test_known_red_tickets_must_be_open_in_the_operations_checkout(self):
+        # A known red whose ticket was closed, deleted or renamed while the red is still listed.
+        with tempfile.TemporaryDirectory() as briefs:
+            root = Path(briefs)
+            (root / 'lane').mkdir()
+            (root / 'lane/OPEN.md').write_text('# Open fix\n\nStatus: running\n\n## Reds (2)\n\nStatus: DONE in a log\n')
+            (root / 'lane/DONE.md').write_text('# Done fix\n\nStatus: DONE `abc123`\n\n## Reds\n')
+            tickets = {'free text ticket': 'free', 'lane/OPEN.md': None, 'lane/OPEN.md#reds-2': None,
+                       'lane/DONE.md#reds': 'closed', 'lane/GONE.md': 'missing', 'lane/OPEN.md#reds': 'missing'}
+            data = {'reds': {f'//:law-{i}': {'ticket': ticket} for i, ticket in enumerate(tickets)}}
+            problems = check_ci_reach.known_red_problems(data, {f'//:law-{i}' for i in range(len(tickets))},
+                                                         briefs=root)
+            found = {next(t for i, t in enumerate(tickets) if f'`//:law-{i}`' in p): p for p in problems}
+            self.assertEqual(sorted(found), sorted(t for t, why in tickets.items() if why), problems)
+            for ticket, why in tickets.items():
+                if why == 'free':
+                    self.assertIn('is not `<path>.md', found[ticket])
+                elif why:
+                    self.assertIn(f'is {why}', found[ticket])
 
 
 if __name__ == '__main__':

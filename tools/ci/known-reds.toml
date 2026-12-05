@@ -5,7 +5,11 @@
 # after its first_red; its summary lists the entry's lines to delete.
 # Seeded 2026-12-05 from SENTINEL-REDS.md (v0.4.5-pre), the sentinel state.json at 8e6080790a63 and
 # hosted run 47473359485 (B0, lane 5333). Only a fix-forward ticket adds an entry; the fix
-# that turns a red green deletes its entry in the same commit. gate:edge-prep runs
+# that turns a red green deletes its entry in the same commit. A ticket is `<path>.md` or
+# `<path>.md#<heading slug>` under the ticket tree (the operations checkout, `git config
+# hirsel.tickets`): the fix lane's brief or the triage section that owns the red. The lint (tools/check_ci_reach.py) fails while an entry's
+# ticket file or heading is missing, or the file is closed (`Status: DONE|LANDED|closed|fixed`
+# before its first `## ` heading); close a ticket only once its reds are deleted. gate:edge-prep runs
 # //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator's
 # native-only probe, so each carries its leaf's known red.
 # The workspace law board (tier N's law-board job, core/tools/law_board.py) names one label per red
@@ -120,238 +124,239 @@
 "known-reds:" = "Verification"
 
 [reds."//:cli-native-openat2-1"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "f177cd1f6de0"
 
 [reds."//:cli-native-openat2-12"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "8685c9c5"
 
 [reds."//:cli-native-openat2-13"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
 [reds."//:cli-native-openat2-14"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "1b42855da54f"
 
 [reds."//:cli-native-openat2-15"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "33208506cd43"
 
 [reds."//:cli-native-openat2-2"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "8685c9c5"
 
 [reds."//:cli-native-openat2-20"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "bdacbc48d97e"
 
 [reds."//:cli-native-openat2-25"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "34214e1cc7c5"
 
 [reds."//:cli-native-openat2-4"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "c5bf3828"
 
 [reds."//:cli-native-openat2-5"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
 [reds."//:cli-native-openat2-6"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
 [reds."//:cli-native-openat2-9"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "8685c9c52d58"
 
 [reds."//:core-deploy-e2e-golden-path"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "1b42855da54f"
 
 [reds."//:core-driver-native-openat2-10"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
 [reds."//:core-h3spec-authority"]
-ticket = "NW-H3: h3 message.hirsel request() accepts an https request without :authority and the Front answers 400 instead of resetting the stream H3_MESSAGE_ERROR; RFC 9114 §4.3.1"
+ticket = "m1b2/30354/BRIEF.md"
 owner = "S&R"
 first_red = "64a77d4a"
 
 [reds."//:core-h3spec-keyupdate-handshake"]
-ticket = "NW-H3: quic ignores a TLS KeyUpdate at the Handshake level instead of closing with unexpected_message (0x010a); RFC 9001 §6"
+ticket = "m1b2/30354/BRIEF.md"
 owner = "S&R"
 first_red = "64a77d4a"
 
 [reds."//:core-h3spec-max-push-id"]
-ticket = "NW-H3: h3 control.hirsel keeps no prior MAX_PUSH_ID, so a smaller one is accepted instead of H3_ID_ERROR; RFC 9114 §7.2.7"
+ticket = "m1b2/30354/BRIEF.md"
 owner = "S&R"
 first_red = "64a77d4a"
 
 [reds."//:core-h3spec-zero-rtt-close"]
-ticket = "NW-H3: racy, about 1 run in 3: quic endpoint_tx sends CONNECTION_CLOSE only at the highest keyed level, so a close for CRYPTO in 0-RTT raised before the ServerHello flush goes only in a Handshake packet the client cannot read; RFC 9000 §10.2.3, RFC 9001 §8.3"
+ticket = "m1b2/30354/BRIEF.md"
 owner = "S&R"
 first_red = "64a77d4a"
 
 [reds."//:core-library-modes"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
 [reds."//:core-llvm-aarch64-std"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
 [reds."//:core-native-laws-llvm"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
 [reds."//:core-qns-prep"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "585c2a94"
 
 [reds."//:core-recursive-instances"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
 [reds."//:core-runner-front-edge-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-fairness-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-h2-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-h3-early-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-h3-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-route-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-row-entry-evaluator"]
-ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
+ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-row-guard-evaluator"]
-ticket = "NW-FR3: on the evaluator the Front does not re-probe a blocked write by 100 ms (passes on Cranelift)"
+ticket = "m1b2/4491/BRIEF.md#reds"
 owner = "S&R"
 first_red = "8adafbf958f0"
 
 [reds."//:core-std-tests"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
 [reds."//:core-store-no-sync"]
-ticket = "m1b2/30327/REDS.md#cause-1"
+ticket = "m1b2/30348/BRIEF.md"
 owner = "S&R"
 first_red = "a1f2fcaf8daf"
 
 [reds."//:fleet-host-move"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "m1b2/30348/BRIEF.md"
 owner = "Runtime"
 first_red = "4cfdb01170cc"
 
 [reds."//:fleet-host-seat"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "7a57467ded51"
 
 [reds."//:fleet-journal"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "96bfa904e944"
 
 [reds."//:hirsel-cli-unittest-openat2-11"]
-ticket = "linux-ci run 47473359485 (B0)"
+ticket = "orchestrators/compiler/briefs/cli-openat2-11-23.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
 [reds."//:hirsel-cli-unittest-openat2-25"]
-ticket = "linux-ci run 47473359485 (B0)"
+ticket = "orchestrators/compiler/briefs/ci-b0-reds.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
 [reds."//:hirsel-cli-unittest-shard-1"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
 [reds."//:hirsel-driver-tests-test-command"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "f177cd1f6de0"
 
 [reds."//:hirsel-pack-test-pack_export_abi"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "bdacbc48d97e"
 
 [reds."//:hirsel-starter-module-llvm"]
-ticket = "SENTINEL-REDS Compiler owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "b5ea3bf85da5"
 
 [reds."//:operator-remote"]
-ticket = "runtime/9357/REPORT.md: genesis op decide >120 s on the 10 GB store (the HelloExpired 1008 is fixed by f32ff7cd, m1b2/30343)"
+ticket = "m1b2/30348/BRIEF.md"
 owner = "S&R"
 first_red = "1b42855da54f"
 
 [reds."gate:edge-prep"]
-ticket = "SENTINEL-REDS Runtime owner row"
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "585c2a94"
 
 [reds."gate:fmt-full-tree"]
-ticket = "linux-ci run 47473359485 (B0)"
+ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
 # Triggers refuses `withdraw`, `Lease` and `Slot` (d523bd6d); OMap refuses every `noalloc`
 # function (d6e63df2, 2026-12-02). Register extracts. check.py stops at the first refusal.
 [reds."gate:proofs-lean-extract"]
-ticket = "Linux CI proofs-lean-extract, lane 5370 (B7), routed to Compiler"
+ticket = "orchestrators/compiler/briefs/lean-extract-red.md"
 owner = "Compiler"
 first_red = "d523bd6d"
 
 [reds."//:hirsel-test-runner-unittest-shard-1"]
-ticket = "test_run::tests::test_cli_explain_since_reports_the_changed_leaf (crates/hirsel-test-runner/src/tests/pass_native.rs:781): --explain --since reports [body], expects [body, annex]; Compiler leaf-edit lane (annex cut)"
+# --explain --since reports [body], expects [body, annex] (pass_native.rs:781): the annex cut.
+ticket = "orchestrators/compiler/briefs/leaf-edit-slices-3-6.md"
 owner = "Compiler"
 first_red = "5183b41f"

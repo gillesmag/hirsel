@@ -1,0 +1,11 @@
+[Unit]
+Description=Start Linux CI tier M when main is untested and tier N once a day, each when idle
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=15min
+AccuracySec=1min
+Unit=hirsel-ci-cadence.service
+
+[Install]
+WantedBy=timers.target

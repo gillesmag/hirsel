@@ -1,0 +1,38 @@
+name: CI watchdog
+# Posts ci/watchdog on main's head from GitHub's schedule: the one clock off the host whose timer
+# (tools/ci/cadence.py) dispatches tiers M and N. GitHub runs this repository's crons hours late or
+# drops some, which a 30 h ci/nightly bound tolerates; when the host timer stops, tier M's own
+# ci/watchdog posts stop with it and this one turns red. Never issues or comments.
+on:
+  schedule:
+    - cron: '37 */4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-watchdog
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  watchdog:
+    name: Post ci/watchdog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: main
+          # ci/watchdog walks main's first-parent history back to the newest ci/main.
+          fetch-depth: 0
+      - name: Post ci/watchdog on main's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ci/tiers.py watchdog "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"

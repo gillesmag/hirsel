@@ -8,7 +8,7 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
 `.github/workflows`, and fails when:
 
 - a universe target is not run whole by any step reachable on a landed event (`schedule`, `push`
-  to main, or `workflow_dispatch` of the workflow tools/ci/cadence.py's host timer dispatches on
+  to main, or `workflow_dispatch` of a workflow tools/ci/cadence.py's host timer dispatches on
   main, directly or through `workflow_call`) and is not a `[[gap]]` in `tools/ci/reach.toml`;
 - a `[[gap]]` entry is stale: it matches no universe target, or only targets a landed step reaches;
 - a workflow, job or step runs on `pull_request` but on no landed event (a PR-only trigger, a
@@ -19,8 +19,13 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
   universe query is not declared, or a declaration no longer matches anything;
 - a `tools/ci/known-reds.toml` entry names a target outside the universe, a gate or job no workflow
   has, a law label not of the law board's form (`law:<package>@<major>/<path>`,
-  `law:<package>@<major>:infra`, `law:board:infra`), or no ticket. Which laws a package has needs the
-  compiler, so a law entry is checked for its form only.
+  `law:<package>@<major>:infra`, `law:board:infra`), or a ticket that is not a ticket tree reference
+  (`<path>.md` or `<path>.md#<heading slug>`). Which laws a package
+  has needs the compiler, so a law entry is checked for its form only;
+- off GitHub Actions, the ticket tree is not configured (`git config hirsel.tickets <dir>`, set once
+  per clone on the host that keeps the operations checkout), or a known red's ticket file or heading
+  is missing from it, or the file is closed: a `Status:` line before its first `## ` heading reads
+  DONE, LANDED, closed or fixed. Close a ticket only once its reds are deleted.
 
 A filtered run (`tools/test-filter`, or `buck2 test //:x -- <args>`) does not reach its target: it
 runs a subset. `full-tests` with no `--target` reaches the whole universe; a literal `--shard I/N`
@@ -28,11 +33,13 @@ reaches nothing (a matrix expression is taken as the full union). A run fed an e
 list (tier M's planned leaves) reaches nothing: tier M runs a capped subset, and tier N's matrix
 `--shard` is what reaches the universe.
 
-The census is hermetic: it reads only the checkout. A known red that keeps passing is rot that tier
+The census is hermetic except for the ticket check, which reads the ticket tree; hosted runners do
+not have it, so there a ticket is checked for its form only. A known red that keeps passing is rot that tier
 N's verdict reports (`known-reds:rot`, `tools/ci/tiers.py`), never this lint.
 """
 from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -41,8 +48,11 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-# The workflow the tier-M host timer dispatches on main (tools/ci/cadence.py WORKFLOW).
-TIMED = 'linux-ci.yml'
+sys.path.insert(0, str(ROOT / 'tools/ci'))
+# The workflows the host timer dispatches on main.
+from cadence import WORKFLOWS as TIMED  # noqa: E402
+# The git config key naming the ticket tree known-reds tickets point into.
+TICKETS = 'hirsel.tickets'
 WORKFLOWS = '.github/workflows'
 REACH = 'tools/ci/reach.toml'
 KNOWN_REDS = 'tools/ci/known-reds.toml'
@@ -297,7 +307,7 @@ def triggers(workflow):
 
 
 def landed_events(on, name):
-    events = ['workflow_dispatch'] if name == TIMED and 'workflow_dispatch' in on else []
+    events = ['workflow_dispatch'] if name in TIMED and 'workflow_dispatch' in on else []
     if 'schedule' in on:
         events.append('schedule')
     push = on.get('push')
@@ -587,11 +597,35 @@ def known_red_entries(data):
 
 
 LAW_LABEL = re.compile(r'law:(board:infra|[^@\s]+@[0-9]+(/\S+|:infra))')
+# A known red's ticket: a Markdown file under the ticket tree, optionally one of its headings.
+TICKET = re.compile(r'((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.md)(?:#([a-z0-9_-]+))?')
+CLOSED = re.compile(r'^Status:\s*(DONE|LANDED|closed|fixed)\b', re.IGNORECASE | re.MULTILINE)
 
 
-def known_red_problems(data, universe, gates=(), jobs=()):
+def slug(heading):
+    """GitHub's anchor for a Markdown heading's text."""
+    return re.sub(r'[^\w\- ]', '', heading.strip().lower()).replace(' ', '-')
+
+
+def ticket_problem(ticket, briefs):
+    """Why TICKET does not name an open item in the ticket tree BRIEFS, or None."""
+    path, anchor = TICKET.fullmatch(ticket).groups()
+    file = briefs / path
+    if not file.is_file():
+        return f'ticket `{ticket}` is missing: no {file}'
+    text = file.read_text(errors='replace')
+    headings = re.findall(r'^#+[ \t]+(.+?)[ \t#]*$', text, re.MULTILINE)
+    if anchor and anchor not in {slug(heading) for heading in headings}:
+        return f'ticket `{ticket}` is missing: {path} has no heading `#{anchor}`'
+    if CLOSED.search(text.split('\n## ', 1)[0]):
+        return f'ticket `{ticket}` is closed'
+    return None
+
+
+def known_red_problems(data, universe, gates=(), jobs=(), briefs=None):
     """Rot in the known-reds baseline. A label is a universe target, `gate:<step id>` or `job:<job>`
-    of a workflow, or a law board label, and names a ticket. Pure."""
+    of a workflow, or a law board label, and names a ticket in the ticket tree; with BRIEFS
+    (its root) the ticket must also be an open item there. Pure but for reading BRIEFS."""
     entries = known_red_entries(data)
     if entries is None:
         return [f'{KNOWN_REDS}: unrecognised shape; expected per-label tables with a ticket']
@@ -605,9 +639,22 @@ def known_red_problems(data, universe, gates=(), jobs=()):
                 problems.append(f'{KNOWN_REDS}: `{label}` is not a law board label; delete its entry')
         elif not label.startswith('//') and not (kind == 'gate' and name in gates or kind == 'job' and name in jobs):
             problems.append(f'{KNOWN_REDS}: `{label}` names no test target, workflow step id or job; delete its entry')
-        if not entry.get('ticket'):
-            problems.append(f'{KNOWN_REDS}: `{label}` names no ticket')
+        ticket = entry.get('ticket')
+        if not isinstance(ticket, str) or not TICKET.fullmatch(ticket):
+            problems.append(f'{KNOWN_REDS}: `{label}` ticket {ticket!r} is not `<path>.md[#<heading>]` '
+                            'under the ticket tree')
+        elif briefs is not None and (problem := ticket_problem(ticket, briefs)):
+            problems.append(f'{KNOWN_REDS}: `{label}` {problem}; fix the red or point it at an open ticket')
     return problems
+
+
+def briefs_root(root):
+    """The ticket tree the ticket check reads (TICKETS in ROOT's git config), '' when it is not
+    configured, or None on a hosted runner, which checks a ticket's form only."""
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        return None
+    configured = subprocess.run(['git', 'config', '--get', TICKETS], cwd=root, capture_output=True, text=True)
+    return configured.stdout.strip()
 
 
 def load_workflows(root):
@@ -628,7 +675,15 @@ def check(root=ROOT):
         jobs = {job for workflow in workflows.values() for job in (workflow.get('jobs') or {})}
         gates = {step.get('id') for workflow in workflows.values() for job in (workflow.get('jobs') or {}).values()
                  if isinstance(job, dict) for step in job.get('steps') or () if isinstance(step, dict)}
-        problems += known_red_problems(tomllib.loads(reds.read_text()), universe, gates, jobs)
+        briefs = briefs_root(root)
+        if briefs is not None:
+            if not Path(briefs or '.').is_absolute() or not Path(briefs).is_dir():
+                problems.append(f'{KNOWN_REDS}: tickets resolve against the ticket tree, and {TICKETS} is '
+                                f'{briefs or "unset"}; run `git config {TICKETS} <absolute dir>`')
+                briefs = None
+            else:
+                briefs = Path(briefs)
+        problems += known_red_problems(tomllib.loads(reds.read_text()), universe, gates, jobs, briefs)
     for problem in problems:
         print(f'check_ci_reach: {problem}', file=sys.stderr, flush=True)
     gaps = sum(len(e.get('labels', ())) for e in reach.get('gap', ()))
