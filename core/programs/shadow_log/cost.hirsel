@@ -39,7 +39,10 @@ fn idle_children_append_steps(out: Stdout) -> Result[(), u64] waits {
     let mut text = string.from("parent append steps: ")
     string.push(mut text, "\(low)\n")
     result.unwrap(stdout.write(out, text))
-    for count in [10u64, 100u64] {
+    // A child holds two keys of the head. The append adds one: to 4 rows (the
+    // bank's capacity doubles), to 20 and 200 (it stays), to 256 (the bank
+    // leaves its lists for a table) and to 2,000 (one group of a table).
+    for count in [2u64, 10u64, 100u64, 128u64, 1000u64] {
         if fits(count, low - 1) || !fits(count, low) {
             return Error(low)
         }

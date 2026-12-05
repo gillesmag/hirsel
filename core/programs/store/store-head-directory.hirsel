@@ -1,8 +1,8 @@
-pub opaque type Bank: shareable + send =
-    EmptyBank
-    | FlatBank(Arc[FlatRows])
-    | NarrowBlocks(Arc[BlockBank[u32]])
-    | WideBlocks(Arc[BlockBank[u64]])
+// The head's keys as a multiset of their hashes (core `hashbank`). The bank
+// answers whether a key can be in the head; the pages hold the rows.
+pub opaque type Bank: shareable + send {
+    held: hashbank.Bank
+}
 
 // The logical credit of a head (STORE-SPEC §1.1 "Head directory") prices
 // these columns for each slot. No bank stores them: a bank keeps two index
@@ -22,78 +22,10 @@ type CreditColumns[I: plain + shareable + send]: shareable + send {
     bucket_mask: u64
 }
 
-// Up to 256 rows, each the low half of a key hash. The bucket count is a power
-// of two, rows 1 to `row_count` are in use, and a link of zero ends a chain.
-type FlatRows: shareable + send {
-    buckets: List[u32],
-    links: List[u32],
-    hashes: List[u32],
-    row_count: u64
-}
-
-const SLOT_GROUP: u64 = 256
-
-fn capacity_for(rows: u64) -> Option[u64] noalloc {
-    if rows == 0 {
-        return Some(0)
-    }
-    if rows <= SLOT_GROUP {
-        return Some(int.next_power_of_two(rows))
-    }
-    int.checked_mul(int.div_ceil(rows, SLOT_GROUP), SLOT_GROUP)
-}
-
-// The capacity a commit leaves a bank of `held` slots with `rows` rows. Rows
-// that no longer fit, or a change of index width, take the least capacity.
-// Otherwise the bank keeps its capacity, lowered to the capacity for twice
-// its rows, so a head whose rows go back and forth across a capacity keeps
-// one bank and a bank never holds more than twice the slots its credit prices.
-fn kept_capacity(held: u64, rows: u64) -> Option[u64] noalloc {
-    let least = capacity_for(rows)?
-    if rows > held || narrow_capacity(held) != narrow_capacity(least) {
-        return Some(least)
-    }
-    let Some(twice) = int.checked_mul(rows, 2) else {
-        return Some(held)
-    }
-    let Some(roof) = capacity_for(twice) else {
-        return Some(held)
-    }
-    Some(order.min(held, roof))
-}
-
-// In a partially split table, the upper bucket shares its lower bucket
-// until that upper slot exists. A full power-of-two table uses the mask alone.
-fn bucket_number(hash: u64, mask: u64, capacity: u64) -> u64 noalloc {
-    let slot = hash & mask
-    if slot < capacity {
-        slot
-    } else {
-        slot & (mask >> 1)
-    }
-}
-
-fn narrow_capacity(capacity: u64) -> bool noalloc {
-    capacity <= 0xffffffff
-}
-
-fn narrow_index(index: u64) -> u32 noalloc {
-    int.truncate(index)
-}
-
-fn widen_index(index: u32) -> u64 noalloc {
-    int.widen(index)
-}
-
-fn wide_index(index: u64) -> u64 noalloc {
-    index
-}
-
+// An empty head has no credit and takes the steps of any other, so a commit's
+// steps do not say whether its head held a key.
 fn credit_bytes(capacity: u64) -> Option[u64] noalloc {
-    if capacity == 0 {
-        return Some(0)
-    }
-    let width = if narrow_capacity(capacity) {
+    let width = if hashbank.narrow_capacity(capacity) {
         bytes[u32]
     } else {
         bytes[u64]
@@ -106,16 +38,16 @@ fn credit_bytes(capacity: u64) -> Option[u64] noalloc {
     let routes = charge.seq(bytes[u64], capacity)?
     let rows = int.checked_add(indices, row_words)?
     let leaf_columns = int.checked_add(int.checked_add(leaves, collections)?, routes)?
-    int.checked_add(header, int.checked_add(rows, leaf_columns)?)
+    let total = int.checked_add(header, int.checked_add(rows, leaf_columns)?)?
+    if capacity == 0 {
+        Some(0)
+    } else {
+        Some(total)
+    }
 }
 
 pub fn credit(rows: u64) -> Option[u64] noalloc {
-    credit_bytes(capacity_for(rows)?)
-}
-
-fn flat_bytes(capacity: u64) -> Option[u64] noalloc {
-    let header = charge.counted(bytes[FlatRows])?
-    int.checked_add(header, int.checked_mul(charge.seq(bytes[u32], capacity)?, 3)?)
+    credit_bytes(hashbank.capacity(rows)?)
 }
 
 fn fold(hash: u64, word: u64) -> u64 noalloc {
@@ -246,80 +178,6 @@ fn walk_leaves(
     Some(())
 }
 
-fn flat_new(capacity: u64) -> FlatRows {
-    let mut buckets: List[u32] = list.with_capacity(capacity)
-    let mut links: List[u32] = list.with_capacity(capacity)
-    let mut hashes: List[u32] = list.with_capacity(capacity)
-    list.fill(mut buckets, capacity, 0u32)
-    list.fill(mut links, capacity, 0u32)
-    list.fill(mut hashes, capacity, 0u32)
-    FlatRows(buckets: take buckets, links: take links, hashes: take hashes, row_count: 0)
-}
-
-fn flat_bucket(flat: FlatRows, hash: u32) -> u64 noalloc {
-    widen_index(hash) & (list.len(flat.buckets) - 1)
-}
-
-fn flat_insert(mut flat: FlatRows, hash: u32) noalloc {
-    let bucket = flat_bucket(flat, hash)
-    let at = flat.row_count
-    flat.links[at] = flat.buckets[bucket]
-    flat.hashes[at] = hash
-    flat.buckets[bucket] = narrow_index(at + 1)
-    flat.row_count = at + 1
-}
-
-fn flat_holds(flat: FlatRows, hash: u32) -> bool noalloc {
-    let mut row = widen_index(flat.buckets[flat_bucket(flat, hash)])
-    // Unbounded: follows a row chain to its end.
-    while row != 0 forever {
-        if flat.hashes[row - 1] == hash {
-            return true
-        }
-        row = widen_index(flat.links[row - 1])
-    }
-    false
-}
-
-// A bank is a multiset of key hashes. A draft collects one before it is
-// shared: `build` fills it from the pages, a patch from another bank's rows.
-type Draft = FlatDraft(FlatRows) | NarrowDraft(BlockBank[u32]) | WideDraft(BlockBank[u64])
-
-fn new_draft(rows: u64) -> Option[Draft] {
-    Some(draft_for(capacity_for(rows)?))
-}
-
-fn draft_for(capacity: u64) -> Draft {
-    if capacity <= SLOT_GROUP {
-        return FlatDraft(flat_new(capacity))
-    }
-    if narrow_capacity(capacity) {
-        NarrowDraft(sized_blocks(capacity, narrow_index))
-    } else {
-        WideDraft(sized_blocks(capacity, wide_index))
-    }
-}
-
-fn draft_insert(mut draft: Draft, hash: u64) {
-    match draft {
-        FlatDraft(mut flat) => flat_insert(mut flat, narrow_index(hash)),
-        NarrowDraft(mut blocks) => block_insert(mut blocks, hash, narrow_index),
-        WideDraft(mut blocks) => block_insert(mut blocks, hash, wide_index),
-    }
-}
-
-fn seal(take draft: Draft) -> Bank {
-    match take draft {
-        FlatDraft(take flat) => if flat.row_count == 0 {
-            EmptyBank
-        } else {
-            FlatBank(arc.new(take flat))
-        },
-        NarrowDraft(take blocks) => NarrowBlocks(seal_blocks(take blocks)),
-        WideDraft(take blocks) => WideBlocks(seal_blocks(take blocks)),
-    }
-}
-
 pub fn build(root: Arc[page_layout.Page]) -> Option[Bank] {
     build_with_hash(root, key_hash)
 }
@@ -337,18 +195,7 @@ pub type Shape {
 }
 
 pub fn shape_bytes(shape: Shape) -> Option[u64] noalloc {
-    let capacity = capacity_for(shape.rows)?
-    if capacity == 0 {
-        return Some(0)
-    }
-    if capacity <= SLOT_GROUP {
-        return flat_bytes(capacity)
-    }
-    if narrow_capacity(capacity) {
-        block_price(new_block_bank(0u32), capacity)
-    } else {
-        block_price(new_block_bank(0u64), capacity)
-    }
+    hashbank.bytes_for(shape.rows)
 }
 
 pub fn measure(root: Arc[page_layout.Page]) -> Option[Shape] {
@@ -377,10 +224,7 @@ fn build_measured(
     shape: Shape,
     hash_key: fn(u32, Bytes, Bytes) -> u64,
 ) -> Option[Bank] {
-    if shape.rows == 0 {
-        return Some(EmptyBank)
-    }
-    let mut draft = new_draft(shape.rows)?
+    let mut draft = hashbank.draft(shape.rows)?
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     walk_leaves(
         root,
@@ -389,12 +233,12 @@ fn build_measured(
             let image = page_layout.image_of(leaf)
             for slot in 0u64 .. page_layout.count(image) {
                 let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
-                draft_insert(mut draft, hash_key(collection, prefix, suffix))
+                hashbank.add(mut draft, hash_key(collection, prefix, suffix))
             }
             Some(())
         },
     )?
-    Some(seal(take draft))
+    Some(Bank(held: hashbank.seal(take draft)))
 }
 
 pub type Location: key {
@@ -436,15 +280,6 @@ fn walk_position(
     }
 }
 
-fn holds(bank: Bank, hash: u64) -> bool noalloc {
-    match bank {
-        EmptyBank => false,
-        FlatBank(flat) => flat_holds(flat, narrow_index(hash)),
-        NarrowBlocks(blocks) => block_holds(blocks, hash, narrow_index, widen_index),
-        WideBlocks(blocks) => block_holds(blocks, hash, wide_index, wide_index),
-    }
-}
-
 // The bank answers only whether a key with this hash is in the head, and never
 // misses one that is. The descent from `root`, the key's collection, finds the row.
 pub fn lookup_hashed(
@@ -453,7 +288,7 @@ pub fn lookup_hashed(
     key: Bytes,
     hash: u64,
 ) -> Option[(View[Arc[page_layout.Page]], u64, Location)] in root noalloc {
-    if !holds(bank, hash) {
+    if !hashbank.holds(bank.held, hash) {
         return None
     }
     let (leaf, slot, route) = walk_position(root, key, 0, 0)?
@@ -470,40 +305,31 @@ pub fn lookup(
 }
 
 pub fn empty() -> Bank noalloc {
-    EmptyBank
+    Bank(held: hashbank.empty())
 }
 
 fn row_count(bank: Bank) -> u64 noalloc {
-    match bank {
-        EmptyBank => 0,
-        FlatBank(flat) => flat.row_count,
-        NarrowBlocks(blocks) => blocks.row_count,
-        WideBlocks(blocks) => blocks.row_count,
-    }
-}
-
-fn held_capacity(bank: Bank) -> u64 noalloc {
-    match bank {
-        EmptyBank => 0,
-        FlatBank(flat) => list.len(flat.buckets),
-        NarrowBlocks(blocks) => directory_blocks.count(blocks.rows) * SLOT_GROUP,
-        WideBlocks(blocks) => directory_blocks.count(blocks.rows) * SLOT_GROUP,
-    }
+    hashbank.len(bank.held)
 }
 
 pub fn reserved(bank: Bank) -> u64 noalloc {
     option.unwrap(credit(row_count(bank)))
 }
 
+// The bytes the bank holds, whoever shares them.
 pub fn allocated(bank: Bank) -> u64 noalloc {
-    match bank {
-        NarrowBlocks(
-            b,
-        ) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP)),
-        WideBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP)),
-        EmptyBank => 0,
-        FlatBank(flat) => option.unwrap(flat_bytes(list.len(flat.buckets))),
-    }
+    hashbank.allocated(bank.held)
+}
+
+// The bytes the bank holds that the bank it was patched from does not.
+pub fn introduced(bank: Bank) -> u64 noalloc {
+    hashbank.introduced(bank.held)
+}
+
+// Drop the handle and return the bytes that frees.
+pub fn release(take bank: Bank) -> u64 {
+    let Bank(held: take held) = take bank
+    hashbank.release(take held)
 }
 
 pub fn walk_bytes() -> u64 noalloc {

@@ -208,7 +208,7 @@ pub fn commit_roots(
     mut held: HolderTable,
     slot: u64,
     take roots: Roots,
-    take bank: Option[head_directory.Replacement],
+    take bank: Option[head_directory.Bank],
     old_keyed_bytes: u64,
     keyed_bytes: u64,
 ) {
@@ -220,7 +220,7 @@ pub fn commit_roots(
     ) = take roots
     if let Some(take prepared) = take bank {
         held.heads[slot].roots.collections = take collections
-        install_replacement(mut held, slot, take prepared)
+        install_bank(mut held, slot, take prepared)
     } else if tree_stamp(held.heads[slot].roots.collections) != tree_stamp(collections) {
         held.heads[slot].roots.collections = take collections
     }
@@ -334,17 +334,12 @@ pub fn retire_bank(mut held: HolderTable, slot: u64) {
     held.allocated_banks -= head_directory.release(take bank)
 }
 
+// The new bank is installed before the old handle is released, so the parts
+// a patched bank shares with its base stay counted.
 pub fn install_bank(mut held: HolderTable, slot: u64, take bank: head_directory.Bank) {
-    install_replacement(mut held, slot, head_directory.rebuilt(take bank))
-}
-
-fn install_replacement(
-    mut held: HolderTable,
-    slot: u64,
-    take replacement: head_directory.Replacement,
-) {
     held.bank_credits -= head_directory.reserved(held.heads[slot].bank)
-    held.allocated_banks -= head_directory.replace_bank(mut held.heads[slot].bank, take replacement)
+    let old = replace(mut held.heads[slot].bank, take bank)
+    held.allocated_banks -= head_directory.release(take old)
     held.allocated_banks += head_directory.introduced(held.heads[slot].bank)
     held.bank_credits += head_directory.reserved(held.heads[slot].bank)
 }

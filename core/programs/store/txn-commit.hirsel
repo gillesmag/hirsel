@@ -419,7 +419,7 @@ fn seal_prepared[Event: inert + shareable + send](
 // A body whose commit the admission bound decides (section 1.11): one that
 // returned Ok, or one that returned Error after a reply, whose commit keeps
 // only its streams writes and its CALL section (F2).
-pub type DirectoryEdit = KeepDirectory | ReplaceDirectory(head_directory.Replacement)
+pub type DirectoryEdit = KeepDirectory | ReplaceDirectory(head_directory.Bank)
 
 pub type Ran[R, A, Info, Event] {
     value: Result[R, A],

@@ -75,18 +75,17 @@ fn prepare_edited_bank(
     slot: u64,
     root: Arc[page_layout.Page],
     rows: pages.DataRows,
-) -> Result[Option[head_directory.Replacement], Error] {
+) -> Result[Option[head_directory.Bank], Error] {
     let head = pages.holder_heads(db.holders)[slot]
     let patched = disk_allocation(
-        scoped fn() -> Result[Option[Option[head_directory.Replacement]], Error] {
+        scoped fn() -> Result[Option[Option[head_directory.Bank]], Error] {
             Ok(head_directory.patch(head.bank, head.roots.collections.root, root, rows))
         },
     )?
     let Some(take change) = take patched else {
         return Error(Limit(Ids))
     }
-    if let Some(replacement) = change {
-        let bank = head_directory.candidate(replacement)
+    if let Some(bank) = change {
         let remaining = pages.directory_used(db.holders) - head_directory.reserved(head.bank)
         directory_room(
             db,

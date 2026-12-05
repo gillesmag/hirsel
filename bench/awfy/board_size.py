@@ -17,7 +17,6 @@ RUNTIME_SPLIT_SIZE_CAP = 514_720
 STORE_TEXT_BUDGETS = {
     "capture": 14_140,
     "catalog": 34_745,
-    "directory_blocks": 59_458,
     "format": 162_119,
     "head_directory": 83_336,
     "history": 202_733,
