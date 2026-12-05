@@ -1,0 +1,36 @@
+# CI reach census exceptions, checked by tools/check_ci_reach.py inside `fmt.py --check`.
+#
+# Every target in the full-tests universe must be run whole by a hosted workflow step that fires on
+# landed code (schedule, or push to main). This file lists what does not, and why. Each entry names
+# its owner and the G-68 slice that removes it (VALIDATED-B-CI-PROOFS-ECOSYSTEM.md section 5); the
+# landing lane of that slice deletes the entry. An entry that no longer matches anything fails the
+# census, so this file only shrinks as lanes wire targets in.
+#
+# Tier M's planner (tools/ci/tier_m.py plan, hourly) runs every leaf of the default full-tests
+# universe that a landing affects, so a target escapes only when the default universe drops it
+# (a label filter or an `except` clause) or when no landed step runs it whole.
+
+# full-tests drops sentinel-only targets unless --target names them, so tier M never plans them.
+[[gap]]
+owner = "Verification"
+slice = "B2"
+reason = "sentinel-only: run only by the host sentinel; tier N deletes the label and runs it nightly"
+labels = ["//:core-fleet-handoff-seed-9272"]
+
+[[label_filter]]
+label = "sentinel-only"
+owner = "Verification"
+slice = "B2"
+reason = "full-tests drops sentinel-only targets unless --target names them; tier N deletes the label"
+
+[[outside]]
+target = "//tools/buck2/native-toolchain:proof"
+reason = "Darwin native-toolchain proof in its own package, run by darwin-antirot.yml on schedule"
+
+[[exclusion]]
+clause = 'filter("-inventory$", //:)'
+reason = "inventory targets list cases; their cases run in the matching law targets"
+
+[[exclusion]]
+clause = "//:test-report-fixture"
+reason = "reporter fixture with an intentionally failing test"

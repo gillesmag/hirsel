@@ -4,7 +4,9 @@
 `--check` checks changed Rust files against the merge-base with origin/main.
 `--check --full-tree` starts from every target root and follows its modules.
 Selected Hirsel and HCFG sources are checked, never rewritten. Documentation references
-and the std operation index must match the code. Workflows must pass the pinned actionlint. Changed source files must fit
+and the std operation index must match the code. Workflows must pass the pinned actionlint, and every
+Buck test target must reach a hosted lane on landed code or be declared in tools/ci/reach.toml
+(tools/check_ci_reach.py). Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
 production sources must keep test code out, and platform decisions
 must be exhaustive on the target with host `cfg`s only in host seams. A Rust change
@@ -53,6 +55,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/buck2')]
 from check_boundaries import check as check_boundaries
+from check_ci_reach import check as check_ci_reach
 from check_pool_budgets import check as check_pool_budgets
 from check_file_lengths import check_changed as check_file_lengths
 from check_repo_hygiene import check as check_repo_hygiene
@@ -660,6 +663,8 @@ STAGES = (
     Stage('doc gate', script('tools/doc_gate.py')),
     Stage('rustfmt', run_rustfmt, lambda plan: bool(plan.rust_roots()), rustfmt_reads),
     Stage('build inputs', script('tools/buck2/sync.py', '--if-stale')),
+    # No receipt: known-red tickets live outside the checkout and can close without a source change.
+    Stage('ci reach', preflight(lambda: check_ci_reach(ROOT))),
     Stage('target', preflight(lambda: check_target(ROOT)), reads=lambda plan: Reads(
         match=lambda path: path.startswith('crates/') and path.endswith('.rs'),
         paths=('tools/check_target.py', 'tools/check_file_lengths.py'))),
