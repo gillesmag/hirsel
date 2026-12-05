@@ -55,10 +55,12 @@ CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
 # A chunk's wall is about its leaves' summed wall over TEST_JOBS (a cycle holds about 127k
 # leaf-seconds; eighths at -j 4 took 3,139-3,758 s, 2026-12-05, SENTINEL-SPEED-5366), and every
-# chunk must stay far under the daemon's 3-hour idle timeout. Halves at -j 16 take about 66
-# minutes. Release prepare runs at -j 4 and so keeps its own test_qualification.CHUNKS.
-TEST_CHUNKS = 2
-TEST_JOBS = 16
+# chunk must stay far under the daemon's 3-hour idle timeout. Quarters at -j 8 take about 66
+# minutes; -j 16 held host load1 above 32 next to lanes (2026-12-05), so the sentinel trades
+# cycle wall for a share of the host. Release prepare runs at -j 4 and so keeps its own
+# test_qualification.CHUNKS.
+TEST_CHUNKS = 4
+TEST_JOBS = 8
 KNOWN_REDS = "tools/ci/known-reds.toml"
 REPOSITORY_SLUG = "hirsel-lang/hirsel"
 STATUS_CONTEXT = "ci/sentinel"
