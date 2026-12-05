@@ -121,10 +121,7 @@ pub fn within[R: noalloc_drop, E: noalloc_drop](
 }
 
 pub fn remaining(t: Tail) -> u64 noalloc {
-    match (t.write)(list.new()) {
-        Some(n) => n,
-        None => 0,
-    }
+    option.unwrap_or((t.write)(list.new()), 0)
 }
 
 pub fn push(t: Tail, byte: u8) -> bool noalloc {

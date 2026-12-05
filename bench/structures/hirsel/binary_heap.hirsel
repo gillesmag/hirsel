@@ -156,8 +156,8 @@ fn verify_full(mut hp: Heap) -> u64 {
     support.fold(mut h, sum)
     support.fold(mut h, xr)
     let t = peek(hp)
-    support.fold(mut h, support.bit(support.present(t)))
-    if support.present(t) {
+    support.fold(mut h, support.bit(option.is_some(t)))
+    if option.is_some(t) {
         fold_entry(mut h, t)
     }
     let edge: Inline[
@@ -181,13 +181,13 @@ fn verify_full(mut hp: Heap) -> u64 {
     let takes = support.min(count + 8, 72)
     for _ in 0u64 .. takes {
         let popped = pop(mut hp)
-        support.fold(mut h, support.bit(support.present(popped)))
+        support.fold(mut h, support.bit(option.is_some(popped)))
         fold_entry(mut h, popped)
     }
     support.fold(mut h, len(hp))
     let r = replace_top(mut hp, support.I64_MIN, support.I64_MIN)
-    support.fold(mut h, support.bit(support.present(r)))
-    if support.present(r) {
+    support.fold(mut h, support.bit(option.is_some(r)))
+    if option.is_some(r) {
         fold_entry(mut h, r)
     }
     fold_entry(mut h, replace_top(mut hp, support.I64_MAX, support.I64_MAX))
@@ -199,11 +199,11 @@ fn verify_full(mut hp: Heap) -> u64 {
             fold_entry(mut h, Some(e))
         }
         support.fold(mut h, len(hp))
-        support.fold(mut h, support.bit(support.present(peek(hp))))
-        support.fold(mut h, support.bit(support.present(pop(mut hp))))
+        support.fold(mut h, support.bit(option.is_some(peek(hp))))
+        support.fold(mut h, support.bit(option.is_some(pop(mut hp))))
         fold_entry(mut h, Some(push_pop(mut hp, 3, 4)))
         support.fold(mut h, len(hp))
-        support.fold(mut h, support.bit(support.present(replace_top(mut hp, 1, 2))))
+        support.fold(mut h, support.bit(option.is_some(replace_top(mut hp, 1, 2))))
         push(mut hp, 1, 1)
         fold_entry(mut h, pop(mut hp))
         support.fold(mut h, len(hp))

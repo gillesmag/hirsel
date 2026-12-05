@@ -604,7 +604,7 @@ fn verify(mut t: Radix, n: u64) -> u64 {
             fold_values(t, k, 4097, mut out, false, mut h)
         }
     }
-    support.fold(mut h, support.bit(support.present(get(t, empty))))
+    support.fold(mut h, support.bit(option.is_some(get(t, empty))))
     support.fold(mut h, support.bit(insert(mut t, empty, support.I64_MIN)))
     support.fold(mut h, support.bit(insert(mut t, empty, support.I64_MAX)))
     support.fold(mut h, support.u(option.unwrap(get(t, empty))))
@@ -618,7 +618,7 @@ fn verify(mut t: Radix, n: u64) -> u64 {
     for _ in 0u64 .. 2 {
         support.fold(mut h, support.bit(remove(mut t, empty)))
     }
-    support.fold(mut h, support.bit(support.present(get(t, empty))))
+    support.fold(mut h, support.bit(option.is_some(get(t, empty))))
 
     let mut zeros: Bytes = list.with_capacity(MAX_KEY)
     let mut ones: Bytes = list.with_capacity(MAX_KEY)

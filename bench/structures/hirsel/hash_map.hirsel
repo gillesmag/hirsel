@@ -197,7 +197,7 @@ fn verify_full(n: u64, mut m: Map) -> u64 {
     let edge: Inline[i64, 5] = [0, -1, 1, support.I64_MIN, support.I64_MAX]
     for k in edge {
         let got = get(m, k)
-        let present = support.present(got)
+        let present = option.is_some(got)
         support.fold(mut h, support.bit(present))
         support.fold(mut h, value_or_zero(got))
         if !present {
@@ -208,7 +208,7 @@ fn verify_full(n: u64, mut m: Map) -> u64 {
             support.fold(mut h, m.len)
             support.fold(mut h, support.bit(remove(mut m, k)))
             support.fold(mut h, support.bit(remove(mut m, k)))
-            support.fold(mut h, support.bit(support.present(get(m, k))))
+            support.fold(mut h, support.bit(option.is_some(get(m, k))))
         }
     }
     support.fold(mut h, m.len)

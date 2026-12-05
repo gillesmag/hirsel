@@ -109,10 +109,7 @@ fn one_direct(tasks: Tasks, clock: Clock, root: Latest[CostSeed], credential: By
         credential: clone(credential),
         steps: COST_BIND_STEPS,
     )
-    match unexpired(clock, bound_caller(tasks, take job, COST_BIND_BYTES)) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    result.is_ok(unexpired(clock, bound_caller(tasks, take job, COST_BIND_BYTES)))
 }
 
 fn one_minted(
@@ -128,10 +125,7 @@ fn one_minted(
         Ok(take made) => take made,
         Error(_) => return false,
     }
-    match unexpired(clock, bound_caller(tasks, take job, allowance)) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    result.is_ok(unexpired(clock, bound_caller(tasks, take job, allowance)))
 }
 
 fn print_line(out: Stdout, mut line: String) -> () waits {

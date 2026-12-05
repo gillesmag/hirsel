@@ -111,10 +111,3 @@ pub fn stop(mut g: Gate, t0: u64) waits {
     result.unwrap(stdout.write(g.out, line))
     wait(mut g)
 }
-
-pub fn present[T: plain](x: Option[T]) -> bool {
-    match x {
-        Some(_) => true,
-        None => false
-    }
-}

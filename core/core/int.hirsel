@@ -127,11 +127,7 @@ pub fn parse[T: integer](s: String) -> Result[T, ParseError] noalloc {
     }
     // T is signed exactly when it holds -1.
     let minus_one: Option[T] = int.try_narrow(-1i8)
-    let negative = b[0] == b'-'
-        && match minus_one {
-            Some(_) => true,
-            None => false,
-        }
+    let negative = b[0] == b'-' && option.is_some(minus_one)
     let start: u64 = if negative {
         1
     } else {
