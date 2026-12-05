@@ -14,6 +14,14 @@ pub fn is_none[T](x: Option[T]) -> bool noalloc {
     !is_some(x)
 }
 
+/// Returns the present payload, or `default` when the option is empty, taking both.
+pub fn unwrap_or[T: noalloc_drop](take x: Option[T], take default: T) -> T noalloc {
+    match x {
+        Some(take v) => take v,
+        None => take default,
+    }
+}
+
 /// Copies a plain payload out of its view.
 pub fn copied[T: plain](x: Option[View[T]]) -> Option[T] noalloc {
     match x {

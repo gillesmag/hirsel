@@ -183,6 +183,15 @@ operations it names; nothing else about them may be inferred from an implementat
 - **Unwrap.** `option.unwrap(take x)` returns the `Some` payload and fails with `Unwrap` on
   `None`. `result.unwrap(take x)` returns the `Ok` payload; on `Error(e)` it fails with
   `Unwrap`, and `e` is cleaned by the failure's cleanup as an ordinary owner.
+- **Predicates and defaults.** `option.is_some(x)` and `option.is_none(x)` test the option's
+  tag without taking it, and `result.is_ok(r)` and `result.is_err(r)` test the result's.
+  All four are `noalloc` and read nothing but the tag: they change neither argument and no
+  payload outlives the call. `option.unwrap_or[T: noalloc_drop](take x, take default)`
+  returns the `Some` payload and takes custody of `default`, which it drops, or returns
+  `default` and drops nothing; the payload is never copied, so `T` need not be `plain`. The
+  bound is what lets the body drop the unused value in a `noalloc` body
+  ([OWN-4](ownership.md#own-4-bounds)): `plain`, `shareable`, `inert` and `codec` payloads
+  have it, and an owned `List`, `Map`, `Deque` or `Heap` does not.
 - **Assert.** `assert(cond: bool) noalloc` returns when `cond` is true and otherwise fails with
   `Fail("assert")` at the call ([FAIL-2](failure.md#fail-2-causes)), whose site is the
   assertion's own. The check is part of the program in every build

@@ -17,3 +17,69 @@ fn borrowed_option_tags() -> bool {
         && tags(Some(0u8)) == (true, false)
         && owned == b"ab"
 }
+
+// `option.unwrap_or` takes both operands and returns one without a copy, so the other is
+// dropped once by the call (core.md, "Predicates and defaults").
+// expect: run unwrap_or_plain() = 42
+fn unwrap_or_plain() -> u64 {
+    let present: Option[u64] = Some(40u64)
+    let absent: Option[u64] = None
+    option.unwrap_or(present, 1u64) + option.unwrap_or(absent, 2u64)
+}
+
+// A `String` is not plain: the present payload crosses the call as the same owner, and
+// the unused default is dropped rather than returned or copied.
+// expect: run unwrap_or_owned() = true
+fn unwrap_or_owned() -> bool {
+    let present: Option[String] = Some(string.from("kept"))
+    let mut kept = option.unwrap_or(take present, string.from("dropped"))
+    string.push(mut kept, "!")
+    let absent: Option[String] = None
+    let mut made = option.unwrap_or(take absent, string.from("made"))
+    string.push(mut made, "!")
+    kept == "kept!" && made == "made!"
+}
+
+// expect: run result_tags() = true
+fn result_tags() -> bool {
+    let ok: Result[u64, u64] = Ok(7u64)
+    let err: Result[u64, u64] = Error(9u64)
+    result.is_ok(ok) && !result.is_err(ok) && !result.is_ok(err) && result.is_err(err)
+}
+
+// expect: run result_tags_borrow_owned() = true
+fn result_tags_borrow_owned() -> bool {
+    let ok: Result[u64, String] = Ok(3u64)
+    let err: Result[u64, String] = Error(string.from("no"))
+    let tagged = result.is_ok(ok) && result.is_err(err) && !result.is_err(ok) && !result.is_ok(err)
+    let kept = match ok {
+        Ok(n) => n == 3u64,
+        Error(_) => false,
+    }
+    let message = match err {
+        Error(e) => e == "no",
+        Ok(_) => false,
+    }
+    tagged && kept && message
+}
+
+// expect: run helpers_are_noalloc() = 42
+fn helpers_are_noalloc() -> u64 {
+    let checked = bound bytes 0 {
+        let present: Option[u64] = Some(40u64)
+        let absent: Option[u64] = None
+        let ok: Result[u64, u64] = Ok(1u64)
+        let err: Result[u64, u64] = Error(2u64)
+        let tagged = option.is_some(present)
+            && option.is_none(absent)
+            && result.is_ok(ok)
+            && result.is_err(err)
+        let sum = option.unwrap_or(present, 7u64) + option.unwrap_or(absent, 2u64)
+        if tagged {
+            sum
+        } else {
+            0u64
+        }
+    }
+    result.unwrap(checked)
+}

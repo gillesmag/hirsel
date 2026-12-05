@@ -1,2 +1,15 @@
 // Module `result` (FAIL-2).
 pub fn unwrap[T, E](take x: Result[T, E]) -> T
+
+/// Tests for an `Ok` payload without taking it.
+pub fn is_ok[T, E](r: Result[T, E]) -> bool noalloc {
+    match r {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+/// Tests whether the result is an error.
+pub fn is_err[T, E](r: Result[T, E]) -> bool noalloc {
+    !is_ok(r)
+}
