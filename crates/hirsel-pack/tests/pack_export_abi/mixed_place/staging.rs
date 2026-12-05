@@ -104,6 +104,8 @@ enum Reply {
     Staged(u64, Described),
     InstallRefused(u32, Vec<u8>),
     Refused(String),
+    /// The session task took the published generation's allocator and site lookup.
+    Published,
     Other(u32),
 }
 
@@ -137,6 +139,7 @@ impl Host {
                     cause => Reply::InstallRefused(cause, Vec::new()),
                 },
                 2 => Reply::Refused(String::from_utf8(r.bytes()).unwrap()),
+                23 => Reply::Published,
                 tag => Reply::Other(tag),
             };
         }
@@ -378,6 +381,12 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
                 "switch {switch}"
             );
             host.send(&7u32.to_le_bytes());
+            assert_eq!(
+                host.answer(),
+                Reply::Published,
+                "switch {switch}: {}",
+                said()
+            );
 
             let retired = || match (&root, &current) {
                 (Some(root), _) => root.retired(),
