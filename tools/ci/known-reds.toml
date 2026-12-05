@@ -130,11 +130,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "8685c9c52d58"
 
-[reds."//:core-client-corpus-rust"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "8685c9c52d58"
-
 [reds."//:core-deploy-e2e-golden-path"]
 ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
