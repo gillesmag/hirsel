@@ -32,8 +32,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     use hirsel_cli_args::{Action, Invocation, parse};
     use std::fs;
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
     let root = temp.path();
     let recipe_hub = "1".repeat(64);
     let recipe_int = "2".repeat(64);
@@ -293,8 +292,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     let saved = SavedPlan::parse(&reply).unwrap();
     assert_eq!(saved.held_paths(), vec!["orders/send", "orders/sync"]);
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
     let approval_file = temp.path().join("approval.hcfg");
     let (doc, approval) = DecisionSource::Approve {
         path: Some(approval_file.to_string_lossy().into_owned()),

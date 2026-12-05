@@ -76,6 +76,8 @@ mod source;
 mod stack_rollback_law;
 #[cfg(test)]
 mod template_stream_law;
+#[cfg(test)]
+pub(crate) mod test_root;
 pub(crate) mod upgrade;
 pub(crate) mod wait;
 pub(crate) use wait::Observer;

@@ -174,11 +174,7 @@ async fn pairing_refuses_a_workstation_proof_for_a_different_endpoint() {
 #[tokio::test]
 async fn pairing_refuses_modified_file_fields_and_protects_the_file() {
     let endpoints = Endpoints::new().await;
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let dir = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .unwrap();
+    let dir = crate::operator_cli::test_root::operator_test_root();
     let path = dir.path().join("invite");
     for offset in [0, 8, 24, 32, 32 + mldsa65::KEY_LEN] {
         let invite = endpoints.invite();
@@ -270,11 +266,7 @@ async fn pairing_requires_both_advertised_transport_keys_to_sign() {
 #[tokio::test]
 async fn consumed_file_removal_preserves_a_replacement() {
     let endpoints = Endpoints::new().await;
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let dir = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .unwrap();
+    let dir = crate::operator_cli::test_root::operator_test_root();
     let path = dir.path().join("invite");
     let first = endpoints.invite();
     first.save(&path).unwrap();

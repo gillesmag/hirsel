@@ -238,12 +238,8 @@ fn deploy_already_at_single_and_mixed_stack() {
     let hi = (authority >> 64) as u64;
     let lo = authority as u64;
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
 
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();

@@ -11,12 +11,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 #[test]
 fn approve_held_leaves_store_migration_awaiting_decision() {
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT")
-        .unwrap_or_else(|| std::env::temp_dir().into_os_string());
-    let root = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .unwrap();
+    let root = crate::operator_cli::test_root::operator_test_root();
     let state = root.path().join("state");
     fs::create_dir(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
@@ -263,12 +258,7 @@ fn reply(client: &mut UnixStream, answer: Answer) {
 
 #[test]
 fn remote_recording_paths_are_only_prepared_on_the_host() {
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT")
-        .unwrap_or_else(|| std::env::temp_dir().into_os_string());
-    let root = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)
-        .unwrap();
+    let root = crate::operator_cli::test_root::operator_test_root();
     let pin = root.path().join("contexts.json");
     let recording = root.path().join("recording");
     for (endpoint, exists) in [

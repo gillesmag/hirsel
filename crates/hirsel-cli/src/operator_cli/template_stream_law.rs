@@ -31,10 +31,8 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
     const REQ_MISS: [u8; 16] = [0x62; 16];
     let (hi, lo) = ((AUTHORITY >> 64) as u64, AUTHORITY as u64);
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
 
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();

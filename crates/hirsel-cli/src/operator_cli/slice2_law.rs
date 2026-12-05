@@ -503,10 +503,8 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
         .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
         .canonicalize()
         .unwrap();
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
@@ -698,10 +696,8 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     const AUTHORITY: u128 = 0x0102030405060708090a0b0c0d0e0f10;
     let (hi, lo) = ((AUTHORITY >> 64) as u64, AUTHORITY as u64);
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
 
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();

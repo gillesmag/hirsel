@@ -226,10 +226,8 @@ pub(super) fn ready_age_survives_backward_wall_step() {
         .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
         .canonicalize()
         .unwrap();
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
     let state = root.join("authority");
     let listener = listen(&state);
     let wall_ms = SystemTime::now()
@@ -282,10 +280,8 @@ pub(super) fn resolve_identify_read() {
         .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
         .canonicalize()
         .unwrap();
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
     let project = root.join("project");
     let route = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let unwanted = listen(&project);
@@ -466,10 +462,8 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
         .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
         .canonicalize()
         .unwrap();
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
     let state = root.join("authority");
     let listener = listen(&state);
 

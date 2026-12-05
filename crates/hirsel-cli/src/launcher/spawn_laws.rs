@@ -125,9 +125,7 @@ with socket.socket(socket.AF_UNIX) as ctl:
 
 #[test]
 fn socket_activation_works_without_operator_listen_and_refuses_unlistened() {
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let dir = tempfile::tempdir_in(parent).unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = crate::operator_cli::test_root::operator_test_root();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let driver = manifest
         .join("../..")

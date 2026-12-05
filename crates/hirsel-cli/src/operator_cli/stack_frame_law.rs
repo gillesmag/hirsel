@@ -21,12 +21,8 @@ impl MockHost {
     fn new() -> Self {
         use std::{fs, os::unix::fs::PermissionsExt};
         let authority: u128 = 0x3333444455556666777788889999aaaa;
-        let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        let temp = tempfile::tempdir_in(parent).unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let temp = crate::operator_cli::test_root::operator_test_root();
+        let root = temp.path().to_owned();
         let state = root.join("state");
         fs::create_dir_all(&state).unwrap();
         fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
@@ -514,4 +510,44 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
             );
         }
     });
+}
+
+/// Bug: a StackSave the host refused before saving or starting any root (a `pitr_days` root
+/// with no Fleet bucket, or with an unverified archive lifecycle) reported effect `possible`.
+/// Law: the client sends the StackSave, reports the host's class as a refusal with effect
+/// `none`, and sends nothing after it.
+#[test]
+fn stack_save_refusal_reports_no_effect() {
+    use crate::operator::{Answer, Ask, Class};
+    let host = MockHost::new();
+    let recipe = host.recipe("app", 0).to_string();
+    let names = ["control", "integrations"].map(str::to_owned);
+    let manifest = host.stack(&names.each_ref().map(|name| (name.clone(), recipe.clone())));
+    for (class, code) in [
+        (Class::BucketRequired, "BucketRequired"),
+        (Class::LifecycleUnknown, "LifecycleUnknown"),
+    ] {
+        std::thread::scope(|scope| {
+            let client = scope.spawn(|| host.deploy_and_wake(&manifest, &[]));
+            for name in &names {
+                host.existing(name);
+            }
+            let (mut socket, ask, _) = host.accept();
+            assert!(matches!(ask, Ask::StackSave(_)), "{ask:?}");
+            MockHost::write_ans(&mut socket, Answer::Error(class, "pitr_days root".into()));
+            let (mut env, result) = client.join().unwrap();
+            assert!(
+                host.try_accept().is_none(),
+                "the client sent more after its refusal"
+            );
+            let failure = result.expect_err("the host refused the StackSave");
+            let error = serde_json::to_value(&failure).unwrap();
+            env.fail(failure);
+            assert_eq!(env.exit, 1, "{error}");
+            assert_eq!(env.outcome["kind"], "Refused");
+            assert_eq!(env.outcome["effect"], "none");
+            assert_eq!(error["code"], code);
+            assert_eq!(error["retry"], "none");
+        });
+    }
 }

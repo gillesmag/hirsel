@@ -397,10 +397,8 @@ fn secret_status_manifest_reconciliation() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
 
     let host = root.join("host");
     fs::create_dir_all(&host).unwrap();

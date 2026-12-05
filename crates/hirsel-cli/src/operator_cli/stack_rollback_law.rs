@@ -80,10 +80,8 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
     let hi = (authority >> 64) as u64;
     let lo = authority as u64;
 
-    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-    let temp = tempfile::tempdir_in(parent).unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let temp = crate::operator_cli::test_root::operator_test_root();
+    let root = temp.path().to_owned();
 
     // Intentionally NO hirsel.hcfg anywhere in `root`: rollback --revision works without a manifest.
     let state = root.join("state");
