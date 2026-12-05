@@ -282,7 +282,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     fields: ServingFields,
     // A hosted head reports its release's Describe with the activation.
     hosted: bool,
-    generations: Option[Generations[G, H]],
+    generations: Option[Generations[G, H, A]],
     publishing: Option[PublisherGenerations[G, H]],
     http: Option[HeadHttp[G, H, A]],
 }
@@ -694,7 +694,7 @@ fn open_selected_for(
     Ok((take db, None))
 }
 
-type ServingHead[G: send, H: shareable + inert + send] {
+type ServingHead[G: send, H: shareable + inert + send, A: send] {
     head: Head[G, H],
     publishing: Task[()],
     inbox: Receiver[HeadInput],
@@ -702,9 +702,9 @@ type ServingHead[G: send, H: shareable + inert + send] {
     tasks: Tasks,
     grants: Option[PlaceGrants[G]],
     temporary: Option[BackingGuard],
-    // The app router's route source and the running front's sizing, kept for the
-    // life of the head to bind each staged candidate.
-    http: Option[HttpRebind[G, H]],
+    // The app router's route source, the running front's sizing and the serving task's
+    // successor channel, kept for the life of the head to bind each staged candidate.
+    http: Option[HttpRebind[G, H, A]],
 }
 
 fn managed_head_error(take problem: OpenError) -> StartError {
@@ -716,7 +716,7 @@ fn managed_head_error(take problem: OpenError) -> StartError {
 
 fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     take job: ManagedHead[G, H, S, A],
-) -> Result[Option[ServingHead[G, H]], StartError] waits {
+) -> Result[Option[ServingHead[G, H, A]], StartError] waits {
     let ManagedHead(
         backing: take backing,
         options: take options,
@@ -1038,8 +1038,12 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     }
     let rebind = match prepare_place_http(db, mut reg, app_http, running_grants) {
         Ok(Some(take running)) => {
-            let HeadHttp(source: take routes, ..) = option.unwrap(take app_http)
-            Some(place_http_rebind(take routes, take running))
+            let HeadHttp(
+                source: take routes,
+                successor: take successor,
+                ..,
+            ) = option.unwrap(take app_http)
+            Some(HttpRebind(source: take routes, running: take running, successor: take successor))
         },
         Ok(None) => None,
         Error(take problem) => {
@@ -1341,7 +1345,8 @@ fn serve_started_head[G: send, H: shareable + inert + send](
     take drain: Option[HeadDrain],
 ) -> Result[Option[u64], OpenError] waits {
     let mut hd = take head
-    let exit = drive_started_head(mut hd, take inbox, tasks, take drain, None)
+    let generations: Option[Generations[G, H, ()]] = None
+    let exit = drive_started_head(mut hd, take inbox, tasks, take drain, take generations)
     finish_started_head(take hd, take publisher_task, take exit)
 }
 
@@ -1351,12 +1356,12 @@ type HeadExit {
     failed_cleanup: Option[(SessionId, CloseCause)],
 }
 
-fn drive_started_head[G: send, H: shareable + inert + send](
+fn drive_started_head[G: send, H: shareable + inert + send, A: send](
     mut hd: Head[G, H],
     take inbox: Receiver[HeadInput],
     tasks: Tasks,
     take drain: Option[HeadDrain],
-    take generations: Option[Generations[G, H]],
+    take generations: Option[Generations[G, H, A]],
 ) -> HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
     let (take woken, take helpers, take health_setup) = head_wakes(mut hd, take inbox, drain, tasks)

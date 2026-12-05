@@ -84,16 +84,24 @@ fn serve_head[G: send, H: shareable + inert + send](
     mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)],
 ) -> Result[bool, store.Error] waits {
-    serve_generations(mut head, take inbox, take drain, mut tables, mut failed_cleanup, None)
+    let generations: Option[Generations[G, H, ()]] = None
+    serve_generations(
+        mut head,
+        take inbox,
+        take drain,
+        mut tables,
+        mut failed_cleanup,
+        take generations,
+    )
 }
 
-fn serve_generations[G: send, H: shareable + inert + send](
+fn serve_generations[G: send, H: shareable + inert + send, A: send](
     mut head: Head[G, H],
     take inbox: Receiver[HeadInput],
     take drain: Option[HeadDrain],
     mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)],
-    take generations: Option[Generations[G, H]],
+    take generations: Option[Generations[G, H, A]],
 ) -> Result[bool, store.Error] waits {
     let mut staged: Option[Box[StagedGeneration[G, H]]] = None
     let mut state = HeadLoop(
@@ -151,7 +159,7 @@ fn serve_generations[G: send, H: shareable + inert + send](
     }
 }
 
-fn head_until_wait[G: send, H: shareable + inert + send](
+fn head_until_wait[G: send, H: shareable + inert + send, A: send](
     mut head: Head[G, H],
     inbox: Receiver[HeadInput],
     drain: Option[HeadDrain],
@@ -159,7 +167,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](
     mut failed_cleanup: Option[(SessionId, CloseCause)],
     mut state: HeadLoop,
     mut input: Option[HeadInput],
-    generations: Option[Generations[G, H]],
+    generations: Option[Generations[G, H, A]],
     mut staged: Option[Box[StagedGeneration[G, H]]],
 ) -> Result[HeadWait, store.Error] waits {
     loop {

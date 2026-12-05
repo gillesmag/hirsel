@@ -530,6 +530,13 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         None => None,
     }
     let site_lookup = registered.site_lookup
+    // The app HTTP front moves to the activated generation in the same step as the
+    // sessions, so no connection made after it binds the replaced one.
+    let regenerating: scoped[view] fn() = fn() {
+        if let Some(running_app) = app_tasks {
+            publish_place_http(running_app)
+        }
+    }
     let served = serve_rows(
         take transport,
         Some(ServeDrain(
@@ -551,6 +558,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         site_lookup,
         wire_park_service,
         resume,
+        regenerating,
         false,
     )
     if let Some(take driver) = take limiter {
@@ -567,24 +575,6 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         Error(Allocation(cap)) => Error(hosting_shortage(cap)),
         Error(Network(problem)) => Error(Listen(problem)),
         _ => Error(Missing("socket")),
-    }
-}
-
-// Forgets a row of the replaced generation, and releases that generation once no
-// row holds it.
-fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {
-    let mut released = false
-    if let Some((retired, mut holding)) = renewing {
-        if let Some(id) = row {
-            let _ = map.remove(mut holding, id)
-        }
-        if map.len(holding) == 0u64 {
-            release_bindings(retired)
-            released = true
-        }
-    }
-    if released {
-        renewing = None
     }
 }
 
@@ -606,6 +596,7 @@ fn serve_sockets[C: send](
         None,
         fn(mut _row: WireRow[C]) -> () {},
         fn(mut _row: WireRow[C], take _stored: ()) {},
+        fn() {},
         false,
     )
 }
@@ -1983,6 +1974,8 @@ fn serve_rows[C: send, S: send](
     site_lookup: Option[AssetLookup],
     park_service: scoped[view] fn(mut WireRow[C]) -> S,
     resume_service: scoped[view] fn(mut WireRow[C], take S),
+    // Runs when the sessions take an activated generation, before any row renews.
+    regenerating: scoped[view] fn(),
     one_read: bool,
 ) -> Result[u64, std.wsock.Error] waits {
     let hooked = option.is_some(sessions)
@@ -2104,6 +2097,7 @@ fn serve_rows[C: send, S: send](
             RegenerateRows => if let Some(
                 (generation, retired, lookup),
             ) = shared_regenerate(mut shared, regenerated) {
+                regenerating()
                 let mut holding: Map[u64, ()] = map.new()
                 seat_walk(
                     owners,

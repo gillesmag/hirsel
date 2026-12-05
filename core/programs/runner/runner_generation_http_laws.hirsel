@@ -1,0 +1,451 @@
+fn http_switch_old_value(take _arg: ()) -> Result[u64, Capacity] {
+    Ok(1u64)
+}
+
+fn http_switch_new_value(take _arg: ()) -> Result[u64, Capacity] {
+    Ok(2u64)
+}
+
+fn http_switch_added(take _arg: ()) -> Result[u64, Capacity] {
+    Ok(3u64)
+}
+
+// A GET route over the entry this registration exported last.
+fn http_switch_route(
+    mut reg: Registry[TriggerContext, TriggerLawTables],
+    op: String,
+    path: String,
+) -> Result[(), RegisterError] {
+    let key = http_law_key(reg.t.exported[list.len(reg.t.exported) - 1u64])
+    bind(
+        mut reg,
+        HttpBinding(
+            op: string.from(op),
+            method: Get,
+            path: string.from(path),
+            entry: take key,
+            fields: list.new(),
+            mode: Read,
+            ok_status: 200u16,
+            error_status: 422u16,
+            body_max: 0u64,
+            arg_max: 4096u64,
+            deadline_ms: 1000u64,
+            steps: DEFAULT_STEPS,
+        ),
+    )
+}
+
+fn http_switch_old(
+    mut reg: Registry[TriggerContext, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    use_trigger_tables(
+        mut reg,
+        fn(h: TriggerLawTables) -> triggers.Tables {
+            clone(h.triggers)
+        },
+    )
+    compute(mut reg, code.describe(http_switch_old_value), 65536u64, DEFAULT_STEPS)?
+    http_switch_route(mut reg, "value", "/value")
+}
+
+// The successor binds `/value` to another body and adds `/added`.
+fn http_switch_new(
+    mut reg: Registry[TriggerContext, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    use_trigger_tables(
+        mut reg,
+        fn(h: TriggerLawTables) -> triggers.Tables {
+            clone(h.triggers)
+        },
+    )
+    compute(mut reg, code.describe(http_switch_new_value), 65536u64, DEFAULT_STEPS)?
+    http_switch_route(mut reg, "value", "/value")?
+    compute(mut reg, code.describe(http_switch_added), 65536u64, DEFAULT_STEPS)?
+    http_switch_route(mut reg, "added", "/added")
+}
+
+fn http_switch_get(n: Net, c: Clock, addr: Addr, path: String) -> HttpLawReply waits {
+    let mut request = string.from("GET ")
+    string.push(mut request, path)
+    string.push(mut request, " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    http_law_exchange(n, c, addr, std.http.copy_bytes(string.as_bytes(request)))
+}
+
+fn http_switch_seen(when: String, reply: HttpLawReply) -> String {
+    let mut seen = string.from(when)
+    string.push(mut seen, ": status \(reply.status) body ")
+    if let Ok(text) = string.from_utf8(clone(reply.body)) {
+        string.push(mut seen, text)
+    }
+    take seen
+}
+
+// A resident head with app HTTP and its serving task switch from `http_switch_old` to
+// `http_switch_new`. With `holder`, a Wire session said Hello on the replaced generation
+// and has not answered its close when the switch is applied. Returns what GET `path`
+// answered before and after the applied switch.
+fn http_switch_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    holder: bool,
+    path: String,
+) -> (HttpLawReply, HttpLawReply) waits {
+    let dir = triggers.law_directory(d)
+    let options = triggers.law_options()
+    let n_place = 1048576u64
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let (
+        take old,
+        _,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        true,
+        code.describe(http_switch_old),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
+    let (_, take old_record) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let installed = result.unwrap(activation_version(db))
+    let store_id = store.identity_words(db)
+    result.unwrap(store.close(take db))
+    let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
+    let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (
+        stage_to,
+        staged_from,
+    ): (
+        Sender[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
+        Receiver[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
+    ) = channel.new(1u64)
+    let (
+        reads_to,
+        reads_from,
+    ): (
+        Sender[Box[PublisherGeneration[TriggerContext, TriggerLawTables]]],
+        PublisherGenerations[TriggerContext, TriggerLawTables],
+    ) = channel.new(1u64)
+    let app: PlaceHttp[
+        TriggerContext,
+        TriggerLawTables,
+        (),
+    ] = PlaceHttp(
+        raw: std.router.builder(),
+        app: no_http_app(),
+        managed: list.new(),
+        http: app_http_law_http(),
+        err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64),
+        state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64),
+        subscription_read_bytes: None,
+        frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64),
+    )
+    let settings = operator.defaults()
+    let funds = result.unwrap(place_http_funding(settings, Some(8388608u64), app))
+    let unbound: Option[BindGrant[TriggerContext]] = None
+    let (
+        take head_http,
+        take serve_http,
+        take _stopping,
+    ) = split_place_http(take app, take funds, take unbound, settings, false)
+    let mut made_old = activate_place(code.describe(http_switch_old), n_place)
+    let ServingActivation(
+        handle: old_handle,
+        rooms,
+        registries: ServingRegistries(
+            head: take head_registry,
+            publisher: take publisher_registry,
+            sessions: take sessions_registry,
+            ..,
+        ),
+        ..,
+    ) = result.unwrap(activation_owners(mut made_old))
+    let initial_window: Option[DrainWindow] = None
+    let drain = latest.new(arc.new(initial_window))
+    let serve_drain = latest.handle(drain)
+    let job: ManagedHead[
+        TriggerContext,
+        TriggerLawTables,
+        (),
+        (),
+    ] = ManagedHead(
+        recorder: None,
+        backing: disk_backing(dir),
+        options: clone(options),
+        follower_plan: None,
+        selection: Current(installed),
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: Some(trace_sink),
+        head_registry: take head_registry,
+        publisher_registry: take publisher_registry,
+        settings: take settings,
+        schema: code.describe(trigger_law_schema),
+        n_place: n_place,
+        n_publisher: 1048576u64,
+        inbox: take inbox,
+        finish_from: take finish_from,
+        to: take to,
+        drain: take drain,
+        head_to: channel.sender(head_to),
+        cut: result.unwrap(cut_activity()),
+        triggering: None,
+        granting: None,
+        idle: None,
+        fields: standalone_fields(launch_env()),
+        hosted: true,
+        generations: Some(Generations(
+            staged: take staged_from,
+            publisher: take reads_to,
+            serving: old_handle,
+            http: None,
+        )),
+        publishing: Some(take reads_from),
+        http: Some(take head_http),
+    )
+    let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
+    let allowance = writer + job.n_place + job.n_publisher
+    let server = task.spawn(tasks, bytes allowance, take job, head_ended)
+    if let Ok(Recovered) = channel.receive(events) {} else {
+        fail("resident head did not recover")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let Ok(Activated(..)) = channel.receive(events) else {
+        fail("resident head did not activate")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let publisher_post = match next_life_event(events) {
+        Ok(Published(take published)) => take published,
+        _ => fail("resident head did not publish"),
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let (take app_listener, app_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
+    let (
+        take app_front,
+        take app_owner,
+    ) = http_law_front(take app_listener, tasks, c, app_http_law_http())
+    let mut serving_http = take serve_http
+    serving_http.front = Some(take app_front)
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    config.socket.idle_ms = 60000u64
+    config.n_pool = 4194304u64
+    let (
+        take wire_listener,
+        wire_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
+    let (
+        take place_front,
+        take wire_owner,
+    ) = result.unwrap(start_wire_front(BoundListener(take wire_listener), 1u64, config, tasks, c))
+    let (
+        serve_events_to,
+        serve_events,
+    ): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
+    let (
+        serve_to,
+        serve_inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(4u64))
+    let (
+        pool_to,
+        pool_from,
+    ): (
+        Sender[SessionPool[WireSession[TriggerContext]]],
+        Receiver[SessionPool[WireSession[TriggerContext]]],
+    ) = channel.new(1u64)
+    let serving = task.spawn(
+        tasks,
+        bytes 41943040u64,
+        ServePlace(
+            listener: take place_front,
+            config: clone(config),
+            window: operator.Window(calls: 16u64, byte_count: 65536u64, reclaim_ns: 1000000000u64),
+            tasks,
+            clock: c,
+            random: r,
+            telemetry: None,
+            wire: None,
+            grants: None,
+            max_sessions: 4u64,
+            proxies: list.new(),
+            target: string.new(),
+            publisher: take publisher_post,
+            registration: take sessions_registry,
+            handle: old_handle,
+            digest: arc.new(list.new()),
+            n_place: n_place,
+            rooms,
+            head: channel.sender(head_to),
+            replace_front: false,
+            inbox: take serve_inbox,
+            to: channel.sender(serve_to),
+            events: take serve_events_to,
+            drain: take serve_drain,
+            status: result.unwrap(status_root()),
+            idle: None,
+            first_write: None,
+            report: None,
+            pool: Some(take pool_to),
+            http: Some(take serving_http),
+            members: None,
+            measure_charge: false,
+        ),
+        run_serve_place,
+    )
+    if let Ok(ServePrepared) = channel.receive(serve_events) {} else {
+        fail("the serving task did not prepare")
+    }
+    result.unwrap(channel.send(serve_to, ServeStart))
+    let Ok(take pool) = channel.receive(pool_from) else {
+        fail("the serving task announced no pool")
+    }
+    let before = http_switch_get(n, c, app_addr, path)
+    let session = if holder {
+        let replaced = result.unwrap(placed(code.describe(http_switch_old), n_place))
+        let mut keys: List[Bytes] = list.with_capacity(1u64)
+        list.push(mut keys, http_law_key(replaced.t.exported[0u64]))
+        Some(result
+            .unwrap(wire_client.open(
+            n,
+            wire_addr,
+            b"localhost",
+            c,
+            r,
+            keys,
+            None,
+            config.socket,
+            5000u64,
+        )))
+    } else {
+        None
+    }
+    let mut made_new = activate_place(code.describe(http_switch_new), n_place)
+    let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
+    let submitted = submit_candidate(
+        result.unwrap(activation_owners(mut made_new)),
+        ReleaseImage(
+            revision: trigger_scan_law_bytes(32u64, 23u8),
+            digest: trigger_scan_law_bytes(32u64, 24u8),
+            target: string.new(),
+        ),
+        store_id,
+        installed,
+        clone(old_record.binding),
+        5000u64,
+        take published,
+        StagePorts(
+            staged: channel.sender(stage_to),
+            head: channel.sender(head_to),
+            pool: Some(take pool),
+            schema: code.describe(trigger_law_schema),
+            clock: c,
+            n_place: n_place,
+        ),
+    )
+    let Ok((take verdict, _)) = take submitted else {
+        fail("the candidate did not reach the head")
+    }
+    let Ok(Ok(_)) = channel.receive(verdict) else {
+        fail("the head did not activate the successor")
+    }
+    let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
+    result.unwrap(channel.send(publish_to, take applied))
+    result.unwrap(channel.receive(did_apply))
+    let after = http_switch_get(n, c, app_addr, path)
+    let _ = take session
+    let _ = std.task.cancel_join(take serving)
+    let _ = (take app_owner, take wire_owner)
+    result.unwrap(channel.send(head_to, HeadClose))
+    loop {
+        match next_life_event(events) {
+            Ok(Settled) => break,
+            Ok(WritesPaused) => continue,
+            Ok(WritesResumed) => continue,
+            _ => fail("resident head did not settle"),
+        }
+    }
+    result.unwrap(channel.send(finish_to, ()))
+    result.unwrap(channel.send(head_to, HeadFinish))
+    if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
+        fail("resident head did not close")
+    }
+    result.unwrap(task.join(take server))
+    release_activation(take made_new)
+    release_activation(take made_old)
+    (take before, take after)
+}
+
+// Bug (a): after a switch with no Wire session left on the replaced generation, the
+// app route answers with the successor's body, not from the released generation.
+@test
+fn switched_http_route_answers_from_successor(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let (before, after) = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value")
+    if before.status != 200u16 || before.body != b"\"1\"" {
+        return Error(http_switch_seen("before the switch", before))
+    }
+    if after.status != 200u16 || after.body != b"\"2\"" {
+        return Error(http_switch_seen("after the switch", after))
+    }
+    Ok(())
+}
+
+// Bug (a) with a Wire session still holding the replaced generation: the app route
+// answers with the successor's body, not the replaced one's.
+@test
+fn switched_http_route_answers_from_successor_while_a_session_holds(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let (before, after) = http_switch_law(d, c, r, n, tasks, trace_sink, true, "/value")
+    if before.status != 200u16 || before.body != b"\"1\"" {
+        return Error(http_switch_seen("before the switch", before))
+    }
+    if after.status != 200u16 || after.body != b"\"2\"" {
+        return Error(http_switch_seen("after the switch", after))
+    }
+    Ok(())
+}
+
+// A route only the successor registers answers once the switch is applied.
+@test
+fn switched_http_serves_route_only_successor_binds(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let (before, after) = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/added")
+    if before.status != 404u16 {
+        return Error(http_switch_seen("before the switch", before))
+    }
+    if after.status != 200u16 || after.body != b"\"3\"" {
+        return Error(http_switch_seen("after the switch", after))
+    }
+    Ok(())
+}

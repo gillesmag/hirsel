@@ -351,10 +351,11 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 needs_llvm=False))
     out.append("\n" + call("suite", name="land-combined-tree",
                             tests=[f":land-combined-tree-{suffix}" for suffix in land_leaves]))
-    # The generation-switch laws the HTTP re-projection slices extend (runner_generation_laws.hirsel).
+    # The generation-switch laws, and the app HTTP front's switch laws beside them.
     # Their Dir grants need the host.
     out.append("\n" + call("hirsel_script_test", name="core-runner-generation-laws", script=land_driver, host=True,
-                            args=["exact", "cranelift", "--laws-of", "runner_generation_laws.hirsel"],
+                            args=["exact", "cranelift", "--laws-of", "runner_generation_laws.hirsel",
+                                  "--laws-of", "runner_generation_http_laws.hirsel"],
                             data=[], files_env={"HIRSEL_LAND_TREE": ":land-combined-tree-inputs"}, needs_llvm=False,
                             expected_wall_time=(187, "sr-handoff-5340/REPORT.md")))
     out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",

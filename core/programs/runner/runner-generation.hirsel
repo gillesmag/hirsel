@@ -23,6 +23,8 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
     sessions: Option[SessionGeneration[G]],
     // The handle the host's registration names this generation by.
     handle: u64,
+    // Its session registration's seed, for the app HTTP front's projection.
+    http_seed: HttpSeed,
     expected: (u64, u64),
     activation: u64,
     predecessor: Bytes,
@@ -39,12 +41,13 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
 // The head's ends: candidates arrive on `staged`, and the activated generation's
 // publisher Registry leaves on `publisher` ahead of the publisher's `Regenerate`.
 // `serving` is the handle of the generation the head starts on. `http` binds a
-// candidate against the app HTTP front once the head has prepared it.
-type Generations[G: send, H: shareable + inert + send]: send {
+// candidate against the app HTTP front once the head has prepared it, and sends the
+// serving task the activated generation after the commit.
+type Generations[G: send, H: shareable + inert + send, A: send]: send {
     staged: Receiver[Box[StagedGeneration[G, H]]],
     publisher: Sender[Box[PublisherGeneration[G, H]]],
     serving: u64,
-    http: Option[HttpRebind[G, H]],
+    http: Option[HttpRebind[G, H, A]],
 }
 
 // A replaced generation and the sessions that may still hold it. Its last holder
@@ -97,11 +100,11 @@ fn refuse_generation[G: send, H: shareable + inert + send](
 // Takes the candidate a `StageGeneration` wake announced and fences new writes
 // until the candidate's deadline. A head that is closing, draining, paused for a
 // cutover or already holding a candidate refuses it.
-fn stage_generation[G: send, H: shareable + inert + send](
+fn stage_generation[G: send, H: shareable + inert + send, A: send](
     mut head: Head[G, H],
     mut state: HeadLoop,
     control: HeadDrain,
-    from: Generations[G, H],
+    from: Generations[G, H, A],
     mut staged: Option[Box[StagedGeneration[G, H]]],
 ) -> () waits {
     let Ok(take boxed) = channel.try_receive(from.staged) else {
@@ -185,11 +188,11 @@ fn restamp_triggers[G: send, H: shareable + inert + send](
 // and waits for the host's publication; a host that never publishes ends the head.
 // An uncertain commit also ends it, and the next open reads which activation is
 // durable.
-fn switch_generation[G: send, H: shareable + inert + send](
+fn switch_generation[G: send, H: shareable + inert + send, A: send](
     mut head: Head[G, H],
     mut state: HeadLoop,
     control: HeadDrain,
-    ports: Generations[G, H],
+    ports: Generations[G, H, A],
     mut staged: Option[Box[StagedGeneration[G, H]]],
 ) -> Result[(), store.Error] waits {
     let now = host.mono_ns(control.clock)
@@ -215,6 +218,7 @@ fn switch_generation[G: send, H: shareable + inert + send](
         publisher: take reads,
         sessions: take serving,
         handle: handle,
+        http_seed: take seed,
         expected: expected,
         activation: activation,
         predecessor: take predecessor,
@@ -240,16 +244,24 @@ fn switch_generation[G: send, H: shareable + inert + send](
     }
     // The candidate keeps the running front's routes, so it binds them as a cold start
     // of it would, against the activation it replaces.
-    if let Some(rebind) = ports.http {
-        let bound = match http_current(head.db) {
-            Ok(previous) => rebind(head.db, mut next, previous),
-            Error(take problem) => Error(Store(take problem)),
-        }
-        if let Error(take refused) = take bound {
-            let _ = channel.try_send(answer, Error(GenerationRefused(take refused)))
-            resume_generation_writes(mut head, mut state, control)
-            return Ok(())
-        }
+    let http: Option[HttpPlan[G, H, A]] = match ports.http {
+        Some(rebind) => {
+            let bound = match http_current(head.db) {
+                Ok(
+                    previous,
+                ) => rebind_place_http(rebind, head.db, mut next, previous, handle, take seed),
+                Error(take problem) => Error(Store(take problem)),
+            }
+            match take bound {
+                Ok(take plan) => Some(take plan),
+                Error(take refused) => {
+                    let _ = channel.try_send(answer, Error(GenerationRefused(take refused)))
+                    resume_generation_writes(mut head, mut state, control)
+                    return Ok(())
+                },
+            }
+        },
+        None => None,
     }
     let installed = install_resident(
         mut head.db,
@@ -273,6 +285,13 @@ fn switch_generation[G: send, H: shareable + inert + send](
             }
             head.r = take next
             restamp_triggers(mut head, take stamp)
+            // The serving task takes the successor before the sessions regenerate, so
+            // the front moves to it before the replaced generation can be released.
+            if let Some(take plan) = take http {
+                if let Some(rebind) = ports.http {
+                    send_place_http(rebind, head.db, head.r, take plan)?
+                }
+            }
             // The head holds nothing of the replaced generation now. The publisher
             // takes the Registry before the wake that follows it, then the sessions
             // retire the replaced generation.
@@ -453,6 +472,7 @@ fn submit_candidate[G: send, H: shareable + inert + send](
     }
     // Activation versions only grow, so each switched generation gets its own stamp.
     let site_lookup = serving.site_lookup
+    let seed = http_seed(serving)
     let sessions = SessionGeneration(
         pool: take pool,
         allocate: wire_allocator_at(take serving, n_place, version + 1u64, Some(take launch)),
@@ -472,6 +492,7 @@ fn submit_candidate[G: send, H: shareable + inert + send](
         publisher: take reads,
         sessions: Some(take sessions),
         handle: handle,
+        http_seed: take seed,
         expected: expected,
         activation: version,
         predecessor: take predecessor,

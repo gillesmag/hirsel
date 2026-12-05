@@ -320,6 +320,7 @@ pkg_v1.Package(
             ("runner_trigger_scan_laws.hirsel", "runner"),
             ("runner_activation_fate_laws.hirsel", "runner"),
             ("runner_generation_laws.hirsel", "runner"),
+            ("runner_generation_http_laws.hirsel", "runner"),
             ("runner_subs_laws.hirsel", "runner"),
             ("runner_activation_fate_crash_laws.hirsel", "runner"),
             ("runner_activation_fate_bucket_crash_laws.hirsel", "runner"),
@@ -828,6 +829,18 @@ pkg_v1.Package(
             (
                 "runner@1/runner/edge_h2_serves_10000_idle_connections",
                 TestRun(root_limit: Some(4450000000)),
+            ),
+            (
+                "runner@1/runner/switched_http_route_answers_from_successor",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/switched_http_route_answers_from_successor_while_a_session_holds",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/switched_http_serves_route_only_successor_binds",
+                TestRun(root_limit: Some(268435456)),
             ),
         ],
         refusals: Some([

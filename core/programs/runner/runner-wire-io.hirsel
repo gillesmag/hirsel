@@ -519,6 +519,24 @@ fn regenerate_sessions[C: send](
     release_bindings(retired)
 }
 
+// Forgets a row of the replaced generation, and releases that generation once no
+// row holds it.
+fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {
+    let mut released = false
+    if let Some((retired, mut holding)) = renewing {
+        if let Some(id) = row {
+            let _ = map.remove(mut holding, id)
+        }
+        if map.len(holding) == 0u64 {
+            release_bindings(retired)
+            released = true
+        }
+    }
+    if released {
+        renewing = None
+    }
+}
+
 // Takes the activated generation's allocator. Returns its stamp and the handle of
 // the generation it replaced.
 fn shared_regenerate[C: send](
