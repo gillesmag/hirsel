@@ -219,19 +219,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
-[reds."//:core-runner-front-edge-threads-evaluator"]
-# Each evaluator task is a thread whose 16 MiB stack counts against the 4 GiB memory guard
-# (RLIMIT_DATA), so the law's few hundred live tasks stop with HostMemory (passes on Cranelift).
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "e2951805"
-
-[reds."//:core-runner-front-h3-threads-evaluator"]
-# As edge-threads: the evaluator's 16 MiB task stacks exhaust the 4 GiB memory guard (HostMemory).
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "e2951805"
-
 [reds."//:core-std-tests"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"

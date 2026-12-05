@@ -17,23 +17,20 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             RtOp::P384VerifyDer => net::verify_p384_asn1,
             RtOp::Mldsa65Verify => net::verify_mldsa65,
             RtOp::RsaVerifyPkcs1Sha256 => {
-                return Some(net::verify_rsa_pkcs1_sha256(
-                    range(0),
-                    range(2),
-                    range(4),
-                    range(6),
-                ));
+                let (a0, a2, a4, a6) = (range(0), range(2), range(4), range(6));
+                return Some(super::task_stack::on_host(|| {
+                    net::verify_rsa_pkcs1_sha256(a0, a2, a4, a6)
+                }));
             }
             RtOp::RsaVerifyPssSha256 => {
-                return Some(net::verify_rsa_pss_sha256(
-                    range(0),
-                    range(2),
-                    range(4),
-                    range(6),
-                ));
+                let (a0, a2, a4, a6) = (range(0), range(2), range(4), range(6));
+                return Some(super::task_stack::on_host(|| {
+                    net::verify_rsa_pss_sha256(a0, a2, a4, a6)
+                }));
             }
             _ => return None,
         };
-        Some(verify(range(0), range(2), range(4)))
+        let (key, msg, sig) = (range(0), range(2), range(4));
+        Some(super::task_stack::on_host(|| verify(key, msg, sig)))
     }
 }

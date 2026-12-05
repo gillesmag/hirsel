@@ -70,6 +70,7 @@ mod serving;
 mod signature;
 mod simd;
 mod step_accounts;
+mod task_stack;
 mod telemetry;
 mod udp;
 pub mod validate;
@@ -130,7 +131,7 @@ use hirsel_core_net::{
     secret_aead::SecretBytes,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 #[derive(Debug, PartialEq)]
@@ -555,7 +556,7 @@ impl MapKeys {
 struct WorldHost<'m> {
     world: World,
     sched: Sched,
-    /// Each task's thread link, held here only while that task runs.
+    /// Each task's fiber link, held here only while that task runs.
     links: Vec<Option<Link<'m>>>,
     children: Vec<Child>,
     chans: Vec<Chan>,

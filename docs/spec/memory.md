@@ -21,7 +21,9 @@ finalizer entered by that cleanup is the only user code beneath it, so the engin
 holds two frames at the ceiling. A native task stack reserves
 [`build.stack.reserve_bytes`](../launch-settings.md#build-stack-reserve-bytes) of virtual
 address space above one guard page, 16 MiB by default, and the whole reservation counts against `RLIMIT_AS` even
-though only touched pages use memory.
+though only touched pages use memory. An evaluated task's stack has the same reservation and counts
+against the data limit only for the pages it has made writable
+([FAIL-17](failure.md#fail-17-stack-exhaustion), "The evaluator's task stacks").
 
 ## Regions and region data
 

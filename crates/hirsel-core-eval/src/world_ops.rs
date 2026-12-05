@@ -871,9 +871,13 @@ impl<'m> Host<'m> for WorldHost<'m> {
         }
     }
     fn rt(m: &mut Machine<'m, Self>, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
+        let here = 0u8;
+        task_stack::ensure(&here as *const u8 as usize);
         m.rt_world(t, op, a)
     }
     fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> X<bool> {
+        let here = 0u8;
+        task_stack::ensure(&here as *const u8 as usize);
         Ok(m.drop_world_handle(t, at, h))
     }
 }

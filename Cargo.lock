@@ -1346,7 +1346,9 @@ dependencies = [
  "hirsel-data",
  "hirsel-guard",
  "hirsel-intern",
+ "hirsel-stack",
  "hirsel-test-platform",
+ "libc",
  "twox-hash",
  "zeroize",
 ]

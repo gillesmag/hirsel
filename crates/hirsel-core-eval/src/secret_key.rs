@@ -168,8 +168,9 @@ impl Machine<'_> {
             let VirtualCell::Random(stream) = &mut self.host.world.cells[cell] else {
                 unreachable!("a Random cell");
             };
-            match sign_key::generate_virtual(alg, |draw| stream.fill(draw).then_some(()).ok_or(()))
-            {
+            match task_stack::on_host(|| {
+                sign_key::generate_virtual(alg, |draw| stream.fill(draw).then_some(()).ok_or(()))
+            }) {
                 Ok(generated) => generated,
                 Err(()) => {
                     self.refund(payer, charge);
@@ -177,7 +178,7 @@ impl Machine<'_> {
                 }
             }
         } else {
-            match sign_key::generate_host(alg) {
+            match task_stack::on_host(|| sign_key::generate_host(alg)) {
                 Ok(generated) => generated,
                 Err(KeyFailure::Provider(reason)) => {
                     std::panic::resume_unwind(Box::new(RunStop(reason)))
@@ -223,7 +224,7 @@ impl Machine<'_> {
         if let Err(available) = self.admit(&payer, charge) {
             return Ok(vec![charge, 4, 0, available]);
         }
-        let Ok(generated) = sign_key::from_seed(alg, &seed.bytes) else {
+        let Ok(generated) = task_stack::on_host(|| sign_key::from_seed(alg, &seed.bytes)) else {
             self.refund(payer, charge);
             return Ok(vec![0, 2, 0, 0]);
         };
@@ -246,7 +247,7 @@ impl Machine<'_> {
         if alg != SignAlg::Rs256 {
             self.take_work(t, alg.work(), &[0])?;
         }
-        let Ok(public) = sign_key::public_key(alg, &key.bytes) else {
+        let Ok(public) = task_stack::on_host(|| sign_key::public_key(alg, &key.bytes)) else {
             return Ok(vec![0, 2, 0, 0]);
         };
         let (_, data, len, cap) = self.carrier(a[2]);
@@ -332,8 +333,9 @@ impl Machine<'_> {
                     }
                     drawn = Some(rnd);
                 }
+                let msg = self.carrier_bytes(a[3]);
                 (
-                    key_wrap::sign(alg, &key.bytes, self.carrier_bytes(a[3]), source, drawn),
+                    task_stack::on_host(|| key_wrap::sign(alg, &key.bytes, msg, source, drawn)),
                     a[4],
                 )
             }
@@ -354,13 +356,11 @@ impl Machine<'_> {
                 }
                 let content_len = key_wrap::TLS_SERVER_VERIFY_PREFIX.len() as u64 + hash_len;
                 self.take_work(t, alg.work(), &[content_len])?;
+                let content = self.carrier_bytes(a[3]);
                 (
-                    key_wrap::sign_tls_server_verify(
-                        alg,
-                        &key.bytes,
-                        self.carrier_bytes(a[3]),
-                        source,
-                    ),
+                    task_stack::on_host(|| {
+                        key_wrap::sign_tls_server_verify(alg, &key.bytes, content, source)
+                    }),
                     a[4],
                 )
             }

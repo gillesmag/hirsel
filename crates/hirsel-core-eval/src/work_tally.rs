@@ -37,6 +37,15 @@ thread_local! {
     static OPEN: RefCell<Vec<Bound>> = const { RefCell::new(Vec::new()) };
 }
 
+/// One task's open bounds while another task runs on the thread.
+#[derive(Default)]
+pub(crate) struct Open(Vec<Bound>);
+
+/// Exchange the thread's open bounds with `open`'s (a task switch).
+pub(crate) fn swap(open: &mut Open) {
+    OPEN.with_borrow_mut(|here| std::mem::swap(here, &mut open.0));
+}
+
 fn output() -> Option<&'static PathBuf> {
     static OUT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     OUT.get_or_init(|| std::env::var_os("HIRSEL_TEST_WORK_TALLY").map(PathBuf::from))

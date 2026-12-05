@@ -91,6 +91,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         if exhausted {
             std::panic::resume_unwind(Box::new(RunStop("Stack")));
         }
+        task_stack::ensure(&frame as *const u8 as usize);
         if t.at.len() >= self.activations {
             std::panic::resume_unwind(Box::new(RunStop("Activations")));
         }

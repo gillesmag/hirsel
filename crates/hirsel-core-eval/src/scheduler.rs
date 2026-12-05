@@ -1,20 +1,22 @@
 use super::*;
+use std::ptr::NonNull;
 
 // ---- tasks (CONC-3..10)
 //
-// Each task runs on its own thread, and exactly one thread runs at a time: the
-// `Machine` is a baton that moves by value to the task the scheduler picks and
-// back when that task waits or ends. The scheduler is the native default
-// scheduler's rule (hirsel-core-rt tasks.rs): a FIFO ready queue, a spawned child
-// readied at the tail while its parent continues, every wake readying each
-// blocked task newest first, and a poll queue that runs only when nothing else
-// is ready. So the event order is the native order by construction.
+// Each task is a fiber on its own stack (task_stack.rs), and exactly one runs at a
+// time: the driver switches to the task the scheduler picks, handing it the
+// `Machine` as a baton by value, and the task switches back with the baton when it
+// waits or ends. The scheduler is the native default scheduler's rule
+// (hirsel-core-rt tasks.rs): a FIFO ready queue, a spawned child readied at the
+// tail while its parent continues, every wake readying each blocked task newest
+// first, and a poll queue that runs only when nothing else is ready. So the event
+// order is the native order by construction.
 
 /// Polls a task may perform before a peer that is ready gets a turn (CONC-10's
 /// fairness; native `POLLS_PER_TURN`).
 pub(super) const POLLS_PER_TURN: u32 = 64;
-const TASK_STACK: usize = hirsel_core_layout::stack::RESERVATION as usize;
-const STACK_HEADROOM: usize = 64 << 10;
+const TASK_STACK: usize = task_stack::RESERVE;
+const STACK_HEADROOM: usize = task_stack::RED;
 thread_local! {
     pub(super) static TASK_STACK_ROOM: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, usize::MAX)) };
     /// FAIL-17: the host stack position at the first guest activation.
@@ -88,14 +90,11 @@ pub(super) struct Sched {
     /// The CONC-10 events, when the run records them.
     pub(super) events: Option<Vec<Event>>,
 }
-/// A task thread's ends of its channels to the driver.
-pub(super) struct Link<'m> {
-    resume: mpsc::Receiver<Resume<'m>>,
-    reply: mpsc::Sender<Reply<'m>>,
-}
+/// A running task's way back to the driver: its fiber, which the driver owns.
+pub(super) struct Link<'m>(NonNull<Fiber<'m>>);
 enum Resume<'m> {
     Run(Box<Machine<'m>>),
-    /// The run is over while this task waits: unwind its thread.
+    /// The run is over while this task waits: unwind its stack.
     Teardown,
 }
 enum Reply<'m> {
@@ -105,8 +104,132 @@ enum Reply<'m> {
     Panicked(Box<dyn std::any::Any + Send>),
     Stopped(Box<Machine<'m>>, &'static str),
 }
-/// The unwind payload of a torn-down task thread.
+/// The unwind payload of a torn-down task.
 struct Teardown;
+
+/// What each context keeps in the thread's locals while it runs: FAIL-17's stack
+/// marks, the committed stack and the work tally's open bounds. The driver
+/// exchanges a fiber's with its own around every switch.
+struct Locals {
+    room: (usize, usize),
+    base: usize,
+    committed: (usize, usize),
+    current: *mut task_stack::Switch,
+    tally: work_tally::Open,
+}
+impl Locals {
+    fn swap(&mut self) {
+        self.room = TASK_STACK_ROOM.replace(self.room);
+        self.base = TASK_STACK_BASE.replace(self.base);
+        self.committed = task_stack::COMMITTED.replace(self.committed);
+        self.current = task_stack::CURRENT.replace(self.current);
+        work_tally::swap(&mut self.tally);
+    }
+}
+
+/// A task's fiber: its stack, both saved stack pointers, and the one-slot
+/// mailboxes the driver and the task pass the baton through.
+pub(super) struct Fiber<'m> {
+    stack: task_stack::Stack,
+    switch: task_stack::Switch,
+    resume: Option<Resume<'m>>,
+    reply: Option<Reply<'m>>,
+    start: Option<(Task, FuncId, Vec<u64>, bool)>,
+    locals: Locals,
+    /// The task's body returned, so its stack holds no frame to unwind.
+    done: bool,
+}
+
+impl<'m> Fiber<'m> {
+    /// A fiber that runs `f` as task `t` at its first resume, or `None` when the
+    /// host refuses its stack.
+    fn new(t: Task, f: FuncId, args: Vec<u64>, process_entry: bool) -> Option<NonNull<Self>> {
+        let stack = task_stack::Stack::new()?;
+        let committed = stack.committed();
+        let fiber = NonNull::from(Box::leak(Box::new(Fiber {
+            stack,
+            switch: task_stack::Switch::default(),
+            resume: None,
+            reply: None,
+            start: Some((t, f, args, process_entry)),
+            locals: Locals {
+                room: (0, usize::MAX),
+                base: 0,
+                committed,
+                current: std::ptr::null_mut(),
+                tally: work_tally::Open::default(),
+            },
+            done: false,
+        })));
+        // SAFETY: the stack is fresh and the fiber is freed only by `release`,
+        // after its body returned or unwound.
+        unsafe {
+            let p = fiber.as_ptr();
+            (*p).switch.sp = (*p).stack.prepare(fiber_entry, p.cast());
+            (*p).locals.current = &raw mut (*p).switch;
+        }
+        Some(fiber)
+    }
+
+    /// Switch to the task with `resume` and return what it replies when it
+    /// switches back.
+    ///
+    /// # Safety
+    /// `fiber` is live, not done, and not running.
+    unsafe fn resume(fiber: NonNull<Self>, resume: Resume<'m>) -> Option<Reply<'m>> {
+        let p = fiber.as_ptr();
+        // SAFETY: only this thread touches the fiber, and the task reads the
+        // mailbox only after the switch.
+        unsafe {
+            (*p).resume = Some(resume);
+            (*p).locals.swap();
+            hirsel_stack::switch(&raw mut (*p).switch.driver, (*p).switch.sp);
+            task_stack::serve(&raw mut (*p).switch);
+            (*p).locals.swap();
+            (*p).reply.take()
+        }
+    }
+
+    /// Unwind a parked task, then unmap its stack and free the fiber.
+    ///
+    /// # Safety
+    /// `fiber` is live and not running, and is not used again.
+    unsafe fn release(fiber: NonNull<Self>) {
+        // SAFETY: as the caller promises; a started task that is not done is
+        // parked, and Teardown unwinds it to its entry, which marks it done.
+        unsafe {
+            let p = fiber.as_ptr();
+            if (*p).start.is_none() && !(*p).done {
+                let _ = Self::resume(fiber, Resume::Teardown);
+            }
+            drop(Box::from_raw(p));
+        }
+    }
+}
+
+/// The run's fibers by task index. Dropping it, as `drive` returns or unwinds,
+/// unwinds every parked task and unmaps every stack.
+struct Fibers<'m>(Vec<Option<NonNull<Fiber<'m>>>>);
+impl Drop for Fibers<'_> {
+    fn drop(&mut self) {
+        for fiber in self.0.iter_mut().filter_map(Option::take) {
+            // SAFETY: the driver is not inside any fiber while it drops this.
+            unsafe { Fiber::release(fiber) };
+        }
+    }
+}
+
+/// A fiber's first frame: run its task, then switch back to the driver for good.
+unsafe extern "C" fn fiber_entry(first: *mut u8, _: *mut u8) -> ! {
+    let p = first.cast::<Fiber<'static>>();
+    // SAFETY: the driver pins the fiber until its body ends, and switches here
+    // only with a mailbox set.
+    unsafe {
+        task_body(p);
+        (*p).done = true;
+        hirsel_stack::switch_abandon((*p).switch.driver)
+    }
+}
 
 impl Machine<'_> {
     pub(super) fn next_id(&mut self) -> u64 {
@@ -276,130 +399,105 @@ pub(super) fn run_world(
 /// scheduler's turns: pop the head of the ready queue (the poll queue when it is
 /// empty) and run that task until it waits, polls past its turn, or ends.
 fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, Vec<Cause>) {
-    std::thread::scope(|scope| {
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let mut resumes: Vec<Option<mpsc::Sender<Resume<'_>>>> = Vec::new();
-        let mut baton = Box::new(mach);
-        let teardown = |resumes: &mut Vec<Option<mpsc::Sender<Resume<'_>>>>,
-                        baton: &Machine<'_>| {
-            for (k, r) in resumes.iter_mut().enumerate() {
-                if let Some(r) = r.take()
-                    && baton.host.sched.tasks[k].state != State::Ended
-                {
-                    let _ = r.send(Resume::Teardown);
-                }
-            }
+    let mut fibers = Fibers(Vec::new());
+    let mut baton = Box::new(mach);
+    loop {
+        baton.host.sched.take_wakes(baton.host.world.clock);
+        baton.publish_shared_notes();
+        let s = &mut baton.host.sched;
+        if s.ready.is_empty() {
+            std::mem::swap(&mut s.ready, &mut s.deferred);
+        }
+        if s.ready.is_empty()
+            && let Some(&(at, _)) = s.timers.first()
+        {
+            baton.host.world.clock = at;
+            s.take_wakes(at);
+        }
+        if s.ready.is_empty() && baton.quiesce() {
+            continue;
+        }
+        let s = &mut baton.host.sched;
+        let Some(k) = s.ready.pop_front() else {
+            baton
+                .host
+                .world
+                .stderr
+                .extend_from_slice(b"run stop: Deadlock\n");
+            return (baton, Outcome::Stopped("Deadlock"), Vec::new());
         };
-        loop {
-            baton.host.sched.take_wakes(baton.host.world.clock);
-            baton.publish_shared_notes();
-            let s = &mut baton.host.sched;
-            if s.ready.is_empty() {
-                std::mem::swap(&mut s.ready, &mut s.deferred);
-            }
-            if s.ready.is_empty()
-                && let Some(&(at, _)) = s.timers.first()
-            {
-                baton.host.world.clock = at;
-                s.take_wakes(at);
-            }
-            if s.ready.is_empty() && baton.quiesce() {
-                continue;
-            }
-            let s = &mut baton.host.sched;
-            let Some(k) = s.ready.pop_front() else {
+        s.current = k;
+        s.tasks[k].state = State::Running;
+        let start = s.tasks[k].start.take();
+        baton.take_unit_notices();
+        if fibers.0.len() <= k {
+            fibers.0.resize_with(k + 1, || None);
+        }
+        if let Some((task, f, args)) = start {
+            let Some(fiber) = Fiber::new(task, f, args, process_entry) else {
                 baton
                     .host
                     .world
                     .stderr
-                    .extend_from_slice(b"run stop: Deadlock\n");
-                teardown(&mut resumes, &baton);
-                return (baton, Outcome::Stopped("Deadlock"), Vec::new());
+                    .extend_from_slice(b"run stop: HostMemory\n");
+                return (baton, Outcome::Stopped("HostMemory"), Vec::new());
             };
-            s.current = k;
-            s.tasks[k].state = State::Running;
-            let start = s.tasks[k].start.take();
-            baton.take_unit_notices();
-            if resumes.len() <= k {
-                resumes.resize_with(k + 1, || None);
-            }
-            if let Some((task, f, args)) = start {
-                let (tx, rx) = mpsc::channel();
-                resumes[k] = Some(tx);
-                let link = Link {
-                    resume: rx,
-                    reply: reply_tx.clone(),
-                };
-                if std::thread::Builder::new()
-                    .stack_size(TASK_STACK)
-                    .spawn_scoped(scope, move || {
-                        task_thread(task, f, args, link, process_entry)
-                    })
-                    .is_err()
-                {
-                    baton
-                        .host
-                        .world
-                        .stderr
-                        .extend_from_slice(b"run stop: HostMemory\n");
-                    teardown(&mut resumes, &baton);
-                    return (baton, Outcome::Stopped("HostMemory"), Vec::new());
-                }
-            }
-            let resume = resumes[k].as_ref().expect("a started task");
-            resume.send(Resume::Run(baton)).expect("the task thread");
-            match reply_rx.recv().expect("a task's reply") {
-                Reply::Parked(b) => baton = b,
-                Reply::Ended(b, root) => {
-                    baton = b;
-                    resumes[k] = None;
-                    if let Some((result, chain)) = root {
-                        teardown(&mut resumes, &baton);
-                        let outcome = match result {
-                            Ok(r) => Outcome::Returned(r),
-                            Err(_) => {
-                                Outcome::Failed(chain.iter().map(|c| c.kind.into()).collect())
-                            }
-                        };
-                        return (baton, outcome, chain);
-                    }
-                }
-                Reply::Stopped(mut machine, reason) => {
-                    machine
-                        .host
-                        .world
-                        .stderr
-                        .extend_from_slice(format!("run stop: {reason}\n").as_bytes());
-                    teardown(&mut resumes, &machine);
-                    return (machine, Outcome::Stopped(reason), Vec::new());
-                }
-                Reply::Panicked(payload) => {
-                    // The panicking task's machine is gone with its stack; every
-                    // other task is parked and is unwound before the panic goes on.
-                    for r in resumes.iter_mut().enumerate().filter(|(j, _)| *j != k) {
-                        if let Some(r) = r.1.take() {
-                            let _ = r.send(Resume::Teardown);
-                        }
-                    }
-                    std::panic::resume_unwind(payload)
-                }
-            }
+            fibers.0[k] = Some(fiber);
         }
-    })
+        let fiber = fibers.0[k].expect("a started task");
+        // SAFETY: the fiber is live and parked or fresh; every reply but Parked
+        // comes from a body that returned.
+        let reply = unsafe { Fiber::resume(fiber, Resume::Run(baton)) }.expect("a task's reply");
+        if !matches!(reply, Reply::Parked(_)) {
+            fibers.0[k] = None;
+            // SAFETY: the task's body returned, so its stack holds no frame.
+            unsafe { Fiber::release(fiber) };
+        }
+        match reply {
+            Reply::Parked(b) => baton = b,
+            Reply::Ended(b, root) => {
+                baton = b;
+                if let Some((result, chain)) = root {
+                    let outcome = match result {
+                        Ok(r) => Outcome::Returned(r),
+                        Err(_) => Outcome::Failed(chain.iter().map(|c| c.kind.into()).collect()),
+                    };
+                    return (baton, outcome, chain);
+                }
+            }
+            Reply::Stopped(mut machine, reason) => {
+                machine
+                    .host
+                    .world
+                    .stderr
+                    .extend_from_slice(format!("run stop: {reason}\n").as_bytes());
+                return (machine, Outcome::Stopped(reason), Vec::new());
+            }
+            // The panicking task's machine is gone with its frames; dropping
+            // `fibers` unwinds every other task before the panic goes on.
+            Reply::Panicked(payload) => std::panic::resume_unwind(payload),
+        }
+    }
 }
 
-/// A task thread: wait for the baton, run the task's body, hand the baton back.
-/// The thread's link sits in the baton while the task runs (`Machine::park`).
-fn task_thread<'m>(mut t: Task, f: FuncId, args: Vec<u64>, link: Link<'m>, process_entry: bool) {
+/// A task's body on its fiber: take the baton, run the task, reply with the baton.
+/// The fiber's link sits in the baton while the task runs (`Machine::park`).
+///
+/// # Safety
+/// `p` is the running fiber, set up by `Fiber::new` and resumed with `Run`.
+unsafe fn task_body(p: *mut Fiber<'static>) {
     let origin = 0u8;
     TASK_STACK_ROOM.with(|room| {
         room.set((&origin as *const u8 as usize, TASK_STACK - STACK_HEADROOM));
     });
-    let Ok(Resume::Run(mut mach)) = link.resume.recv() else {
+    // SAFETY: as the caller promises.
+    let (mut t, f, args, process_entry) = unsafe { (*p).start.take() }.expect("a fresh fiber");
+    let Some(Resume::Run(mut mach)) = (unsafe { (*p).resume.take() }) else {
         return;
     };
-    let (k, reply) = (t.k, link.reply.clone());
-    mach.host.links[k] = Some(link);
+    let k = t.k;
+    // SAFETY: a fiber is never null.
+    mach.host.links[k] = Some(Link(unsafe { NonNull::new_unchecked(p) }));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let root = if k == 0 {
             let r = mach.run_root(&mut t, f, &args);
@@ -416,20 +514,18 @@ fn task_thread<'m>(mut t: Task, f: FuncId, args: Vec<u64>, link: Link<'m>, proce
         mach.host.links[k] = None;
         root
     }));
-    match run {
-        Ok(root) => {
-            let _ = reply.send(Reply::Ended(mach, root));
-        }
-        Err(payload) if payload.is::<Teardown>() => {}
+    let reply = match run {
+        Ok(root) => Reply::Ended(mach, root),
+        Err(payload) if payload.is::<Teardown>() => return,
         Err(payload) if payload.is::<RunStop>() => {
             let reason = payload.downcast::<RunStop>().unwrap().0;
             mach.host.links[k] = None;
-            let _ = reply.send(Reply::Stopped(mach, reason));
+            Reply::Stopped(mach, reason)
         }
-        Err(payload) => {
-            let _ = reply.send(Reply::Panicked(payload));
-        }
-    }
+        Err(payload) => Reply::Panicked(payload),
+    };
+    // SAFETY: as the caller promises.
+    unsafe { (*p).reply = Some(reply) };
 }
 
 impl<'m> Machine<'m> {
@@ -566,15 +662,21 @@ impl<'m> Machine<'m> {
                 }
             }
         }
+        assert!(task_stack::on_fiber(), "a task parks only on its own stack");
         let link = self.host.links[k].take().expect("the running task's link");
         let frozen = std::mem::take(&mut self.frozen);
         let footprints = std::mem::take(&mut self.footprints);
         let shell = self.shell();
         let baton = std::mem::replace(self, shell);
-        link.reply
-            .send(Reply::Parked(Box::new(baton)))
-            .expect("the driver");
-        match link.resume.recv().expect("the driver") {
+        let p = link.0.as_ptr();
+        // SAFETY: this task runs on `p`, which the driver pins while the task is
+        // parked; the driver reads the reply only after the switch.
+        let resume = unsafe {
+            (*p).reply = Some(Reply::Parked(Box::new(baton)));
+            hirsel_stack::switch(&raw mut (*p).switch.sp, (*p).switch.driver);
+            (*p).resume.take()
+        };
+        match resume.expect("the driver's resume") {
             Resume::Run(baton) => *self = *baton,
             Resume::Teardown => std::panic::resume_unwind(Box::new(Teardown)),
         }
