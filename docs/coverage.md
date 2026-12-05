@@ -689,7 +689,7 @@ fn law_tiers_swept(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     let s = std.sim.world.test_seed(e)
     c.seed = match s { Some(n) => n, None => 0 }
     c.sim_seed = s
-    std.prop.check_tasks(tasks, c, tier_ops(), law_tiers)
+    std.prop.check_tasks(tasks, (), c, tier_ops(), law_tiers)
 }
 ```
 

@@ -17,7 +17,6 @@ pub type Episode: send {
 }
 
 pub type Schedule: send {
-    seed: u64,
     mode: Mode,
     symmetry: Symmetry,
     episodes: List[Episode]
@@ -69,16 +68,16 @@ fn split(mut plan: sim.world.Plan, mode: Mode, nodes: u64) -> List[bool] {
     side
 }
 
-/// Draws a schedule for `nodes` nodes as a pure function of `seed`: a mode,
+/// Draws a schedule for `nodes` nodes from `plan`: a mode,
 /// a symmetry, and one to three partitions inside `[start_ns, start_ns +
 /// span_ns)`, each drawing its own split. The span is cut into equal slots;
 /// a partition starts in the first half of its slot and lasts between a
 /// quarter and a half of it, so the network is whole between partitions and
-/// after the last one.
-pub fn schedule(seed: u64, nodes: u64, start_ns: u64, span_ns: u64) -> Schedule {
+/// after the last one. A scripted word of zero draws `Connected`, so
+/// shrinking a script's words removes partitions.
+pub fn schedule(mut plan: sim.world.Plan, nodes: u64, start_ns: u64, span_ns: u64) -> Schedule {
     assert(nodes >= 2)
     assert(span_ns >= 12)
-    let mut plan = sim.world.plan(seed)
     let mode = match sim.world.pick(mut plan, 4) {
         0 => Connected,
         1 => UniformSize,
@@ -105,7 +104,7 @@ pub fn schedule(seed: u64, nodes: u64, start_ns: u64, span_ns: u64) -> Schedule 
             list.push(mut episodes, Episode(starts_ns, ends_ns, side: take side, open))
         }
     }
-    Schedule(seed, mode, symmetry, episodes: take episodes)
+    Schedule(mode, symmetry, episodes: take episodes)
 }
 
 /// Whether the schedule blocks traffic sent from node `from` to node `to` at
@@ -131,7 +130,7 @@ pub fn healed_ns(s: Schedule) -> u64 noalloc {
     at
 }
 
-/// Appends `partition seed=.. mode=.. symmetry=..` and each partition's span
+/// Appends `partition mode=.. symmetry=..` and each partition's span
 /// and sides, for a failure's repro line.
 pub fn show(s: Schedule, mut out: String) {
     let mode = match s.mode {
@@ -144,7 +143,7 @@ pub fn show(s: Schedule, mut out: String) {
         Symmetric => "symmetric",
         Asymmetric => "asymmetric",
     }
-    string.push(mut out, "partition seed=\(s.seed) mode=\(mode) symmetry=\(symmetry)")
+    string.push(mut out, "partition mode=\(mode) symmetry=\(symmetry)")
     for e in s.episodes {
         string.push(mut out, " [\(e.starts_ns),\(e.ends_ns)) sides=")
         for on in e.side {

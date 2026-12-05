@@ -28,6 +28,10 @@ TRACE = re.compile(r"^trace (\S+)$", re.MULTILINE)
 REPLAY_VERDICT = re.compile(r"^replay: (\S+)", re.MULTILINE)
 HISTORY_ANOMALY = re.compile(r"sim\.history violation seed=\d+ class=([a-z-]+) expected=")
 BOUNDED_PROGRESS_SITE = re.compile(r'^Fail\("bounded progress: .*"\) at (\S+)$', re.MULTILINE)
+# A seeded law that draws a std.sim.world Script through std.prop reports the
+# shrunk Script and the token that replays it (std@1/prop.hirsel `report`).
+FALSIFIED = re.compile(r'prop: falsified: (?:sim seed \d+; )?reproduce: prop\.replay\(cfg, \\?"([A-Za-z0-9+/=]+)\\?"\); '
+                       r'after \d+ cases, (\d+) shrinks: (Script\((\d+), \[([\d, \[\]]*)\]\))')
 # A raw coverage file's header is finished once its end mark is written
 # (docs/coverage.md, "The raw file"); a run killed before then is unobserved.
 RAW_MAGIC, RAW_END_MARK = b"HIRSELCV", 0x45444F4E
@@ -146,6 +150,17 @@ def failure_class(row):
     return None
 
 
+def shrunk_script(row):
+    """The shrunk Script a red seed reported, with its replay token and its
+    prefix length in draw words; None for a law that reports no Script."""
+    found = FALSIFIED.search(f"{row['stderr']}\n{row['stdout']}")
+    if found is None:
+        return None
+    token, shrinks, script, _, streams = found.groups()
+    return {"script": script, "replay_token": token, "shrinks": int(shrinks),
+            "draw_words": len(re.findall(r"\d+", streams))}
+
+
 def is_history_failure(classification):
     return classification is not None and classification.startswith("history:")
 
@@ -240,6 +255,8 @@ def run_seed(executable, seed, diagnose_red=False, recording=None, seed_timeout=
             row["stderr"] += f"sim-campaign: run timed out after {seed_timeout}s\n"
             row["timed_out"] = True
         row["failure_class"] = failure_class(row)
+        if ran.returncode != 0 and (script := shrunk_script(row)) is not None:
+            row["script"] = script
         if diagnose_red and ran.returncode != 0:
             # Recreate the empty directory at the same path the first run saw.
             shutil.rmtree(directory)
@@ -358,9 +375,15 @@ def record(db, campaign, ranges, output, results, executable, laws=None):
             hashes = TRACE.findall(row.get("stdout", ""))
             if len(hashes) == 1:
                 traces[shard].add(hashes[0])
-        command = [str(Path(__file__).resolve()), "run", str(executable), str(seed), str(seed + 1)]
-        if laws is not None and law.recording is not None:
-            command += ["--recording", str(law.recording)]
+        if "script" in row:
+            # The shrunk Script, not the seed's first one, is the reproduction.
+            command = ["env", f"HIRSEL_TEST_SIM_SEED={seed}",
+                       f"HIRSEL_TEST_SIM_REPLAY={row['script']['replay_token']}", str(executable)]
+            print(f"{row.get('law', executable)} seed {seed}: shrunk to {row['script']['script']}", file=sys.stderr)
+        else:
+            command = [str(Path(__file__).resolve()), "run", str(executable), str(seed), str(seed + 1)]
+            if laws is not None and law.recording is not None:
+                command += ["--recording", str(law.recording)]
         row["replay"] = shlex.join(command)
         print(json.dumps(row), file=results, flush=True)
         observed[seed] = status

@@ -1713,11 +1713,12 @@ fn finish_check(take outcome: Outcome) -> Result[(), ()] {
     fail(take out)
 }
 
-pub type Case[T: send]: send {
+pub type Case[T: send, C: send + plain]: send {
     value: T,
     index: u64,
     world_seed: u64,
-    tasks: Tasks
+    tasks: Tasks,
+    context: C
 }
 
 fn mix(seed: u64) -> u64 noalloc {
@@ -1732,18 +1733,19 @@ pub fn world_seed(sim: u64, index: u64) -> u64 noalloc {
     mix(sim ^ mix(index))
 }
 
-fn task_failure[T: send](
+fn task_failure[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     cfg: Config,
     take value: T,
     index: u64,
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
 ) -> Option[FailureInfo] waits {
     let sim = match cfg.sim_seed {
         Some(seed) => seed,
         None => 0,
     }
-    let input = Case(value: take value, index, world_seed: world_seed(sim, index), tasks)
+    let input = Case(value: take value, index, world_seed: world_seed(sim, index), tasks, context)
     let spawned = bound steps cfg.case_steps {
         task.try_spawn(tasks, bytes cfg.case_bytes, take input, law)
     }
@@ -1760,11 +1762,12 @@ fn task_failure[T: send](
     }
 }
 
-fn tasks_candidate[T: send](
+fn tasks_candidate[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     cfg: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
     index: u64,
     prefix: Option[List[u64]],
     label: Option[fn(String) -> u64],
@@ -1775,24 +1778,25 @@ fn tasks_candidate[T: send](
     if s.invalid || s.overrun {
         return None
     }
-    let Some(take info) = task_failure(tasks, cfg, take value, index, law) else {
+    let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) else {
         return None
     }
     Some(counterexample(take s, take info, label))
 }
 
-fn shrink_tasks_case[T: send](
+fn shrink_tasks_case[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     cfg: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
     index: u64,
     take original: Counterexample,
     label: Option[fn(String) -> u64],
 ) -> (Counterexample, u64) waits {
     let mut state = Shrink(best: take original, cursor: cursor(1), trials: 0, changed: false)
     while let Some(take values) = next_trial(mut state, cfg.max_shrinks) {
-        let trial = tasks_candidate(tasks, cfg, g, law, index, Some(take values), label)
+        let trial = tasks_candidate(tasks, context, cfg, g, law, index, Some(take values), label)
         review_trial(mut state, take trial)
     }
     let Shrink(best: take best, trials, ..) = take state
@@ -1800,11 +1804,12 @@ fn shrink_tasks_case[T: send](
 }
 
 /// Shrinks a failing task case from an explicit tape at its original index.
-pub fn shrink_tasks_from[T: send](
+pub fn shrink_tasks_from[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     cfg: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
     index: u64,
     values: List[u64],
 ) -> Found waits {
@@ -1813,21 +1818,20 @@ pub fn shrink_tasks_from[T: send](
         generation_failed(index)
     }
     assert(consumed(s, values))
-    let Some(take info) = task_failure(tasks, cfg, take value, index, law) else {
+    let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) else {
         fail("prop: starting tape does not fail")
     }
-    let (
-        take smallest,
-        n,
-    ) = shrink_tasks_case(tasks, cfg, g, law, index, counterexample(take s, take info, None), None)
+    let start = counterexample(take s, take info, None)
+    let (take smallest, n) = shrink_tasks_case(tasks, context, cfg, g, law, index, take start, None)
     found(cfg, g, index, 1, n, take smallest)
 }
 
-fn replay_tasks_one[T: send](
+fn replay_tasks_one[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     cfg: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
     text: String,
 ) -> Outcome waits {
     let Replay(index, values: take values) = parse_token(text, cfg.max_choices)
@@ -1836,31 +1840,33 @@ fn replay_tasks_one[T: send](
         generation_failed(index)
     }
     if !s.overrun && !s.invalid {
-        if let Some(take info) = task_failure(tasks, cfg, take value, index, law) {
+        if let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) {
             return Falsified(found(cfg, g, index, 1, 0, counterexample(take s, take info, None)))
         }
     }
     fail("prop: replay token no longer fails")
 }
 
-fn search_tasks[T: send](
+fn search_tasks[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     c: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
 ) -> Outcome waits {
-    search_tasks_labeled(tasks, c, g, law, None)
+    search_tasks_labeled(tasks, context, c, g, law, None)
 }
 
-fn search_tasks_labeled[T: send](
+fn search_tasks_labeled[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     c: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
     label: Option[fn(String) -> u64],
 ) -> Outcome waits {
     if let Some(text) = c.replay {
-        return replay_tasks_one(tasks, c, g, law, text)
+        return replay_tasks_one(tasks, context, c, g, law, text)
     }
     let empty: Option[List[u64]] = None
     let mut cases: u64 = 0
@@ -1877,12 +1883,13 @@ fn search_tasks_labeled[T: send](
             }
         } else {
             cases += 1
-            if let Some(take info) = task_failure(tasks, c, take value, index, law) {
+            if let Some(take info) = task_failure(tasks, context, c, take value, index, law) {
                 let (
                     take smallest,
                     n,
                 ) = shrink_tasks_case(
                     tasks,
+                    context,
                     c,
                     g,
                     law,
@@ -1898,13 +1905,14 @@ fn search_tasks_labeled[T: send](
     Passed(cases)
 }
 
-pub fn check_tasks[T: send](
+pub fn check_tasks[T: send, C: send + plain](
     tasks: Tasks,
+    context: C,
     c: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
 ) -> Result[(), ()] waits {
-    finish_check(search_tasks(tasks, c, g, law))
+    finish_check(search_tasks(tasks, context, c, g, law))
 }
 
 /// Identifies the generator and optionally classifies the law's returned errors.
@@ -2108,26 +2116,27 @@ pub fn check_corpus[T](
     )
 }
 
-pub fn check_tasks_corpus[T: send](
+pub fn check_tasks_corpus[T: send, C: send + plain](
     e: Env,
     tasks: Tasks,
+    context: C,
     key: Corpus,
     c: Config,
     g: Gen[T],
-    law: fn(take Case[T]) -> Result[(), String] waits,
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
 ) -> Result[(), ()] waits {
     let Some(input) = corpus_input(e) else {
-        return check_tasks(tasks, c, g, law)
+        return check_tasks(tasks, context, c, g, law)
     }
     if let Some(_) = c.replay {
         fail("prop: an explicit replay token cannot use the runner corpus")
     }
     if input == "search" {
-        return corpus_finish(c, key, search_tasks_labeled(tasks, c, g, law, key.label))
+        return corpus_finish(c, key, search_tasks_labeled(tasks, context, c, g, law, key.label))
     }
     let (take cfg, take saved, take bounds) = corpus_replay(input, c, key)
     let (take value, take s) = corpus_draw(cfg, g, saved, bounds)
-    let Some(take info) = task_failure(tasks, cfg, take value, saved.index, law) else {
+    let Some(take info) = task_failure(tasks, context, cfg, take value, saved.index, law) else {
         corpus_stale()
     }
     corpus_report(

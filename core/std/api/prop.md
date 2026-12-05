@@ -157,8 +157,8 @@ pub fn token(f: Found, mut out: String)
 discarded cases.
 
 ```hirsel
-pub type Case[T: send]: send { value: T, index: u64, world_seed: u64, tasks: Tasks }
-pub fn check_tasks[T: send](tasks: Tasks, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits) -> Result[(), ()] waits
+pub type Case[T: send, C: send + plain]: send { value: T, index: u64, world_seed: u64, tasks: Tasks, context: C }
+pub fn check_tasks[T: send, C: send + plain](tasks: Tasks, context: C, c: Config, g: Gen[T], law: fn(take Case[T, C]) -> Result[(), String] waits) -> Result[(), ()] waits
 pub fn world_seed(sim: u64, index: u64) -> u64
 ```
 
@@ -202,6 +202,10 @@ How each runner runs a case:
   `Failed(causes)` from the join is classified the same way as a caught failure.
 - **The case's `Tasks`.** `Case.tasks` is the `Tasks` that `check_tasks` was given
   (plain and `send`), so the law can spawn a world's driver and servers.
+- **The case's context.** `Case.context` is the `context` that `check_tasks` was
+  given, copied into every case and shrink trial. It carries what a generator
+  cannot: a generator's closures may not capture a capability (LANG-14), so a law
+  passes one such as `Telemetry` here. A law with nothing to pass gives `()`.
 - **The value in the report.** The case's value moves into the child, so the report
   renders a value the engine generates again from the minimal tape.
 
@@ -280,7 +284,7 @@ alone. While a case shrinks its index stays the same, so its world stays the sam
 fn world_matches_plan(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     let mut c = std.prop.config()
     c.sim_seed = std.sim.world.test_seed(e)
-    std.prop.check_tasks(tasks, c, std.prop.u64_in(1, 99), fn(take k: std.prop.Case[u64]) -> Result[(), String] {
+    std.prop.check_tasks(tasks, (), c, std.prop.u64_in(1, 99), fn(take k: std.prop.Case[u64, ()]) -> Result[(), String] {
         let (world, _) = std.sim.world.new(k.world_seed, 0, 0)
         let mut w = take world
         let mut p = std.sim.world.plan(k.world_seed)
@@ -312,7 +316,7 @@ to start its virtual clock. See [scripted plans](sim/world.md#scripted-plans).
 cases. It makes a script from the next case's seed when no mutation is pending.
 See [script campaigns](sim/world.md#script-campaigns).
 
-`shrink_tasks_from(tasks, cfg, g, law, index, values)` starts from an
+`shrink_tasks_from(tasks, context, cfg, g, law, index, values)` starts from an
 explicit tape and case index. It checks that generation consumes exactly
 the supplied tape and that the generated case fails. Then it uses the same
 task shrinker as `check_tasks`. Keep the original `cfg.sim_seed` so that the
@@ -444,7 +448,7 @@ pub type Corpus {
     label: Option[fn(String) -> u64]
 }
 pub fn check_corpus[T](e: Env, key: Corpus, c: Config, g: Gen[T], law: own fn(T) -> Result[(), String]) -> Result[(), ()]
-pub fn check_tasks_corpus[T: send](e: Env, tasks: Tasks, key: Corpus, c: Config, g: Gen[T], law: fn(take Case[T]) -> Result[(), String] waits) -> Result[(), ()] waits
+pub fn check_tasks_corpus[T: send, C: send + plain](e: Env, tasks: Tasks, context: C, key: Corpus, c: Config, g: Gen[T], law: fn(take Case[T, C]) -> Result[(), String] waits) -> Result[(), ()] waits
 ```
 
 Use one corpus-backed property per test and one directory per project. Keep

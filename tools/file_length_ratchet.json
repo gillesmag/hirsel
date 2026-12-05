@@ -165,9 +165,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/prop.hirsel": {
-    "lines": 2141,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2147,
+    "raise_revision": 2,
+    "reason": "9370: check_tasks carries a send + plain context into Case so a Fleet law can pass Telemetry to its scripted cases"
   },
   "core/std/stream.hirsel": {
     "lines": 2159,

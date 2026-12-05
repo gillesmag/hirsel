@@ -1278,7 +1278,7 @@ fn test_l69_random_arm(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
         Ok(Some(token)) => std.prop.replay(take cfg, token),
         _ => take cfg,
     }
-    std.prop.check_tasks(tasks, replayable, std.prop.make(swarm_draw, swarm_show), swarm_case)
+    std.prop.check_tasks(tasks, (), replayable, std.prop.make(swarm_draw, swarm_show), swarm_case)
 }
 
 // The seed-3 failure as a fixed case: capture main, run cuts until the probe
@@ -1554,7 +1554,7 @@ fn swarm_twin_arm(
     ))
 }
 
-fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits {
+fn swarm_case(take case: std.prop.Case[StoreSwarm, ()]) -> Result[(), String] waits {
     let std.prop.Case(value: take swarm, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)

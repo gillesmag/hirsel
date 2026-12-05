@@ -275,14 +275,14 @@ fn csim_unreached(seed: u64, outcome: u64) -> String {
     take text
 }
 
-fn csim_gated_case(take case: std.prop.Case[CsimGated]) -> Result[(), String] waits {
-    let std.prop.Case(value: take gated, index: nth, world_seed, tasks) = take case
+fn csim_gated_case(take case: std.prop.Case[CsimGated, ()]) -> Result[(), String] waits {
+    let std.prop.Case(value: take gated, index: nth, world_seed, tasks, context) = take case
     let CsimGated(seed, plan: take plan, need) = take gated
     let (
         _,
         reached,
     ) = csim_run_outcomes(
-        std.prop.Case(value: take plan, index: nth, world_seed, tasks),
+        std.prop.Case(value: take plan, index: nth, world_seed, tasks, context),
         None,
         false,
     )?
@@ -309,6 +309,7 @@ fn csim_gate(take gate: CsimGate) -> Result[(), ()] waits {
     cfg.max_shrinks = 0
     std.prop.check_tasks(
         tasks,
+        (),
         cfg,
         std.prop.make(
             fn(mut src: std.prop.Source) -> CsimGated {

@@ -38,7 +38,7 @@ def status_record(receipt, evidence_prefix):
     reason = None
     if outcome != "ok":
         if red := receipt.get("first_seed_red"):
-            reason = f"{red['law']} seed {red['seed']}"
+            reason = f"{red['law']} {red['script']}" if "script" in red else f"{red['law']} seed {red['seed']}"
         elif reds := receipt.get("deterministic_reds"):
             reason = f"{reds[0]} seed 0"
         elif errors := receipt.get("evidence_errors"):

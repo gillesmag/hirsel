@@ -666,7 +666,12 @@ fn stop_seat(take live_child: RunningSeat) waits {
     let _ = task.cancel_join(take ingress)
 }
 
-type SeatSchedule = MoveOnly | RetainOldInventory | PendingDeploy | DirectedUdp | Partitioned(u64)
+type SeatSchedule =
+    MoveOnly
+    | RetainOldInventory
+    | PendingDeploy
+    | DirectedUdp
+    | Partitioned(std.sim.world.Script)
 
 fn run_move_seats(
     tasks: Tasks,
@@ -729,8 +734,8 @@ fn run_move_seats(
         tasks,
         telemetry: tel,
     )
-    if let Partitioned(seed) = schedule {
-        fleet.partition_seed = Some(seed)
+    if let Partitioned(script) = schedule {
+        fleet.partitions = Some(clone(script))
     }
     partition_phase(mut fleet, 0, SEAT_PLACE_PARTITION_NS)
     let commands = place_by_link(mut fleet, mut a.catalog, b.catalog)

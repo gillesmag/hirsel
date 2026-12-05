@@ -719,7 +719,7 @@ fn prop_tasks_world_vectors() -> bool {
     world_seed(5, 7) == 0x88bf589a5ce00596 && world_seed(0, 0) == 0xa706dd2f4d197e6f
 }
 
-fn seed_case(take trial: Case[(u64, (u64, u64))]) -> Result[(), String] {
+fn seed_case(take trial: Case[(u64, (u64, u64)), ()]) -> Result[(), String] {
     let (actual, (sim, data_value)) = trial.value
     if actual == data_value && trial.world_seed == sim && trial.index == 0 {
         Ok(())
@@ -747,12 +747,12 @@ fn prop_tasks_seed_isolation(tasks: Tasks) -> bool waits {
         c.max_shrinks = 0
         c.edge_cases = 0
         let g = pair(u64_in(0, 9), just((expected_world, expected_value)))
-        let _ = check_tasks(tasks, c, g, seed_case)
+        let _ = check_tasks(tasks, (), c, g, seed_case)
     }
     true
 }
 
-fn endless_case(take trial: Case[u64]) -> Result[(), String] {
+fn endless_case(take trial: Case[u64, ()]) -> Result[(), String] {
     loop {
         task.check_cancel()
     }
@@ -763,7 +763,7 @@ fn endless_case(take trial: Case[u64]) -> Result[(), String] {
 fn prop_tasks_out_of_time(tasks: Tasks) -> bool waits {
     let mut c = config()
     c.case_steps = 1000
-    let trial = task_failure(tasks, c, 0u64, 0, endless_case)
+    let trial = task_failure(tasks, (), c, 0u64, 0, endless_case)
     if let Some(info) = trial {
         return info.class == TimedOut
     }
@@ -775,7 +775,7 @@ fn drive_script_clock(take input: sim.world.World) waits {
     sim.world.run(mut world)
 }
 
-fn script_wakes_at_wrong_tick(take trial: Case[sim.world.Script]) -> Result[(), String] waits {
+fn script_wakes_at_wrong_tick(take trial: Case[sim.world.Script, ()]) -> Result[(), String] waits {
     let mut plan = sim.world.plan_from(trial.value, 0)
     let at = sim.world.pick(mut plan, 0x100000000)
     let (world, time) = sim.world.new(trial.world_seed, 0, 0)
@@ -814,7 +814,7 @@ fn prop_tasks_script_shrink_replay_case(tasks: Tasks, seed: Option[u64]) -> bool
     if list.len(original.streams[0]) != 3 {
         return false
     }
-    let Falsified(smallest) = search_tasks(tasks, c, g, script_wakes_at_wrong_tick) else {
+    let Falsified(smallest) = search_tasks(tasks, (), c, g, script_wakes_at_wrong_tick) else {
         return false
     }
     let mut printed = string.new()
@@ -829,7 +829,7 @@ fn prop_tasks_script_shrink_replay_case(tasks: Tasks, seed: Option[u64]) -> bool
     c.seed = 2
     if let Falsified(
         reproduced,
-    ) = search_tasks(tasks, replay(take c, printed), g, script_wakes_at_wrong_tick) {
+    ) = search_tasks(tasks, (), replay(take c, printed), g, script_wakes_at_wrong_tick) {
         return reproduced.index == smallest.index
             && reproduced.rendered == smallest.rendered
             && reproduced.message == smallest.message
@@ -860,7 +860,7 @@ fn pilot_rare(take run: sim.world.ScriptRun) -> (bool, sim.world.Feedback) {
     (!hit, take trace)
 }
 
-fn pilot_fixed_rare(take trial: Case[sim.world.Script]) -> Result[(), String] {
+fn pilot_fixed_rare(take trial: Case[sim.world.Script, ()]) -> Result[(), String] {
     // SplitMix64(0 ^ SplitMix64(48)), independently calculated.
     if trial.index != 48 || trial.world_seed != 610569113502039870 {
         return Ok(())
@@ -911,12 +911,12 @@ fn sim_script_campaign_fixed_replay(tasks: Tasks) -> bool waits {
     if !consumed(recorded, input) || original != decoded {
         return false
     }
-    let minimized_case = shrink_tasks_from(tasks, settings, g, pilot_fixed_rare, 48, input)
+    let minimized_case = shrink_tasks_from(tasks, (), settings, g, pilot_fixed_rare, 48, input)
     let mut minimized = string.new()
     token(minimized_case, mut minimized)
     if let Falsified(
         replayed,
-    ) = search_tasks(tasks, replay(take settings, minimized), g, pilot_fixed_rare) {
+    ) = search_tasks(tasks, (), replay(take settings, minimized), g, pilot_fixed_rare) {
         return replayed.index == 48 && replayed.message == "three modeled transitions"
     }
     false

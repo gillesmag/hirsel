@@ -145,6 +145,8 @@ def summarize(run, manifest, commit):
             counts["seeds_failed"] += bool(row["status"] and not expected_red)
             if row["status"] and not expected_red and first_red is None:
                 first_red = {"law": law, "seed": seed}
+                if script := row.get("script"):
+                    first_red["script"] = script["script"]
             runs[law] += 1
             if (witnesses := row.get("witnesses")) is not None:
                 observed_runs[law] += 1

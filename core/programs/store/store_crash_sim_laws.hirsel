@@ -912,19 +912,19 @@ fn csim_mount_plan(plan: CsimPlan, world_seed: u64, epoch: u64) -> std.sim.world
     std.sim.world.swarm_plan(plan.swarm, std.prop.world_seed(world_seed, 100 + epoch), 400)
 }
 
-fn csim_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] waits {
+fn csim_case(take case: std.prop.Case[CsimPlan, ()]) -> Result[(), String] waits {
     let _ = csim_run(take case, None)?
     Ok(())
 }
 
-fn csim_soak_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] waits {
+fn csim_soak_case(take case: std.prop.Case[CsimPlan, ()]) -> Result[(), String] waits {
     let _ = csim_run_outcomes(take case, None, true)?
     Ok(())
 }
 
 // One crash-sim case; with a recorder, the retention trace it observed.
 fn csim_run(
-    take case: std.prop.Case[CsimPlan],
+    take case: std.prop.Case[CsimPlan, ()],
     take trace: Option[RtTrace],
 ) -> Result[Option[RtTrace], String] waits {
     let (take kept, _) = csim_run_outcomes(take case, take trace, false)?
@@ -933,7 +933,7 @@ fn csim_run(
 
 // The same, with the verified outcome counts.
 fn csim_run_outcomes(
-    take case: std.prop.Case[CsimPlan],
+    take case: std.prop.Case[CsimPlan, ()],
     take retention: Option[RtTrace],
     record: bool,
 ) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
@@ -2145,7 +2145,7 @@ fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
         Ok(Some(token)) => std.prop.replay(take cfg, token),
         _ => take cfg,
     }
-    std.prop.check_tasks(tasks, replayable, std.prop.make(csim_draw, csim_show), csim_case)
+    std.prop.check_tasks(tasks, (), replayable, std.prop.make(csim_draw, csim_show), csim_case)
 }
 
 fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
@@ -2159,7 +2159,7 @@ fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] wa
         Ok(Some(name)) if name == "soak" => std.prop.make(csim_draw_profile_soak, csim_show),
         _ => std.prop.make(csim_draw_soak, csim_show),
     }
-    std.prop.check_tasks(tasks, replayable, gen, csim_soak_case)
+    std.prop.check_tasks(tasks, (), replayable, gen, csim_soak_case)
 }
 
 // The quick tier: every corpus seed (store_crash_sim_corpus.hirsel), then

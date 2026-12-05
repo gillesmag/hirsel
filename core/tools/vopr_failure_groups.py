@@ -137,7 +137,7 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=
                 counts[key] += 1
                 sample = {"receipt": receipt.name, "build": row.get("build"),
                           "digest": row.get("digest"), "seed": row.get("seed")}
-                for field in ("reason", "sem8_tape_error"):
+                for field in ("reason", "sem8_tape_error", "script", "replay"):
                     if field in row:
                         sample[field] = row[field]
                 if "sem8_tape" in row:
@@ -213,6 +213,8 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=
                               **sample}), file=report)
     output.replace(run / "failure-groups.jsonl")
     for (law, _, _), sample in samples.items():
+        if script := sample.get("script"):
+            print(f"{law} {script['script']}: replay with {sample['replay']}", file=sys.stderr)
         if hint := sample.get("tape_replay_hint"):
             print(f"{law} seed {sample['seed']}: replay with {hint}", file=sys.stderr)
     if not canary_ok or artifact_error:

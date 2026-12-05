@@ -13,9 +13,10 @@ type SeatFleet {
     time: Clock,
     udp: Net,
     provider: Task[()],
-    // The seed of the partition schedules over the three hosts' UDP links,
-    // and the schedule of the current phase.
-    partition_seed: Option[u64],
+    // The script of the partition schedules over the three hosts' UDP links
+    // (provider `phase` draws that phase's schedule), and the schedule of the
+    // current phase.
+    partitions: Option[std.sim.world.Script],
     faults: Option[std.sim.partition.Faults]
 }
 
@@ -149,7 +150,7 @@ fn open_seat_fleet(
         time,
         udp,
         provider: take provider,
-        partition_seed: None,
+        partitions: None,
         faults: None,
     )
 }
@@ -161,21 +162,25 @@ const SEAT_PLACE_PARTITION_NS: u64 = 60000000
 
 const SEAT_MOVE_PARTITION_NS: u64 = 4000000
 
-// Applies phase `phase` of the seed's partition schedules to the controller,
+// The partition schedule that provider `phase` of the fleet's script draws
+// over the next `span_ns`, or None for a run without partitions.
+fn phase_schedule(f: SeatFleet, phase: u64, span_ns: u64) -> Option[std.sim.partition.Schedule] {
+    let Some(script) = f.partitions else {
+        return None
+    }
+    let mut plan = std.sim.world.plan_from(script, phase)
+    Some(std.sim.partition.schedule(mut plan, 3, host.mono_ns(f.time), span_ns))
+}
+
+// Applies phase `phase` of the script's partition schedules to the controller,
 // A and B, and runs the hosts until its first partition is in force, so the
 // phase's work starts across a split and any later partitions fall during
 // it. The liveness budget counts only rounds after the schedule's last
 // partition heals.
 fn partition_phase(mut f: SeatFleet, phase: u64, span_ns: u64) waits {
-    let Some(seed) = f.partition_seed else {
+    let Some(schedule) = phase_schedule(f, phase, span_ns) else {
         return
     }
-    let schedule = std.sim.partition.schedule(
-        seed ^ (phase << 32),
-        3,
-        host.mono_ns(f.time),
-        span_ns,
-    )
     f
         .faults = Some(std.sim.partition.faults(
         take schedule,
@@ -565,21 +570,60 @@ fn signed_move_survives_directed_udp_faults(
     Ok(())
 }
 
+// One partition schedule per phase: placement, then the move. A schedule
+// draws at most 3 + 3 * 7 words (`std.sim.partition.schedule`), so a full
+// prefix scripts every draw of its phase.
+const SEAT_PARTITION_PHASES: u64 = 2
+
+const SEAT_PARTITION_DRAWS: u64 = 24
+
+/// The prop configuration of a seeded Fleet law: one Script drawn from
+/// `HIRSEL_TEST_SIM_SEED` (or `fallback` without one). A failing Script is
+/// shrunk to fewer and smaller draw words; a scripted zero picks index 0,
+/// the no-fault choice at every Fleet fault site. With
+/// `HIRSEL_TEST_SIM_REPLAY` it replays the token a failure reported.
+fn fleet_script_config(seed_grant: Env, fallback: u64, max_shrinks: u64) -> std.prop.Config {
+    let seed = match std.sim.world.test_seed(seed_grant) {
+        Some(n) => n,
+        None => fallback,
+    }
+    let mut cfg = std.prop.config()
+    cfg.seed = seed
+    cfg.sim_seed = Some(seed)
+    cfg.cases = 1
+    // The one case draws its Script at random: a boundary case would give every seed the
+    // same empty prefixes.
+    cfg.edge_cases = 0
+    cfg.max_shrinks = max_shrinks
+    cfg.case_bytes = 536870912
+    cfg.case_steps = 1u64 << 50
+    match env.get(seed_grant, "HIRSEL_TEST_SIM_REPLAY") {
+        Ok(Some(token)) => std.prop.replay(take cfg, token),
+        _ => take cfg,
+    }
+}
+
+fn seat_partitions_case(
+    take case: std.prop.Case[std.sim.world.Script, Telemetry],
+) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, tasks, context: tel, ..) = take case
+    let _ = run_move_seats(tasks, tel, None, Partitioned(take script), None)
+    Ok(())
+}
+
 /// bug: A partition of the Fleet's host links, of any split and in either or both directions,
 /// breaks the placement or the signed move to B, or leaves either stuck after the network heals.
-/// oracle: The seed's `sim.partition` schedule cuts the controller's, A's and B's UDP links while
+/// oracle: The Script's `sim.partition` schedules cut the controller's, A's and B's UDP links while
 /// A is placed and the move is ordered. The move law's own assertions hold, and each wait converges
-/// within its fault-free budget counted from the last heal. The nightly seed campaign sweeps it.
+/// within its fault-free budget counted from the last heal. The nightly seed campaign sweeps it and
+/// reports a failure as the shrunk Script.
 @test
 fn signed_move_survives_seeded_partitions(
     tasks: Tasks,
     tel: Telemetry,
     seed_grant: Env,
 ) -> Result[(), ()] waits {
-    let seed = match std.sim.world.test_seed(seed_grant) {
-        Some(n) => n,
-        None => 3u64
-    }
-    let _ = run_move_seats(tasks, tel, None, Partitioned(seed), None)
-    Ok(())
+    let cfg = fleet_script_config(seed_grant, 3, 64)
+    let partitions = std.sim.world.script_gen(SEAT_PARTITION_PHASES, SEAT_PARTITION_DRAWS)
+    std.prop.check_tasks(tasks, tel, cfg, partitions, seat_partitions_case)
 }

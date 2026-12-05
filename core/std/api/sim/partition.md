@@ -2,7 +2,7 @@
 
 [Simulated UDP](udp.md). [Simulation network](net.md).
 
-`sim.partition` draws seeded network partition schedules and applies them
+`sim.partition` draws network partition schedules from a `sim.world.Plan` and applies them
 to running `sim.udp` and `sim.net` providers. The model follows
 TigerBeetle's packet simulator: each partition splits the nodes into two
 sides, either both ways or one way.
@@ -11,16 +11,17 @@ sides, either both ways or one way.
 pub type Mode: send = Connected | UniformSize | UniformPartition | IsolateSingle
 pub type Symmetry: send = Symmetric | Asymmetric
 pub type Episode: send { starts_ns: u64, ends_ns: u64, side: List[bool], open: Option[bool] }
-pub type Schedule: send { seed: u64, mode: Mode, symmetry: Symmetry, episodes: List[Episode] }
-pub fn schedule(seed: u64, nodes: u64, start_ns: u64, span_ns: u64) -> Schedule
+pub type Schedule: send { mode: Mode, symmetry: Symmetry, episodes: List[Episode] }
+pub fn schedule(mut plan: sim.world.Plan, nodes: u64, start_ns: u64, span_ns: u64) -> Schedule
 pub fn blocked(s: Schedule, from: u64, to: u64, at_ns: u64) -> bool
 pub fn healed_ns(s: Schedule) -> u64
 pub fn show(s: Schedule, mut out: String)
 ```
 
-`schedule` is a pure function of its arguments. From `plan(seed)` it draws
-a mode and a symmetry. `Connected` draws no partition, so a seed can serve
-as a control. Every other mode draws one to three partitions. The span is
+`schedule` is a pure function of its arguments and the plan's draws. It
+draws a mode and a symmetry. `Connected` draws no partition, so a plan can
+serve as a control; a scripted word of zero draws `Connected`, so shrinking
+a `sim.world.Script` toward zero words shrinks toward no partition. Every other mode draws one to three partitions. The span is
 cut into that many equal slots. A partition starts in the first half of its
 slot and lasts a quarter to a half of the slot, so the network is whole
 between partitions and after the last. Each partition draws its own split:
