@@ -70,3 +70,33 @@ pub fn simd_codec() -> (bool, bool, bool, bool, bool, bool, u64, u64, u64) {
         codec.least(c),
     )
 }
+
+// Core's net addresses (NET, SEM-10), bytes by hand: Ip is its variant tag as a u32, then
+// its four octets or its eight groups, each group a little-endian u16; Addr is its Ip then
+// its port. Each decodes to the same address, and an Ip tag past V6 is Invalid at the tag.
+// A derive that wrote groups in network byte order, dropped the tag, or read a V6 as V4
+// fails it.
+fn decodes_to[T: key](c: codec.Codec[T], b: Bytes, x: T) -> bool {
+    match codec.decode(c, b) {
+        Ok(y) => y == x,
+        Error(_) => false,
+    }
+}
+
+// expect: run net_address_codec() = (true, true, true, 0)
+pub fn net_address_codec() -> (bool, bool, bool, u64) {
+    let ips: codec.Codec[Ip] = codec.of()
+    let addrs: codec.Codec[Addr] = codec.of()
+    let v4 = V4(192, 0, 2, 1)
+    let v6 = V6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1)
+    let addr = Addr(ip: v6, port: 443)
+    let v4_bytes = hex_bytes("00000000 c0000201")
+    let v6_bytes = hex_bytes("01000000 0120 b80d 0000 0000 0000 0000 0000 0100")
+    let addr_bytes = hex_bytes("01000000 0120 b80d 0000 0000 0000 0000 0000 0100 bb01")
+    (
+        bytes_of(ips, v4) == v4_bytes && decodes_to(ips, v4_bytes, v4),
+        bytes_of(ips, v6) == v6_bytes && decodes_to(ips, v6_bytes, v6),
+        bytes_of(addrs, addr) == addr_bytes && decodes_to(addrs, addr_bytes, addr),
+        invalid_at(ips, hex_bytes("02000000 c0000201")),
+    )
+}

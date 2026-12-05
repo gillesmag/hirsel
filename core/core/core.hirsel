@@ -255,9 +255,9 @@ pub type UdpStaged = UdpStaged(peer: Addr, len: u64, appended: u64, ecn: u8)
 
 pub type Received = Received(len: u64, truncated: bool)
 
-pub type Ip: key = V4(u8, u8, u8, u8) | V6(u16, u16, u16, u16, u16, u16, u16, u16)
+pub type Ip: codec + key = V4(u8, u8, u8, u8) | V6(u16, u16, u16, u16, u16, u16, u16, u16)
 
-pub type Addr: key {
+pub type Addr: codec + key {
     ip: Ip,
     port: u16
 }
@@ -321,7 +321,7 @@ pub type Rule =
 pub type RuleError = Invalid()
 
 // NET-18's address-class table (`net.class`).
-pub type AddressClass =
+pub type AddressClass: codec =
     Public
     | Unspecified
     | ThisNetwork

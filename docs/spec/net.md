@@ -8,6 +8,8 @@ logical size 8. They are `send`, move-only and never `shareable`.
 `Ip = V4(u8, u8, u8, u8) | V6(u16, u16, u16, u16, u16, u16, u16, u16)`
 stores IPv4 octets or IPv6 groups in network order, most significant first.
 `Addr { ip: Ip, port: u16 }` has no resolver or scope id.
+`Ip` and `Addr` are `codec + key` and `AddressClass` is `codec`, so a program can store an
+address ([SEM-10](semantics.md#sem-10-codecs)); sockets and every other net resource never are.
 `Until = Never | At(Clock, u64)` names an absolute monotonic deadline.
 
 ### NET-1: Socket operation declarations
@@ -300,7 +302,7 @@ the grant, not authentication. It says where a socket may go and nothing about w
 
 ```hirsel core
 pub type Reach = Any | Public
-pub type AddressClass = Public | Unspecified | ThisNetwork | Private | SharedCgnat | Loopback | LinkLocal | Protocol | Documentation | Relay6to4 | Benchmarking | Multicast | Reserved | Broadcast | UniqueLocal | Nat64Local | NotGlobal6
+pub type AddressClass: codec = Public | Unspecified | ThisNetwork | Private | SharedCgnat | Loopback | LinkLocal | Protocol | Documentation | Relay6to4 | Benchmarking | Multicast | Reserved | Broadcast | UniqueLocal | Nat64Local | NotGlobal6
 pub fn class(ip: Ip) -> AddressClass
 pub type NetRuleMiss { direction: NetDirection, address: Addr }
 pub type NetDenials { not_public: u64, own_address: u64, missing_rule: u64, last_missing: Option[NetRuleMiss] }
