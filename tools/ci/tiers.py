@@ -14,8 +14,9 @@ PAST_CAP leaves) and leaves the rest to tier N, which runs every universe leaf n
 
 `ci/watchdog` is red when the newest `ci/nightly` on main is older than NIGHTLY_HOURS (or there is
 none), or when a first-parent main commit older than CADENCE_HOURS has no tested descendant-or-self,
-that is, it is newer than the newest commit carrying a completed `ci/main`. A commit's age is its
-committer date, which `land-main.sh`'s rebase sets at landing.
+that is, it is newer than the newest commit carrying a completed `ci/main` or a successful
+`ci/sentinel` (the host sentinel's fresh run of the whole universe at that one SHA). A commit's age
+is its committer date, which `land-main.sh`'s rebase sets at landing.
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
 and are listed; a label outside the baseline turns it red, naming the label, the window and the
@@ -41,6 +42,10 @@ CONTEXT = "ci/main"
 # Artifact name prefix of each tier's shard verdict reports.
 REPORTS = {"ci/main": "tier-m-verdicts", "ci/nightly": "tier-n-verdicts"}
 COMPLETED = {"success", "failure", "error"}
+# The statuses that make a commit tested, with the states that count: tier M's base needs ci/main;
+# the watchdog also counts a full green ci/sentinel.
+TIER_M = {CONTEXT: COMPLETED}
+COVERED = {CONTEXT: COMPLETED, "ci/sentinel": {"success"}}
 # Commits per GraphQL status lookup.
 BATCH = 100
 NIGHTLY_HOURS = 30
@@ -68,23 +73,27 @@ def run(*command):
     return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout
 
 
-def completed(repo, shas):
-    """The SHAs among SHAS that carry a completed ci/main status, in one GraphQL request."""
+def completed(repo, shas, contexts):
+    """The SHAs among SHAS carrying any of CONTEXTS ({context: states}) in a counted state, in one
+    GraphQL request."""
     owner, name = repo.split("/")
-    fields = " ".join(f'c{i}: object(oid: "{sha}") {{ ... on Commit {{ oid status {{ context(name: "{CONTEXT}") '
-                      f'{{ state }} }} }} }}' for i, sha in enumerate(shas))
+    aliases = dict(zip((f"s{index}" for index in range(len(contexts))), contexts))
+    wanted = " ".join(f'{alias}: context(name: "{context}") {{ state }}' for alias, context in aliases.items())
+    fields = " ".join(f'c{i}: object(oid: "{sha}") {{ ... on Commit {{ oid status {{ {wanted} }} }} }}'
+                      for i, sha in enumerate(shas))
     query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
     found = json.loads(run("gh", "api", "graphql", "-f", f"query={query}"))["data"]["repository"]
-    return {commit["oid"] for commit in found.values()
-            if commit and ((commit.get("status") or {}).get("context") or {}).get("state", "").lower() in COMPLETED}
+    return {commit["oid"] for commit in found.values() if commit and any(
+        (((commit.get("status") or {}).get(alias) or {}).get("state") or "").lower() in contexts[context]
+        for alias, context in aliases.items())}
 
 
-def tested(repo, head):
-    """The newest first-parent ancestor-or-self of HEAD with a completed ci/main status, or None."""
+def tested(repo, head, contexts=TIER_M):
+    """The newest first-parent ancestor-or-self of HEAD that CONTEXTS count as tested, or None."""
     shas = run("git", "rev-list", "--first-parent", head).split()
     for start in range(0, len(shas), BATCH):
         batch = shas[start:start + BATCH]
-        done = completed(repo, batch)
+        done = completed(repo, batch, contexts)
         for sha in batch:
             if sha in done:
                 return sha
@@ -110,15 +119,15 @@ def cadence_problems(repo, head, now):
         problems.append("no ci/nightly on any Linux full main run")
     elif (hours := (now - nightly[1]).total_seconds() / 3600) > NIGHTLY_HOURS:
         problems.append(f"newest ci/nightly ({nightly[0][:12]}) is {hours:.0f} h old, over {NIGHTLY_HOURS} h")
-    base = tested(repo, head)
+    base = tested(repo, head, COVERED)
     if base is None:
-        problems.append(f"no first-parent ancestor of {head[:12]} carries a completed {CONTEXT}")
+        problems.append(f"no first-parent ancestor of {head[:12]} carries a completed {CONTEXT} or green ci/sentinel")
         return problems
     untested = run("git", "rev-list", "--first-parent", "--reverse", f"{base}..{head}").split()
     if untested:
         landed = datetime.fromtimestamp(int(run("git", "show", "-s", "--format=%ct", untested[0])), timezone.utc)
         if (hours := (now - landed).total_seconds() / 3600) > CADENCE_HOURS:
-            problems.append(f"{untested[0][:12]} landed {hours:.1f} h ago with no {CONTEXT} on it or a descendant "
+            problems.append(f"{untested[0][:12]} landed {hours:.1f} h ago untested, as is every descendant "
                             f"(newest tested {base[:12]}, {len(untested)} untested)")
     return problems
 

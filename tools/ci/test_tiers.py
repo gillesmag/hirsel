@@ -70,11 +70,27 @@ class TestedBase(unittest.TestCase):
         history = [f"{i:040x}" for i in range(400)]
         real_run, real_completed = tiers.run, tiers.completed
         tiers.run = lambda *command: "\n".join(history)
-        tiers.completed = lambda repo, shas: {history[130]} & set(shas)
+        tiers.completed = lambda repo, shas, contexts: {history[130]} & set(shas)
         try:
             self.assertEqual(tiers.tested("o/r", history[0]), history[130])
         finally:
             tiers.run, tiers.completed = real_run, real_completed
+
+
+    def test_a_green_ci_sentinel_counts_as_tested_only_in_the_watchdog_set(self):
+        # The GraphQL answer for: ci/main failed on c2; ci/sentinel failed on c0 and passed on c1.
+        shas = ["0" * 40, "1" * 40, "2" * 40]
+        statuses = [{"s1": {"state": "FAILURE"}}, {"s0": None, "s1": {"state": "SUCCESS"}},
+                    {"s0": {"state": "FAILURE"}, "s1": None}]
+        answer = {"data": {"repository": {f"c{i}": {"oid": sha, "status": status}
+                                          for i, (sha, status) in enumerate(zip(shas, statuses))}}}
+        real_run = tiers.run
+        tiers.run = lambda *command: json.dumps(answer)
+        try:
+            self.assertEqual(tiers.completed("o/r", shas, tiers.COVERED), {shas[1], shas[2]})
+            self.assertEqual(tiers.completed("o/r", shas, tiers.TIER_M), {shas[2]})
+        finally:
+            tiers.run = real_run
 
 
 class TierMPlan(unittest.TestCase):
