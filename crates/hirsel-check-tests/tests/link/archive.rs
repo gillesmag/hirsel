@@ -380,8 +380,16 @@ impl Fixture {
         cc
     }
 
+    /// The archive host links against the glibc floor sysroot (PROG-6), so its
+    /// x86-64 CPU refusal runs on that sysroot's loader, not the test machine's.
     fn link_host(&self, archive: &Path, adjacent: &Path) -> PathBuf {
-        self.link(HOST, archive, adjacent, &["-Wl,--wrap=pthread_create"])
+        let sysroot = format!("--sysroot={}", floor_sysroot().display());
+        self.link(
+            HOST,
+            archive,
+            adjacent,
+            &[&sysroot, "-Wl,--wrap=pthread_create"],
+        )
     }
 
     fn link(&self, text: &str, archive: &Path, adjacent: &Path, flags: &[&str]) -> PathBuf {
@@ -634,6 +642,10 @@ fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
     }
 }
 
+fn floor_sysroot() -> PathBuf {
+    Fixture::input("HIRSEL_X86_64_FLOOR_SYSROOT")
+}
+
 #[test]
 #[ignore = "uses pinned native tools and QEMU"]
 fn embedded_archive_laws() {
@@ -698,8 +710,13 @@ fn embedded_archive_laws() {
     write_peer_input(&fp, &embedded);
     let run_args = [path(&fp), path(&fixture.store), &fixture.grants];
     passed(
+        // qemu's `-L` maps the loader into the floor sysroot, and the guest library
+        // path keeps it off the test machine's `ld.so.cache`, whose libc may itself
+        // need more than a qemu64 CPU before the archive's check runs.
         Command::new(Fixture::input("HIRSEL_TOOLCHAIN_QEMU").join("qemu-x86_64"))
-            .args(["-cpu", "qemu64"])
+            .args(["-cpu", "qemu64", "-L"])
+            .arg(floor_sysroot())
+            .args(["-E", "LD_LIBRARY_PATH=/lib/x86_64-linux-gnu"])
             .arg(&host)
             .args(run_args)
             .args(["refused", "UnsupportedCpu"]),
