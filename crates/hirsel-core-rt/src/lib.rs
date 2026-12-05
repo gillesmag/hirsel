@@ -92,6 +92,8 @@ mod tasks_tests;
 mod timed_park_tests;
 
 #[cfg(test)]
+mod pq_exchange_tests;
+#[cfg(test)]
 mod schedule_tests;
 
 #[cfg(test)]

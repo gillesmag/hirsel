@@ -1,4 +1,8 @@
-use super::*;
+use hirsel_core_net::{
+    packet_epoch::IssueError, packet_nonce::NonceFormat, packet_schedule::Schedule,
+    secret_aead::AeadAlg, tls_kdf::Side,
+};
+use hirsel_rt_host::pq_exchange::*;
 
 const GROUPS: [(OwnedKex, usize, usize); 2] = [
     (OwnedKex::Hybrid, 1216, 1120),
@@ -16,22 +20,20 @@ fn refuses_bad_shapes_without_writing_shares() {
     for (group, offer_len, reply_len) in GROUPS {
         let mut offer = vec![0x5a; offer_len + 1];
         assert_eq!(
-            group.offer_client(&mut offer[..offer_len - 1]).err(),
+            offer_client(group, &mut offer[..offer_len - 1]).err(),
             Some(ExchangeError::Capacity {
                 need: offer_len,
                 available: offer_len - 1,
             })
         );
         assert!(offer.iter().all(|&b| b == 0x5a));
-        let state = group.offer_client(&mut offer).unwrap();
+        let state = offer_client(group, &mut offer).unwrap();
         assert_eq!(offer[offer_len], 0x5a);
 
         let mut reply = vec![0x5a; reply_len + 1];
         let public = &offer[..offer_len];
         assert_eq!(
-            group
-                .answer_server(public, &mut reply[..reply_len - 1])
-                .err(),
+            answer_server(group, public, &mut reply[..reply_len - 1]).err(),
             Some(ExchangeError::Capacity {
                 need: reply_len,
                 available: reply_len - 1,
@@ -39,7 +41,7 @@ fn refuses_bad_shapes_without_writing_shares() {
         );
         for bad in [&offer[..offer_len - 1], &offer] {
             assert_eq!(
-                group.answer_server(bad, &mut reply).err(),
+                answer_server(group, bad, &mut reply).err(),
                 Some(ExchangeError::Invalid)
             );
         }
@@ -48,12 +50,12 @@ fn refuses_bad_shapes_without_writing_shares() {
         noncanonical[0] = 1;
         noncanonical[1] = (noncanonical[1] & 0xf0) | 0x0d;
         assert_eq!(
-            group.answer_server(&noncanonical, &mut reply).err(),
+            answer_server(group, &noncanonical, &mut reply).err(),
             Some(ExchangeError::Invalid)
         );
         assert!(reply.iter().all(|&b| b == 0x5a));
 
-        group.answer_server(public, &mut reply).unwrap();
+        answer_server(group, public, &mut reply).unwrap();
         assert_eq!(reply[reply_len], 0x5a);
         assert_eq!(
             state.finish_client(&reply).err(),
@@ -67,9 +69,9 @@ fn hybrid_refuses_wrong_direction_and_low_order_x25519() {
     let group = OwnedKex::Hybrid;
     let mut offer = [0; 1216];
     let mut reply = [0x5a; 1120];
-    let state = group.offer_client(&mut offer).unwrap();
+    let state = offer_client(group, &mut offer).unwrap();
     assert_eq!(
-        group.answer_server(&[0; 1120], &mut reply).err(),
+        answer_server(group, &[0; 1120], &mut reply).err(),
         Some(ExchangeError::Invalid)
     );
     assert_eq!(
@@ -78,15 +80,15 @@ fn hybrid_refuses_wrong_direction_and_low_order_x25519() {
     );
 
     for low_order in [0, 1] {
-        let state = group.offer_client(&mut offer).unwrap();
+        let state = offer_client(group, &mut offer).unwrap();
         let mut wrong = offer;
         wrong[1184..].fill(0);
         wrong[1184] = low_order;
-        assert!(group.answer_server(&wrong, &mut reply).is_err());
+        assert!(answer_server(group, &wrong, &mut reply).is_err());
         assert_eq!(reply, [0x5a; 1120]);
 
         let mut valid = [0; 1120];
-        group.answer_server(&offer, &mut valid).unwrap();
+        answer_server(group, &offer, &mut valid).unwrap();
         valid[1088..].fill(0);
         valid[1088] = low_order;
         assert!(state.finish_client(&valid).is_err());
@@ -99,8 +101,8 @@ fn fixed_width_ciphertext_tampering_fails_finished() {
         let mut offer = vec![0; offer_len];
         let mut reply = vec![0; reply_len];
         for altered in [false, true] {
-            let client = group.offer_client(&mut offer).unwrap();
-            let server = group.answer_server(&offer, &mut reply).unwrap();
+            let client = offer_client(group, &mut offer).unwrap();
+            let server = answer_server(group, &offer, &mut reply).unwrap();
             if altered {
                 reply[0] ^= 1;
             }
@@ -141,7 +143,7 @@ fn fixed_width_ciphertext_tampering_fails_finished() {
                 &HELLO_HASH,
             ),
         ] {
-            let ikm = group.answer_server(&offer, &mut reply).unwrap();
+            let ikm = answer_server(group, &offer, &mut reply).unwrap();
             assert_eq!(
                 ikm.into_schedule::<()>(format, algorithm, side, hash).err(),
                 Some(IssueError::Invalid)

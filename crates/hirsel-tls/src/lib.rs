@@ -4,8 +4,6 @@ use rustls::{CipherSuite, CommonState, HandshakeKind, NamedGroup, ProtocolVersio
 use std::io;
 use std::sync::Arc;
 
-pub mod pq_exchange;
-
 /// Phase 0 keeps each route's existing certificate or raw-key verifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnedKex {
@@ -34,7 +32,7 @@ impl OwnedKex {
         })
     }
 
-    fn provider_group(self) -> &'static dyn rustls::crypto::SupportedKxGroup {
+    pub fn provider_group(self) -> &'static dyn rustls::crypto::SupportedKxGroup {
         match self {
             Self::Hybrid => aws_lc_rs::kx_group::X25519MLKEM768,
             Self::Level5 => aws_lc_rs::kx_group::MLKEM1024,

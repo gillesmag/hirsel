@@ -1996,7 +1996,6 @@ dependencies = [
 name = "hirsel-tls"
 version = "0.1.0"
 dependencies = [
- "hirsel-core-net",
  "hirsel-guard",
  "rustls",
 ]

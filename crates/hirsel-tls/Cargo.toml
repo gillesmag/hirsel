@@ -7,7 +7,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-hirsel-core-net = { path = "../hirsel-core-net" }
 rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
 
 [dev-dependencies]

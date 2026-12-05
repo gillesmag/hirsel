@@ -1,6 +1,5 @@
 //! Host-only, one-shot TLS 1.3 exchanges over the pinned AWS-LC provider.
 
-use super::OwnedKex;
 use hirsel_core_net::{
     packet_epoch::{IssueError, tls13_labels},
     packet_nonce::NonceFormat,
@@ -8,6 +7,7 @@ use hirsel_core_net::{
     secret_aead::AeadAlg,
     tls_kdf::{Side, Tls13Handshake, TlsHash},
 };
+pub use hirsel_tls::OwnedKex;
 use rustls::{
     Error, PeerMisbehaved,
     crypto::{ActiveKeyExchange, SharedSecret},
@@ -29,44 +29,42 @@ impl From<Error> for ExchangeError {
     }
 }
 
-impl OwnedKex {
-    /// Exact width of the sender's TLS `key_exchange` field.
-    pub const fn share_len(self, sender: Side) -> usize {
-        match (self, sender) {
-            (Self::Hybrid, Side::Client) => 1216,
-            (Self::Hybrid, Side::Server) => 1120,
-            (Self::Level5, _) => 1568,
-        }
+/// Exact width of the sender's TLS `key_exchange` field.
+pub const fn share_len(group: OwnedKex, sender: Side) -> usize {
+    match (group, sender) {
+        (OwnedKex::Hybrid, Side::Client) => 1216,
+        (OwnedKex::Hybrid, Side::Server) => 1120,
+        (OwnedKex::Level5, _) => 1568,
     }
+}
 
-    /// Generate a client offer using AWS-LC's host RNG. The trusted caller
-    /// checks the host Random capability and admits the resource charge first.
-    /// On success writes the client share at the start of `spare`.
-    pub fn offer_client(self, spare: &mut [u8]) -> Result<ClientOffer, ExchangeError> {
-        let out = share_output(spare, self.share_len(Side::Client))?;
-        let state = self.provider_group().start()?;
-        out.copy_from_slice(state.pub_key());
-        Ok(ClientOffer { group: self, state })
-    }
+/// Generate a client offer using AWS-LC's host RNG. The trusted caller
+/// checks the host Random capability and admits the resource charge first.
+/// On success writes the client share at the start of `spare`.
+pub fn offer_client(group: OwnedKex, spare: &mut [u8]) -> Result<ClientOffer, ExchangeError> {
+    let out = share_output(spare, share_len(group, Side::Client))?;
+    let state = group.provider_group().start()?;
+    out.copy_from_slice(state.pub_key());
+    Ok(ClientOffer { group, state })
+}
 
-    /// Answer a client offer using AWS-LC's host RNG after the trusted caller
-    /// admits the capability and charge. Only a successful reply writes `spare`.
-    pub fn answer_server(
-        self,
-        client_share: &[u8],
-        spare: &mut [u8],
-    ) -> Result<HandshakeIkm, ExchangeError> {
-        if client_share.len() != self.share_len(Side::Client) {
-            return Err(ExchangeError::Invalid);
-        }
-        let out = share_output(spare, self.share_len(Side::Server))?;
-        let reply = self.provider_group().start_and_complete(client_share)?;
-        out.copy_from_slice(&reply.pub_key);
-        Ok(HandshakeIkm {
-            side: Side::Server,
-            secret: reply.secret,
-        })
+/// Answer a client offer using AWS-LC's host RNG after the trusted caller
+/// admits the capability and charge. Only a successful reply writes `spare`.
+pub fn answer_server(
+    group: OwnedKex,
+    client_share: &[u8],
+    spare: &mut [u8],
+) -> Result<HandshakeIkm, ExchangeError> {
+    if client_share.len() != share_len(group, Side::Client) {
+        return Err(ExchangeError::Invalid);
     }
+    let out = share_output(spare, share_len(group, Side::Server))?;
+    let reply = group.provider_group().start_and_complete(client_share)?;
+    out.copy_from_slice(&reply.pub_key);
+    Ok(HandshakeIkm {
+        side: Side::Server,
+        secret: reply.secret,
+    })
 }
 
 fn share_output(spare: &mut [u8], need: usize) -> Result<&mut [u8], ExchangeError> {
@@ -84,7 +82,7 @@ pub struct ClientOffer {
 
 impl ClientOffer {
     pub fn finish_client(self, server_share: &[u8]) -> Result<HandshakeIkm, ExchangeError> {
-        if server_share.len() != self.group.share_len(Side::Server) {
+        if server_share.len() != share_len(self.group, Side::Server) {
             return Err(ExchangeError::Invalid);
         }
         let secret = self.state.complete(server_share)?;
@@ -123,6 +121,3 @@ impl HandshakeIkm {
         Ok(Schedule::tls13(format, algorithm, side, Some(handshake)))
     }
 }
-
-#[cfg(test)]
-mod tests;
