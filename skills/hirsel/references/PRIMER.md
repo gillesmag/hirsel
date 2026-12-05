@@ -583,6 +583,7 @@ tests: Some(Tests(
     grants: [
         Clock,
         Tasks,
+        Stderr,
         Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
         Net(Connect(cidr: "127.0.0.1/32", first_port: 1, last_port: 65535)),
     ],
