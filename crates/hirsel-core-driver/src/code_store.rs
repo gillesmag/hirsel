@@ -427,12 +427,12 @@ impl CodeStore {
     }
 
     /// Publish `object` again without its bytes, as `put` of the same bytes
-    /// would: a durable store refreshes the object it finds present and
-    /// answers true. Absent, or in a cache store, it answers false and the
-    /// caller puts the bytes.
+    /// would: a durable store refreshes the object it finds present, a cache
+    /// store copies the entry it finds forward, and both answer true. Absent,
+    /// it answers false and the caller puts the bytes.
     pub(crate) fn republish(&self, kind: ObjectKind, object: ObjectRef) -> io::Result<bool> {
         if self.packs.is_some() {
-            return Ok(false);
+            return self.contains(kind, object);
         }
         let path = self.path(kind, object.hash);
         let parent = path.parent().expect("objects have a kind directory");
