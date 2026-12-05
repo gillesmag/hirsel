@@ -316,14 +316,27 @@ fn refusal_cases_keep_their_corpus_rules() {
         ("refusals/ctx-send.hirsel", "CONC-2", "6:46"),
         ("refusals/ctx-store.hirsel", "OWN-19", "4:13"),
     ];
+    // A filter that matches no test is refused with status 2 naming the filter (cli.md,
+    // `--filter`), so it cannot select no tests. An empty `--failed` record selects
+    // none, and the cases still run (cli.md, `--failed`).
+    let filter = "no test has this name";
+    let (status, _, stderr) = law.run(&[
+        "test",
+        "work/programs/runner",
+        "--libraries",
+        libraries.to_str().unwrap(),
+        "--filter",
+        filter,
+    ]);
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(stderr.contains(filter), "{stderr}");
     let rows = |expect: Option<i32>| {
         let (status, text, stderr) = law.run(&[
             "test",
             "work/programs/runner",
             "--libraries",
             libraries.to_str().unwrap(),
-            "--filter",
-            "no test has this name",
+            "--failed",
             "--json",
         ]);
         assert_eq!(status, expect, "{text}\n{stderr}");
