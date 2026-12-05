@@ -24,6 +24,7 @@ FILE_SYNC = 'FULLFSYNC MANIFEST.tmp file 0 0'
 DIR_SYNC = 'FULLFSYNC . directory 0 0'
 MINUTES = {'qualification': (0,), 'deep': (180, 180, 180)}
 BUSY_DELAYS = (0.25, 0.5, 1, 2, None)
+PRESSURE_IMAGES = 3
 DISK_NODE = re.compile(r'(/dev/disk[0-9]+)(?:s[0-9]+)?')
 
 
@@ -43,54 +44,81 @@ def image_busy(error, diagnostic):
                     for line in diagnostic.splitlines()))
 
 
-def create_image(image, name):
-    for delay in BUSY_DELAYS:
-        try:
-            command('hdiutil', 'create', '-size', '96m', '-type', 'SPARSE', '-fs', 'APFS',
-                    '-volname', name, image, stderr=subprocess.PIPE)
-            return
-        except subprocess.CalledProcessError as error:
-            if not image_busy(error, image_error(error)) or delay is None:
-                raise
-            time.sleep(delay)
-
-
-def image_attached(image, device):
+def image_records(image):
     info = plistlib.loads(command('hdiutil', 'info', '-plist'))
-    records = [row for row in info['images'] if Path(row['image-path']).resolve() == image]
+    return [row for row in info['images'] if Path(row['image-path']).resolve() == image]
+
+
+def record_devices(record):
+    nodes = (DISK_NODE.fullmatch(row.get('dev-entry', '')) for row in record['system-entities'])
+    return {node[1] for node in nodes if node}
+
+
+def image_attached(image, device, sole=True):
+    records = image_records(image)
     if not records:
         return False
-    require(len(records) == 1, f'multiple attachments for {image}')
-    nodes = (DISK_NODE.fullmatch(row.get('dev-entry', '')) for row in records[0]['system-entities'])
-    require(any(node and node[1] == device for node in nodes),
+    require(not sole or len(records) == 1, f'multiple attachments for {image}')
+    require(any(device in record_devices(row) for row in records),
             f'{image} is no longer bound to its attached device {device}')
     return True
 
 
-def detach(image, device):
-    require(image_attached(image, device), f'{image} disappeared before detach of {device}')
+def detach(image, device, sole=True):
+    require(image_attached(image, device, sole), f'{image} disappeared before detach of {device}')
     for delay in BUSY_DELAYS:
+        # The last bounded attempt forces the ejection.
+        force = ('-force',) if delay is None else ()
         try:
-            command('hdiutil', 'detach', device, stderr=subprocess.PIPE)
+            command('hdiutil', 'detach', *force, device, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as error:
             diagnostic = image_error(error)
             busy = image_busy(error, diagnostic)
             missing = diagnostic == 'hdiutil: detach failed - No such file or directory'
             if not (busy or missing):
                 raise
-            if not image_attached(image, device):
+            if not image_attached(image, device, sole):
                 return
             if not busy or delay is None:
                 raise
             time.sleep(delay)
-            if not image_attached(image, device):
+            if not image_attached(image, device, sole):
                 return
         else:
-            require(not image_attached(image, device), f'{image} is still attached at {device}')
+            require(not image_attached(image, device, sole), f'{image} is still attached at {device}')
             return
 
 
+def release_image(image):
+    """Eject every attachment that a failed create or attach left on this path."""
+    for record in image_records(image):
+        devices = sorted(record_devices(record))
+        print(f'releasing stale attachment of {image}: {devices}', file=sys.stderr, flush=True)
+        for device in devices:
+            if image_attached(image, device, sole=False):
+                detach(image, device, sole=False)
+    require(not image_records(image), f'{image} is still attached after release')
+    image.unlink(missing_ok=True)
+
+
+def create_image(root, name):
+    # A busy create can leave its formatting attachment behind. Release it and
+    # format a fresh path, so no retry ever shares an image with a failed attempt.
+    for attempt, delay in enumerate(BUSY_DELAYS):
+        image = root / f'scratch-{attempt}.sparseimage'
+        try:
+            command('hdiutil', 'create', '-size', '96m', '-type', 'SPARSE', '-fs', 'APFS',
+                    '-volname', name, image, stderr=subprocess.PIPE)
+            return image
+        except subprocess.CalledProcessError as error:
+            if not image_busy(error, image_error(error)) or delay is None:
+                raise
+            release_image(image)
+            time.sleep(delay)
+
+
 def attach(image, volume):
+    require(not image_records(image), f'refusing to attach {image} over a stale attachment')
     command('hdiutil', 'attach', '-nobrowse', '-mountpoint', volume, image)
     info = plistlib.loads(command('diskutil', 'info', '-plist', volume))
     require(info['FilesystemType'] == 'apfs' and Path(info['MountPoint']).resolve() == volume,
@@ -108,11 +136,10 @@ def attach(image, volume):
 
 @contextmanager
 def scratch_image(root):
-    image = root / 'scratch.sparseimage'
     volume = root / 'volume'
     volume.mkdir()
-    create_image(image, f'Hirsel APFS {root.name}')
-    device = attach(image, volume)
+    image = create_image(root, f'Hirsel APFS {root.name}')
+    device = None
 
     def remount():
         nonlocal device
@@ -121,10 +148,13 @@ def scratch_image(root):
         device = attach(image, volume)
 
     try:
+        device = attach(image, volume)
         yield volume, remount
     finally:
         if device is not None:
             detach(image, device)
+        else:
+            release_image(image)
 
 
 def fixture(image, witness, store, mode, data=b'', **settings):
@@ -134,6 +164,17 @@ def fixture(image, witness, store, mode, data=b'', **settings):
     err = proc.stderr.decode(errors='replace')
     events = [line.removeprefix('APFS ') for line in err.splitlines() if line.startswith('APFS ')]
     return proc.returncode, proc.stdout.decode(), events, err
+
+
+class PressureNotEstablished(Exception):
+    """The kernel admitted every manifest write, so the image never reached ENOSPC."""
+
+
+def pressure_admitted(events):
+    # Only a write the kernel accepted can excuse a case. A refused write followed
+    # by a served checkpoint remains the Store's verdict.
+    writes = [int(e.split()[2]) for e in events if e.startswith('WRITE MANIFEST.tmp ')]
+    return bool(writes) and all(n >= 0 for n in writes)
 
 
 def expect_exit(reply, status):
@@ -239,6 +280,8 @@ def recovery_case(executable, witness, root, case, op):
             reply = fixture(executable, witness, store, 'pressure' if pressure else 'serve',
                             bytes([second, 0]), CHAOS_CUT=cut or '',
                             CHAOS_FILL=str(filler) if pressure else '')
+            if pressure and pressure_admitted(reply[2]):
+                raise PressureNotEstablished(reply[2])
             expect_exit(reply, 4 if pressure else 86 if cut else 0)
             journal_syncs.append(record_ack(history, second, reply))
             status = [line for line in reply[1].splitlines() if not line.startswith(('FRAME ', 'ACK '))]
@@ -295,12 +338,21 @@ def run(executable, output, mode, shard):
         with (output / 'cases.ndjson').open('x') as receipts:
             while True:
                 for case in CASES:
-                    # Preserve a failed cell so recursive cleanup cannot cross a live mount.
-                    root = Path(tempfile.mkdtemp(prefix='hirsel-apfs-case-')).resolve()
-                    row = recovery_case(executable, witness, root, case,
-                                        1 + (shard * 73 + cycles * 11) % 234)
-                    shutil.rmtree(root)
-                    print(json.dumps(dict(cycle=cycles, **row)), file=receipts, flush=True)
+                    for image in range(1, PRESSURE_IMAGES + 1):
+                        # Preserve a failed cell so recursive cleanup cannot cross a live mount.
+                        root = Path(tempfile.mkdtemp(prefix='hirsel-apfs-case-')).resolve()
+                        try:
+                            row = recovery_case(executable, witness, root, case,
+                                                1 + (shard * 73 + cycles * 11) % 234)
+                        except PressureNotEstablished as missed:
+                            print(f'APFS cycle {cycles} {case}: pressure not established in image '
+                                  f'{image}: {missed}', flush=True)
+                            row = None
+                        shutil.rmtree(root)
+                        if row is not None:
+                            break
+                    require(row is not None, f'APFS pressure not established in {PRESSURE_IMAGES} images')
+                    print(json.dumps(dict(cycle=cycles, images=image, **row)), file=receipts, flush=True)
                 cycles += 1
                 elapsed = time.monotonic() - started
                 print(f'APFS cycle {cycles}: {len(CASES)} cases passed, {elapsed:.1f} seconds elapsed',

@@ -50,8 +50,9 @@ jobs:
           source=${SOURCE_PIN:-$GITHUB_SHA}
           if [[ -n "$SOURCE_PIN" ]]; then
             [[ "$MODE" == deep && "$source" == "$GITHUB_SHA" ]]
-          elif [[ "$MODE" == deep && "$GITHUB_REF_TYPE" != tag && "$GITHUB_REF" != refs/heads/release/* ]]; then
-            echo '::error::Deep APFS dispatch requires a release ref.'
+          elif [[ "$MODE" == deep && "$GITHUB_REF_TYPE" != tag && "$GITHUB_REF" != refs/heads/release/* &&
+                  "$GITHUB_REF" != refs/heads/ci/* ]]; then
+            echo '::error::Deep APFS dispatch requires a release ref or a throwaway ci/ branch.'
             exit 1
           fi
           [[ "$source" =~ ^[0-9a-f]{40}$ ]]

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -88,6 +89,9 @@ static size_t fill_until_full(int fd, const char *block, size_t size) {
     return total;
 }
 
+// APFS returns blocks freed by earlier transactions only after a later commit,
+// so a single pass can stop short and leave room for the manifest. Refill after
+// each F_FULLFSYNC until a committed volume admits no further byte.
 static int fill_image(size_t write_size) {
     static bool filled;
     if (filled) return -1;
@@ -95,17 +99,29 @@ static int fill_image(size_t write_size) {
     int fd = open(getenv("CHAOS_FILL"), O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) _exit(90);
     static const char block[1024 * 1024] = {1};
-    size_t total = fill_until_full(fd, block, sizeof(block));
-    if (fcntl(fd, F_FULLFSYNC) < 0) {
-        dprintf(2, "APFS filler F_FULLFSYNC failed: %d\n", errno);
-        _exit(92);
-    }
-    total += fill_until_full(fd, block, 64 * 1024);
-    total += fill_until_full(fd, block, 4096);
-    // APFS can admit a manifest-sized write after refusing the bulk allocation.
-    if (write_size > 0 && write_size < 4096)
-        total += fill_until_full(fd, block, write_size);
-    dprintf(2, "APFS FILL %zu %d\n", total, ENOSPC);
+    size_t total = 0, added;
+    unsigned rounds = 0;
+    do {
+        if (++rounds > 32) {
+            dprintf(2, "APFS filler did not converge after %zu bytes\n", total);
+            _exit(93);
+        }
+        added = fill_until_full(fd, block, sizeof(block));
+        added += fill_until_full(fd, block, 64 * 1024);
+        added += fill_until_full(fd, block, 4096);
+        // APFS can admit a manifest-sized write after refusing the bulk allocation.
+        if (write_size > 0 && write_size < 4096)
+            added += fill_until_full(fd, block, write_size);
+        if (fcntl(fd, F_FULLFSYNC) < 0) {
+            dprintf(2, "APFS filler F_FULLFSYNC failed: %d\n", errno);
+            _exit(92);
+        }
+        total += added;
+    } while (added > 0);
+    struct statfs fs;
+    if (fstatfs(fd, &fs) < 0) _exit(94);
+    dprintf(2, "APFS FILL %zu %d %u %llu\n", total, ENOSPC, rounds,
+            (unsigned long long)fs.f_bavail * fs.f_bsize);
     return fd;
 }
 

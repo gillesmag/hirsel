@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-from apfs import CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, attach, check_cut, create_image, detach, publication_trace
+from apfs import (CASES, DIR_SYNC, FILE_SYNC, SLOTS, aggregate, attach, check_cut, create_image, detach,
+                  pressure_admitted, publication_trace)
 
 
 class ApfsImageCommands(unittest.TestCase):
@@ -18,6 +19,7 @@ class ApfsImageCommands(unittest.TestCase):
     device = '/dev/disk7'
     info = call('hdiutil', 'info', '-plist')
     eject = call('hdiutil', 'detach', device, stderr=subprocess.PIPE)
+    force = call('hdiutil', 'detach', '-force', device, stderr=subprocess.PIPE)
 
     def registry(self, **images):
         return plistlib.dumps({'images': [
@@ -37,9 +39,10 @@ class ApfsImageCommands(unittest.TestCase):
         for nodes in ('/dev/disk7s1 /dev/disk6s2 /dev/disk6', '/dev/disk7s1 /dev/disk6s2'):
             with self.subTest(nodes=nodes):
                 registry = self.registry(**{str(self.image): nodes})
-                with patch('apfs.command', side_effect=[attached, mounted, registry]) as command:
+                with patch('apfs.command', side_effect=[self.registry(), attached, mounted, registry]) as command:
                     self.assertEqual(attach(self.image, volume), '/dev/disk6')
                 self.assertEqual(command.call_args_list, [
+                    self.info,
                     call('hdiutil', 'attach', '-nobrowse', '-mountpoint', volume, self.image),
                     call('diskutil', 'info', '-plist', volume),
                     self.info,
@@ -50,19 +53,43 @@ class ApfsImageCommands(unittest.TestCase):
         mounted = plistlib.dumps(dict(FilesystemType='apfs', MountPoint=str(volume),
                                       APFSPhysicalStores=[{'APFSPhysicalStore': 'disk6s2'}]))
         registry = self.registry(**{str(self.image): '/dev/disk7', '/other.dmg': '/dev/disk6'})
-        with (patch('apfs.command', side_effect=[b'', mounted, registry]) as command,
+        with (patch('apfs.command', side_effect=[self.registry(), b'', mounted, registry]) as command,
               self.assertRaisesRegex(ValueError, 'no longer bound')):
             attach(self.image, volume)
         self.assertFalse(any(args[:2] == ('hdiutil', 'detach') for args, _ in command.call_args_list))
 
-    def test_create_retries_a_transient_busy_error(self):
-        message = b'hdiutil: create failed - Resource busy\n'
-        busy = subprocess.CalledProcessError(1, ('hdiutil', 'create'), stderr=message)
-        with (patch('apfs.command', side_effect=[busy, b'completed']) as command,
-              patch('apfs.time.sleep') as sleep, redirect_stderr(io.StringIO())):
-            create_image(self.image, 'scratch')
-        self.assertEqual(command.call_count, 2)
-        sleep.assert_called_once_with(0.25)
+    def test_busy_create_releases_its_stale_attachment_and_formats_a_fresh_path(self):
+        # macOS 26 runners: a busy create left scratch.sparseimage attached, and the
+        # same-path retry produced a second attachment of one image.
+        root = self.image.parent
+        failed, fresh = root / 'scratch-0.sparseimage', root / 'scratch-1.sparseimage'
+        busy = subprocess.CalledProcessError(1, ('hdiutil', 'create'),
+                                             stderr=b'hdiutil: create failed - Resource busy\n')
+        attached = {str(failed): self.device}
+        calls = []
+
+        def backend(*args, **kwargs):
+            calls.append(args)
+            if args == self.info.args:
+                return self.registry(**attached)
+            if args[:2] == ('hdiutil', 'create'):
+                if args[-1] == failed:
+                    raise busy
+                return b''
+            self.assertEqual(args, self.eject.args)
+            attached.clear()
+            return b''
+
+        with (patch('apfs.command', side_effect=backend), patch('apfs.time.sleep'),
+              patch('pathlib.Path.unlink') as unlink, redirect_stderr(io.StringIO())):
+            self.assertEqual(create_image(root, 'scratch'), fresh)
+        unlink.assert_called_once_with(missing_ok=True)
+        self.assertEqual([args[-1] for args in calls if args[:2] == ('hdiutil', 'create')], [failed, fresh])
+        self.assertIn(self.eject.args, calls)
+        with (patch('apfs.command', return_value=self.registry(**{str(self.image): self.device})) as command,
+              self.assertRaisesRegex(ValueError, 'stale attachment')):
+            attach(self.image, root / 'volume')
+        self.assertEqual(command.call_args_list, [self.info])
 
     def test_busy_detach_retries_by_device_after_the_mountpoint_disappears(self):
         attached = self.registry(**{str(self.image): self.device})
@@ -115,11 +142,21 @@ class ApfsImageCommands(unittest.TestCase):
                       self.assertRaises(subprocess.CalledProcessError) as raised):
                     detach(self.image, self.device)
                 self.assertIs(raised.exception, failure)
-                self.assertEqual(command.call_args_list.count(self.eject), attempts)
+                ejects = command.call_args_list.count(self.eject) + command.call_args_list.count(self.force)
+                self.assertEqual(ejects, attempts)
+                self.assertEqual(command.call_args_list.count(self.force), int(attempts == 5))
                 self.assertEqual(sleep.call_count, attempts - 1)
 
 
 class ApfsEvidence(unittest.TestCase):
+    def test_only_a_kernel_admitted_manifest_write_excuses_a_pressure_case(self):
+        fill = 'FILL 96468992 28 2 0'
+        self.assertTrue(pressure_admitted([fill, 'WRITE MANIFEST.tmp 479 0']))
+        for refused in ([fill, 'WRITE MANIFEST.tmp -1 28'], [fill, 'WRITE MANIFEST.tmp 200 0',
+                                                              'WRITE MANIFEST.tmp -1 28'], [fill]):
+            with self.subTest(events=refused):
+                self.assertFalse(pressure_admitted(refused))
+
     def test_published_primary_alternates_and_requires_mirror_barrier(self):
         for generation in (8, 9):
             old = (generation - 1, 'old')
