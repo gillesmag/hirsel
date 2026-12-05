@@ -49,6 +49,8 @@ jobs:
             sudo install -m 0755 -- "$RUNNER_TEMP/hirsel-cat" /bin/cat
           fi
           [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]]
+          # The profiler laws sample their own children, as on the host sentinel; the image's 4 refuses it.
+          sudo sysctl -w kernel.perf_event_paranoid=-1
       - name: Cache Cargo downloads
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -66,6 +68,10 @@ jobs:
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
+          # Buck2's idle timer runs from a command's start, and a shard is one `buck2 test`: the
+          # repo's 3 h timer shut the daemon down mid-shard (run 47501757532, shards 8 and 15).
+          # Outlive the job's 300-minute timeout instead.
+          printf '\n[buck2]\ndaemon_idle_timeout_s = 18300\n' >> .buckconfig.local
       # Every known red runs here too; the verdict job separates known from new reds.
       - name: Run the shard's universe leaves
         run: |

@@ -123,6 +123,7 @@ class HotFiles(unittest.TestCase):
                         check_spec_narration=lambda root, blocking: True,
                         check_target=lambda root: True,
                         check_workflows=lambda root: True,
+                        check_ci_reach=lambda root: True,
                         check_notices=lambda: True,
                         check_pool_budgets=lambda root: True,
                         check_compiler_metadata=lambda change: 0,

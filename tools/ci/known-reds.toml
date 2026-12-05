@@ -152,6 +152,21 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "225e14729784"
 
+[reds."//:core-driver-record-native-openat2-40"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: replay::tape_run_replays_cranelift fails with replay: build differs (exit 0 vs 1) at HEAD"
+owner = "Compiler"
+first_red = "681e0fd97262"
+
+[reds."//:core-embed-place-laws"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: diff-embed and m11-real-capacity abort (-6), m2-and-m2-target exits 1, m4-dirs-write exits 4 at HEAD"
+owner = "Compiler"
+first_red = "681e0fd97262"
+
+[reds."//:core-evaluator-cgroup"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: hosted runner has no delegated cgroup v2 memory+pids subtree"
+owner = "Verification"
+first_red = "681e0fd97262"
+
 [reds."//:core-library-modes"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
@@ -172,6 +187,11 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
+[reds."//:core-observe-runner"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: observe fixture seam `Some(Socket(take cn, take h, d.birth))` no longer matches the canonical-layout source"
+owner = "S&R"
+first_red = "681e0fd97262"
+
 [reds."//:core-qns-prep"]
 ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
@@ -181,6 +201,11 @@ first_red = "585c2a94"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "96bfa904e944"
+
+[reds."//:core-runner-r1-calls-eval-refusals"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: calls_refusals faults with evaluator instruction budget exhausted"
+owner = "S&R"
+first_red = "681e0fd97262"
 
 [reds."//:core-std-tests"]
 ticket = "SENTINEL-REDS Compiler owner row"
@@ -221,6 +246,26 @@ first_red = "41e2cba6"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
+
+[reds."//:hirsel-compiler-unittest"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: Limit(Cpu) laws need a delegated cgroup v2 subtree the hosted runner lacks"
+owner = "Verification"
+first_red = "681e0fd97262"
+
+[reds."//:hirsel-core-program-tests-test-cranelift_source-shard-4"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: SIGILL under pinned qemu -cpu Nehalem on the hosted runner CPU"
+owner = "Compiler"
+first_red = "681e0fd97262"
+
+[reds."//:hirsel-core-program-tests-test-llvm_source-shard-3"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: SIGILL under pinned qemu -cpu Nehalem on the hosted runner CPU"
+owner = "Compiler"
+first_red = "681e0fd97262"
+
+[reds."//:hirsel-core-rt-test-compiler_input-user-scope-1"]
+ticket = "ci-b2-5341/NEW-REDS-5350.md: hosted runner has no systemd user manager for systemd-run --user"
+owner = "Verification"
+first_red = "681e0fd97262"
 
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "SENTINEL-REDS Compiler owner row"
