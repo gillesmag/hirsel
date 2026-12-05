@@ -470,21 +470,6 @@ ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:hirsel-cli-unittest-openat2-14"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "8685c9c52d58"
-
-[reds."//:hirsel-cli-unittest-openat2-21"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "8685c9c52d58"
-
-[reds."//:hirsel-cli-unittest-openat2-22"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "33208506cd43"
-
 [reds."//:hirsel-cli-unittest-openat2-23"]
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
@@ -494,21 +479,6 @@ first_red = "41e2cba6"
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
-
-[reds."//:hirsel-cli-unittest-openat2-29"]
-ticket = "linux-ci run 47473359485 (B0)"
-owner = "Compiler"
-first_red = "41e2cba6"
-
-[reds."//:hirsel-cli-unittest-openat2-8"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "96bfa904e944"
-
-[reds."//:hirsel-cli-unittest-openat2-9"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "8685c9c52d58"
 
 [reds."//:hirsel-cli-unittest-shard-1"]
 ticket = "SENTINEL-REDS Compiler owner row"
