@@ -112,7 +112,8 @@ decoded and joined (`join_modules`) before the first partition is lowered.
    Before, the Darwin corpus job (`m1.py --backend llvm`, cross-linking on Linux) was refused at
    the 4 GiB limit for platform, runner and store within three minutes, while each was still
    staging. With the shared set, store's 781 tests all stage and reach the Mach-O check at a
-   peak of 2.08 GB resident, platform's 149 at 2.21 GB and runner's 486 at 3.52 GB (Linux,
-   `HIRSEL_JOBS=4`, checked compiler). `link_only_llvm_peak_over_many_tests_is_one_tests` (hirsel-cli) holds
+   peak of 2.08 GB resident and platform's 149 at 2.21 GB. Runner's 486 stage, but they were
+   still linking after two hours, at 3.52 GB resident (Linux, `HIRSEL_JOBS=4`, checked
+   compiler). `link_only_llvm_peak_over_many_tests_is_one_tests` (hirsel-cli) holds
    the bound: 128 tests reaching 1,024 shared functions peak at 759 MB with a copy per test and
    at 222 MB shared, against 246 MB for one test.
