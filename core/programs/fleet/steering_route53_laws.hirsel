@@ -1,0 +1,559 @@
+// A Route 53 hosted zone for the edge name: ListResourceRecordSets, an atomic
+// ChangeResourceRecordSets batch, and GetChange. A submitted change is visible to the next
+// read at once and stays PENDING until the zone reports it INSYNC, as Route 53 documents.
+// The zone records every address it adds or removes and every change that went INSYNC,
+// so the laws read the DNS-change history, not the controller.
+type R53Event: send = Added(Ip, u64) | Removed(Ip, u64) | InSync(u64)
+
+// How the zone answers GetChange for changes submitted after the law arms it: PENDING for
+// a number of polls, or PENDING until the law releases them.
+type R53Mode: send = Polls(u64) | Held
+
+// `Arm(mode, lost)` applies `mode` to later changes; the INSYNC answer of the `lost`-th of
+// them never reaches the controller, which ends that call as a restart would.
+type R53Command: send = Arm(R53Mode, u64) | Release
+
+type R53Change {
+    held: bool,
+    pending: u64,
+    lost: bool,
+    insync: bool
+}
+
+type R53Zone: send {
+    from: Receiver[certs.DnsExchange],
+    commands: Receiver[R53Command],
+    events: Sender[R53Event]
+}
+
+const R53_LIST: String =
+    "https://route53.amazonaws.com/2013-04-01/hostedzone/ZFLEET/rrset?maxitems=1&name=edge.example.org.&type="
+
+const R53_CHANGE: String = "https://route53.amazonaws.com/2013-04-01/hostedzone/ZFLEET/rrset/"
+
+const R53_GET_CHANGE: String = "https://route53.amazonaws.com/2013-04-01/change/C"
+
+fn between(
+    text: String,
+    open: String,
+    close: String,
+    from: u64,
+    end: u64,
+) -> Option[(String, u64)] {
+    let start = std.string.find(text, from, open)? + string.byte_len(open)
+    let stop = std.string.find(text, start, close)?
+    if stop > end {
+        return None
+    }
+    Some((string.from(string.slice(text, start, stop)), stop + string.byte_len(close)))
+}
+
+fn kind_index(kind: String) -> u64 {
+    if kind == "A" {
+        0u64
+    } else if kind == "AAAA" {
+        1u64
+    } else {
+        fail("Fleet changed a record type other than A or AAAA")
+    }
+}
+
+fn holds_ip(set: List[Ip], ip: Ip) -> bool {
+    for have in set {
+        if have == ip {
+            return true
+        }
+    }
+    false
+}
+
+fn same_set(a: List[Ip], b: List[Ip]) -> bool {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for ip in a {
+        if !holds_ip(b, ip) {
+            return false
+        }
+    }
+    true
+}
+
+fn set_xml(mut body: String, kind: String, set: List[Ip]) {
+    string.push(mut body, "<ResourceRecordSet><Name>edge.example.org.</Name><Type>")
+    string.push(mut body, kind)
+    string.push(mut body, "</Type><TTL>60</TTL><ResourceRecords>")
+    for ip in set {
+        string.push(mut body, "<ResourceRecord><Value>")
+        std.net.push_ip(mut body, ip)
+        string.push(mut body, "</Value></ResourceRecord>")
+    }
+    string.push(mut body, "</ResourceRecords></ResourceRecordSet>")
+}
+
+// The first record set at or after (edge name, kind), as ListResourceRecordSets orders them.
+fn list_reply(sets: List[List[Ip]], kind: u64) -> String {
+    let mut body = string.from("<ListResourceRecordSetsResponse><ResourceRecordSets>")
+    for i in kind .. 2u64 {
+        if list.len(sets[i]) != 0u64 {
+            set_xml(
+                mut body,
+                if i == 0u64 {
+                    "A"
+                } else {
+                    "AAAA"
+                },
+                sets[i],
+            )
+            break
+        }
+    }
+    string.push(mut body, "</ResourceRecordSets></ListResourceRecordSetsResponse>")
+    body
+}
+
+// Applies one ChangeBatch atomically: DELETE must name the live set exactly, CREATE needs
+// an absent set. Fleet's reads are never stale here, so a refused batch is a Fleet bug.
+fn apply_batch(sets: List[List[Ip]], text: String) -> List[List[Ip]] {
+    let mut next: List[List[Ip]] = clone(sets)
+    let mut at = 0u64
+    while let Some(start) = std.string.find(text, at, "<Change>") {
+        let Some(stop) = std.string.find(text, start, "</Change>") else {
+            fail("Fleet sent an unterminated Route 53 change")
+        }
+        let Some((action, _)) = between(text, "<Action>", "</Action>", start, stop) else {
+            fail("Fleet sent a Route 53 change without an action")
+        }
+        let Some((kind, _)) = between(text, "<Type>", "</Type>", start, stop) else {
+            fail("Fleet sent a Route 53 change without a type")
+        }
+        let i = kind_index(kind)
+        let mut values: List[Ip] = list.new()
+        let mut from = start
+        while let Some((value, after)) = between(text, "<Value>", "</Value>", from, stop) {
+            let Ok(ip) = std.net.parse_ip(value) else {
+                fail("Fleet wrote a value that is not an address")
+            }
+            list.push(mut values, ip)
+            from = after
+        }
+        if action == "DELETE" {
+            if !same_set(next[i], values) {
+                fail("Fleet deleted a record set that is not the live one")
+            }
+            next[i] = list.new()
+        } else if action == "CREATE" {
+            if list.len(next[i]) != 0u64 {
+                fail("Fleet created over a live record set")
+            }
+            next[i] = take values
+        } else {
+            fail("Fleet used a Route 53 action other than DELETE and CREATE")
+        }
+        at = stop
+    }
+    next
+}
+
+fn r53_reply(reply: Sender[certs.Carried], take body: String) waits {
+    let _ = channel.send(
+        reply,
+        Replied(certs.Reply(
+            status: 200u16,
+            nonce: None,
+            location: None,
+            retry_after_ms: None,
+            body: string.into_bytes(take body),
+        )),
+    )
+}
+
+fn change_info(mut body: String, id: u64, insync: bool) {
+    string.push(mut body, "<ChangeInfo><Id>/change/C")
+    string.push_u64(mut body, id)
+    string.push(
+        mut body,
+        if insync {
+            "</Id><Status>INSYNC</Status></ChangeInfo>"
+        } else {
+            "</Id><Status>PENDING</Status></ChangeInfo>"
+        },
+    )
+}
+
+fn r53_zone(take zone: R53Zone) waits {
+    let mut sets: List[List[Ip]] = list.new()
+    list.push(mut sets, list.new())
+    list.push(mut sets, list.new())
+    let mut changes: List[R53Change] = list.new()
+    let mut mode: R53Mode = Polls(0u64)
+    let mut armed = false
+    let mut armed_count = 0u64
+    let mut lost_at = 0u64
+    while let Ok(take x) = channel.receive(zone.from) {
+        while let Ok(command) = channel.try_receive(zone.commands) {
+            match command {
+                Arm(next, lost) => {
+                    mode = next
+                    armed = true
+                    armed_count = 0u64
+                    lost_at = lost
+                },
+                Release => {
+                    for i in 0u64 .. list.len(changes) {
+                        if changes[i].held && !changes[i].insync {
+                            changes[i].insync = true
+                            let _ = channel.send(zone.events, InSync(i + 1u64))
+                        }
+                    }
+                    mode = Polls(0u64)
+                    armed = false
+                },
+            }
+        }
+        let request = view x.request
+        if request.method == "GET" && std.string.starts_with(request.url, R53_LIST) {
+            let Some(kind) = std.string.strip_prefix(request.url, R53_LIST) else {
+                fail("unreachable")
+            }
+            r53_reply(x.reply, list_reply(sets, kind_index(string.from(kind))))
+        } else if request.method == "POST" && request.url == R53_CHANGE {
+            let Plain(payload) = view request.body[0u64] else {
+                fail("Fleet sent no Route 53 change batch")
+            }
+            let Some(text) = string.view_utf8(payload) else {
+                fail("Fleet sent a change batch that is not text")
+            }
+            let next = apply_batch(sets, string.from(text))
+            let id = list.len(changes) + 1u64
+            for i in 0u64 .. 2u64 {
+                for ip in sets[i] {
+                    if !holds_ip(next[i], ip) {
+                        let _ = channel.send(zone.events, Removed(ip, id))
+                    }
+                }
+                for ip in next[i] {
+                    if !holds_ip(sets[i], ip) {
+                        let _ = channel.send(zone.events, Added(ip, id))
+                    }
+                }
+            }
+            sets = take next
+            let mut change = R53Change(held: false, pending: 0u64, lost: false, insync: false)
+            if armed {
+                armed_count += 1u64
+                change.lost = armed_count == lost_at
+                match mode {
+                    Polls(n) => {
+                        change.pending = n
+                    },
+                    Held => {
+                        change.held = true
+                    },
+                }
+            }
+            list.push(mut changes, take change)
+            let mut body = string.from("<ChangeResourceRecordSetsResponse>")
+            change_info(mut body, id, false)
+            string.push(mut body, "</ChangeResourceRecordSetsResponse>")
+            r53_reply(x.reply, take body)
+        } else if request.method == "GET" && std.string.starts_with(request.url, R53_GET_CHANGE) {
+            let Some(digits) = std.string.strip_prefix(request.url, R53_GET_CHANGE) else {
+                fail("unreachable")
+            }
+            let Ok(id) = int.parse_uint(string.from(digits), 10u32) else {
+                fail("Fleet polled a change the zone never issued")
+            }
+            if id == 0u64 || id > list.len(changes) {
+                fail("Fleet polled a change the zone never issued")
+            }
+            let i = id - 1u64
+            let mut lost = false
+            if !changes[i].insync && !changes[i].held {
+                if changes[i].pending > 0u64 {
+                    changes[i].pending -= 1u64
+                } else {
+                    changes[i].insync = true
+                    lost = changes[i].lost
+                    let _ = channel.send(zone.events, InSync(id))
+                }
+            }
+            if lost {
+                // The controller dies before it reads the answer: the exchange is dropped.
+                continue
+            }
+            let mut body = string.from("<GetChangeResponse>")
+            change_info(mut body, id, changes[i].insync)
+            string.push(mut body, "</GetChangeResponse>")
+            r53_reply(x.reply, take body)
+        } else {
+            fail("Fleet used an unexpected Route 53 operation")
+        }
+    }
+}
+
+fn r53_provider(to: Sender[certs.DnsExchange], clock: Clock) -> certs.AddressDnsProvider {
+    let key = result.unwrap(secret.seal(b"law-route53-secret-key", "kdf"))
+    let api: certs.DnsApi = Route53(dns_route53.Provider(
+        hosted_zone: "ZFLEET",
+        credentials: std.cred.Credentials(
+            access_key_id: "AKIDFLEETLAW",
+            secret: take key,
+            session_token: "",
+            expires_ns: 18446744073709551615u64,
+        ),
+        ttl: 60u32,
+        poll_ms: 20u64,
+    ))
+    result.unwrap(certs.address_provider(take api, "example.org", channel.sender(to), clock))
+}
+
+fn node_addresses(node: u64) -> List[Ip] {
+    let mut out: List[Ip] = list.new()
+    if node == 1u64 {
+        list.push(mut out, V4(203, 0, 113, 9))
+        list.push(mut out, V6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 9))
+    } else {
+        list.push(mut out, V4(203, 0, 113, 10))
+        list.push(mut out, V6(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x10))
+    }
+    out
+}
+
+// The controller's steering attaches to its Store: a restarted controller reads the
+// withdrawal intents from there and holds no change of its predecessor.
+fn attach_r53(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock: Clock) waits {
+    let mut hosts: List[steering.Edge] = list.new()
+    list.push(mut hosts, steering.Edge(node: 1u64, addresses: node_addresses(1)))
+    list.push(mut hosts, steering.Edge(node: 2u64, addresses: node_addresses(2)))
+    cl
+        .control
+        .dns = Some(result
+        .unwrap(steering.attach(
+        cl.db,
+        clone(cl.dns_intents),
+        "edge.example.org",
+        r53_provider(to, clock),
+        take hosts,
+    )))
+}
+
+fn restart_controller(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock: Clock) waits {
+    let mut clients: List[(u64, s3.Client)] = list.new()
+    for place in 1u64 .. PLACES + 1 {
+        if let Some(take client) = map.remove(mut cl.control.heads, place) {
+            list.push(mut clients, (place, take client))
+        }
+    }
+    cl
+        .control = result
+        .unwrap(live.control_open(
+        cl.db,
+        0,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    while let Some((place, take client)) = list.pop(mut clients) {
+        result.unwrap(live.control_attach(mut cl.control, place, take client))
+    }
+    attach_r53(mut cl, to, clock)
+}
+
+fn collect(seen: Receiver[R53Event], mut history: List[R53Event]) {
+    while let Ok(event) = channel.try_receive(seen) {
+        list.push(mut history, event)
+    }
+}
+
+// The oracle at the drain's acknowledgement: each of node 1's addresses was last removed
+// by a change that is INSYNC, and nothing has put it back.
+fn withdrawn_insync(history: List[R53Event]) -> bool {
+    for ip in node_addresses(1) {
+        let mut removed_by = 0u64
+        for event in history {
+            match event {
+                Removed(gone, id) if gone == ip => {
+                    removed_by = id
+                },
+                Added(back, _) if back == ip => {
+                    removed_by = 0u64
+                },
+                _ => (),
+            }
+        }
+        if removed_by == 0u64 {
+            return false
+        }
+        let mut synced = false
+        for event in history {
+            if let InSync(id) = event {
+                synced = synced || id == removed_by
+            }
+        }
+        if !synced {
+            return false
+        }
+    }
+    true
+}
+
+// No address of node 1 is added again once a change has removed it.
+fn never_republished(history: List[R53Event]) -> bool {
+    for ip in node_addresses(1) {
+        let mut removed = false
+        for event in history {
+            match event {
+                Removed(gone, _) if gone == ip => {
+                    removed = true
+                },
+                Added(back, _) if back == ip && removed => return false,
+                _ => (),
+            }
+        }
+    }
+    true
+}
+
+type R53Plan = LostAfterInsync | HeldOnly | HeldThenRestart
+
+// Both hosts publish through the Route 53 zone, then node 1 drains under `plan`. Every
+// acknowledgement of the drain is checked against the zone's change history.
+fn r53_drain(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    plan: R53Plan,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let (to, from): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
+    let (commands, orders): (Sender[R53Command], Receiver[R53Command]) = channel.new(4u64)
+    let (events, seen): (Sender[R53Event], Receiver[R53Event]) = channel.new(256u64)
+    let worker = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        R53Zone(from: take from, commands: take orders, events: take events),
+        r53_zone,
+    )
+    let mut history: List[R53Event] = list.new()
+    attach_r53(mut cl, to, clock)
+    let ready = host.mono_ns(clock)
+    loop {
+        if let Some(mut configured) = cl.control.dns {
+            steering.pump(mut configured, cl.root.hub, clock)
+        }
+        let first = drain_of(cl, 1)
+        let second = drain_of(cl, 2)
+        if let (Published, Published) = (view first.dns, view second.dns) {
+            break
+        }
+        move_step(mut cl, clock, random)
+        check_time(clock, ready, "both serving hosts did not publish through Route 53")
+    }
+    let arm = match plan {
+        LostAfterInsync => Arm(Polls(3u64), 2u64),
+        HeldOnly => Arm(Held, 0u64),
+        HeldThenRestart => Arm(Held, 0u64),
+    }
+    let _ = channel.send(commands, arm)
+    let mut acked = false
+    let mut blocked = 0u64
+    while !acked && blocked < 3u64 {
+        match operator_ask(mut cl, DrainNode(1)) {
+            DrainAccepted(_, _) => {
+                collect(seen, mut history)
+                if !withdrawn_insync(history) {
+                    fail(
+                        "the drain was acknowledged before Route 53 reported the withdrawal INSYNC",
+                    )
+                }
+                acked = true
+            },
+            DrainDnsBlocked(status) => {
+                if status.accepted {
+                    fail("a blocked drain closed admission")
+                }
+                blocked += 1u64
+                if blocked == 1u64 {
+                    match plan {
+                        HeldOnly => (),
+                        _ => restart_controller(mut cl, to, clock),
+                    }
+                    // The resumed controller keeps pumping while the drain is retried.
+                    let idle = host.mono_ns(clock)
+                    while host.mono_ns(clock) - idle < 600000000u64 {
+                        if let Some(mut configured) = cl.control.dns {
+                            steering.pump(mut configured, cl.root.hub, clock)
+                        }
+                        move_step(mut cl, clock, random)
+                    }
+                }
+            },
+            _ => fail("the drain answered neither accepted nor DNS-blocked"),
+        }
+    }
+    match plan {
+        LostAfterInsync => if !acked || blocked != 1u64 {
+            fail("the restarted controller did not finish the interrupted drain")
+        },
+        _ => if acked {
+            fail("fixture: a held change was acknowledged")
+        },
+    }
+    let _ = channel.send(commands, Release)
+    let mut retries = 0u64
+    while !acked {
+        match operator_ask(mut cl, DrainNode(1)) {
+            DrainAccepted(_, first) => {
+                collect(seen, mut history)
+                if !withdrawn_insync(history) {
+                    fail(
+                        "the drain was acknowledged before Route 53 reported the withdrawal INSYNC",
+                    )
+                }
+                if !first.accepted {
+                    fail("an acknowledged drain did not close admission")
+                }
+                acked = true
+            },
+            DrainDnsBlocked(_) => {
+                retries += 1u64
+                if retries > 3u64 {
+                    fail("the drain never finished once Route 53 was INSYNC")
+                }
+            },
+            _ => fail("the drain answered neither accepted nor DNS-blocked"),
+        }
+    }
+    let start = host.mono_ns(clock)
+    while !live.settled(cl.control, 1) || routed(cl, 1) != (2, 2) {
+        if let Some(mut configured) = cl.control.dns {
+            steering.pump(mut configured, cl.root.hub, clock)
+        }
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the drain did not move the Place")
+    }
+    collect(seen, mut history)
+    if !never_republished(history) {
+        fail("a withdrawn address was published again")
+    }
+    let _ = task.cancel_join(take worker)
+    move_done(take cl)
+}
+
+/// bug: The controller restarts after Route 53 has the drained host's withdrawal INSYNC and before it acknowledges the drain. The resumed controller has lost the withdrawn status, so its pump publishes the host's addresses again, or its drain never finishes.
+/// oracle: The zone's change history. Node 1's A and AAAA withdrawals each stay PENDING for three polls; the INSYNC answer of the second never reaches the controller, which is restarted from its Store. It keeps pumping, then the drain is retried: it is acknowledged only after both removing changes are INSYNC, the Place moves to node 2, and no change ever adds node 1's addresses back.
+@test
+fn fleet_drain_restart_keeps_dns_withdrawn(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    r53_drain(network, clock, random, tasks, LostAfterInsync)
+}

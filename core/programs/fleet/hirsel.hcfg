@@ -215,6 +215,7 @@ pkg_v1.Package(
             ("removal_status_laws.hirsel", "fleet_control"),
             ("fleet_control_election_laws.hirsel", "fleet_control"),
             ("steering_laws.hirsel", "laws"),
+            ("steering_route53_laws.hirsel", "laws"),
             ("scale_sim_laws.hirsel", "laws"),
         ],
         root_limit: Some(134217728),
@@ -765,6 +766,22 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/fleet_drain_withdraws_dns_first",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_drain_restart_keeps_dns_withdrawn",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([
