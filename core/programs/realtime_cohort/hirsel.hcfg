@@ -17,7 +17,7 @@ pkg_v1.Package(
                 root: "sha256:b276266eeda2cdb269b1bd6eb359120f6dc295ebb979d6388eeed5f3adf28426",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("dtls"),
                 ),
@@ -32,7 +32,7 @@ pkg_v1.Package(
                 root: "sha256:a20c04d2f98ed6a62712f21fb5d07456e0ac6a7e8ab830ed159c8780796b5a9d",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("media_bits"),
                 ),
@@ -47,7 +47,7 @@ pkg_v1.Package(
                 root: "sha256:69ad5de8cb6267e8f9d765918322f50babc35403ce13db0da8fb5b81178b60cf",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("media_container"),
                 ),
@@ -59,10 +59,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/media_record",
                 major: 1,
-                root: "sha256:1664d29f155fb54e825fb9c245389811b59fca4ec6c8aaa44722c74d467bd41d",
+                root: "sha256:c1d578afe0c34564c838a6fe58f00cfd53b6117189309f98c367a2d35a4122e3",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("media_record"),
                 ),
@@ -74,10 +74,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/moq",
                 major: 1,
-                root: "sha256:35cc168dbec6973335029f6cba3a0bd7e7309f27f975c7478c2c9bb0f2333168",
+                root: "sha256:dc4c00f249c3116b771c9dfc09bbc7d010b03bcf7bf4cf0bb35d88e14b3a9a0a",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("moq"),
                 ),
@@ -107,7 +107,7 @@ pkg_v1.Package(
                 root: "sha256:daea3a71b68d6c984a95f18dea24306a947e7f4afb4142fa22aea0e92a59e617",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("rtp"),
                 ),
@@ -122,7 +122,7 @@ pkg_v1.Package(
                 root: "sha256:c292290ca0e7af816b82d77fac737d629686ced448dc80c784cd6996fee08d00",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("rtp_jitter"),
                 ),
@@ -137,7 +137,7 @@ pkg_v1.Package(
                 root: "sha256:30f762642c516571fe74c5477289b55bede8fdacf32ba512dd7e9bfb349b6b93",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("sframe"),
                 ),
@@ -152,7 +152,7 @@ pkg_v1.Package(
                 root: "sha256:0486234fac7588f7ce63c8e657a521dc87360af42e23190262cfc3654b6ab167",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("srtp"),
                 ),
@@ -167,7 +167,7 @@ pkg_v1.Package(
                 root: "sha256:306d0b563c9f2c712042975918bbf3a3ef91343bbd37463d6b4c7b31f5ffe595",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("stun_ice"),
                 ),
@@ -182,7 +182,7 @@ pkg_v1.Package(
                 root: "sha256:91c999469852949424c4357acdbf2c0b4587c7bcd646ad425dfd67eee908b98c",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("turn"),
                 ),
@@ -194,10 +194,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/webrtc_sfu",
                 major: 1,
-                root: "sha256:adb6e60c15516557dc88c2bf227c20a50790b4848ecf690affc8cf31de21207f",
+                root: "sha256:5e2951e94cef6d7e683f5ed63cc0c65c4d03349cb3a64f4bab033eb15306f46a",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("webrtc_sfu"),
                 ),
@@ -209,10 +209,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/webtransport",
                 major: 1,
-                root: "sha256:23b906e8e795d695529a01398fc7310ca5c505a1e9938a89a3d240ae0491c625",
+                root: "sha256:62f89475e3e99b061b5a8fa9946f35c26b7fcbc574b9fb3abb25f3a2ec26343c",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "6844f9a4f90f98b670bb7951c8432ac824ee9b9c",
+                    rev: "a3eab2854942638d7c056c4267d14fa40953d698",
                     reference: None,
                     dir: Some("webtransport"),
                 ),

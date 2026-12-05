@@ -45,9 +45,6 @@ UPSTREAM_H3SPEC_0_1_15_BUGS = frozenset({
 # that turns one green deletes it here, its leaf in tools/buck2/runner_gates.py and its entry, so
 # the case rejoins //:core-h3spec.
 REAL_REDS = {
-    'authority': 'HTTP/3 servers/MUST send H3_MESSAGE_ERROR if mandatory pseudo-header fields '
-                 'are absent [HTTP/3 4.3.1]',
-    'max-push-id': 'HTTP/3 servers/MUST send H3_ID_ERROR if MAX_PUSH_ID goes down [HTTP/3 7.2.7]',
     'keyupdate-handshake': 'QUIC servers/MUST send unexpected_message TLS alert if KeyUpdate in '
                            'Handshake is received [TLS 6]',
     # Racy: fails in about one run in three (see the known-reds entry).
