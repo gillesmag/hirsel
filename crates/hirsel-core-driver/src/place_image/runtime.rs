@@ -139,6 +139,7 @@ impl crate::code_admission::RuntimeRelease {
             &self.closure.export,
             &body_source,
             &mut export,
+            None,
         )?;
         crate::working_sets::release_unused_pages();
         drop(phase);

@@ -678,6 +678,7 @@ impl DevFrames {
             VerifyCore::Dev {
                 frames: self,
                 reread: !store.is_cache(),
+                hold: false,
             },
         )
     }
@@ -697,6 +698,7 @@ impl DevFrames {
             VerifyCore::Dev {
                 frames: self,
                 reread: !store.is_cache(),
+                hold: true,
             },
         )
     }

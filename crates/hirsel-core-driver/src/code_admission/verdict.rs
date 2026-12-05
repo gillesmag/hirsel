@@ -187,9 +187,11 @@ impl VerifiedRelease {
         &self.recipe
     }
 
-    /// The Serve closure. A member whose annex hash `retained` answers for
-    /// keeps its annex unread; every other annex is decoded here, in pack order.
-    pub(crate) fn serving(&mut self, retained: impl Fn(&ContentHash) -> bool) -> ExportClosure<()> {
+    /// The Serve closure. When `lazy`, a member's annex is read on first use
+    /// (a dev request, whose retained products answer for unchanged members and
+    /// whose source holds the request's packs); otherwise every annex is decoded
+    /// here, in pack order.
+    pub(crate) fn serving(&mut self, lazy: bool) -> ExportClosure<()> {
         let main = self
             .recipe
             .exports
@@ -197,7 +199,7 @@ impl VerifiedRelease {
             .position(|e| e.is_serve())
             .expect("verified Serve");
         let groups = std::mem::take(&mut self.export_groups[main]);
-        self.project_groups(groups, |_| (), retained)
+        self.project_groups(groups, |_| (), lazy)
     }
 
     fn place_bodies_with(
@@ -238,7 +240,7 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let groups = std::mem::take(&mut self.export_groups[export]);
-        self.project_groups(groups, module, |_| false)
+        self.project_groups(groups, module, false)
     }
 
     pub(crate) fn serve_body(&self) -> (&DecodedBody, &Annex) {
@@ -250,14 +252,14 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> Option<ExportClosure<M>> {
         let groups = self.place_groups.take()?;
-        Some(self.project_groups(groups, module, |_| false))
+        Some(self.project_groups(groups, module, false))
     }
 
     fn project_groups<M>(
         &mut self,
         groups: Vec<usize>,
         mut module: impl FnMut(AdmittedModule) -> M,
-        retained: impl Fn(&ContentHash) -> bool,
+        lazy: bool,
     ) -> ExportClosure<M> {
         let serve_id = self.recipe.serve().map(|e| e.identity.clone());
         let mut bodies: BTreeMap<_, _> = self
@@ -306,7 +308,7 @@ impl VerifiedRelease {
             let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
             let annex = if serve_id.as_ref() == Some(&identity) {
                 AdmittedAnnex::decoded(Arc::clone(&self.serve_entry.1))
-            } else if retained(&code.annex.hash) {
+            } else if lazy {
                 AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count)
             } else {
                 AdmittedAnnex::read(&self.source, &code, function_count)
@@ -512,7 +514,7 @@ impl AdmissionStore {
                     let pass = Arc::new(ServingClosure {
                         root,
                         limits: *limits,
-                        export: verified.serving(|_| false),
+                        export: verified.serving(false),
                         place,
                         requirements: observed.1.into_inner(),
                     });

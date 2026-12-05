@@ -377,7 +377,7 @@ fn verify_release<const ASSEMBLY: bool>(
     let mut closure = ExactClosure::new(listing.keys().copied().chain([root_key]));
     closure.require(root_key);
     let mut frames = match &verify_core {
-        VerifyCore::Dev { frames, reread } => dev_frames::Frames::new(Some(frames), *reread),
+        VerifyCore::Dev { frames, reread, .. } => dev_frames::Frames::new(Some(frames), *reread),
         _ => dev_frames::Frames::new(None, false),
     };
     let loose_groups = decode_rows(&recipe.groups, budget, |object, budget| {

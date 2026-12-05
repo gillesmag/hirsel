@@ -53,6 +53,8 @@ pub(super) enum VerifyCore<'a> {
     Dev {
         frames: &'a mut DevFrames,
         reread: bool,
+        /// Hold each pack the request reads until the Place reply (`BodySource::hold_request`).
+        hold: bool,
     },
     Admission,
     #[cfg(test)]
@@ -148,11 +150,22 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
         .resolve(&recipe, &held)
         .map_err(|e| e.with_limit_context(Some(root), None, None))?;
     let listing = listed_objects(root, &recipe, limits, &held)?;
-    let source = std::sync::Arc::new(BodySource::store(
-        store.clone(),
-        prepared.as_ref().map(|p| p.objects.clone()),
-        &recipe.packs,
-    ));
+    let source = std::sync::Arc::new(
+        if matches!(verify_core, VerifyCore::Dev { hold: true, .. }) {
+            BodySource::store_request(
+                store.clone(),
+                prepared.as_ref().map(|p| p.objects.clone()),
+                &recipe.packs,
+            )
+        } else {
+            BodySource::store(
+                store.clone(),
+                prepared.as_ref().map(|p| p.objects.clone()),
+                &recipe.packs,
+            )
+        },
+    );
+    let request = std::sync::Arc::clone(&source);
     verify_release::<ASSEMBLY>(
         root,
         bytes,
@@ -163,16 +176,28 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
         verify_core,
         prepared.as_ref(),
         source,
-        |kind, object, budget| match read_stored_object(store, kind, object, budget) {
-            Ok(bytes) => Ok(bytes),
-            Err(AdmissionError::Missing(_))
-                if prepared
-                    .as_ref()
-                    .is_some_and(|p| p.contains(kind, object.hash)) =>
-            {
-                read_stored_object(&prepared.as_ref().unwrap().objects, kind, object, budget)
-            }
-            Err(err) => Err(err),
+        |kind, object, budget| {
+            request.read_held(
+                kind,
+                object,
+                budget,
+                |kind, object, budget| match read_stored_object(store, kind, object, budget) {
+                    Ok(bytes) => Ok(bytes),
+                    Err(AdmissionError::Missing(_))
+                        if prepared
+                            .as_ref()
+                            .is_some_and(|p| p.contains(kind, object.hash)) =>
+                    {
+                        read_stored_object(
+                            &prepared.as_ref().unwrap().objects,
+                            kind,
+                            object,
+                            budget,
+                        )
+                    }
+                    Err(err) => Err(err),
+                },
+            )
         },
     )
 }

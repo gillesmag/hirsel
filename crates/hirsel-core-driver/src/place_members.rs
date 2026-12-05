@@ -120,14 +120,8 @@ pub struct PlaceLink {
     cleanup_environment: Option<ContentHash>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) layout: Layout,
-}
-
-impl PlaceLink {
-    /// Whether the last build bound a unit of this annex, so its shape and
-    /// sites are taken from here by hash.
-    pub(super) fn holds_annex(&self, annex: &ContentHash) -> bool {
-        self.shapes.contains_key(annex)
-    }
+    /// The class helper projections of the last build (`class_install::project`).
+    pub(super) helpers: super::place_image::Helpers,
 }
 
 /// Source ordinals depend on the bound identity and sites of every member.

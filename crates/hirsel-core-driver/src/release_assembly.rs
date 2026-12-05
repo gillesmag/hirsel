@@ -157,7 +157,7 @@ impl Publication {
         limits: &AdmissionLimits,
     ) -> Result<Self, AdmissionError> {
         let mut verified = admit_local(compiler, store, root, limits, &NativeSemantics)?;
-        let export = verified.serving(|_| false);
+        let export = verified.serving(false);
         let source = verified.source();
         let archives = std::mem::take(&mut verified.link_archives);
         let (_, recipe, ..) = verified.into_parts();

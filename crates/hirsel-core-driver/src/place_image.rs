@@ -11,6 +11,7 @@ use cold::{ColdBytes, ColdInput, PlaceInputs, ReadOnlyMap};
 
 #[path = "place_image/class_install.rs"]
 mod class_install;
+pub(super) use class_install::Helpers;
 use class_install::serving_recipe_from_root;
 #[path = "place_image/runtime.rs"]
 mod runtime;
@@ -237,7 +238,7 @@ impl VerifiedRelease {
         mut self,
         options: &NativeOptions,
         counters: crate::reach::ReachCounters,
-        retained: Option<&mut PlaceLink>,
+        mut retained: Option<&mut PlaceLink>,
         published: Option<&CodeStore>,
         library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
@@ -269,11 +270,9 @@ impl VerifiedRelease {
             .identity
             .clone();
         let source = self.source();
-        let serving = self.serving(|annex| {
-            retained
-                .as_deref()
-                .is_some_and(|link| link.holds_annex(annex))
-        });
+        // A dev request reads each pack once, from admission through emission.
+        let _hold = source.hold_request();
+        let serving = self.serving(retained.is_some());
         let mut export = class_install::ordinary(&serving, &ordinary, &source);
         let helpers = class_install::project(
             &main,
@@ -282,6 +281,7 @@ impl VerifiedRelease {
             &serving,
             &source,
             &mut export,
+            retained.as_deref_mut().map(|link| &mut link.helpers),
         )?;
         drop(serving);
         drop(phase);

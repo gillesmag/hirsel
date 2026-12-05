@@ -21,6 +21,21 @@ impl Helper {
 mod refusal;
 use refusal::refuse_factory;
 
+/// A class helper's projection of one changed member. A dev build keeps it
+/// by its inputs, so the next build takes it without reading the member.
+pub(super) struct Projected {
+    code: BodyRef,
+    module: Arc<hirsel_core_ir::Module>,
+    annex: Arc<hirsel_core_ir::normal::Annex>,
+    /// The identities the projected body calls or whose revision it carries.
+    reached: Vec<Identity>,
+    revisions: Vec<Identity>,
+}
+
+/// One generation of helper projections, by input key.
+#[derive(Default)]
+pub(crate) struct Helpers(BTreeMap<ContentHash, Arc<Projected>>);
+
 fn private(id: &Identity, helper: Helper) -> Identity {
     let mut id = id.clone();
     id.definition.item_mut().name.insert_str(0, helper.prefix());
@@ -69,6 +84,7 @@ pub(super) fn project(
     serving: &ExportClosure<()>,
     source: &Arc<BodySource>,
     out: &mut ExportClosure<AdmittedModule>,
+    retained: Option<&mut Helpers>,
 ) -> Result<[Identity; 3], NativeStop> {
     let mut checks = serving.units.keys().filter(|id| {
         crate::placement::runner_member(
@@ -83,6 +99,9 @@ pub(super) fn project(
         .ok_or_else(|| {
             NativeStop::Entry("Place requires one checked Runner Prepare preflight".into())
         })?;
+    let mut retained = retained;
+    let prior = retained.as_deref_mut().map(std::mem::take);
+    let mut next = Helpers::default();
     let mut project = |helper| {
         project_helper(
             helper,
@@ -92,13 +111,18 @@ pub(super) fn project(
             serving,
             source,
             out,
+            (prior.as_ref(), &mut next),
         )
     };
-    Ok([
+    let helpers = [
         project(Helper::Install)?,
         project(Helper::Prepare)?,
         preflight.clone(),
-    ])
+    ];
+    if let Some(retained) = retained {
+        *retained = next;
+    }
+    Ok(helpers)
 }
 
 fn project_helper(
@@ -109,6 +133,7 @@ fn project_helper(
     serving: &ExportClosure<()>,
     source: &Arc<BodySource>,
     out: &mut ExportClosure<AdmittedModule>,
+    (prior, next): (Option<&Helpers>, &mut Helpers),
 ) -> Result<Identity, NativeStop> {
     let factory = &placement.factory.identity;
     let predicate = |id: &Identity| {
@@ -138,6 +163,15 @@ fn project_helper(
             pending.extend(parents);
         }
     }
+    let scope = key(
+        "hirsel.place-helper-scope.v1",
+        &(
+            matches!(helper, Helper::Prepare),
+            factory,
+            toolchain,
+            &changed,
+        ),
+    )?;
     let mut pending = vec![main];
     if matches!(helper, Helper::Prepare) {
         pending.push(preflight);
@@ -169,161 +203,50 @@ fn project_helper(
             out.units.insert(id.clone(), stored(source, unit));
             continue;
         }
-        let mut module = source.read_module(&unit.code)?;
-        let ids: Vec<_> = module
-            .functions
-            .iter()
-            .map(|f| module.identity(f.instance))
-            .collect();
         let private_id = private(id, helper);
-        let added = bind_module(&mut module, &unit.annex, Some(&private_id.symbol()));
-        let bound = binding::Bound::of(&unit.annex, Some(added));
-        let map = binding::projected_sources(
-            &BTreeMap::from([(private_id.clone(), Arc::new(bound))]),
-            |_| true,
+        let row_key = key(
+            "hirsel.place-helper.v1",
+            &(
+                scope,
+                id,
+                unit.code.body.hash,
+                unit.code.annex.hash,
+                &unit.values,
+            ),
         )?;
-        // Capture revisions before specializing: the program observes the revision
-        // of the checked source item through a StaticFn.
-        let revisions = (0..ids.len())
-            .map(|i| {
-                let f = FuncId(i as u32);
-                (f, module.revision_root(f))
-            })
-            .collect::<Vec<_>>();
-        for row in 0..module.functions.len() {
-            if module.functions[row].body.is_none() {
-                continue;
-            }
-            if &ids[row] == factory {
-                refuse_factory(&mut module, row, helper);
-            } else {
-                let body = module.functions[row].body.as_mut().unwrap();
-                // The front emits unconsumed FunctionRefs to pin placement peers in
-                // the admitted recipe. They have no value consumer in the helper.
-                let used: BTreeSet<_> = body
-                    .insts
-                    .iter()
-                    .flat_map(|i| hirsel_core_ir::extent::operands(body, i).0)
-                    .chain(
-                        (0..body.blocks.len())
-                            .flat_map(|i| hirsel_core_ir::extent::terminator_uses(body, i)),
-                    )
-                    .collect();
-                let mut selected = BTreeMap::new();
-                for inst in &mut body.insts {
-                    if let Inst::FunctionRef { result, .. } = *inst
-                        && !used.contains(&result.index())
-                    {
-                        *inst = Inst::Const { result, bits: 0 };
-                    }
-                    if let Inst::Call { call } = *inst
-                        && let c = &body.calls[call.index()]
-                        && let Callee::Direct(f) = c.callee
-                        && let Some(value) = predicate(&ids[f.index()])
-                    {
-                        let [result] = c.results.get(&body.pools.values).unwrap() else {
-                            return Err(NativeStop::Module(
-                                "invalid class Install predicate".into(),
-                            ));
-                        };
-                        *inst = Inst::Const {
-                            result: *result,
-                            bits: u64::from(value),
-                        };
-                        selected.insert(*result, value);
-                    }
-                }
-                for (block, term) in body.blocks.iter_mut().zip(&mut body.terminators) {
-                    if let Terminator::Branch { condition, yes, no } = *term
-                        && let Some(&value) = selected.get(&condition)
-                    {
-                        *term = Terminator::Jump(if value { yes } else { no });
-                        block.decision = false;
-                    }
-                }
-            }
-        }
-        let deps = normal::FastReach::with_visit(
-            &module,
-            FuncId(0),
-            |_, _, _| {},
-            |_| {},
-            |reach| {
-                reach
-                    .external_functions()
-                    .map(|f| &ids[f.index()])
-                    .collect::<Vec<_>>()
-            },
-        );
-        for dep in deps {
+        let row = match prior.and_then(|prior| prior.0.get(&row_key)) {
+            Some(row) => Arc::clone(row),
+            None => Arc::new(project_member(
+                helper,
+                id,
+                unit,
+                &private_id,
+                factory,
+                &predicate,
+                &changed,
+                source,
+            )?),
+        };
+        next.0.insert(row_key, Arc::clone(&row));
+        for dep in &row.reached {
             if let Some((id, _)) = serving.units.get_key_value(dep) {
                 pending.push(id);
             } else if let Some(&address) = serving.addresses.get(dep) {
                 addresses.insert(dep.clone(), address);
             }
         }
-        let mut rename = BTreeSet::new();
-        for (f, original) in module.functions.iter().zip(&ids) {
-            if f.body.is_some() || changed.contains(original) {
-                rename.insert(f.instance.index());
+        for carried in &row.revisions {
+            if let Some(&address) = serving.addresses.get(carried) {
+                addresses.insert(carried.clone(), address);
             }
         }
-        for &row in &rename {
-            module.instances[row]
-                .definition
-                .item_mut()
-                .name
-                .insert_str(0, helper.prefix());
-        }
-        let revisions: BTreeMap<_, _> = revisions
-            .into_iter()
-            .map(|(f, revision)| {
-                (
-                    module.identity(module.functions[f.index()].instance),
-                    revision,
-                )
-            })
-            .collect();
-        let (encoded, annex, mut module) =
-            normal::prepare_assembly(&module, FuncId(0), &map.positions());
-        // Revision roots are emission metadata. Reidentify by the canonical
-        // function's instance after normalizing the selected branches.
-        for row in 0..module.functions.len() {
-            let f = FuncId(row as u32);
-            let name = module.identity(module.functions[row].instance);
-            if let Some(revision) = revisions.get(&name) {
-                if let Some(&address) = serving.addresses.get(revision.identity()) {
-                    addresses.insert(revision.identity().clone(), address);
-                }
-                module.descriptor_revisions.insert(f, revision.clone());
-            }
-        }
-        module
-            .bind_constants(|path| {
-                unit.values
-                    .iter()
-                    .find(|(p, _)| p == path)
-                    .map(|(_, v)| (**v).clone())
-            })
-            .map_err(|path| NativeStop::Module(format!("missing class Install constant {path}")))?;
-        let annex_bytes = annex.encode();
-        let code = BodyRef::loose(
-            ObjectRef {
-                hash: encoded.hash(),
-                len: encoded.bytes.len() as u64,
-            },
-            ObjectRef {
-                hash: annex.hash(),
-                len: annex_bytes.len() as u64,
-            },
-        );
         addresses.insert(private_id.clone(), serving.addresses[id]);
         out.units.insert(
             private_id,
             AssemblyUnit {
-                code,
-                module: AdmittedModule::owned(module),
-                annex: crate::code_admission::AdmittedAnnex::decoded(Arc::new(annex)),
+                code: row.code,
+                module: AdmittedModule::owned((*row.module).clone()),
+                annex: crate::code_admission::AdmittedAnnex::decoded(Arc::clone(&row.annex)),
                 values: unit.values.clone(),
                 builtins: unit.builtins.clone(),
                 dependencies: Vec::new(),
@@ -331,6 +254,165 @@ fn project_helper(
         );
     }
     Ok(private(main, helper))
+}
+
+/// Project the changed member `id` of the Serve closure into `helper`.
+#[expect(clippy::too_many_arguments, reason = "one member of a helper walk")]
+fn project_member(
+    helper: Helper,
+    id: &Identity,
+    unit: &AssemblyUnit<()>,
+    private_id: &Identity,
+    factory: &Identity,
+    predicate: &impl Fn(&Identity) -> Option<bool>,
+    changed: &BTreeSet<&Identity>,
+    source: &BodySource,
+) -> Result<Projected, NativeStop> {
+    let mut module = source.read_module(&unit.code)?;
+    let ids: Vec<_> = module
+        .functions
+        .iter()
+        .map(|f| module.identity(f.instance))
+        .collect();
+    let added = bind_module(&mut module, &unit.annex, Some(&private_id.symbol()));
+    let bound = binding::Bound::of(&unit.annex, Some(added));
+    let map = binding::projected_sources(
+        &BTreeMap::from([(private_id.clone(), Arc::new(bound))]),
+        |_| true,
+    )?;
+    // Capture revisions before specializing: the program observes the revision
+    // of the checked source item through a StaticFn.
+    let revisions = (0..ids.len())
+        .map(|i| {
+            let f = FuncId(i as u32);
+            (f, module.revision_root(f))
+        })
+        .collect::<Vec<_>>();
+    for row in 0..module.functions.len() {
+        if module.functions[row].body.is_none() {
+            continue;
+        }
+        if &ids[row] == factory {
+            refuse_factory(&mut module, row, helper);
+        } else {
+            let body = module.functions[row].body.as_mut().unwrap();
+            // The front emits unconsumed FunctionRefs to pin placement peers in
+            // the admitted recipe. They have no value consumer in the helper.
+            let used: BTreeSet<_> = body
+                .insts
+                .iter()
+                .flat_map(|i| hirsel_core_ir::extent::operands(body, i).0)
+                .chain(
+                    (0..body.blocks.len())
+                        .flat_map(|i| hirsel_core_ir::extent::terminator_uses(body, i)),
+                )
+                .collect();
+            let mut selected = BTreeMap::new();
+            for inst in &mut body.insts {
+                if let Inst::FunctionRef { result, .. } = *inst
+                    && !used.contains(&result.index())
+                {
+                    *inst = Inst::Const { result, bits: 0 };
+                }
+                if let Inst::Call { call } = *inst
+                    && let c = &body.calls[call.index()]
+                    && let Callee::Direct(f) = c.callee
+                    && let Some(value) = predicate(&ids[f.index()])
+                {
+                    let [result] = c.results.get(&body.pools.values).unwrap() else {
+                        return Err(NativeStop::Module("invalid class Install predicate".into()));
+                    };
+                    *inst = Inst::Const {
+                        result: *result,
+                        bits: u64::from(value),
+                    };
+                    selected.insert(*result, value);
+                }
+            }
+            for (block, term) in body.blocks.iter_mut().zip(&mut body.terminators) {
+                if let Terminator::Branch { condition, yes, no } = *term
+                    && let Some(&value) = selected.get(&condition)
+                {
+                    *term = Terminator::Jump(if value { yes } else { no });
+                    block.decision = false;
+                }
+            }
+        }
+    }
+    let deps = normal::FastReach::with_visit(
+        &module,
+        FuncId(0),
+        |_, _, _| {},
+        |_| {},
+        |reach| {
+            reach
+                .external_functions()
+                .map(|f| &ids[f.index()])
+                .collect::<Vec<_>>()
+        },
+    );
+    let reached: Vec<Identity> = deps.into_iter().cloned().collect();
+    let mut rename = BTreeSet::new();
+    for (f, original) in module.functions.iter().zip(&ids) {
+        if f.body.is_some() || changed.contains(original) {
+            rename.insert(f.instance.index());
+        }
+    }
+    for &row in &rename {
+        module.instances[row]
+            .definition
+            .item_mut()
+            .name
+            .insert_str(0, helper.prefix());
+    }
+    let revisions: BTreeMap<_, _> = revisions
+        .into_iter()
+        .map(|(f, revision)| {
+            (
+                module.identity(module.functions[f.index()].instance),
+                revision,
+            )
+        })
+        .collect();
+    let (encoded, annex, mut module) =
+        normal::prepare_assembly(&module, FuncId(0), &map.positions());
+    let mut carried = Vec::new();
+    // Revision roots are emission metadata. Reidentify by the canonical
+    // function's instance after normalizing the selected branches.
+    for row in 0..module.functions.len() {
+        let f = FuncId(row as u32);
+        let name = module.identity(module.functions[row].instance);
+        if let Some(revision) = revisions.get(&name) {
+            carried.push(revision.identity().clone());
+            module.descriptor_revisions.insert(f, revision.clone());
+        }
+    }
+    module
+        .bind_constants(|path| {
+            unit.values
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, v)| (**v).clone())
+        })
+        .map_err(|path| NativeStop::Module(format!("missing class Install constant {path}")))?;
+    let annex_bytes = annex.encode();
+    let code = BodyRef::loose(
+        ObjectRef {
+            hash: encoded.hash(),
+            len: encoded.bytes.len() as u64,
+        },
+        ObjectRef {
+            hash: annex.hash(),
+            len: annex_bytes.len() as u64,
+        },
+    );
+    Ok(Projected {
+        code,
+        module: Arc::new(module),
+        annex: Arc::new(annex),
+        reached,
+        revisions: carried,
+    })
 }
 
 pub(super) fn serving_recipe_from_root(
