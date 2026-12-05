@@ -539,7 +539,8 @@ fn ingress_upgrade_budgets(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         handler: fly_upgrade_route, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
         steps: None)))
     if !std.router.set_admission(mut routes, "GET", "/echo",
-        std.router.RouteAdmission(requests_max: Some(2u64), upgrades_max: Some(1u64))) {
+        std.router.RouteAdmission(requests_max: Some(2u64), upgrades_max: Some(1u64),
+            chunk_work: std.http.DEFAULT_CHUNK_WORK)) {
         return false
     }
     let mut trusted: List[std.net.Prefix] = list.with_capacity(1)

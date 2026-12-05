@@ -1030,8 +1030,25 @@ pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error
         Ok(value) => value,
         Error(e) => return Error(framing_error(e)),
     }
-    c.wire.body = Some(http.decoder(frame, h, max, http1.HEAD_MAX))
+    let mut fresh = http.decoder(frame, h, max, http1.HEAD_MAX)
+    if let Some(d) = c.wire.body {
+        fresh.chunk_work = d.chunk_work
+    }
+    c.wire.body = Some(take fresh)
     Ok(frame)
+}
+
+/// Sets the cumulative chunk-control allowance before any response body read.
+pub fn set_chunk_work(mut c: Connection, work: http.ChunkWork) -> Result[(), Error] noalloc {
+    if !fresh_response(c) {
+        return Error(State)
+    }
+    if let Some(mut d) = c.wire.body {
+        d.chunk_work = work
+        Ok(())
+    } else {
+        Error(State)
+    }
 }
 
 /// Closes the socket, retaining its response head.

@@ -638,6 +638,7 @@ fn handle[S: send, E: send, P: shareable + send](take wire_body: WireBody, head:
         return (handle_reply(mut b, mut out, take unmatched, head.version, suppress, meta.close,
             cfg, mut cache, no_finish, state, notify, None), take b)
     }
+    b.decoder.chunk_work = entry.admission.chunk_work
     let index = entry.index
     if option.is_some(plan) || option.is_some(entry.admission.requests_max) {
         if !claim_route(b.read_control, arc.share(entry.name), entry.admission.requests_max) {

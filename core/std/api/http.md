@@ -281,6 +281,13 @@ unconsumed suffix to the next call. A `Data` result can leave framing bytes for
 the next call. `More` consumes the input and needs more bytes; `Done` preserves
 the pipelined tail. `body_eof(mut decoder)` refuses an incomplete body.
 
+Chunk control octets consume `ChunkWork.credit`. Each decoded payload byte
+earns `per_payload_byte` more credit, with saturating arithmetic. This covers
+size lines, extensions, delimiters and trailers across every input fragment.
+`DEFAULT_CHUNK_WORK` grants 32768 initial control octets and five per decoded
+byte, enough for ordinary one-byte chunks. A route can set
+`RouteAdmission.chunk_work`. Exhaustion returns 413 and closes the exchange.
+
 `body_payload(decoder)` reports the current consecutive payload window.
 It gives `None` when framing or completion needs `decode`, and `Some(0)`
 when a close-delimited body has reached its limit and requires EOF.

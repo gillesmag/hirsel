@@ -1701,7 +1701,16 @@ pub fn response_framing(b: Bytes, h: View[http1.Head], head_request: bool, body_
     Ok(frame)
 }
 
+/// Chunk metadata may spend the initial allowance plus credit earned on decoded payload.
+pub type ChunkWork: key + send {
+    credit: u64,
+    per_payload_byte: u64
+}
+
+pub const DEFAULT_CHUNK_WORK: ChunkWork = ChunkWork(credit: 32768, per_payload_byte: 5)
+
 pub type Decoder {
+    chunk_work: ChunkWork,
     state: http1.BodyState,
     used: u64,
     decoded: u64,
@@ -1722,9 +1731,9 @@ pub type BodyProgress: key = More | Data(http1.Span) | Done | Failed(BodyError)
 /// never change it and share head_max bytes with it (more is 431). All errors permanently latch
 /// close. Ex: `let mut d = http.decoder(frame, h, body_max, head_max)`.
 pub fn decoder(frame: Framing, h: http1.Head, body_max: u64, head_max: u64) -> Decoder noalloc {
-    let mut d = Decoder(state: Finished, used: 0, decoded: 0, remaining: 0, body_max, size: 0,
-        digits: 0, line_bytes: 0, trailer_bytes: h.end, head_max, trailer_fields: h.count,
-        error: failure(400))
+    let mut d = Decoder(chunk_work: DEFAULT_CHUNK_WORK, state: Finished, used: 0, decoded: 0,
+        remaining: 0, body_max, size: 0, digits: 0, line_bytes: 0, trailer_bytes: h.end, head_max,
+        trailer_fields: h.count, error: failure(400))
     match frame {
         Empty => {},
         ContentLength(n) => {
@@ -1755,6 +1764,10 @@ pub fn body_payload(d: Decoder) -> Option[u64] noalloc {
 
 /// Accounts for payload read directly into output, within the current window.
 pub fn advance_body_payload(mut d: Decoder, n: u64) noalloc {
+    if d.state == ChunkData {
+        d.chunk_work.credit = int.saturating_add(d.chunk_work.credit,
+            int.saturating_mul(n, d.chunk_work.per_payload_byte))
+    }
     d.decoded += n
     if d.state != UntilEof {
         d.remaining -= n

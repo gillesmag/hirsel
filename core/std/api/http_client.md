@@ -423,3 +423,7 @@ fn put_asking(cl: std.http_client.Client, url: String, mut source: HostFile, siz
 `bind_limits` applies it to the author's `Limits`. `pool` checks the limit ranges
 and reserves the channels, tables and dial capacity before starting the pool. The pool
 keeps the bound limits for its lifetime. See the [operator settings](../../../docs/operator-settings.md#host-http-client-redirects).
+
+`set_chunk_work(mut connection, work)` sets the cumulative chunk-control
+allowance on a fresh response before its first read. `limit_response` keeps
+it. Exhaustion returns `TooLarge` and retires the connection.

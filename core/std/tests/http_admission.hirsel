@@ -120,9 +120,11 @@ fn a_route_limit_applies_to_the_matched_route(n: Net, c: Clock, tasks: Tasks) ->
     result.unwrap(router.add(mut builder, "GET", "/full", router.raw(reply)))
     result.unwrap(router.add(mut builder, "GET", "/open", router.raw(reply)))
     assert(router.set_admission(mut builder, "GET", "/full",
-        router.RouteAdmission(requests_max: Some(0), upgrades_max: None)))
+        router.RouteAdmission(requests_max: Some(0), upgrades_max: None,
+            chunk_work: http.DEFAULT_CHUNK_WORK)))
     assert(!router.set_admission(mut builder, "GET", "/missing",
-        router.RouteAdmission(requests_max: Some(0), upgrades_max: None)))
+        router.RouteAdmission(requests_max: Some(0), upgrades_max: None,
+            chunk_work: http.DEFAULT_CHUNK_WORK)))
     let (take server, addr) = listen(n, c, tasks, admission_config(),
         result.unwrap(router.build(take builder)), None)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
@@ -313,7 +315,8 @@ fn test_plan(code: u16, first: bool) -> Arc[TestPlan] {
     if !first {
         result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
         assert(router.set_admission(mut builder, "POST", "/events",
-            router.RouteAdmission(requests_max: Some(1), upgrades_max: None)))
+            router.RouteAdmission(requests_max: Some(1), upgrades_max: None,
+            chunk_work: http.DEFAULT_CHUNK_WORK)))
     }
     arc.new(TestPlan(routes: arc.new(result.unwrap(router.build(take builder))),
         status: arc.new(TestStatus(code))))
@@ -794,4 +797,103 @@ fn credit_drop_never_blocks_and_refuses_overflow(_n: Net, _c: Clock, _tasks: Tas
         _ => false,
     }
     kept && credit_absent(permits)
+}
+
+fn chunk_work_handler(_request: http.Request, _scratch: Region, mut body: http.Responder,
+    _state: ()) -> Result[http.Outcome, http.HandlerError] waits {
+    let mut decoded: Bytes = list.with_capacity(2)
+    if let Error(e) = http.read_body(mut body, mut decoded) {
+        return http.empty_reply(e.status, true)
+    }
+    http.empty_reply(if decoded == b"xy" { 204 } else { 400 }, true)
+}
+
+// Each of the two one-byte chunks has seven control bytes. The last chunk costs five.
+const WORK_BODY: FrozenBytes = b"1;a\r\nx\r\n1;b\r\ny\r\n0\r\n\r\n"
+
+fn chunk_work_request(n: Net, c: Clock, addr: Addr, head: Bytes, until: Until) -> u16 waits {
+    let (take reader, take writer) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut output = take writer
+    let mut input = take reader
+    send_request(mut output, head, until)
+    send_request(mut output, bytebuf.as_bytes(WORK_BODY), until)
+    status(mut input, until)
+}
+
+fn chunk_work_origin(take job: (Listener, Until)) waits {
+    let (take active, until) = take job
+    let mut listener = take active
+    for _ in 0u64 .. 3 {
+        let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+        let (take reader, take writer) = net.split(take socket)
+        let mut input = take reader
+        let mut output = take writer
+        let mut raw: Bytes = list.with_capacity(1024)
+        let mut head = http1.head()
+        while http1.request(raw, mut head) == Partial {
+            assert(result.unwrap(host.recv_bounded(mut input, mut raw, 1024, until)) > 0)
+        }
+        send_request(mut output, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", until)
+        send_request(mut output, bytebuf.as_bytes(WORK_BODY), until)
+    }
+}
+
+fn chunk_work_download(n: Net, c: Clock, addr: Addr, deadline: u64, budget: http.ChunkWork,
+    payload_cap: u64, fits: bool) -> bool waits {
+    let request = http_client.Request(method: "GET", target: "/", headers: list.new(),
+        body: Segments(list.new()))
+    let mut conn = result.unwrap(http_client.open(n, addr, "a", c, deadline))
+    result.unwrap(http_client.start(mut conn, request, deadline))
+    result.unwrap(http_client.finish_request(mut conn, 4096))
+    // The allowance set on the fresh response survives the narrowed decoder.
+    result.unwrap(http_client.set_chunk_work(mut conn, budget))
+    assert(result.unwrap(http_client.limit_response(mut conn, payload_cap)) == Chunked)
+    let mut out: Bytes = list.with_capacity(3)
+    loop {
+        match http_client.read(mut conn, mut out) {
+            Ok(0) => return fits && out == b"xy" && http_client.reusable(conn),
+            Ok(_) => {},
+            Error(TooLarge) => {
+                let kept: Bytes = if payload_cap == 1 {
+                    b"x"
+                } else {
+                    b"xy"
+                }
+                return !fits && out == kept && !http_client.reusable(conn)
+            },
+            Error(_) => return false,
+        }
+    }
+}
+
+// expect: run cumulative_chunk_work_bounds_both_directions(network) = true
+fn cumulative_chunk_work_bounds_both_directions(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let exact = http.ChunkWork(credit: 17, per_payload_byte: 1)
+    let short = http.ChunkWork(credit: 16, per_payload_byte: 1)
+    let mut builder: router.Builder[()] = router.builder()
+    for (path, work) in [("/exact", exact), ("/short", short)] {
+        let mut route = router.raw(chunk_work_handler)
+        route.body_max = Some(2)
+        result.unwrap(router.add(mut builder, "POST", path, take route))
+        assert(router.set_admission(mut builder, "POST", path, router.RouteAdmission(
+            requests_max: None, upgrades_max: None, chunk_work: work)))
+    }
+    let mut cfg = admission_config()
+    cfg.ip_sockets_max = 4
+    let routes = result.unwrap(router.build(take builder))
+    let (take server, addr) = listen(n, c, tasks, take cfg, take routes, None)
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
+    let until = At(c, deadline)
+    assert(chunk_work_request(n, c, addr,
+        b"POST /exact HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", until) == 204)
+    assert(chunk_work_request(n, c, addr,
+        b"POST /short HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", until) == 413)
+    let _ = task.cancel_join(take server)
+    let (take listener, upstream) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let origin = task.spawn(tasks, bytes 16384, (take listener, until), chunk_work_origin)
+    assert(chunk_work_download(n, c, upstream, deadline, exact, 2, true))
+    assert(chunk_work_download(n, c, upstream, deadline, short, 2, false))
+    assert(chunk_work_download(n, c, upstream, deadline, exact, 1, false))
+    result.unwrap(task.join(take origin))
+    true
 }

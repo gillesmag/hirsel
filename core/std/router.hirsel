@@ -21,7 +21,8 @@ pub opaque type Pattern: shareable + send {
 
 pub type RouteAdmission: shareable + send {
     requests_max: Option[u64],
-    upgrades_max: Option[u64]
+    upgrades_max: Option[u64],
+    chunk_work: http.ChunkWork
 }
 
 /// A registration's method and pattern as written. Admission counts and
@@ -250,7 +251,8 @@ pub fn add_with_finish[S: send](mut b: Builder[S], method: String, pattern: Stri
     let name = arc.new(RouteName(method: string.from(method), registered: string.from(pattern)))
     let entry = Entry(name: take name, index: list.len(b.entries),
         pattern: method_pattern(method, pattern)?, route: take route, tag: tag,
-        admission: RouteAdmission(requests_max: None, upgrades_max: None), finished: finished)
+        admission: RouteAdmission(requests_max: None, upgrades_max: None,
+            chunk_work: http.DEFAULT_CHUNK_WORK), finished: finished)
     list.push(mut b.entries, take entry)
     Ok(())
 }

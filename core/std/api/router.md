@@ -18,6 +18,9 @@ existing registration and returns false if the method and pattern are absent.
 connections promoted from the route until they close. `upgrades_max` counts
 successfully promoted upgrades until they close. `None` uses the server-wide
 limits. `Some(0)` refuses the corresponding work on this route.
+`chunk_work` sets the initial control-octet allowance and the credit earned
+per decoded payload byte for the selected request. A route starts with
+`http.DEFAULT_CHUNK_WORK`.
 
 `request_segments(mut out, raw_path)` splits a raw request path at slashes,
 percent-decodes each segment and appends the segments to `out`. An error
