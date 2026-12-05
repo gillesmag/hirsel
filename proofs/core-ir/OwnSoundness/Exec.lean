@@ -111,14 +111,29 @@ theorem den_spec (P : Prog) (σ : Store) (a : Nat) : Den P σ a (den P σ a) := 
     | nil => exact rfl
     | cons r l => exact List.mem_cons_self ..
 
+/-- A place inside `y` that is not live: `y` itself, or the first tracked place inside it
+that is not. The machine faults on any place inside `y`; these are the ones `exec` looks
+at. -/
+def spoiled (P : Prog) (σ : Store) (y : Pl) : Option Pl :=
+  (y :: P.tracked).find? fun p => inside y p && σ.st p != .live
+
+theorem spoiled_inside {P : Prog} {σ : Store} {y p : Pl} (h : spoiled P σ y = some p) :
+    inside y p = true := by
+  have h' := List.find?_some h
+  simp only [Bool.and_eq_true] at h'
+  exact h'.1
+
 def execUse (P : Prog) (σ : Store) (a : Nat) : Res :=
   match den P σ a with
   | none => .ok σ
   | some y =>
-    match σ.st y with
-    | .live => .ok σ
-    | .dropped => .fault .useAfterDrop
-    | .dangling => .fault .danglingView
+    match spoiled P σ y with
+    | none => .ok σ
+    | some p =>
+      match σ.st p with
+      | .live => .ok σ
+      | .dropped => .fault .useAfterDrop
+      | .dangling => .fault .danglingView
 
 theorem execUse_sound {P : Prog} {σ : Store} {a : Nat} :
     ActStep P σ (.use a) (execUse P σ a) := by
@@ -129,27 +144,53 @@ theorem execUse_sound {P : Prog} {σ : Store} {a : Nat} :
   | some y =>
     rw [hy] at hd
     dsimp only
-    cases hs : σ.st y with
-    | live => exact .use_ok
-    | dropped => exact .use_dropped hd (inside_self y) hs
-    | dangling => exact .use_dangling hd (inside_self y) hs
+    cases hp : spoiled P σ y with
+    | none => exact .use_ok
+    | some p =>
+      dsimp only
+      cases hs : σ.st p with
+      | live => exact .use_ok
+      | dropped => exact .use_dropped hd (spoiled_inside hp) hs
+      | dangling => exact .use_dangling hd (spoiled_inside hp) hs
+
+/-- A drop of the place `y`, where `exec` finds no place inside it that is not live. -/
+def execDropLive (P : Prog) (σ : Store) (y : Pl) : Option Res :=
+  if y.cut then some (.ok σ)
+  else if closed P σ.loan (P.lent y) then some (.ok (σ.hung P (P.lent y) (inside y)))
+  else none
 
 /-- A drop of the place `y`. -/
 def execDropAt (P : Prog) (σ : Store) (y : Pl) : Option Res :=
   if P.isView y.root then some (.fault .viewDrop)
   else
-    match σ.st y with
-    | .dropped => some (.fault .doubleDrop)
-    | .dangling => some (.fault .danglingView)
-    | .live =>
-      if y.cut then some (.ok σ)
-      else if closed P σ.loan (P.lent y) then some (.ok (σ.hung P (P.lent y) (inside y)))
-      else none
+    match spoiled P σ y with
+    | none => execDropLive P σ y
+    | some p =>
+      match σ.st p with
+      | .dropped => some (.fault .doubleDrop)
+      | .dangling => some (.fault .danglingView)
+      | .live => execDropLive P σ y
 
 def execDrop (P : Prog) (σ : Store) (a : Nat) : Option Res :=
   match den P σ a with
   | none => some (.ok σ)
   | some y => execDropAt P σ y
+
+theorem execDropLive_sound {P : Prog} {σ : Store} {a : Nat} {y : Pl} {res : Res}
+    (hd : Den P σ a (some y)) (h : execDropLive P σ y = some res) :
+    ActStep P σ (.drop a) res := by
+  unfold execDropLive at h
+  by_cases hcut : y.cut = true
+  · rw [ifPos hcut] at h
+    obtain rfl : Res.ok σ = res := Option.some.inj h
+    exact .drop_cut hd hcut
+  · rw [ifNeg hcut] at h
+    by_cases hc : closed P σ.loan (P.lent y) = true
+    · rw [ifPos hc] at h
+      obtain rfl : Res.ok _ = res := Option.some.inj h
+      exact .drop_ok hd ((Bool.not_eq_true _).mp hcut) (hung_exec (fun _ => Iff.rfl) hc)
+    · rw [ifNeg hc] at h
+      cases h
 
 theorem execDropAt_sound {P : Prog} {σ : Store} {a : Nat} {y : Pl} {res : Res}
     (hd : Den P σ a (some y)) (h : execDropAt P σ y = some res) :
@@ -160,32 +201,25 @@ theorem execDropAt_sound {P : Prog} {σ : Store} {a : Nat} {y : Pl} {res : Res}
     obtain rfl : Res.fault .viewDrop = res := Option.some.inj h
     exact .drop_view hd hv
   · rw [ifNeg hv] at h
-    cases hs : σ.st y with
-    | dropped =>
-      rw [hs] at h
-      obtain rfl : Res.fault .doubleDrop = res := Option.some.inj h
-      exact .drop_dropped hd (inside_self y) hs
-    | dangling =>
-      rw [hs] at h
-      obtain rfl : Res.fault .danglingView = res := Option.some.inj h
-      exact .drop_dangling hd (inside_self y) hs
-    | live =>
-      rw [hs] at h
-      replace h : (if y.cut = true then some (Res.ok σ)
-        else if closed P σ.loan (P.lent y) = true then
-          some (Res.ok (σ.hung P (P.lent y) (inside y)))
-        else none) = some res := h
-      by_cases hcut : y.cut = true
-      · rw [ifPos hcut] at h
-        obtain rfl : Res.ok σ = res := Option.some.inj h
-        exact .drop_cut hd hcut
-      · rw [ifNeg hcut] at h
-        by_cases hc : closed P σ.loan (P.lent y) = true
-        · rw [ifPos hc] at h
-          obtain rfl : Res.ok _ = res := Option.some.inj h
-          exact .drop_ok hd ((Bool.not_eq_true _).mp hcut) (hung_exec (fun _ => Iff.rfl) hc)
-        · rw [ifNeg hc] at h
-          cases h
+    cases hp : spoiled P σ y with
+    | none =>
+      rw [hp] at h
+      exact execDropLive_sound hd h
+    | some p =>
+      rw [hp] at h
+      dsimp only at h
+      cases hs : σ.st p with
+      | dropped =>
+        rw [hs] at h
+        obtain rfl : Res.fault .doubleDrop = res := Option.some.inj h
+        exact .drop_dropped hd (spoiled_inside hp) hs
+      | dangling =>
+        rw [hs] at h
+        obtain rfl : Res.fault .danglingView = res := Option.some.inj h
+        exact .drop_dangling hd (spoiled_inside hp) hs
+      | live =>
+        rw [hs] at h
+        exact execDropLive_sound hd h
 
 theorem execDrop_sound {P : Prog} {σ : Store} {a : Nat} {res : Res}
     (h : execDrop P σ a = some res) : ActStep P σ (.drop a) res := by

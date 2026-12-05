@@ -640,10 +640,11 @@ def applySlot (P : Prog) (s : AState) (slot : Nat) (f : Bits → Bits) : AState 
   renew P (invalidate P s (anchored slot)) (P.tracked.filter fun q => q.root == slot) f
 
 /-- A cleanup-bearing copy from a view or a view-derived place marks the tracked places
-it writes whole and their shadows. -/
+it writes whole and their shadows. Through a join, the source is view-derived by the join's
+own bit (`hits`), as a drop through it reads. -/
 def applyDerive (P : Prog) (s : AState) (dest source : Nat) : AState :=
   if (P.names source).any (fun r => P.isView r.root) ||
-      (P.reaches source).any s.derived then
+      (P.hits source).any s.derived then
     let written := (P.reaches dest).filter fun q =>
       (P.places dest ++ P.names dest).any fun r => !r.cut && P.covers r q
     { s with derived := fun q => s.derived q || written.contains q ||
@@ -672,7 +673,7 @@ def checkAct (P : Prog) (s : AState) : Act → Bool
   | .drop a =>
     ((P.names a).all fun r => !P.isView r.root) &&
     ((P.hits a).all fun q => !mayDrop P s q) &&
-    ((P.reaches a).all fun q => !s.derived q)
+    ((P.hits a).all fun q => !s.derived q)
   | _ => true
 
 def applyActs (P : Prog) (s : AState) (acts : List Act) : AState := acts.foldl (applyAct P) s

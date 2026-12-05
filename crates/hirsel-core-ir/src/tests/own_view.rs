@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn ownership_refuses_to_drop_a_copy_of_a_view_payload() {
+pub(super) fn ownership_refuses_to_drop_a_copy_of_a_view_payload() {
     let source = r#"core v1
 type t0 = resource "p@0/m/Resource" { id: u64 }
 type t1 = own "p@0/m/Inner" { resource: t0 }
@@ -68,16 +68,6 @@ fn f1 = n1 g1 extern
     let module = load("view_payload_copy", source);
     let error = wf::module(&module).expect_err("the projected body drops a view-derived place");
     assert!(error.contains("drops a view-derived place"), "{error}");
-    let actual = wf::own_flow::proof::view_fixture(&module);
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../proofs/core-ir/OwnSoundness/ViewFixture.lean"
-    );
-    let expected = std::fs::read_to_string(path).unwrap();
-    assert!(
-        actual == expected,
-        "the Lean fixture must match the Rust projection:\n{actual}"
-    );
 }
 
 /// Bug (store's `bucket_cache_samples`): a value chosen among slots (one join) moves
@@ -85,7 +75,7 @@ fn f1 = n1 g1 extern
 /// first under the flag. The drop through the second marked the first dropped whatever
 /// the flag, refusing the guarded drop. With the flag left set the value drops twice.
 #[test]
-fn a_drop_through_a_join_follows_the_flag_of_the_join_moved_into_it() {
+pub(super) fn a_drop_through_a_join_follows_the_flag_of_the_join_moved_into_it() {
     let body = |clear: &str| {
         format!(
             r#"core v1
@@ -166,7 +156,7 @@ fn f1 = n1 g1 extern
 /// The join's own bit is what its edges bound it to: bound to the view's copy, the
 /// drop is still R3; with that slot rewritten by an owned value first, it is not.
 #[test]
-fn a_drop_through_a_join_reads_what_the_join_is_bound_to() {
+pub(super) fn a_drop_through_a_join_reads_what_the_join_is_bound_to() {
     let body = |rewrite: &str| {
         format!(
             r#"core v1

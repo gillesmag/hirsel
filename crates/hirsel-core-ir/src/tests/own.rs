@@ -5,7 +5,7 @@ use super::*;
 /// the front end's double drops (7827b7a8 reverted, and a failed omitted-field drop
 /// that re-dropped its subject): the failure block cleans the same owner once more.
 #[test]
-fn ownership_rejects_a_drop_repeated_on_its_failure_edge() {
+pub(super) fn ownership_rejects_a_drop_repeated_on_its_failure_edge() {
     let module = |cleanup: &str| {
         format!(
             r#"core v1
@@ -40,7 +40,7 @@ fn f1 = n1 g1 extern
 /// double drop, and a use through it after a drop of one of its slots is still a use
 /// after drop.
 #[test]
-fn ownership_follows_a_joined_pointer_along_its_edge() {
+pub(super) fn ownership_follows_a_joined_pointer_along_its_edge() {
     let module = |entry: &str, join: &str| {
         format!(
             r#"core v1
@@ -106,7 +106,7 @@ fn f1 = n1 g1 extern
 /// edge dropped the temporary `mk(3)` in s0 and then read the view `me` left in s1.
 /// Without the mark, nothing links s1 to s0.
 #[test]
-fn ownership_rejects_a_view_used_after_its_anchor_is_dropped() {
+pub(super) fn ownership_rejects_a_view_used_after_its_anchor_is_dropped() {
     let module = |mark: &str| {
         format!(
             r#"core v1
@@ -214,7 +214,7 @@ fn f4 = n1 g1 extern
 /// Dropping the join before cleaning s1 is safe, as is reading the join after
 /// cleaning s1 (the error mapper). Keeping the flag set makes both orders invalid.
 #[test]
-fn ownership_drops_a_joined_place_only_where_the_join_is_bound() {
+pub(super) fn ownership_drops_a_joined_place_only_where_the_join_is_bound() {
     let module = |clear: &str, before: &str, after: &str| {
         format!(
             r#"core v1
@@ -290,7 +290,7 @@ fn f1 = n1 g1 extern
 /// 3. Non-`store` writes (`copy`, `move`, etc.) to a drop-flag slot must invalidate it.
 /// 4. A partial field write must not re-begin a dropped parent place.
 #[test]
-fn ownership_rejects_entry_backedge_stale_flag_nonstore_flag_and_partial_write() {
+pub(super) fn ownership_rejects_entry_backedge_stale_flag_nonstore_flag_and_partial_write() {
     let head = r#"core v1
 type t0 = resource "p@0/m/R" drop f1 { id: u64 }
 type t1 = own "p@0/m/P" { a: t0, b: t0 }
@@ -426,7 +426,7 @@ b0(v0: u64, v1: ptr):
 /// and returning either a local slot pointer or a dest view anchored on a local slot
 /// is refused.
 #[test]
-fn ownership_rejects_dead_anchor_and_escaping_local_returns() {
+pub(super) fn ownership_rejects_dead_anchor_and_escaping_local_returns() {
     let dead_anchor = r#"core v1
 item i0 = app@1/main/g
 type t0 = resource "app@1/main/Mark" drop f4 { id: u64 }
@@ -526,7 +526,7 @@ fn f3 = n3 g3 extern
 }
 
 #[test]
-fn wf_module_with_budget_bounds_scratch_and_deadline() {
+pub(super) fn wf_module_with_budget_bounds_scratch_and_deadline() {
     use crate::decode::{DecodeBudget, DecodeLimit, DecodeLimits};
     use std::time::Instant;
 
@@ -586,7 +586,7 @@ fn f1 = n1 g1 extern
 }
 
 #[test]
-fn memmove_requires_plain_operands_and_preserves_plain_sources() {
+pub(super) fn memmove_requires_plain_operands_and_preserves_plain_sources() {
     let body = |repr: &str, to: &str, from: &str| {
         format!(
             r#"core v1
@@ -615,7 +615,7 @@ b0(v0: ptr, v1: ptr):
 }
 
 #[test]
-fn mutable_call_checks_the_places_carried_by_block_parameters() {
+pub(super) fn mutable_call_checks_the_places_carried_by_block_parameters() {
     let body = |field| {
         format!(
             r#"core v1
@@ -650,7 +650,7 @@ fn f1 = n1 g1 extern
 }
 
 #[test]
-fn storage_dead_leaves_a_dropped_place_dropped() {
+pub(super) fn storage_dead_leaves_a_dropped_place_dropped() {
     let body = |before: &str, after: &str| {
         format!(
             r#"core v1
@@ -684,7 +684,7 @@ b2:
 }
 
 #[test]
-fn rewriting_an_anchor_ends_the_view_at_the_write() {
+pub(super) fn rewriting_an_anchor_ends_the_view_at_the_write() {
     let body = |before: &str, after: &str| {
         format!(
             r#"core v1
@@ -725,7 +725,7 @@ fn f2 = n2 g2 extern
 /// was read as the slot on both: a write through it revived the dropped slot, and a
 /// drop through it of a value built field by field was refused.
 #[test]
-fn a_parameter_that_may_be_a_slot_or_a_heap_pointer_is_a_join() {
+pub(super) fn a_parameter_that_may_be_a_slot_or_a_heap_pointer_is_a_join() {
     let body = |relive: &str, tail: &str| {
         format!(
             r#"core v1
@@ -780,7 +780,7 @@ fn f1 = n1 g1 extern
 /// another pointer left it read as its caller's place alone, so a write through it
 /// revived that place, dropped on the round before.
 #[test]
-fn an_edge_into_the_entry_block_keeps_each_pointer_parameter() {
+pub(super) fn an_edge_into_the_entry_block_keeps_each_pointer_parameter() {
     let body = |back: &str| {
         format!(
             r#"core v1
@@ -830,7 +830,7 @@ fn f2 = n2 g2 extern
 /// join that only forwards its pointer left the next join no state to read, so a
 /// use through that one after a drop of one of its slots passed.
 #[test]
-fn a_join_keeps_its_places_through_pointer_and_through_another_join() {
+pub(super) fn a_join_keeps_its_places_through_pointer_and_through_another_join() {
     let body = |a3: &str, other: &str, mid: &str, fwd: &str, tail: &str| {
         format!(
             r#"core v1
@@ -895,7 +895,7 @@ fn f1 = n1 g1 extern
 /// Bug (lane 3407): a view read through a join that may be its dest outlived the
 /// drop of its anchor, since only the dest itself was marked.
 #[test]
-fn a_view_reached_through_a_join_ends_with_its_anchor() {
+pub(super) fn a_view_reached_through_a_join_ends_with_its_anchor() {
     let body = |before: &str, after: &str| {
         format!(
             r#"core v1

@@ -19,7 +19,7 @@ pub(super) struct Pl {
 /// No loop of `pointer` and block parameters grows a place's steps past this.
 pub(super) const DEEP: usize = 16;
 
-fn step(p: &mut Pl, s: &Step) -> bool {
+pub(super) fn step(p: &mut Pl, s: &Step) -> bool {
     match *s {
         Step::Deref => return false,
         _ if p.cut => {}

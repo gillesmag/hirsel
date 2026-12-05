@@ -10,7 +10,7 @@ The model has joins: a pointer block parameter that stands for a different place
 incoming edge, as a `match` lowers to. The theorem has no hypothesis besides acceptance.
 
 Rust names are items of `crates/hirsel-core-ir/src/wf/` (`own.rs`, `own/acts.rs`,
-`own_flow.rs`, `own_names.rs`) and tests of `crates/hirsel-core-ir/src/tests/own.rs`.
+`own_flow.rs`, `own_names.rs`) and tests of `crates/hirsel-core-ir/src/tests/own*.rs`.
 `Own` is the table `prepare` builds; a name in parentheses after it is one of its fields.
 
 ## Running
@@ -37,7 +37,8 @@ theorem of "What is proved" is removed or its statement changes (`OwnSoundness/S
 | `OwnSoundness/Edge.lean` | Taking an edge keeps `Abs` (`enter_sound`, `refine_sound`). |
 | `OwnSoundness/Sound.lean` | The block invariant, `preservation`, `sound` and its corollaries. |
 | `OwnSoundness/Exec.lean` | An executable run of the machine, proved to be one of its runs. |
-| `OwnSoundness/Examples.lean`, `Witness.lean` | The bodies of `tests/own.rs`, accepted and rejected. |
+| `OwnSoundness/Fixture.lean` | What a generated verdict states; `rejected_of_faults`, which turns a run the search finds into `¬ Accepted`. |
+| `OwnSoundness/ProgFixture.lean` | Every body of `tests/own*.rs`, written by `wf/own_proof.rs`, with its verdict. |
 | `OwnSoundness/Statements.lean` | The full statement of each theorem under "What is proved", proved by the theorem. |
 
 ## What is proved
@@ -68,14 +69,16 @@ All rest on `propext`, `Classical.choice` and `Quot.sound` at most.
 The first version of this proof covered bodies with no joins and assumed four things the
 pass did not check. The pass checks each now, the model has each, and `sound` assumes
 none. For each, a body that breaks only that one faults in the machine and is not
-`Accepted`.
+`Accepted`. The bodies are those of
+`ownership_rejects_entry_backedge_stale_flag_nonstore_flag_and_partial_write` and
+`an_edge_into_the_entry_block_keeps_each_pointer_parameter` in `ProgFixture.lean`.
 
 | Was assumed | The pass | The model | Rejected body |
 |---|---|---|---|
-| `noEntryEdge`: no edge targets the entry block. | `solve` merges what an edge carries into `b0` like any other block (its `send`), and `names` takes no edge that gives an entry pointer parameter anything but itself (its edges into `b0`). | `validate` asks that every state a block sends is in its target's start, the entry block's included. `wfArg` asks that a parameter that is no join and names one place is given a pointer that names a place. | `loopBack_rejected`, `EntryEdge.rebound_rejected`, `EntryEdge.rebound_not_wf` |
-| `flagFresh`: a branch on a flag read sees the flag's value at the branch. | A read that feeds a branch is `Act::Fresh` (`apply`); a store to its flag makes it stale (`Act::Flag` in `apply`); only a read that is not stale refines the edges (`solve`, its `Terminator::Branch` arm). | `Act.fresh`, `AState.stale`. The machine's branch goes by the value the read saw (`Store.read`, `Step.branch`), whatever the flag holds by then. | `stale_rejected` |
-| `flagsStored`: no write but a whole `store` names a flag's slot. | A write that may touch a flag slot leaves the flag unknown and its reads stale (`Act::Write` in `apply`). | `havoc`. The machine's write may leave any value in the flag slot it is rooted at (`ActStep.write`). | `copied_rejected` |
-| `writesBegin`: a write begins every tracked place it overlaps. | A write begins only the tracked places it covers (`covers`; `Act::Write` in `apply`). | `Prog.covers`, `applyWrite`. The machine's write revives only the places inside a place it covers (`Prog.revives`, `Store.revive`). | `partial_rejected`; `sole_accepted` is the write of a record's one field, which covers the record. |
+| `noEntryEdge`: no edge targets the entry block. | `solve` merges what an edge carries into `b0` like any other block (its `send`), and `names` takes no edge that gives an entry pointer parameter anything but itself (its edges into `b0`). | `validate` asks that every state a block sends is in its target's start, the entry block's included. `wfArg` asks that a parameter that is no join and names one place is given a pointer that names a place. | `entry_edge`; `rebound` is refused by `names` before the analysis has tables |
+| `flagFresh`: a branch on a flag read sees the flag's value at the branch. | A read that feeds a branch is `Act::Fresh` (`apply`); a store to its flag makes it stale (`Act::Flag` in `apply`); only a read that is not stale refines the edges (`solve`, its `Terminator::Branch` arm). | `Act.fresh`, `AState.stale`. The machine's branch goes by the value the read saw (`Store.read`, `Step.branch`), whatever the flag holds by then. | `stale_flag_read` (`fresh_flag_read` is accepted) |
+| `flagsStored`: no write but a whole `store` names a flag's slot. | A write that may touch a flag slot leaves the flag unknown and its reads stale (`Act::Write` in `apply`). | `havoc`. The machine's write may leave any value in the flag slot it is rooted at (`ActStep.write`). | `copy_into_flag` |
+| `writesBegin`: a write begins every tracked place it overlaps. | A write begins only the tracked places it covers (`covers`; `Act::Write` in `apply`). | `Prog.covers`, `applyWrite`. The machine's write revives only the places inside a place it covers (`Prog.revives`, `Store.revive`). | `partial_write` |
 
 ## Scope and idealizations
 
@@ -86,16 +89,16 @@ Rust, or says less than a reader may expect.
 yields for each instruction and the tables `names` and `prepare` build:
 `under` (`n.vals`), `names` (`n.addrs`), `base` and `joins` (what `j.addrs` and `routed`
 are computed from), `tracked`, `cells` (`pairs`, `guards` and `binds`), `borrows` and
-`reads`. Reading a CoreIR body into a `Prog` is not modelled: the bodies of
-`Examples.lean` are transcribed by hand. `Prog.wf` states what the proof needs of the
-tables, each a property `names` or `prepare` establishes in the cited items. The view-copy
-fixture comes from the Rust checker's own actions and tables. The Rust test checks
-that projection against the Lean fixture on every run. The kernel
-checks `wf` for every accepted body here; that the Rust tables satisfy it for every body
-is read off the Rust, not proved.
+`reads`. Reading a CoreIR body into a `Prog` is not modelled in Lean: `wf/own_proof.rs`
+reads each test body's `Prog` off the Rust checker's own acts and tables, and the test
+`own_proof_fixture_matches_every_own_body` checks `ProgFixture.lean` is what it writes.
+`Prog.wf` states what the proof needs of the tables, each a property `names` or `prepare`
+establishes in the cited items. The kernel checks `wf` for every body in the fixture; that
+the Rust tables satisfy it for every body is read off the Rust, not proved.
 
 **`Accepted` is any passing fixed point.** `validate` checks a given `start`; it does not
-run the worklist. That `solve` ends at such a `start` is not proved.
+run the worklist. That `solve` ends at such a `start` is not proved; for each accepted
+test body, the kernel checks that the start states `solve` reached pass `validate`.
 
 **What the machine tracks.** For each place: live, dropped, or a dangling view. For each
 flag slot its value, and for each flag read the value it saw. For each pointer parameter
@@ -148,8 +151,10 @@ the place it points at, or nothing.
   and their shadows when a copy reads a view or a view-derived place. Whole writes
   and slot lifetime changes clear the bit. An edge sets a join place's bit from the
   places it binds the join to (including a `pointer` remade from another join). The
-  analysis refuses a drop whose address reaches a set bit: through a join, the join's own bit. The machine models the copy with
-  `use` and `write`, and the view-copy fixture checks the analysis verdict separately.
+  analysis refuses a drop whose address overlaps a place with the bit set (`hits`), and a
+  copy reads the bit the same way: through a join, the join's own bit. The machine models
+  the copy with `use` and `write` and has no fault for such a drop; the fixture checks
+  that the model refuses where the Rust does.
 - **`sole` is given.** Whether a place is a single-field record that is no resource
   comes from the module's types (`covers`); the model takes it as a table.
 
@@ -168,40 +173,32 @@ agree because `begun` and `dropped` keep which halves of a state are present.
 
 ## Test bodies
 
-`Examples.lean` transcribes the bodies of `crates/hirsel-core-ir/src/tests/own.rs` that
-the modelled checks decide. For each body the test expects accepted, start states that
-pass `validate` (`_accepted`), so it reaches no fault (`_safe`). Those start states are
-a fixed point of the model's analysis, found by a worklist over `blockOuts`; they were
-not read out of the Rust `solve`. For each body the test expects rejected, `exec` runs
-it to a fault, the kernel checks the run, and so the body is not `Accepted`
-(`_rejected`). Which bodies are accepted and which rejected is taken from the tests.
+`wf/own_proof.rs` writes `ProgFixture.lean` from every body the tests of
+`crates/hirsel-core-ir/src/tests/own*.rs` load. The test
+`own_proof_fixture_matches_every_own_body` runs each of those tests to collect the bodies,
+checks that it ran every `#[test]` of those files, and checks the file byte for byte. For
+each body `wf::own` decides, the `Prog` holds the acts and tables `prepare` built and
+`start` holds the block start states `solve` reached. The verdict is the Rust checker's:
 
-| Test (`tests/own.rs`) | Lean | Accepted | Rejected: the fault reached |
-|---|---|---|---|
-| `ownership_rejects_a_drop_repeated_on_its_failure_edge` | `FailEdge` | `once` | `again`: double drop |
-| `ownership_follows_a_joined_pointer_along_its_edge` | `Joined` | `loop` | `twice`: double drop; `after`: use after drop |
-| `ownership_rejects_a_view_used_after_its_anchor_is_dropped` | `ViewAnchor` | `owned` | `view`: dangling view |
-| `ownership_drops_a_joined_place_only_where_the_join_is_bound` | `Bound` | `cleared` | `kept`: double drop |
-| `ownership_rejects_entry_backedge_stale_flag_nonstore_flag_and_partial_write` | `loopBack`, `flagged`, `partialWrite` | `sole` | `loopBack`, `stale`, `copied`, `partial`: double drop |
-| `ownership_rejects_dead_anchor_and_escaping_local_returns`, its first body | `DeadAnchor` | | `dead`: dangling view |
-| `storage_dead_leaves_a_dropped_place_dropped` | `Dead` | `reuse` | `again`: double drop |
-| `rewriting_an_anchor_ends_the_view_at_the_write` | `Rewrite` | `before` | `after`: dangling view |
-| `a_parameter_that_may_be_a_slot_or_a_heap_pointer_is_a_join` | `SlotOrHeap` | `built` | `revived`: double drop |
-| `an_edge_into_the_entry_block_keeps_each_pointer_parameter` | `EntryEdge` | `same` | `rebound`: double drop, and `wf` fails |
-| `a_join_keeps_its_places_through_pointer_and_through_another_join` | `Through` | | `laundered`: double drop; `forwarded`: use after drop |
-| `a_view_reached_through_a_join_ends_with_its_anchor` | `ViewJoin` | `before` | `after`: dangling view |
-| `a_drop_through_a_join_follows_the_flag_of_the_join_moved_into_it` | `Moved` | `moved` | `kept`: double drop |
+| The Rust | Lean | What the kernel checks |
+|---|---|---|
+| accepts | `_.accepted` | `start` passes `validate`, so the body is `Accepted`. |
+| refuses a drop or use where a place may be dropped, or a drop of a `view` parameter's place | `_.refused`, `_.rejected` | `start` fails the model's checks at the block the Rust names; `exec` runs the body to a fault of the kind the Rust names (a run `witness` finds), so the body is not `Accepted`. |
+| refuses a drop of a view-derived place | `_.refused` | `start` fails the model's checks at the block the Rust names. |
 
-Not transcribed, because the checks they exercise are not modelled: the second and
-third bodies of `ownership_rejects_dead_anchor_and_escaping_local_returns` (the checks
-at a `return`), `wf_module_with_budget_bounds_scratch_and_deadline`,
-`memmove_requires_plain_operands_and_preserves_plain_sources` and
-`mutable_call_checks_the_places_carried_by_block_parameters`.
+`Fixture.verdicts` is every verdict, and `OwnSoundness.lean` checks its axioms. A body
+the model does not decide is listed at the end of `ProgFixture.lean` with the reason:
+one that tracks no place, one a check before the analysis refuses (`names`, `check_moves`,
+`check_call`), one refused by a check at a `return`, and one that names byte windows,
+whose overlap the model's prefix-only places do not express. `exec` looks for a fault at
+the place an act reaches and at each tracked place inside it (`spoiled`), so a run it
+finds is one the machine has.
 
-`OwnSoundness/ViewCopy.lean` checks the normal drop and the drop reached through
-the call's failure edge of `tests/own_view.rs`. `ViewFixture.lean` records the
-Rust projection. The action projection names `CopyToDest` as the return-view
-escape exclusion and requires an explicit decision for each new Rust action.
+A body is recorded as the test loads it and checked with `wf::module`. The second check
+of `ownership_rejects_a_view_used_after_its_anchor_is_dropped` (`projected loan`) adds a
+view anchor to a native signature after loading and rechecks with `specialized_module`,
+which runs the view-return check of `extent`, not `wf::own`; the fixture holds both of
+its bodies as loaded, which `wf::own` accepts.
 
 ## Traceability
 
@@ -256,6 +253,7 @@ escape exclusion and requires an explicit decision for each new Rust action.
 | `termOuts`, `termOk` | `solve`, its `step_block` | |
 | `blockOuts`, `blockOk` | `solve`, its `step_block` | |
 | `validate`, `Accepted` | `solve` | |
+| `ProgFixture.lean` | `own_proof.rs` `prog_fixture`, from `prepare` and `solve` | |
 | `Store`, `PSt`, `Fault`, `Den`, `Hangs`, `ActStep`, `Step`, `Initial` | the machine; the module comment of `own.rs` describes it | |
 | `Abs`, `Inv` | the proof's invariant | |
 | `dfs_spec`, `hangs_reach` | `invalidate` reaches every view an anchor leaves dangling | OWN-20 |

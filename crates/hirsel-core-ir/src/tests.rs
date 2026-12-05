@@ -5,6 +5,7 @@ mod capture;
 mod frame;
 mod metering;
 mod own;
+mod own_proof;
 mod own_remade_join;
 mod own_view;
 mod own_windows;
@@ -65,8 +66,20 @@ const SAMPLES: &[(&str, &str)] = &[
     ("int-widths", include_str!("../samples/int-widths.core")),
 ];
 
+std::thread_local! {
+    /// While `own_proof` runs an own test: the test's name and each body it loads.
+    static LOADED: std::cell::RefCell<Option<(&'static str, Vec<(String, Module)>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn load(name: &str, text: &str) -> Module {
-    parse(text).unwrap_or_else(|e| panic!("{name}: line {}: {}", e.line, e.message))
+    let module = parse(text).unwrap_or_else(|e| panic!("{name}: line {}: {}", e.line, e.message));
+    LOADED.with_borrow_mut(|loaded| {
+        if let Some((test, bodies)) = loaded {
+            bodies.push((format!("{test}/{name}"), module.clone()));
+        }
+    });
+    module
 }
 
 /// A slot gets storage markers only if every use is under a begin on all paths

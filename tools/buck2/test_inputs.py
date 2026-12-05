@@ -161,7 +161,7 @@ TEST_DATA = {
     ],
     "hirsel-driver-tests-test-record": ["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-sdk-unittest": ["crates/hirsel-sdk/client/protocol/**"],
-    "hirsel-core-ir-unittest": ["proofs/core-ir/OwnSoundness/ViewFixture.lean"],
+    "hirsel-core-ir-unittest": ["proofs/core-ir/OwnSoundness/ProgFixture.lean"],
     "hirsel-core-syntax-unittest": [
         "core/core/**", "core/std/**", "core/front/cases/**", "core/front/fixtures/**",
         "core/programs/m1/**", "core/programs/m2b/**", "core/corpus/m2b/**",

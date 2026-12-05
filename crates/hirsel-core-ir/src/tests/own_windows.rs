@@ -8,7 +8,7 @@ use super::*;
 /// by hand the home at 16 shares no byte with it, and the homes at 12 and 4
 /// share bytes 12..16 and 8..12.
 #[test]
-fn mutable_call_compares_byte_windows_of_one_record() {
+pub(super) fn mutable_call_compares_byte_windows_of_one_record() {
     let body = |at: u64| {
         format!(
             r#"core v1
@@ -52,7 +52,7 @@ fn f1 = n1 g1 extern
 /// by hand a `u64` result at 32 or at 8 shares no byte with it, and one at 24
 /// shares all of `b`.
 #[test]
-fn mutable_call_keeps_a_field_inside_its_byte_window() {
+pub(super) fn mutable_call_keeps_a_field_inside_its_byte_window() {
     let body = |at: u64| {
         format!(
             r#"core v1
@@ -97,7 +97,7 @@ fn f1 = n1 g1 extern
 /// inside `[32, 56)`, so by hand a `u64` result at 8 or at 56 shares no byte
 /// with it, and one at 48 is the second piece itself.
 #[test]
-fn mutable_call_follows_byte_windows_through_a_join() {
+pub(super) fn mutable_call_follows_byte_windows_through_a_join() {
     let body = |at: u64| {
         format!(
             r#"core v1
@@ -150,7 +150,7 @@ fn f1 = n1 g1 extern
 /// dropped`. The view is `[16, 32)`, so by hand a `u64` read at 32 or at 8
 /// touches none of it, and one at 24 reads its second word.
 #[test]
-fn a_dangling_view_spoils_only_its_byte_window() {
+pub(super) fn a_dangling_view_spoils_only_its_byte_window() {
     let body = |at: u64| {
         format!(
             r#"core v1
@@ -203,7 +203,7 @@ fn f2 = n2 g2 extern
 /// 8..16, so `&mut a` and `&mut b` share none, and `&mut a` and the record's
 /// first word read as a `u64` share all of `a`.
 #[test]
-fn mutable_call_tells_fields_of_one_homed_record_apart() {
+pub(super) fn mutable_call_tells_fields_of_one_homed_record_apart() {
     let body = |other: &str| {
         format!(
             r#"core v1
@@ -239,7 +239,7 @@ fn f1 = n1 g1 extern
 /// A returnable wait reuses one record home for successive view results.
 /// A new result replaces the stale view only if it covers the old home.
 #[test]
-fn replacing_a_frame_view_ends_its_old_borrow() {
+pub(super) fn replacing_a_frame_view_ends_its_old_borrow() {
     let source = |replacement: &str| {
         format!(
             r#"core v1

@@ -16,7 +16,7 @@ pub(super) fn check(
 ) -> Result<(), Error> {
     let scratch = budget.scratch();
     if let Some((own, width)) = prepare(m, sig, b, layouts, &scratch)? {
-        own.solve(m, width, &scratch)?;
+        own.solve(m, width, &scratch, &mut Vec::new())?;
     }
     Ok(())
 }
@@ -96,12 +96,20 @@ impl Own<'_> {
             }
         }
     }
-    pub(super) fn solve(&self, m: &Module, width: usize, scratch: &Debit<'_>) -> Result<(), Error> {
+    /// Run the analysis to its fixed point, leaving each block's start state in `start`
+    /// (`None` where none reaches it), then check every reached block from its start.
+    pub(super) fn solve(
+        &self,
+        m: &Module,
+        width: usize,
+        scratch: &Debit<'_>,
+        start: &mut Vec<Option<Vec<u8>>>,
+    ) -> Result<(), Error> {
         let b = self.b;
         let insts = |bi: usize| b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
         let blocks = b.blocks.len();
-        let mut start: Vec<Option<Vec<u8>>> = Vec::new();
-        scratch.reserve(&mut start, blocks)?;
+        start.clear();
+        scratch.reserve(start, blocks)?;
         start.resize_with(blocks, || None);
         if blocks > 0 {
             let mut init = Vec::new();
@@ -275,11 +283,11 @@ impl Own<'_> {
         };
         while let Some(bi) = work.pop() {
             queued[bi] = false;
-            step_block(&mut start, &mut queued, &mut work, false, bi)?;
+            step_block(start, &mut queued, &mut work, false, bi)?;
         }
         for bi in 0..blocks {
             if start[bi].is_some() {
-                step_block(&mut start, &mut queued, &mut work, true, bi)?;
+                step_block(start, &mut queued, &mut work, true, bi)?;
             }
         }
         Ok(())

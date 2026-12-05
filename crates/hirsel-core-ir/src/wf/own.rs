@@ -149,7 +149,7 @@ pub(super) struct Own<'a> {
     /// to it (`D`) or not (`Z`), in that pairing's flag halves.
     pub(super) binds: Vec<Vec<(usize, usize, usize)>>,
     /// Per borrow (a call with a dest view): its dest's tracked places.
-    borrows: Vec<Vec<usize>>,
+    pub(super) borrows: Vec<Vec<usize>>,
     /// Per borrow: whether its anchors include a local slot, and whether its dest includes `dest`.
     borrow_from_local: Vec<bool>,
     borrow_to_dest: Vec<bool>,
@@ -158,7 +158,7 @@ pub(super) struct Own<'a> {
     /// Per address: the borrows a write through it rewrites an anchor of.
     rewrites: Vec<Vec<usize>>,
     /// Per call: its borrow.
-    lends: std::collections::HashMap<usize, usize>,
+    pub(super) lends: std::collections::HashMap<usize, usize>,
     /// Per tracked place: the borrows anchored on it, and those whose dest it is.
     pub(super) lent: Vec<Vec<usize>>,
     held: Vec<Vec<usize>>,

@@ -6,7 +6,7 @@ use super::*;
 /// The second join must read the first join's state while still refusing every real
 /// double drop (on the bound path, after a drop of the first join or its parent, or twice).
 #[test]
-fn a_pointer_remade_from_a_join_keeps_the_joins_state() {
+pub(super) fn a_pointer_remade_from_a_join_keeps_the_joins_state() {
     let whole = |relive: &str, mid_drop: &str, tail: &str| {
         format!(
             r#"core v1
@@ -154,7 +154,7 @@ fn f2 = n2 g2 extern
 /// dropped there, through either join. A field dropped beside the join leaves the whole
 /// joined value dropped, even with no address naming the field through the join.
 #[test]
-fn ownership_drops_a_field_handed_on_through_a_second_join_alone() {
+pub(super) fn ownership_drops_a_field_handed_on_through_a_second_join_alone() {
     let module = |a4: &str, b3: &str, tail: &str| {
         format!(
             r#"core v1
