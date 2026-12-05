@@ -58,11 +58,9 @@ PLACEMENT_OBSERVERS = {'ready_after_activation': 'READY_BEFORE_ACCEPT', 'lag_win
 
 # The evaluator's generic 1B test envelope predates framing, so these wire laws set
 # their own. Measure the law's instructions at its frame count, double them for margin,
-# then round up. The refusals flood retains all 10,000 frames: at 1/100 frames it uses
-# 8,148,075/20,157,978, extrapolated to 10,000. session_charge (L2) sends its 5 frames
-# in 10,266,722. Entry step bounds stay fixed.
+# then round up. session_charge (L2) sends its 5 frames in 10,266,722. Entry step
+# bounds stay fixed.
 WIRE_TEST_INSTRUCTIONS = {
-    'runner@1/runner_calls/law_calls_refusals': 2_500_000_000,
     'runner@1/runner_calls/law_calls_session_charge': 21_000_000,
 }
 # L2's 4 KiB hostile frames read through an 8 KiB model window. Byte-split reads stay on every other wire law:

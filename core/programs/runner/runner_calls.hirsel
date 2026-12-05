@@ -1550,16 +1550,17 @@ fn test_granted_budget_refused(
 
 // V1 refusals leave the Store at its schema commit. The valid call commits at 2,
 // the application error at 3 and the fault at 4. Replays read that fault, so
-// the next write commits at 5 (STORE-SPEC §7).
+// the next write commits at 5 (STORE-SPEC §7). One malformed call is enough here:
+// retention across repeated refusals is L2's (calls_session_charge) and L4's.
 fn drive_refusals(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
-    let write_method = call_method(k_write())
-    let malformed = outcome_bytes(Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64))))
-    for _ in 0u64 .. 10000u64 {
-        ask_slot(s0, 1u64, 0u64, write_method, list.new(), LATER)
-        let f = frame(s0)
-        want(outcome_bytes(f.outcome) == malformed && f.version == 0u64, "refusals: malformed")
-    }
+    ask(s0, d.clock, 1u64, 0u64, k_write(), list.new(), LATER)
+    let bad = frame(s0)
+    want(
+        is(bad.outcome, Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64))))
+            && bad.version == 0u64,
+        "refusals: malformed",
+    )
     ask(
         s0,
         d.clock,

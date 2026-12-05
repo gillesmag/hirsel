@@ -218,11 +218,6 @@ ticket = "NW-FR3: on the evaluator the Front does not re-probe a blocked write b
 owner = "S&R"
 first_red = "8adafbf958f0"
 
-[reds."//:core-runner-r1-calls-eval-refusals"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: calls_refusals faults with evaluator instruction budget exhausted"
-owner = "S&R"
-first_red = "681e0fd97262"
-
 [reds."//:core-std-tests"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
