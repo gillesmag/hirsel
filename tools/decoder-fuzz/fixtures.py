@@ -179,6 +179,7 @@ NATIVE = {
     "quic-tls": {
         "law": "reviewed_crypto_stream", "input_kind": "crypto-stream", "oracle": "python-rfc8446-client-hello",
         "repository": "quic", "source": "initial_laws.hirsel", "constant": "REVIEWED_QUIC_TLS", "streaming": True,
+        "bound": ("space.hirsel", "CRYPTO_LIMIT"),
         "classes": ("accepted", "partial", "tls-alert", "crypto-buffer", "other-message"),
     },
     "qpack": {
@@ -284,9 +285,27 @@ def projection_literal(stem, text):
     return matches[0]
 
 
+def byte_bound(stem, source):
+    """The owner source's declared byte bound, for a cohort whose cases carry one."""
+    declaration = NATIVE[stem].get("bound")
+    if declaration is None:
+        return None, None
+    name, constant = declaration
+    path = source.parent / name
+    matches = re.findall(rf'^const {re.escape(constant)}: u64 = (\d+)\s*$', path.read_text(), re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError(f"{path}: expected one {constant}")
+    return constant, int(matches[0])
+
+
 def check_projection(stem, source, corpus=CORPUS):
     if projection_literal(stem, source.read_text())[1] != json.dumps(native_rows(stem, corpus)):
         raise ValueError(f"{source}: stale {NATIVE[stem]['constant']} for {stem}")
+    constant, limit = byte_bound(stem, source)
+    if constant is not None:
+        for case in select(corpus / f"{stem}.json", stem, NATIVE[stem]["law"])["cases"]:
+            if case["limits"].get("crypto_bytes") != limit:
+                raise ValueError(f"{case['id']}: crypto_bytes {case['limits'].get('crypto_bytes')} is not {constant} {limit}")
 
 
 def project(stem, write, checkout=None):

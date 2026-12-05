@@ -2,6 +2,7 @@
 """Check the reviewed projections owned by std and Store."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path('tools/decoder-fuzz').resolve()))
@@ -23,6 +24,18 @@ class Projections(unittest.TestCase):
         for stem in ('json', 'jwt', 'store-format21'):
             with self.subTest(stem):
                 fixtures.check_projection(stem, fixtures.ROOT / fixtures.NATIVE[stem]['source'])
+
+    def test_byte_bound_reads_the_owner_constant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'initial_laws.hirsel'
+            source.write_text('')
+            (root / 'space.hirsel').write_text('const CRYPTO_LIMIT: u64 = 65536\n')
+            self.assertEqual(fixtures.byte_bound('quic-tls', source), ('CRYPTO_LIMIT', 65536))
+            self.assertEqual(fixtures.byte_bound('json', source), (None, None))
+            (root / 'space.hirsel').write_text('')
+            with self.assertRaises(ValueError):
+                fixtures.byte_bound('quic-tls', source)
 
 
 if __name__ == "__main__":
