@@ -160,7 +160,8 @@ fn discover(
     budget: &mut CaptureBudget,
     tolerant: bool,
 ) -> Result<Option<(Discovered, Discovered)>, Box<dyn std::error::Error>> {
-    let mut directory = open_directory(dir)?;
+    // The directory a request named: its failure names it.
+    let mut directory = open_directory(dir).map_err(hirsel_core_ids::path_error::at(dir))?;
     trace.start(&directory)?;
     let mut path = dir.to_path_buf();
     let mut member: Option<Discovered> = None;
