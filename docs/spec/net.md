@@ -1526,7 +1526,9 @@ or a retirement, and a UDP socket adds one readiness watch to its ring and nothi
   room reaping made. Zero-copy sends may hold at most 4,096 data entries, two per send,
   which bounds the slot bytes the kernel can pin. A zero-copy send that finds no room sends
   by copying instead, the way `HIRSEL_NET_SEND_ZC` already lets a send copy
-  ([HTTP](http.md)). File operations are submitted when queued, at most one per unit. A
+  ([HTTP](http.md)). So does one the kernel refuses with `-ENOMEM` because the user's
+  memory-lock limit cannot account its pages. That refusal takes no bytes, and the socket's
+  writer has no later send in flight, so the copy keeps the stream in order. File operations are submitted when queued, at most one per unit. A
   CLOSE retains ownership of its descriptor through submission and completion.
 
 The poller treats the overflow list as part of the queue. Every turn it reaps what is

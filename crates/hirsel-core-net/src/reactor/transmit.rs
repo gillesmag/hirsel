@@ -21,14 +21,16 @@
 //! [`TRIM`] passes with no slot taken, the driver turn unregisters and frees
 //! every idle slot: a ring that stopped sending holds no slot bytes, and a
 //! connection that is not sending never holds a slot. A refused registration (a memory-lock limit) leaves the slot
-//! unregistered, and its sends name its bytes directly.
+//! unregistered, and its sends name its bytes directly. When such a send
+//! is refused because the kernel cannot pin its pages (`-ENOMEM`, the user's
+//! memory-lock limit), it takes no bytes and is sent again by copying.
 use super::{Backend, Poller, TxState, Uring};
 use std::{
     collections::HashMap,
     io,
     ops::Range,
-    os::fd::AsRawFd,
-    sync::{Arc, MutexGuard},
+    os::fd::{AsRawFd, OwnedFd},
+    sync::{Arc, MutexGuard, Weak},
 };
 
 /// Reserve the remaining high bits of completion data for other operations.
@@ -65,10 +67,15 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Flight {
     index: u32,
     zero_copy: bool,
+    /// The socket and the slot's byte range, for a zero-copy send the
+    /// kernel refuses to pin that is sent again by copying. Weak, so a
+    /// send in the kernel never holds a released socket open.
+    fd: Weak<OwnedFd>,
+    range: Range<u32>,
 }
 
 #[derive(Default)]
@@ -279,11 +286,14 @@ impl TxSlot {
         }
         let zero_copy = prefer_zc && ring.zc && ring.completion.reserve_send();
         table.next_send = send_id;
+        let offset = range.start as u32;
         table.sends.insert(
             send_id,
             Flight {
                 index: self.index,
                 zero_copy,
+                fd: Arc::downgrade(&watch.fd),
+                range: offset..offset + len,
             },
         );
         let entry = &mut table.entries[self.index as usize];
@@ -469,10 +479,15 @@ impl Uring {
         let mut table = self.tx();
         let notif = cqueue::notif(flags);
         let more = cqueue::more(flags);
-        let Flight { index, zero_copy } = if notif || !more {
+        let Flight {
+            index,
+            zero_copy,
+            fd,
+            range,
+        } = if notif || !more {
             table.sends.remove(&user_data)?
         } else {
-            *table.sends.get(&user_data)?
+            table.sends.get(&user_data)?.clone()
         };
         let entry = &mut table.entries[index as usize];
         if notif {
@@ -487,8 +502,6 @@ impl Uring {
             }
             return held.then_some(tag);
         }
-        entry.outstanding -= 1;
-        entry.result = Some(result);
         if zero_copy {
             self.completion.release_send(1 + usize::from(!more));
         }
@@ -496,6 +509,50 @@ impl Uring {
             // No notification follows a send that failed before taking data.
             entry.notifs -= 1;
         }
+        if zero_copy
+            && result == -libc::ENOMEM
+            && !entry.cancel_queued
+            && let Some(socket) = fd.upgrade()
+        {
+            // The kernel refused to account the pages it would pin (a
+            // memory-lock limit shared by the user's processes), so it took
+            // none of the bytes. Send them by copying instead. The socket's
+            // writer starts its next send only after this one's result, so the
+            // resend cannot overtake later bytes on the stream.
+            let send_id = table.next_send + 1;
+            if send_id < SEND_ID_LIMIT {
+                table.next_send = send_id;
+                table.entries[index as usize].send_id = send_id;
+                // SAFETY: the slot's bytes stay alive while its send is outstanding.
+                let start = unsafe {
+                    table.entries[index as usize]
+                        .bytes
+                        .as_ptr()
+                        .add(range.start as usize)
+                };
+                let send = io_uring::opcode::Send::new(
+                    io_uring::types::Fd(socket.as_raw_fd()),
+                    start,
+                    range.end - range.start,
+                )
+                .flags(libc::MSG_NOSIGNAL)
+                .build();
+                table.sends.insert(
+                    send_id,
+                    Flight {
+                        index,
+                        zero_copy: false,
+                        fd,
+                        range,
+                    },
+                );
+                self.completion.push(send.user_data(send_id), Some(socket));
+                return None;
+            }
+        }
+        let entry = &mut table.entries[index as usize];
+        entry.outstanding -= 1;
+        entry.result = Some(result);
         let (held, tag, busy) = (entry.held, entry.tag, entry.busy());
         if !held && !busy {
             self.recycle(&mut table, index);
