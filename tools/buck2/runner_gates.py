@@ -210,6 +210,16 @@ def runner_gates(out):
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/wire_gate.py", "tools/tests/wire_build.py", "tools/tests/wire_wsock.py", "tools/tests/wire_finish.py", "tools/tests/wire_admission.py", "tools/tests/wire_migration.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "core/tools/std_socket.c"]')))
+    # The pinned Autobahn fuzzingclient (Docker), sections 1-7 and 9, against the LLVM echo:
+    # every case OK or INFORMATIONAL on behavior and close.
+    out.append("\n" + call("hirsel_script_test", name="core-wire-autobahn", script="tools/tests/wire_autobahn.py",
+                            host=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-wire-autobahn/hirsel"],
+                            # The script enters a Docker anchor's loopback-only namespace itself.
+                            extra_env={"HIRSEL_TEST_OWNS_NETNS": "1"},
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/wire_autobahn.py", "tools/tests/wire_build.py", "tools/tests/wire_wsock.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
     # The Edge Front's HTTP/2 path under h2spec --strict (pinned in the script):
     # 147 executed, 145 pass + 2 exact upstream h2spec 2.6.0 hardcoded-4096 bugs.
     out.append("\n" + call("hirsel_script_test", name="core-h2spec", script="tools/tests/h2spec_gate.py",

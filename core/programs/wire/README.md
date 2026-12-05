@@ -37,11 +37,14 @@ The runner's wsock.defaults remains 256 KiB. The endpoint has a one-item notice
 channel and joins its reader and close timer before accepting the next session.
 It releases pending admission at protocol upgrade because it has no runner Hello.
 
-Autobahn runs the pinned independent suite in Docker, sections 1-7 and 9, with
-its own expected verdicts. It records both behavior and close verdicts and
-splits the UTF-8 section into bounded invocations. `--resume` retains completed
-sections when report cleanup or the runner is interrupted. Use a new report
-directory after changing protocol behavior. Compression sections are excluded.
+`//:core-wire-autobahn` builds the LLVM echo and runs the pinned independent
+Autobahn fuzzingclient in Docker, sections 1-7 and 9 (Linux CI: every scheduled
+and dispatched run, and pull requests touching std WebSocket or this package).
+The client offers the `hirsel.11` subprotocol the wsock server requires. Every
+case's behavior and close verdicts must be OK or INFORMATIONAL, and every case
+pattern must produce verdicts. The UTF-8 section is split into bounded
+invocations; `--reports <dir> --resume` keeps completed groups. Compression
+sections are excluded.
 That check and the TLS ingress check use private Docker network namespaces.
 They use `sudo -n nsenter` to run the local peers in those namespaces.
 

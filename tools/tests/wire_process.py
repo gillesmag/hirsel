@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from loopback_peer import accept_from as accept_from, owned_by as owned_by
 
 
-def in_docker_loopback(image):
-    """Run this script and its fixture containers in a private loopback namespace."""
+def in_docker_loopback(image, argv=None):
+    """Run this script (with `argv`, default its own) and its fixture containers in a
+    private loopback namespace. The child gets a reset environment."""
     anchor = subprocess.check_output([
         'docker', 'run', '-d', '--rm', '--network', 'none', '--entrypoint', 'sleep', image, 'infinity',
     ], text=True).strip()
@@ -22,7 +23,7 @@ def in_docker_loopback(image):
             'sudo', '-n', 'nsenter', f'--net=/proc/{pid}/ns/net', '--',
             'setpriv', '--reuid', str(os.getuid()), '--regid', str(os.getgid()), '--init-groups', '--reset-env',
             'env', f'HIRSEL_WIRE_DOCKER_NETWORK=container:{anchor}',
-            sys.executable, *sys.argv,
+            sys.executable, *(sys.argv if argv is None else argv),
         ]).returncode
     finally:
         subprocess.run(['docker', 'stop', anchor], check=True, stdout=subprocess.DEVNULL)
