@@ -336,7 +336,7 @@ jobs:
       - name: Run the Runner Front laws on the evaluator and Cranelift
         id: runner-front-run
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.runner-front.outputs.run == 'true' && !inputs.release_cut) }}
-        # The evaluator's known-red groups (core-runner-front-*-{guard,threads}-evaluator) and its
+        # The evaluator's known-red groups (core-runner-front-*-threads-evaluator) and its
         # 370 s edge-idle leaf run per leaf in tier N.
         run: |
           .buck2/bin/buck2 test -j4 //:core-runner-front-h2-cranelift //:core-runner-front-h3-cranelift \

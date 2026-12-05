@@ -748,11 +748,22 @@ impl Machine<'_> {
                     if let Some((tag, code)) = writer.failed {
                         return vec![0, tag, code, 0];
                     }
-                    if writer.blocked {
+                    if writer.blocked && writer.pending.is_none() {
                         return err_signal(ERR_WOULD_BLOCK);
                     }
                     (writer.port, writer.server_id, writer.carrier)
                 };
+                // A blocked send its server has not settled is withdrawn and replaced
+                // (native `send_served`).
+                let withdrawn = {
+                    let set = self.host.world.shared.live.get_mut(&set_id).unwrap();
+                    let writer = set.writers.get_mut(&name).unwrap();
+                    writer.blocked = false;
+                    writer.pending.take()
+                };
+                if let Some(call_id) = withdrawn {
+                    self.withdraw_detached(port, call_id);
+                }
                 let prefix = self.carrier_bytes(a[2]);
                 let tail = self.carrier_bytes(a[3]);
                 if prefix.is_empty() && tail.is_empty() {

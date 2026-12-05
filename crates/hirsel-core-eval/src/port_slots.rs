@@ -326,6 +326,9 @@ impl Machine<'_> {
                 None => None,
             };
             self.park(Some(Wait::Network(host)));
+            if host.is_some() {
+                self.host.sched.timers.retain(|&(_, j)| j != t.k);
+            }
             if let Some(Due::Cell(clock, _)) = deadline {
                 self.remove_cell_timer(clock, t.k);
             }

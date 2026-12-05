@@ -232,13 +232,6 @@ ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
 first_red = "e2951805"
 
-[reds."//:core-runner-front-row-guard-evaluator"]
-# The evaluator keeps an answered port call's host timer (quiescence jumps the clock past the
-# law's watchdog) and refuses an empty send on a blocked served writer (native withdraws it).
-ticket = "m1b2/30355/BRIEF.md#cause"
-owner = "Compiler"
-first_red = "8adafbf958f0"
-
 [reds."//:core-std-tests"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"

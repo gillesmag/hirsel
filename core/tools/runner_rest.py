@@ -201,15 +201,12 @@ FRONT_ENGINES = ('evaluator', 'cranelift')
 # MODEL_GRANTS, docs/spec/cli.md "Test engines"). A law that takes another never runs on the
 # evaluator: it is in no evaluator leaf, and a file with no other law has none.
 EVALUATOR_GRANTS = frozenset({'Clock', 'Random', 'Tasks'})
-# guard: the evaluator keeps an answered port call's host timer and refuses an empty send on a
-# blocked served writer (known red, m1b2/30355).
 # threads: the evaluator runs each task on a thread with a 16 MiB stack, counted against the 4 GiB
 # memory limit (hirsel-guard's RLIMIT_DATA), so these laws' few hundred live tasks stop it with
 # HostMemory.
 # idle: one law that takes about 225 s on Cranelift and 370 s on the evaluator, alone so its file's
 # leaf stays under 5 min.
 FRONT_GROUPS = {
-    ('row', 'guard', 'evaluator'): ('front_guard_checks_blocked_writes_and_unanswered_probes',),
     ('h3', 'threads', 'evaluator'): ('front_h3_edge_cold_stream_wave',),
     ('edge', 'threads', 'evaluator'): ('edge_slim_idle_connections_and_cap',),
     ('edge', 'idle', 'evaluator'): ('edge_h2_serves_10000_idle_connections',),
