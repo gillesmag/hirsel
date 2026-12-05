@@ -436,6 +436,15 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
 
 S1_EVAL_SHARDS = 8
 S1_NATIVE_SHARDS = 16
+# The optimized durability paths the primary graph keeps (`--smoke`); the full optimized package runs
+# nightly (S&R, SENTINEL-LEVERS-5372). Each is a path where an optimizer bug loses acknowledged data.
+RELEASE_SMOKE = (
+    'store@1/store/projector_survives_power_cut_in_merge_and_retire',  # O5 cut mid merge and retire
+    'store@1/store/test_la5_backup_fresh_child',  # restore END-first and two-fault law (5f5e907e)
+    'store@1/store/disk_test_manifest_dual_slot_rot_recovery',  # MANIFEST.a/.b slot select (80d7d145)
+    'store@1/store/test_restore_parallel_corrupted_last',  # a damaged pack is refused on its checksum
+    'store@1/store/test_crash_arm_second_branch_after_rename',  # branch recovery across a cut's rename
+)
 
 
 def parse_eval_shard(spec):
@@ -472,12 +481,13 @@ def main():
     native_mode = p.add_mutually_exclusive_group()
     native_mode.add_argument('--native-shard', type=parse_eval_shard)
     native_mode.add_argument('--schedules-only', action='store_true')
+    native_mode.add_argument('--smoke', action='store_true', help='run only RELEASE_SMOKE, without schedules')
     p.add_argument('--report', type=Path)
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = p.parse_args()
     engines = () if args.checker_only else (args.backend or ['evaluator', 'cranelift', 'llvm', 'llvm-release'])
-    if (args.native_shard or args.schedules_only) and (len(engines) != 1 or 'evaluator' in engines):
-        p.error('select one native backend for --native-shard or --schedules-only')
+    if (args.native_shard or args.schedules_only or args.smoke) and (len(engines) != 1 or 'evaluator' in engines):
+        p.error('select one native backend for --native-shard, --schedules-only or --smoke')
     if not os.environ.get('HIRSEL_CONFIG_EXPORTER'):
         p.error('Store S1 requires HIRSEL_CONFIG_EXPORTER from the test inputs')
     rows = []
@@ -524,8 +534,10 @@ def main():
                         selected = native_shard_definitions(json.loads(listed.stdout), *args.native_shard)
                         if not selected:
                             raise ValueError(f'empty Store native shard {args.native_shard}')
-                        for definition in selected:
-                            test_command.extend(['--exact', definition])
+                    elif args.smoke:
+                        selected = list(RELEASE_SMOKE)
+                    for definition in selected or ():
+                        test_command.extend(['--exact', definition])
                     result = run_case('store package', engine, test_command, capture_output=True, text=True)
                     try:
                         report = json.loads(result.stdout)
@@ -537,7 +549,7 @@ def main():
                         good = good and {test.get('definition') for test in tests} == set(selected)
                     rows.append(dict(engine=engine, passed=good, result=report))
                     print(f'{engine}: {sum(bool(t.get("passed")) for t in tests)}/{len(tests)} passed', flush=True)
-                if args.native_shard:
+                if args.native_shard or args.smoke:
                     continue
                 # Only the concurrent law runs under seeded scheduling. Repeating
                 # the serial laws would have no alternative event streams.

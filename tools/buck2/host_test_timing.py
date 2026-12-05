@@ -89,6 +89,8 @@ def host_timing(name, script, args, expected=None, partition=None):
                     estimates.append((measurement, S1_REPORT))
             elif '--schedules-only' in args and not shards:
                 split = 'follow_schedules in the scripted runtime'
+            elif '--smoke' in args and not shards:
+                split = 'the named store_tests.RELEASE_SMOKE laws'
         if not split:
             estimates.extend(STORE_BACKEND_FLOOR[engine] for engine in engines if engine in STORE_BACKEND_FLOOR)
     if script == RUNNER:

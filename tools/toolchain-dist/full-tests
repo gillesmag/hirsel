@@ -11,6 +11,9 @@ receipt for the whole universe. No single command then outlives the Buck daemon'
 timeout, which only a starting command resets. It then runs the workspace law board even when a
 leaf is red, so a prerelease can judge every red (`--law-labels` keeps the board's red labels).
 
+`--primary` (the main sentinel) selects the universe without the leaves labelled `nightly`; tier N
+and release prepare run the whole universe, so those leaves still run every night and every cut.
+
 Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
 qualification refuses a cached pass. Builds read and write the configured remote action cache,
 so the inputs of a run stay warm while its test verdicts are always fresh.
@@ -35,6 +38,9 @@ TOOLCHAIN = "root//:hirsel-toolchain"
 TESTS = (
     'kind("^_rust_test$", //:) except filter("-inventory$", //:) except //:test-report-fixture'
 )
+# Leaves only the whole universe runs; --primary leaves them out.
+NIGHTLY = "nightly"
+PRIMARY = f"{TESTS} except attrfilter(labels, {NIGHTLY}, //:)"
 SHARD_SPEC = re.compile(r"^([1-9][0-9]*)/([1-9][0-9]*)$")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")
 
@@ -101,8 +107,8 @@ def first_errors(text):
     return list(dict.fromkeys(found))[:20]
 
 
-def query_targets(buck=BUCK, root=ROOT):
-    raw = subprocess.check_output([buck, "uquery", TESTS], cwd=root, text=True).splitlines()
+def query_targets(buck=BUCK, root=ROOT, primary=False):
+    raw = subprocess.check_output([buck, "uquery", PRIMARY if primary else TESTS], cwd=root, text=True).splitlines()
     if any(not qualification.TARGET.fullmatch(target) for target in raw) or len(raw) != len(set(raw)):
         raise ValueError("Buck test discovery returned invalid or duplicate labels")
     return select_shard(raw, None)
@@ -132,6 +138,8 @@ def parse_args(argv=None):
                            help="run 1-based shard I of N (1 <= I <= N) of the sorted Buck test target set")
     selection.add_argument("--target", action="append", metavar="LABEL",
                            help="qualify an exact stock leaf as a partial selection, repeat for more leaves")
+    parser.add_argument("--primary", action="store_true",
+                        help=f"leave out the leaves labelled {NIGHTLY} (they run in the whole universe)")
     parser.add_argument("-j", "--jobs", type=positive_int, default=None,
                         help="override Buck2 -j concurrency")
     parser.add_argument("--keep-going", action="store_true",
@@ -206,7 +214,7 @@ def run_chunk(command, sha, targets):
 
 def main(argv=None):
     args = parse_args(argv)
-    all_targets = query_targets(BUCK, ROOT)
+    all_targets = query_targets(BUCK, ROOT, args.primary)
     if not all_targets:
         raise SystemExit("full-tests: Buck selected no test targets")
     if args.target is None:

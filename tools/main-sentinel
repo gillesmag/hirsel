@@ -10,8 +10,9 @@ The primary result describes //:hirsel-toolchain. The aggregate checks first-par
 Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
 
 The tests worker accepts one candidate, the newest origin/main when it starts, counts the
-first-parent revisions it skipped since the previous candidate, and runs the whole Buck test
-universe of tools/toolchain-dist/full-tests at that one SHA, as TEST_CHUNKS sequential
+first-parent revisions it skipped since the previous candidate, and runs the primary Buck test
+universe of tools/toolchain-dist/full-tests (`--primary`: every leaf but those labelled `nightly`,
+which tier N runs) at that one SHA, as TEST_CHUNKS sequential
 `--shard I/N` commands in one checkout (each Buck command stays far under the daemon's 3-hour
 idle timeout). Test bodies always run (no universe leaf opts into the test-result cache) while
 their builds use the remote action cache. The raw verdict is green when the chunk receipts
@@ -329,7 +330,7 @@ class Checkout:
         report_path = self.scratch / f"verdicts-{index}.json"
         report_path.unlink(missing_ok=True)
         command = [sys.executable, "-B", str(self.root / "tools/toolchain-dist/full-tests"),
-                   "--shard", f"{index}/{total}", "--keep-going", "--jobs", str(TEST_JOBS),
+                   "--primary", "--shard", f"{index}/{total}", "--keep-going", "--jobs", str(TEST_JOBS),
                    "--verdict-report", str(report_path)]
         done = subprocess.run(command, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True)

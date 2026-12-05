@@ -337,12 +337,16 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
     native_parts = [(f"-{part}", ["--native-shard", f"{part}/16"]) for part in range(1, 17)]
     native_parts.append(("-schedules", ["--schedules-only"]))
     for backend in ("cranelift", "llvm", "llvm-release"):
-        for suffix, selection in native_parts:
+        # The full optimized package runs nightly only (label `nightly`, outside the sentinel's
+        # `full-tests --primary`); the primary graph keeps its schedules and the --smoke selection.
+        release = backend == "llvm-release"
+        for suffix, selection in native_parts + ([("-smoke", ["--smoke"])] if release else []):
             target = f"core-store-s1-{backend}{suffix}"
             # Keep native package launches on the host. The LLVM schedule gates use the scripted runtime.
             host = backend == "cranelift" or suffix != "-schedules"
+            nightly = release and "--native-shard" in selection
             emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
-                 host=host,
+                 host=host, labels=["nightly"] if nightly else [],
                  args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--no-checker", *selection],
                  bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                  files_env=store_s1_exporter | {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",

@@ -15,7 +15,8 @@ PAST_CAP leaves) and leaves the rest to tier N, which runs every universe leaf n
 `ci/watchdog` is red when the newest `ci/nightly` on main is older than NIGHTLY_HOURS (or there is
 none), or when a first-parent main commit older than CADENCE_HOURS has no tested descendant-or-self,
 that is, it is newer than the newest commit carrying a completed `ci/main` or a successful
-`ci/sentinel` (the host sentinel's complete run of the whole universe at that one SHA, under this
+`ci/sentinel` (the host sentinel's complete run of the primary universe, every leaf but those
+labelled `nightly`, at that one SHA, under this
 file's known-reds rule with that SHA's baseline). A commit's age
 is its committer date, which `land-main.sh`'s rebase sets at landing.
 It is posted by every tier-M main run and by watchdog.yml from GitHub's schedule, the one clock off

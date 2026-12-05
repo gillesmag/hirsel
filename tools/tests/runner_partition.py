@@ -316,7 +316,15 @@ class RunnerPartitionTest(unittest.TestCase):
             name = f"{prefix}-schedules"
             expected_names.append(name)
             self.assertEqual(by_name[name]["args"][2:], ["--backend", backend, "--no-checker", "--schedules-only"])
+        name = "core-store-s1-llvm-release-smoke"
+        expected_names.append(name)
+        self.assertEqual(by_name[name]["args"][2:], ["--backend", "llvm-release", "--no-checker", "--smoke"])
         self.assertCountEqual([target["name"] for target in targets], expected_names)
+        # Only the full optimized slices leave the sentinel's primary universe; the debug and
+        # Cranelift slices, the schedules and the smoke stay in it.
+        nightly = {target["name"] for target in targets if "nightly" in target.get("labels", [])}
+        self.assertEqual(nightly, {f"core-store-s1-llvm-release-{shard}"
+                                   for shard in range(1, store_tests.S1_NATIVE_SHARDS + 1)})
 
     def test_core_evaluator_shards_run_every_discovered_law_once(self):
         # Every law the single core-evaluator leaf ran (the discovered laws without the cgroup
