@@ -546,7 +546,11 @@ impl Secrets {
 }
 
 /// Release one holder of a Secret (TLS-5). Not a provider operation: no
-/// replay point, no step, no frame.
+/// replay point, no step, no frame. The drop is a take point (recording.md,
+/// "Charges released by a run-wide count"): the paying unit's own last
+/// release writes a `refund` take there for the designation's charge, then
+/// one for the sealed bytes', and a replay takes them there, never from the
+/// holder count.
 /// # Safety
 /// Context is running and the handle is a live Secret holder of this run.
 #[unsafe(no_mangle)]
@@ -556,17 +560,83 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
     }
     // SAFETY: the run's grants outlive its units.
     let run = unsafe { (*host_file::files(context)).registry.run_grants() };
+    #[cfg(feature = "record")]
+    let group = hirsel_rt_kernel::tasks::running::current_group();
+    #[cfg(feature = "record")]
+    hirsel_rt_kernel::recording::group::Group::reach(group);
+    // SAFETY: the running task pins its context and its limit.
+    #[cfg(feature = "record")]
+    let local = unsafe { (*context).current.payer() };
+    #[cfg(feature = "record")]
+    if let Some(group) = group.filter(|group| group.replaying()) {
+        let cells = match run.secrets().lock().unwrap().try_entry(handle) {
+            Ok(entry) => [entry.charge.clone(), entry.secret.seal.clone()],
+            Err(stop) => hirsel_rt_kernel::run_stop::raise(stop),
+        };
+        replay_release(group, local, &cells);
+    }
     let result = run.secrets().lock().unwrap().try_release(handle);
     match result {
         Ok(Some(entry)) => {
             if let Some(cache) = crate::os_tls::Cache::existing(run) {
                 cache.on_secret_released(entry.designation, entry.identity_id, entry.unwrap_cached);
             }
+            #[cfg(feature = "record")]
+            if let Some(group) = group.filter(|group| !group.replaying()) {
+                record_release(group, local, entry);
+                return;
+            }
             drop(entry);
         }
         Ok(None) => {}
         Err(stop) => hirsel_rt_kernel::run_stop::raise(stop),
     }
+}
+
+/// The last holder's release while recording: the designation's charge,
+/// then the sealed bytes' once no other designation holds them, each with
+/// its `refund` take when this unit pays it.
+#[cfg(feature = "record")]
+fn record_release(group: hirsel_rt_kernel::recording::group::Group, local: Payer, entry: Entry) {
+    let Entry {
+        secret: Secret { seal, .. },
+        charge,
+        ..
+    } = entry;
+    let last_seal = seal.and_then(Arc::into_inner);
+    for cell in [charge.as_deref(), last_seal.as_ref()].into_iter().flatten() {
+        if let Some(credit) = cell.release_paid(local) {
+            group.take_refund(credit);
+        }
+    }
+}
+
+/// A replayed drop: each `refund` take at this take point releases the
+/// charge it names from the holder's designation or sealed bytes. A holder
+/// that arrived from another unit holds neither: its charges stay with the
+/// unit that paid them, and an owner that kept them as a helper's survivors
+/// released them at its end take, since replay keeps no `Secret` survivor
+/// by name.
+#[cfg(feature = "record")]
+fn replay_release(
+    group: hirsel_rt_kernel::recording::group::Group,
+    local: Payer,
+    cells: &[Option<Arc<ChargeCell>>; 2],
+) {
+    let held = cells.iter().flatten().any(|cell| cell.holds());
+    group.replay_credits(&mut |credit| {
+        if cells
+            .iter()
+            .flatten()
+            .any(|cell| cell.release_taken(local, &credit))
+        {
+            Ok(())
+        } else if held {
+            Err("a refund at a Secret drop for a charge the holder does not hold")
+        } else {
+            Ok(())
+        }
+    });
 }
 
 /// `secret.share`: one more holder of the same designation.

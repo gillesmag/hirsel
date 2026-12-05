@@ -90,6 +90,7 @@ unsafe fn import(
     };
     let mut schedule = None;
     let mut ran_live = false;
+    let mut consumed = false;
     let deliver = |issued: Result<_, ImportRefusal<IssueError>>| {
         ran_live = true;
         let (authority, (shape, charge, entry), spending): (
@@ -102,8 +103,9 @@ unsafe fn import(
             Err(ImportRefusal::Spent) => return before_issue(IssueError::Spent),
             Err(ImportRefusal::BeforeIssue(error)) => return before_issue(error),
         };
-        // SAFETY: the spent mark committed and this consumes the caller's holder.
-        unsafe { secret::hirsel_core_secret_drop(context, key) };
+        // The spent mark committed: the caller's holder is consumed once the
+        // query returns, where a replay drops it too, as the drop is a take point.
+        consumed = true;
         spending.bytes(|bytes| {
             let Some(bytes) = bytes else {
                 unreachable!("a replay must supply the import delivery")
@@ -133,6 +135,10 @@ unsafe fn import(
     };
     // SAFETY: the caller pins the context and designation through this synchronous query.
     let answer = unsafe { query.issue(context, site, prepare, deliver) };
+    if consumed {
+        // SAFETY: the committed import consumed this holder.
+        unsafe { secret::hirsel_core_secret_drop(context, key) };
+    }
     if answer.status != 0 || answer.error != IoError::OK {
         if !ran_live && answer.status == 0 && answer.error.code == 0 {
             // SAFETY: the recorded refusal consumed this holder.

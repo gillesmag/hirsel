@@ -426,7 +426,8 @@ Each stream validates its next logical frame in the following order.
    stream's own stop when it has none. The check uses no wall time. If the run has ended with actions or independent closes unused,
    give `Diverged(Missing)`. An operation past the recorded end, or an independent drop
    without a match on a complete tape, gives `Diverged(Extra)`. At matching ends check
-   the ending's coordinates and waiter state before comparing outcome and helper residual.
+   the ending's coordinates and waiter state before comparing outcome, helper residual and
+   helper charge.
 3. **Payload at the matching position.** Compare the frame kind, query and enclosing
    operation (including grant kind or stamped entry descriptor), then object, then canonical
    arguments. The first mismatch gives `Diverged(Op)`, `Diverged(Object)` or
@@ -434,7 +435,7 @@ Each stream validates its next logical frame in the following order.
    at a site expecting another kind, gives `Diverged(Op)`. A valid delivery exceeding the replay buffer gives
    `Diverged(Arg)` at issue. A well-formed `TAKE` whose arrival fails the receiver's state,
    layout or residual-grant check gives `Diverged(Take)`. At matching ends a different
-   outcome or helper residual gives `Diverged(Outcome)`.
+   outcome, helper residual or helper charge gives `Diverged(Outcome)`.
 
 A verdict other than `Sealed` ends the replay at the position where it is found: the
 divergent issue has no effect and is not delivered, and no further program code, cleanup or
@@ -794,7 +795,8 @@ below. Each **helper stream** holds, in the helper's own order:
 - each **take** (below);
 - each **unit operation** the helper issues (below);
 - its `END`: the helper's result, with its content and handle snapshots, or its causes
-  with their sites and payloads, as `join` delivers them.
+  with their sites and payloads, as `join` delivers them, and the bytes its limit holds
+  then, before its owner takes its survivors over.
 
 A run stop other than `Deadlock` writes no `END` to any stream, and each then replays
 `Truncated`, as a root's does today. A `Deadlock` `END` is written to the stream of the
@@ -1652,7 +1654,11 @@ other than 0) uses kind 10, the gap `varint`, the status `u8` 0, the kind `u8`
 (`Returned` 0, `Failed` 1, `Cancelled` 2, `Deadlock` 3), then a carrier holding, for
 `Returned`, the result in canonical form (the owner's helper-end take holds it as a
 value, with the owner's ordinals); for `Failed` and `Cancelled`, the causes; for `Deadlock`,
-the event count `varint`; and after it, in the same carrier, the residual `varint`. In either kind of stream, the block that holds the frame
+the event count `varint`; and after it, in the same carrier, the residual `varint` and the
+charge `varint`: the bytes the helper's limit holds when it ends, before its owner takes
+its survivors over (0 for `Deadlock`). Replay compares the whole `END`, so a unit replay
+that releases a charge the recording did not, or misses one it did, ends
+`Diverged(Outcome)` there. In either kind of stream, the block that holds the frame
 completing the `END`, the `END` itself or its last `DATA` frame, is flagged `END` and holds
 no frame after it.
 

@@ -446,8 +446,9 @@ fn rl9_result_crosses_with_its_handles() {
             })
             .expect("the helper's END");
         // The result, then the residual: 0, as the helper had no bound.
+        // The charge follows; replay checks it against the run.
         let unbounded = [result(&[], g + 1), vec![0]].concat();
-        assert_eq!(ending, unbounded, "{backend:?}: END");
+        assert_eq!(&ending[..unbounded.len()], unbounded, "{backend:?}: END");
         let draws: Vec<_> = root
             .iter()
             .filter_map(|f| match f {

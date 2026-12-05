@@ -91,6 +91,46 @@ impl ChargeCell {
         }
     }
 
+    /// A counted release (recording.md, "Charges released by a run-wide
+    /// count"): refund the charge if `local`'s unit pays it, and give the
+    /// credit its `refund` take names at this drop. A charge another unit pays
+    /// is left to the cell's drop, which posts it there.
+    #[cfg(feature = "record")]
+    pub fn release_paid(&self, local: Payer) -> Option<hirsel_tape_format::Credit> {
+        let mut charge = self.charge.lock().unwrap();
+        if !charge.as_ref().is_some_and(|c| c.0.same_domain(local)) {
+            return None;
+        }
+        let previous = charge.take()?;
+        drop(charge);
+        let credit = previous.credit();
+        drop(previous);
+        Some(credit)
+    }
+
+    /// Replay of a counted release: refund the charge the `refund` take at
+    /// this drop names, if this cell holds it.
+    #[cfg(feature = "record")]
+    pub fn release_taken(&self, local: Payer, credit: &hirsel_tape_format::Credit) -> bool {
+        let mut charge = self.charge.lock().unwrap();
+        if !charge
+            .as_ref()
+            .is_some_and(|c| c.0.same_domain(local) && c.credit() == *credit)
+        {
+            return false;
+        }
+        let previous = charge.take();
+        drop(charge);
+        drop(previous);
+        true
+    }
+
+    /// Whether the cell still holds a charge.
+    #[cfg(feature = "record")]
+    pub fn holds(&self) -> bool {
+        self.charge.lock().unwrap().is_some()
+    }
+
     #[cfg(feature = "record")]
     pub fn refund_replayed(&self, payer: Payer) -> bool {
         let mut charge = self.charge.lock().unwrap();
@@ -121,6 +161,16 @@ impl Charge {
     pub fn partition(&mut self, bytes: u64) -> Self {
         self.1 -= bytes;
         Self(self.0, bytes)
+    }
+
+    /// Its payer's limit ordinal and its bytes, as a `refund` take names them.
+    #[cfg(feature = "record")]
+    fn credit(&self) -> hirsel_tape_format::Credit {
+        hirsel_tape_format::Credit {
+            // SAFETY: the outstanding charge pins its payer slot.
+            limit: unsafe { (*self.0.links()).ordinal },
+            amount: self.1,
+        }
     }
 
     #[cfg(feature = "record")]

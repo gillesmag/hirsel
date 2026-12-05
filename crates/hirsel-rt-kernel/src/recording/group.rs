@@ -123,6 +123,12 @@ impl Group {
         }
     }
 
+    /// A counted release this unit pays, refunded at its own drop: its
+    /// `refund` take, at the take point the drop reached.
+    pub fn take_refund(self, credit: hirsel_tape_format::Credit) {
+        self.owner.receive_credit(self, credit);
+    }
+
     pub fn replay_credits(self, apply: &mut ApplyCredit<'_>) {
         self.owner.replay_credits(self, apply);
     }

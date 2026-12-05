@@ -581,8 +581,9 @@ fn entry_and_end() {
     canonical.extend(8u64.to_le_bytes());
     canonical.extend(8u64.to_le_bytes());
     canonical.push(0);
-    // The END body is the returned value, then the residual (0).
-    let ending = [canonical.as_slice(), &[0]].concat();
+    // The END body is the returned value, then the residual (0) and the
+    // charge (0).
+    let ending = [canonical.as_slice(), &[0, 0]].concat();
     let mut first_end = vec![10, 0, 0, 0];
     first_end.extend(varint(ending.len()));
     first_end.extend(varint(65536));

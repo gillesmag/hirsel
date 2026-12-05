@@ -132,9 +132,11 @@ fn rl7_helpers_record_their_own_streams() {
                 panic!("{backend:?} root.{spawn}: {frames:?}");
             };
             // The result, then the residual: 0, as the helper had no bound.
+            // The charge follows; replay checks it against the run.
+            let r = [r.as_slice(), &[0]].concat();
             assert_eq!(
-                (ending.kind(), ending.body()),
-                (0, [r.as_slice(), &[0]].concat().as_slice()),
+                (ending.kind(), &ending.body()[..r.len()]),
+                (0, r.as_slice()),
                 "{backend:?}"
             );
         }

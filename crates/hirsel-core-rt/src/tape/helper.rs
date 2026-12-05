@@ -98,7 +98,9 @@ impl Helper {
     /// the outcome for the parent's end `TAKE`, or why it has none. The
     /// result's capabilities and `Secret` words resolve through `context`, the
     /// helper's, and its registry. `residual` is its step grant's unused
-    /// part (MEM-30), which the owner's take carries back to the donor.
+    /// part (MEM-30), which the owner's take carries back to the donor, and
+    /// `charge` what its limit holds before the owner takes its survivors
+    /// over, which replay compares.
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
@@ -111,7 +113,7 @@ impl Helper {
         owners: &[[u64; 4]],
         context: *const hirsel_rt_kernel::Context,
         sockets: Option<&CrossingSockets>,
-        residual: u64,
+        (residual, charge): (u64, u64),
     ) -> Result<EndTake, &'static str> {
         let mut handles = Vec::new();
         let mut grants = Vec::new();
@@ -172,7 +174,7 @@ impl Helper {
                     }
                 }
             };
-            Ok((HelperEnding::encode(&outcome, residual), written))
+            Ok((HelperEnding::encode(&outcome, residual, charge), written))
         });
         let take = |ending, written| EndTake {
             ending,
@@ -278,12 +280,12 @@ impl hirsel_rt_kernel::recording::units::Helper for Helper {
         owners: &[[u64; 4]],
         context: *const hirsel_rt_kernel::Context,
         sockets: Option<&CrossingSockets>,
-        residual: u64,
+        accounts: (u64, u64),
     ) -> Result<hirsel_rt_kernel::recording::units::EndTake, &'static str> {
         // SAFETY: by the contract.
         unsafe {
             Helper::end(
-                self, failed, causes, result, bytes, owners, context, sockets, residual,
+                self, failed, causes, result, bytes, owners, context, sockets, accounts,
             )
         }
         .map(|end| hirsel_rt_kernel::recording::units::EndTake(Box::new(end)))
@@ -307,7 +309,7 @@ pub(crate) struct EndTake {
 pub(super) fn deadlock(gap: u64, events: u64) -> Frame {
     Frame::HelperEnd {
         gap,
-        ending: HelperEnding::encode(&HelperOutcome::Deadlock(events), 0),
+        ending: HelperEnding::encode(&HelperOutcome::Deadlock(events), 0, 0),
     }
 }
 

@@ -552,7 +552,7 @@ fn helper_header(parent: u32, spawn: u64) -> Vec<u8> {
 fn helper_end_frame() -> Frame {
     Frame::HelperEnd {
         gap: 0,
-        ending: HelperEnding::decode(END_RETURNED, vec![0, 0, 0]).unwrap(),
+        ending: HelperEnding::decode(END_RETURNED, vec![0, 0, 0, 0]).unwrap(),
     }
 }
 

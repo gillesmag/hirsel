@@ -844,17 +844,24 @@ impl TakeBody {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HelperEnding {
     kind: u8,
-    /// The outcome, then the unused step grant as a varint.
+    /// The outcome, then the unused step grant and the unit's charge, each
+    /// as a varint.
     body: Vec<u8>,
 }
 
 impl HelperEnding {
-    /// The `END` of a helper whose outcome is `outcome` and whose step grant
-    /// has `residual` unused (MEM-30; 0 for an unbounded helper).
-    pub fn encode(outcome: &HelperOutcome<'_, CanonicalValue<'_>>, residual: u64) -> Self {
+    /// The `END` of a helper whose outcome is `outcome`, whose step grant
+    /// has `residual` unused (MEM-30; 0 for an unbounded helper) and whose
+    /// limit holds `charge` bytes before its owner takes its survivors over.
+    pub fn encode(
+        outcome: &HelperOutcome<'_, CanonicalValue<'_>>,
+        residual: u64,
+        charge: u64,
+    ) -> Self {
         let mut body = Vec::new();
         outcome.put(&mut body, |v| v.bytes());
         put_varint(&mut body, residual);
+        put_varint(&mut body, charge);
         Self {
             kind: outcome.kind(),
             body,
@@ -865,6 +872,7 @@ impl HelperEnding {
         decode(&body, |c| {
             let outcome = outcome(c, kind, read_canonical_value)?;
             c.varint()?;
+            c.varint()?;
             Ok(outcome)
         })?;
         Ok(Self { kind, body })
@@ -872,9 +880,19 @@ impl HelperEnding {
 
     /// The helper's unused step grant.
     pub fn residual(&self) -> u64 {
+        self.accounts().0
+    }
+
+    /// The bytes the helper's limit held at its end, before its owner took
+    /// its survivors over.
+    pub fn charge(&self) -> u64 {
+        self.accounts().1
+    }
+
+    fn accounts(&self) -> (u64, u64) {
         decode(&self.body, |c| {
             outcome(c, self.kind, read_canonical_value)?;
-            c.varint()
+            Ok((c.varint()?, c.varint()?))
         })
         .ok()
         .expect("a checked helper END")
@@ -891,6 +909,7 @@ impl HelperEnding {
     pub fn outcome(&self) -> HelperOutcome<'_, CanonicalValue<'_>> {
         decode(&self.body, |c| {
             let outcome = outcome(c, self.kind, read_canonical_value)?;
+            c.varint()?;
             c.varint()?;
             Ok(outcome)
         })

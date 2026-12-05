@@ -245,7 +245,12 @@ pub(super) fn ended(rep: &mut Replayer, expected: &Frame) -> Result<(), Fault> {
         _ => Some(Mismatch::Extra),
     };
     if let Some(kind) = mismatch {
-        let observed = format!("END gap={at} outcome_kind={}", outcome.kind());
+        let observed = format!(
+            "END gap={at} outcome_kind={} residual={} charge={}",
+            outcome.kind(),
+            outcome.residual(),
+            outcome.charge()
+        );
         return Err(rep.compared(kind, &frame, format_args!("{observed}")));
     }
     rep.closes.finish()?;

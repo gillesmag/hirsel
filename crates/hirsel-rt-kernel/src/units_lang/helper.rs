@@ -619,6 +619,10 @@ fn helper_end(
             .chain(kept.homed.drain())
             .collect();
         let payer = context.current.payer();
+        // What the limit holds before the hand-over refunds: replay must hold
+        // the same (recording.md, helper `END`).
+        #[cfg(feature = "record")]
+        let charge = payer.usage().0;
         let charges = crate::unit::files::hand_over(&record.0.abi.files, payer);
         let residual = resources
             .as_ref()
@@ -661,7 +665,7 @@ fn helper_end(
                     ro,
                     &raw const context,
                     sockets.as_ref(),
-                    residual,
+                    (residual, charge),
                 )
             }),
             #[cfg(feature = "record")]

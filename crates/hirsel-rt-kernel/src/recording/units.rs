@@ -111,8 +111,9 @@ pub trait Helper {
     /// causes. Its scheduler has stopped, so no other frame follows. Returns
     /// the outcome for the parent's end `TAKE`, or why it has none. The
     /// result's capabilities and `Secret` words resolve through `context`, the
-    /// helper's, and its registry. `residual` is its step grant's unused
-    /// part (MEM-30), which the owner's take carries back to the donor.
+    /// helper's, and its registry. `accounts` is its step grant's unused
+    /// part (MEM-30), which the owner's take carries back to the donor, and
+    /// what its limit holds before the hand-over, which replay compares.
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
@@ -126,7 +127,7 @@ pub trait Helper {
         owners: &[[u64; 4]],
         context: *const Context,
         sockets: Option<&CrossingSockets>,
-        residual: u64,
+        accounts: (u64, u64),
     ) -> Result<EndTake, &'static str>;
 }
 
