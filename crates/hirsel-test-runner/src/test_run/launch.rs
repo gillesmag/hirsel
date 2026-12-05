@@ -147,7 +147,7 @@ impl LaunchSpec {
         budget: Option<&OutputBudget>,
     ) -> io::Result<Ran> {
         let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
-        let mut command = Command::new(&self.program);
+        let mut command = program_command(Path::new(&self.program))?;
         command.args(&self.args);
         for (name, value) in &self.env {
             match value {
@@ -358,6 +358,20 @@ fn places_harness() -> io::Result<PathBuf> {
                 "the test needs the places harness, which this hirsel installation does not ship",
             )
         })
+}
+
+/// The command that runs `program`. A development slab script runs as its host
+/// with the script as first argument, the command its `/bin/sh` line would exec,
+/// so the test keeps the inherited environment, `PWD` included, as an executable does.
+fn program_command(program: &Path) -> io::Result<Command> {
+    Ok(match hirsel_launch::slab_host(program)? {
+        Some(host) => {
+            let mut command = Command::new(host);
+            command.arg(program);
+            command
+        }
+        None => Command::new(program),
+    })
 }
 
 /// PROG-4: each test run starts in a working directory of its own, empty

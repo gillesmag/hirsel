@@ -104,6 +104,35 @@ pub fn read_services(file: &std::fs::File) -> io::Result<Services> {
         .map(Option::unwrap_or_default)
 }
 
+/// The slab host a development slab script at `path` names, for a launcher that
+/// runs `HOST SCRIPT ARGS...` itself instead of through the script's `/bin/sh`
+/// line, which resets an inherited `PWD` that does not name the working directory.
+/// None when `path` is not a slab script (or cannot be opened, as for a bare name
+/// a command looks up on `PATH`).
+pub fn slab_host(path: &Path) -> io::Result<Option<std::path::PathBuf>> {
+    use hirsel_mod::slab;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::FileExt as _;
+
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    let mut head = [0; slab::SCRIPT_HEADER];
+    let got = file.read_at(&mut head, 0)?;
+    let Some(offset) = slab::script_offset(&head[..got]) else {
+        return Ok(None);
+    };
+    let mut prefix = vec![0; offset];
+    file.read_exact_at(&mut prefix, 0)?;
+    let host = slab::script_host(&prefix).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is a slab script with no host", path.display()),
+        )
+    })?;
+    Ok(Some(std::ffi::OsStr::from_bytes(&host).into()))
+}
+
 fn launch_data<T>(
     executable: &std::fs::File,
     read: impl FnOnce(&[u8]) -> Option<T>,

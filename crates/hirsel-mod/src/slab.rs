@@ -40,6 +40,30 @@ pub fn script_prefix(host: &[u8]) -> Vec<u8> {
     prefix
 }
 
+/// The host path a [`script_prefix`] names, so a launcher can run
+/// `HOST SCRIPT ARGS...` itself. Running the script through `/bin/sh` resets an
+/// inherited `PWD` that does not name the working directory; an executable keeps it.
+pub fn script_host(script: &[u8]) -> Option<Vec<u8>> {
+    let command = script.get(SCRIPT_HEADER..script_offset(script)?)?;
+    let quoted = command
+        .strip_prefix(b"exec '")?
+        .strip_suffix(b"' \"$0\" \"$@\"\n")?;
+    let mut host = Vec::with_capacity(quoted.len());
+    let mut rest = quoted;
+    loop {
+        let next = rest.windows(4).position(|w| w == b"'\\''");
+        let piece = &rest[..next.unwrap_or(rest.len())];
+        if piece.contains(&b'\'') {
+            return None;
+        }
+        host.extend_from_slice(piece);
+        let Some(at) = next else { break };
+        host.push(b'\'');
+        rest = &rest[at + 4..];
+    }
+    Some(host)
+}
+
 /// Read the payload offset without scanning the shell command or its path.
 pub fn script_offset(prefix: &[u8]) -> Option<usize> {
     let field = prefix.strip_prefix(LAUNCHER)?.get(..OFFSET_LEN + 1)?;
