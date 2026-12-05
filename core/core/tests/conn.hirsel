@@ -445,10 +445,7 @@ fn peer_refunds_at_owner_take(tasks: Tasks) -> bool waits {
         }
         result.unwrap(conn.receive(done_in))
         let remade: Result[(Client[u64], Inbox[u64]), Capacity] = conn.new(1, bytes 0)
-        let after = match remade {
-            Ok(_) => true,
-            Error(_) => false,
-        }
+        let after = result.is_ok(remade)
         result.unwrap(task.join(take helper))
         before && after
     }
@@ -527,10 +524,7 @@ fn survivor_outlives_helper(tasks: Tasks) -> bool waits {
         result.unwrap(conn.send(go, ()))
         result.unwrap(conn.receive(done_in))
         let released: Result[(Client[u64], Inbox[u64]), Capacity] = conn.new(1, bytes 4320)
-        let whole = match released {
-            Ok(_) => true,
-            Error(_) => false,
-        }
+        let whole = result.is_ok(released)
         empty && seven && held && whole
     }
     result.unwrap(task.join(take peer))
@@ -555,10 +549,7 @@ fn abandoned_helper_returns_its_charge(tasks: Tasks) -> bool {
         }
         let _ = take helper
         let after: Result[(Client[u64], Inbox[u64]), Capacity] = conn.new(1, bytes 288)
-        let whole = match after {
-            Ok(_) => true,
-            Error(_) => false,
-        }
+        let whole = result.is_ok(after)
         empty && whole
     }
     result.unwrap(checked)
@@ -585,10 +576,7 @@ fn local_tasks_and_helpers_share_one_account(tasks: Tasks) -> bool waits {
         let _ = take c
         let three = result.unwrap(task.join(take local)) == 3
         let after: Result[(Client[u64], Inbox[u64]), Capacity] = conn.new(1, bytes 624)
-        let whole = match after {
-            Ok(_) => true,
-            Error(_) => false,
-        }
+        let whole = result.is_ok(after)
         empty && five && three && whole
     }
     result.unwrap(checked)

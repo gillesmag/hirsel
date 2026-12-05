@@ -6,10 +6,7 @@
 // SEQUENCE 30 03 02 01 <n> whose last byte names the certificate (1 alpha,
 // 2 beta), so the packed field is that entry's u32 length 5 and its 5 bytes.
 fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
-    match provide.reply(mut s, take c, provide.net_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.net_reply(r)))
 }
 
 // Take the next call and expect Released(id, part), which Done acknowledges.

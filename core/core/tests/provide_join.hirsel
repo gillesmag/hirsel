@@ -2,10 +2,7 @@
 // gives Unjoined with both halves unchanged, and the returned write half
 // still sends to its own peer.
 fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
-    match provide.reply(mut s, take c, provide.net_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.net_reply(r)))
 }
 
 // Take the next call, expect a Connect to 127.0.0.1:443, and issue

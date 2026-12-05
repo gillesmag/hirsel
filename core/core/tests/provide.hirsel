@@ -198,10 +198,7 @@ fn refusal[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
 // server replies: the first is answered Done, the second WriteFailed with one
 // byte written and Other(5), which the writer sees exactly.
 fn echo_writer(take o: Stdout) -> bool waits {
-    let first = match stdout.write(o, "hello") {
-        Ok(_) => true,
-        _ => false
-    }
+    let first = result.is_ok(stdout.write(o, "hello"))
     let second = match stdout.write(o, "abc") {
         Error(e) => e.written == 1
             && match e.error {
@@ -385,10 +382,7 @@ fn dir_client(take d: Dir) -> bool waits {
 }
 
 fn answer(mut s: Served[DirOp], take c: Call[DirOp], r: DirReply) -> bool {
-    match provide.reply(mut s, take c, provide.dir_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.dir_reply(r)))
 }
 
 // The server sees Open(0, 1, CreateNew) with path "a" and issues File(5);
@@ -778,16 +772,8 @@ fn provided_terminal_size() -> bool waits {
         Some(TermSize(cols: c, rows: r)) => c == 100 && r == 30,
         None => false,
     }
-    let unsized = stderr.is_terminal(e)
-        && match stderr.size(e) {
-            None => true,
-            Some(_) => false,
-        }
-    let plain = !stdout.is_terminal(p)
-        && match stdout.size(p) {
-            None => true,
-            Some(_) => false,
-        }
+    let unsized = stderr.is_terminal(e) && option.is_none(stderr.size(e))
+    let plain = !stdout.is_terminal(p) && option.is_none(stdout.size(p))
     let quiet = idle(mut served_out) && idle(mut served_err) && idle(mut served_plain)
     seal(take served_out)
     seal(take served_err)
@@ -806,10 +792,7 @@ fn idle(mut s: Served[StreamOp]) -> bool waits {
 }
 
 fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
-    match provide.reply(mut s, take c, provide.net_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.net_reply(r)))
 }
 
 fn loopback(a: Addr, port: u16) -> bool {
@@ -1344,14 +1327,9 @@ fn sealed_secret_from_unit(tasks: Tasks) -> bool waits {
             Error(c) => c.requested == 4392 && c.available == 4312,
             Ok(_) => false
         }
-        let local_denies = match secret.narrow(local, string.from("tls_send(beta.test)")) {
-            Ok(_) => false,
-            Error(_) => true
-        }
-        let received_permits = match secret.narrow(received, string.from("tls_send(beta.test)")) {
-            Ok(_) => true,
-            Error(_) => false
-        }
+        let local_denies = result.is_err(secret.narrow(local, string.from("tls_send(beta.test)")))
+        let received_permits = result
+            .is_ok(secret.narrow(received, string.from("tls_send(beta.test)")))
         held && local_denies && received_permits
     }
     result.unwrap(checked)
@@ -2359,10 +2337,7 @@ fn ready_client(take n: Net) -> bool waits {
         wh,
     ) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 80), Never)))
     let mut r = take rh
-    let ready = match host.recv_ready(mut r, Never) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let ready = result.is_ok(host.recv_ready(mut r, Never))
     let mut b: Bytes = list.with_capacity(4)
     let got = match host.recv_bounded(mut r, mut b, 4, Never) {
         Ok(k) => k == 2 && b == string.as_bytes("hi"),
