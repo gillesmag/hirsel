@@ -152,11 +152,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "225e14729784"
 
-[reds."//:core-embed-place-laws"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: diff-embed and m11-real-capacity abort (-6), m2-and-m2-target exits 1, m4-dirs-write exits 4 at HEAD"
-owner = "Compiler"
-first_red = "681e0fd97262"
-
 [reds."//:core-library-modes"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"

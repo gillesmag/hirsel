@@ -9,6 +9,7 @@
 """
 import argparse
 import base64
+import http.client
 import json
 import os
 from pathlib import Path
@@ -564,6 +565,15 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                 self.assertEqual(kv_embed["diff_get999"], ws_get999)
             finally:
                 sock.close()
+            # The Front's manifest, Room slots included, is `hirsel sdk json` of the same release.
+            front = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+            try:
+                front.request("GET", "/hirsel/manifest.json")
+                served = front.getresponse()
+                self.assertEqual(served.status, 200)
+                self.assertEqual(json.loads(served.read()), self.manifest)
+            finally:
+                front.close()
         finally:
             proc.terminate()
             try:
