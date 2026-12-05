@@ -542,7 +542,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         } else {
                             "a type parameter is determined twice differently"
                         };
-                        self.refuse_twice(e, inferred, before, message);
+                        self.refuse_argument(e, pt, inferred, before, message);
                     } else if let Some(t) = self.known_rooted(pt, found, roots) {
                         let view = g.params[i].mode == Mode::View
                             && !matches!(self.t.kind(t), TyKind::View(_));
@@ -995,12 +995,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             None => {
                 if !self.unify_rooted(pt, at, found, roots) {
                     let before = self.partial_rooted(pt, found, roots);
-                    self.refuse_twice(
-                        e,
-                        at,
-                        before,
-                        "a type parameter is determined twice differently",
-                    );
+                    self.refuse_argument(e, pt, at, before, sequence_forms::DETERMINED_TWICE);
                 }
             }
         }

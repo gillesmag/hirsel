@@ -754,12 +754,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                     if !self.unify(f.ty, at, &mut found) {
                         let before = self.partial_rooted(f.ty, &found, &[]);
-                        self.refuse_twice(
-                            e,
-                            at,
-                            before,
-                            "a type parameter is determined twice differently",
-                        );
+                        self.refuse_argument(e, f.ty, at, before, sequence_forms::DETERMINED_TWICE);
                     } else if let Some(t) = self.known(f.ty, &found) {
                         self.coerce(at, Want::new(t), e);
                     }

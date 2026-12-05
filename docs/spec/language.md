@@ -430,7 +430,11 @@ unsuffixed literal fields against the resulting types.
 
 So `let n: u16 = result.unwrap(int.parse(s))` fixes `unwrap`'s `T`, then
 `parse`'s `T`, then `unwrap`'s `E` as `ParseError`. A parameter determined twice
-differently is refused at the argument or result that determined it second.
+differently is refused at the argument or result that determined it second. An argument
+whose type differs from its parameter's written type at a part that is no type parameter
+determines nothing twice: it is refused as an argument of the wrong type, naming the
+expected and the found type, and the one variant of the expected type whose single payload
+has the found type's declaration is named as available to wrap it.
 [LANG-12](#lang-12-generics) names a type parameter that stays open after inference.
 When every argument needs more context and none can fix a parameter, the refusal
 names the open parameters of the enclosing call. Nothing is inferred across statements,

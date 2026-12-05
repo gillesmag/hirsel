@@ -7,3 +7,21 @@ fn refused(take r: Result[bool, u8]) -> u64 { keep(1u64, take r) }
 // expect: refuse LANG-11 at 5:58
 // expect: message LANG-11 at 5:58 | a type parameter is determined twice differently: this is `core@1/core/Result[bool, u8]`, determined before as `core@1/core/Result[u64, _]`
 // expect: compared LANG-11 at 5:58 | core@1/core/Result[bool, u8] | core@1/core/Result[u64, _]
+
+// Bug (Figments 13031): an argument whose type differs from what its parameter writes,
+// not at a type parameter, was reported as a type parameter determined twice. It is an
+// argument of the wrong type, and the one variant of the expected type that wraps the
+// found type is named.
+type Router[S] {
+    state: S
+}
+
+type RouteSource[S] = FixedRoutes(Router[S]) | NoRoutes
+
+fn serve[S](take routes: RouteSource[S], take state: S) -> u64 { 0 }
+
+fn unwrapped() -> u64 { serve(Router(state: 1u64), 2u64) }
+
+// expect: refuse LANG-11 at 23:31
+// expect: message LANG-11 at 23:31 | expected `app@1/main/RouteSource[_]`, found `app@1/main/Router[u64]`; available: `FixedRoutes(..)` makes one from it
+// expect: compared LANG-11 at 23:31 | app@1/main/Router[u64] | app@1/main/RouteSource[_]

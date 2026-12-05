@@ -2,6 +2,7 @@
 use super::*;
 
 const INLINE_SPELLING: &str = "an `Inline` is written `[a, b]` or `[x; n]`";
+pub(super) const DETERMINED_TWICE: &str = "a type parameter is determined twice differently";
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
     /// `message`, followed by the expected form's spelling when `found` is one of
@@ -19,6 +20,78 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// LANG-11 for an argument that determines a type parameter differently from an
     /// earlier argument: the argument's type against the parameter type as the earlier
     /// arguments determined it.
+    /// LANG-11 for an argument that does not unify with its parameter type `pt`. Where
+    /// the argument differs from what the parameter itself writes, apart from its type
+    /// parameters, no parameter was determined twice: the argument has the wrong type,
+    /// and the refusal names both types and a variant of the expected type that wraps
+    /// the found one.
+    pub(super) fn refuse_argument(
+        &mut self,
+        e: NodeId,
+        pt: TyId,
+        found: TyId,
+        before: TyId,
+        message: &str,
+    ) {
+        if !self.written_mismatch(pt, found) {
+            return self.refuse_twice(e, found, before, message);
+        }
+        let (a, b) = (self.shown(before), self.shown(found));
+        let mut message = format!("expected `{a}`, found `{b}`");
+        if let Some(variant) = self.wrapping_variant(before, found) {
+            message.push_str(&format!("; available: `{variant}(..)` makes one from it"));
+        }
+        self.refuse_compared("LANG-11", e, b, a, message);
+    }
+
+    /// Whether `at` differs from parameter type `pt` at a part `pt` writes, rather than
+    /// at a type parameter.
+    fn written_mismatch(&self, pt: TyId, at: TyId) -> bool {
+        match (self.t.kind(pt), self.t.kind(at)) {
+            (TyKind::Param(_) | TyKind::Region(_) | TyKind::Hole | TyKind::Error, _)
+            | (_, TyKind::Error | TyKind::Hole | TyKind::Never) => false,
+            (TyKind::Adt(d, a), TyKind::Adt(e, b)) if d == e && a.len() == b.len() => {
+                a.iter().zip(b).any(|(&x, &y)| self.written_mismatch(x, y))
+            }
+            (TyKind::Tuple(a), TyKind::Tuple(b)) if a.len() == b.len() => {
+                a.iter().zip(b).any(|(&x, &y)| self.written_mismatch(x, y))
+            }
+            (TyKind::View(a), TyKind::View(b)) => self.written_mismatch(*a, *b),
+            (TyKind::Array(a, n), TyKind::Array(b, m)) if n == m => self.written_mismatch(*a, *b),
+            (
+                TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Scalar(_),
+                TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Scalar(_),
+            ) => true,
+            _ => false,
+        }
+    }
+
+    /// The one variant of `expected`'s type whose single payload has `found`'s type
+    /// head, when the reader may construct it.
+    fn wrapping_variant(&self, expected: TyId, found: TyId) -> Option<&str> {
+        let TyKind::Adt(d, _) = self.t.kind(self.bare(expected)) else {
+            return None;
+        };
+        let TyKind::Adt(f, _) = self.t.kind(self.bare(found)) else {
+            return None;
+        };
+        let decl = &self.p.decls[d.index()];
+        let DeclBody::Variant(cases) = &decl.body else {
+            return None;
+        };
+        if decl.opaque {
+            return None;
+        }
+        let mut fitting = cases.iter().filter(|case| match case.fields.as_slice() {
+            [field] => matches!(self.t.kind(self.bare(field.ty)), TyKind::Adt(g, _) if g == f),
+            _ => false,
+        });
+        match (fitting.next(), fitting.next()) {
+            (Some(case), None) => Some(case.name.as_str()),
+            _ => None,
+        }
+    }
+
     pub(super) fn refuse_twice(&mut self, e: NodeId, found: TyId, before: TyId, message: &str) {
         let message = self.spelled(message.to_owned(), found, before);
         let (found, before) = (self.shown(found), self.shown(before));
