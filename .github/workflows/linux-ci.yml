@@ -143,14 +143,15 @@ jobs:
           tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro" \
             --compute-archive "$compute_kit/compute-rt.a" --llvm-source "$llvm_source"
           python3 tools/tests/native_toolchain.py ComputeArchive
-      - name: Run compiler, diagnostic catalogue, runtime, driver and standard library laws
+      - name: Run compiler, diagnostic catalogue, runtime, driver, standard library and package manager laws
         if: ${{ !inputs.release_cut }}
         run: |
           .buck2/bin/buck2 test -j4 \
             //:hirsel-core-front-unittest //:hirsel-core-diag-unittest //:hirsel-core-ir-unittest \
             //:hirsel-core-syntax-unittest //:hirsel-core-program-tests-unittest \
             //:hirsel-core-rt-unittest-openat2 //:core-driver-comptime-native \
-            //:core-m1-cranelift //:store-restore-directory //:store-archive-recovery //:store-host-recovery //:core-sdk-recovery
+            //:core-m1-cranelift //:store-restore-directory //:store-archive-recovery //:store-host-recovery //:core-sdk-recovery \
+            //:hirsel-cli-unittest //:hirsel-pkg-unittest
       - name: Apply and recheck driver diagnostic fixes
         if: ${{ !inputs.release_cut }}
         run: "tools/test-filter -j 4 //:hirsel-core-driver-unittest -- tests::diagnostic_fixes::"
