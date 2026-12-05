@@ -310,7 +310,7 @@ fn both_bytes(a: Bytes, b: Bytes) -> Bytes {
 // and the host asks only for the blobs the group's set lacks, once per digest; an empty
 // file is never asked for. The blobs may cross Data frames; the Admit carries the tree
 // assembled from them. Once the source is installed, a second Begin of the unchanged tree
-// is asked for nothing and admits at once.
+// is answered AlreadyAt, and a changed tree of held blobs is asked for nothing and admits.
 @test
 fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -374,6 +374,16 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(
         already && list.len(again) == 0u64 && admits(r) == 1u64,
         "content: a second Begin of the unchanged tree was not answered AlreadyAt without blobs",
+    )
+    // A changed tree of the blobs the group already holds is asked for none and admits.
+    let mut moved: List[(String, Bytes)] = list.new()
+    list.push(mut moved, file("m/a.hirsel", a_bytes))
+    list.push(mut moved, file("m/c.hirsel", b_bytes))
+    let third = begin_with(mut r, request_id(63u64), manifest_input(list.new(), moved))
+    let (held, held_last) = needed_on(r, third)
+    expect(
+        held_last && list.len(held) == 0u64 && admits(r) == 2u64,
+        "content: a Begin of held blobs at new paths was asked for blobs",
     )
     unplug(mut r)
     Ok(())
