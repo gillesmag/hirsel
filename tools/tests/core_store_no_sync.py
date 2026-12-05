@@ -104,10 +104,10 @@ class SyncCall(NamedTuple):
     path: Path | None
 
 
-def syncs(args, shim, log):
+def syncs(args, shim, log, **extra):
     """Run args with the shim and return the subprocess result and sync calls."""
     log.unlink(missing_ok=True)
-    env = dict(os.environ, LD_PRELOAD=str(shim), SYNC_LOG=str(log))
+    env = dict(os.environ, LD_PRELOAD=str(shim), SYNC_LOG=str(log), **extra)
     run = subprocess.run(args, capture_output=True, text=True, env=env, check=False)
     return run, read_syncs(log)
 
@@ -425,6 +425,14 @@ class StoreNoSync(unittest.TestCase):
                 calls, [SyncCall("fsync", 0, "f", (info.st_dev, info.st_ino), probe)]
             )
 
+            # The user's store key exists already. Its creation is synced once,
+            # on first use, outside every cache (docs/spec/cli.md); a cold check
+            # is a cold cache, not a first use.
+            user_state = scratch / "state"
+            (user_state / "hirsel").mkdir(mode=0o700, parents=True)
+            (user_state / "hirsel/store.key").write_bytes(os.urandom(32))
+            user = {"XDG_STATE_HOME": str(user_state)}
+
             source = scratch / "source"
             source.mkdir()
             (source / "main.hirsel").write_text(
@@ -432,7 +440,7 @@ class StoreNoSync(unittest.TestCase):
             )
             check = [self.compiler, "check", source, "--store", scratch / "check-store"]
             for request in ("cold", "warm"):
-                run, calls = syncs(check, shim, scratch / "check.log")
+                run, calls = syncs(check, shim, scratch / "check.log", **user)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 self.assertEqual(calls, [], f"{request} check")
 
@@ -460,19 +468,19 @@ class StoreNoSync(unittest.TestCase):
                 binary,
                 "--json",
             ]
-            run, calls = syncs(build, shim, scratch / "build.log")
+            run, calls = syncs(build, shim, scratch / "build.log", **user)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(calls, [], "cold build")
             recipe = bytes(json.loads(run.stdout)["result"]["native"]["recipe"]).hex()
 
-            run, calls = syncs(build, shim, scratch / "build.log")
+            run, calls = syncs(build, shim, scratch / "build.log", **user)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(calls, [], "unchanged build")
             self.assertEqual(subprocess.run([binary], check=False).returncode, 7)
 
             published = subprocess.run(
                 [*build_inputs, "--emit", "recipe", "--code-store", code],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, check=False, env=dict(os.environ, **user),
             )
             self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
             self.assertEqual(published.stdout.strip(), recipe)
@@ -482,7 +490,7 @@ class StoreNoSync(unittest.TestCase):
                 [self.compiler, "build", "--recipe", recipe, "--code-store", code,
                  "--cc", cc, "--runtime", archive, "--store", scratch / "recipe-store",
                  "-o", replayed],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, check=False, env=dict(os.environ, **user),
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(subprocess.run([replayed], check=False).returncode, 7)
@@ -493,7 +501,7 @@ class StoreNoSync(unittest.TestCase):
             host_code = state / "code"
             operator = state / "operator.sock"
             host_log = scratch / "host.log"
-            env = dict(os.environ, LD_PRELOAD=str(shim), SYNC_LOG=str(host_log))
+            env = dict(os.environ, LD_PRELOAD=str(shim), SYNC_LOG=str(host_log), **user)
             spec = scratch / "deploy-package"
             pin = scratch / "host.toml"
             binding = deploy_fixture(spec, "app", "127.0.0.1:0", scratch / "group-store", scratch)
