@@ -40,12 +40,7 @@ fn std_manifest() -> PackageManifest {
 }
 
 /// Fixtures can opt in to checking against library sources.
-pub(crate) fn source_manifest(
-    source: &str,
-    path: PathBuf,
-    core: &Path,
-    module: &str,
-) -> CorpusManifest {
+pub fn source_manifest(source: &str, path: PathBuf, core: &Path, module: &str) -> CorpusManifest {
     let mut dependencies = vec![package("core")];
     let mut packages = vec![PackageManifest::directory(core, package("core"), true).unwrap()];
     let uses_runner = source.lines().any(|line| line == "// library: runner");

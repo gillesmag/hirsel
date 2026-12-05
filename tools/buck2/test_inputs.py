@@ -24,6 +24,9 @@ TEST_FILES_ENV = {
         "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
         "HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE": "//:hirsel-core-rt-prof-record-archives[x86_64]",
     },
+    "hirsel-core-program-tests-test-native_differential": {
+        "HIRSEL_CONTRACT_EVAL": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval",
+    },
     "hirsel-sdk-unittest": {
         "HIRSEL_SDK_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",

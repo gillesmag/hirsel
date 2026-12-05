@@ -4,6 +4,8 @@
 //! admissions and stderr bytes. Both backends run through the same separately
 //! compiled C caller, so a same-backend caller cannot mask a register-packing
 //! disagreement. The LLVM verifier checks every module LLVM compiles here.
+//! The contract evaluator binary must report what the in-process evaluator
+//! reports on the same programs (`contract_agrees`).
 #![allow(dead_code)]
 const NATIVE: hirsel_core_layout::Target = hirsel_core_layout::Target::X86_64Linux;
 hirsel_guard::install!();
@@ -132,11 +134,106 @@ fn lower(
     (generated, program, runs)
 }
 
+/// The resident `hirsel-core-contract-eval` (`HIRSEL_CONTRACT_EVAL`): one
+/// JSON request per line on stdin, one report per line on stdout.
+struct ContractEval {
+    _child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl ContractEval {
+    fn start() -> Self {
+        use std::process::Stdio;
+        // Buck gives the binary relative to the workspace root.
+        let binary = hirsel_core_program_tests::repo()
+            .join(std::env::var_os("HIRSEL_CONTRACT_EVAL").expect("HIRSEL_CONTRACT_EVAL"));
+        let mut child = Command::new(binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("contract evaluator");
+        Self {
+            stdin: child.stdin.take().unwrap(),
+            stdout: std::io::BufReader::new(child.stdout.take().unwrap()),
+            _child: child,
+        }
+    }
+    fn ask(&mut self, request: &serde_json::Value) -> serde_json::Value {
+        use std::io::{BufRead, Write};
+        writeln!(self.stdin, "{request}").expect("contract evaluator request");
+        let mut line = String::new();
+        self.stdout
+            .read_line(&mut line)
+            .expect("contract evaluator report");
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("contract evaluator: {e}: {line}"))
+    }
+}
+
+/// 04 #10: the contract evaluator, which checks and joins from a manifest
+/// itself, reports what the in-process evaluator reports on the same closed
+/// entries and settings (scrambled NaNs, its instruction budget, no root
+/// limit, no cleanup trace): outcome, `used`, stdout and stderr bytes, and
+/// which failure causes carry a site.
+fn contract_agrees(contract: &mut ContractEval, generated: &differential::Program) {
+    let closed = generated.closed();
+    let (program, names) = SourceProgram::lower(&closed, None);
+    let files = tempfile::tempdir().unwrap();
+    let main = files.path().join("main.hirsel");
+    fs::write(&main, &closed).unwrap();
+    let manifest = files.path().join("inputs.json");
+    let core = hirsel_core_program_tests::repo().join("core/core");
+    let inputs = hirsel_core_program_tests::source_manifest(&closed, main, &core, "main");
+    fs::write(&manifest, serde_json::to_vec(&inputs).unwrap()).unwrap();
+    for k in 0..generated.runs.len() {
+        let name = format!("closed{k}");
+        let f = names[&name];
+        let signature = &program.signatures[program.functions[f.index()].signature.index()];
+        let (report, _) = eval::run_entry_with_grants(
+            &program,
+            f,
+            &[],
+            u64::MAX,
+            eval::Nans::Scrambled,
+            None,
+            1_000_000_000,
+            &eval::Revisions::new(),
+            eval::EntryObservations {
+                events: false,
+                cleanup_trace: false,
+            },
+            &program.sites,
+            None,
+            None,
+            None,
+            None,
+        );
+        let outcome = match report.outcome {
+            Outcome::Returned(values) => serde_json::json!({"kind":"returned", "values":
+                signature.results.iter().zip(values).map(|(&t, x)| eval::observed(t, x)).collect::<Vec<_>>()}),
+            Outcome::Failed(causes) => serde_json::json!({"kind":"failed", "causes":causes}),
+            Outcome::Stopped(name) => serde_json::json!({"kind":"stopped", "name":name}),
+        };
+        let expected = serde_json::json!({"outcome":outcome, "used":report.used,
+            "stdout":report.stdout, "stderr":report.stderr,
+            "sited":report.sites.iter().map(Option::is_some).collect::<Vec<_>>()});
+        let answer = contract.ask(&serde_json::json!({
+            "manifest": manifest.to_str().unwrap(),
+            "entry": format!("app@1/main/{name}"),
+        }));
+        let actual = serde_json::json!({"outcome":answer["outcome"], "used":answer["used"],
+            "stdout":answer["stdout"], "stderr":answer["stderr"],
+            "sited":answer["cause_sites"].as_array().map(|s| s.iter().map(|x| !x.is_null()).collect::<Vec<_>>())});
+        assert_eq!(actual, expected, "{name}: contract evaluator {answer}");
+    }
+}
+
 /// Every engine and build agrees with the evaluator on every seed; the
 /// failures name each disagreeing seed, engine and build.
 fn agree(seeds: impl IntoIterator<Item = u64>) {
     let mut failures = Vec::new();
     let mut count = 0;
+    let mut contract = ContractEval::start();
     // Which edges the oracle reached, so a generator that stops failing shows.
     let mut tally = std::collections::BTreeMap::<String, usize>::new();
     for seed in seeds {
@@ -149,6 +246,16 @@ fn agree(seeds: impl IntoIterator<Item = u64>) {
             }
         };
         count += runs.len();
+        let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            contract_agrees(&mut contract, &generated)
+        }));
+        if let Err(error) = attempt {
+            failures.push(format!(
+                "seed {seed} contract evaluator: {}\n{}",
+                panic_text(&error),
+                generated.closed()
+            ));
+        }
         for (f, args) in &runs {
             let report = eval::run_injected(&program, *f, args, 1_000_000, None);
             let kind = match &report.outcome {
