@@ -314,10 +314,11 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
                 name,
                 view: net::empty_buffer(),
                 _wire: wire,
+                // A `List` with elements has capacity at least its length.
                 offers: Buffer {
                     data: names.as_ptr().cast_mut().cast(),
                     len: names.len(),
-                    capacity: 0,
+                    capacity: names.len(),
                 },
                 names,
                 client_hello: state.client_hello.take(),
@@ -388,7 +389,8 @@ pub unsafe extern "C" fn hirsel_core_tls_server_name(
 }
 
 /// `alpn_offers(h)`: `value` points to a `List[Bytes]` carrier viewing the
-/// offers in the `Hello`'s record, each name a capacity-0 view of its bytes.
+/// offers in the `Hello`'s record, of capacity its length, each name a
+/// capacity-0 view of its bytes.
 /// # Safety
 /// `hello` is a live `Hello`; the view borrows it.
 #[unsafe(no_mangle)]

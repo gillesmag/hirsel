@@ -238,40 +238,18 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
-[reds."//:core-runner-front-edge-entry-evaluator"]
+[reds."//:core-runner-front-edge-threads-evaluator"]
+# Each evaluator task is a thread whose 16 MiB stack counts against the 4 GiB memory guard
+# (RLIMIT_DATA), so the law's few hundred live tasks stop with HostMemory (passes on Cranelift).
 ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
-first_red = "8adafbf958f0"
+first_red = "e2951805"
 
-[reds."//:core-runner-front-fairness-entry-evaluator"]
+[reds."//:core-runner-front-h3-threads-evaluator"]
+# As edge-threads: the evaluator's 16 MiB task stacks exhaust the 4 GiB memory guard (HostMemory).
 ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
 owner = "Compiler"
-first_red = "8adafbf958f0"
-
-[reds."//:core-runner-front-h2-entry-evaluator"]
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "8adafbf958f0"
-
-[reds."//:core-runner-front-h3-early-entry-evaluator"]
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "8adafbf958f0"
-
-[reds."//:core-runner-front-h3-entry-evaluator"]
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "8adafbf958f0"
-
-[reds."//:core-runner-front-route-entry-evaluator"]
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "8adafbf958f0"
-
-[reds."//:core-runner-front-row-entry-evaluator"]
-ticket = "orchestrators/compiler/briefs/evaluator-net-random-grants.md"
-owner = "Compiler"
-first_red = "8adafbf958f0"
+first_red = "e2951805"
 
 [reds."//:core-runner-front-row-guard-evaluator"]
 # On the evaluator the Front does not re-probe a blocked write by 100 ms (passes on Cranelift).

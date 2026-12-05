@@ -197,66 +197,21 @@ R1_CRASH_LAWS = {
 # that engine, so an evaluator known red names one cause and a slow law gets its own leaf.
 FRONT_FILES = ('h2', 'h3', 'route', 'edge', 'fairness', 'row', 'h3-early')
 FRONT_ENGINES = ('evaluator', 'cranelift')
-# entry: the evaluator hosts only tests whose parameters are Clock and Tasks (hirsel-core-driver
-# test_eval.rs MODEL_GRANTS); these take Net or Random and stop before they run.
+# The capability types the evaluator models for a test (hirsel-core-driver test_eval.rs
+# MODEL_GRANTS, docs/spec/cli.md "Test engines"). A law that takes another never runs on the
+# evaluator: it is in no evaluator leaf, and a file with no other law has none.
+EVALUATOR_GRANTS = frozenset({'Clock', 'Random', 'Tasks'})
 # guard: the evaluator's Front does not re-probe a blocked write within 100 ms.
-# idle: one law that takes about 225 s on Cranelift, alone so its file's leaf stays under 5 min.
+# threads: the evaluator runs each task on a thread with a 16 MiB stack, counted against the 4 GiB
+# memory limit (hirsel-guard's RLIMIT_DATA), so these laws' few hundred live tasks stop it with
+# HostMemory.
+# idle: one law that takes about 225 s on Cranelift and 370 s on the evaluator, alone so its file's
+# leaf stays under 5 min.
 FRONT_GROUPS = {
-    ('h2', 'entry', 'evaluator'): (
-        'front_h2_edge_matches_http1_for_asset_call_and_error',
-        'front_h2_edge_stop_drains_at_goaway_boundary',
-    ),
-    ('h3', 'entry', 'evaluator'): (
-        'front_h3_edge_cold_stream_wave',
-        'front_h3_edge_routes_sni_and_rejects_connect',
-        'front_h3_alt_svc_iff_active',
-        'front_h3_a4_credit_follows_work_under_reset_adversary',
-        'front_h3_priority_update_and_early_preservation',
-        'front_h3_edge_stop_drains_at_goaway_boundary',
-        'front_h3_sni_parity_with_tcp_tls',
-    ),
-    ('route', 'entry', 'evaluator'): (
-        'front_routed_full_returns_empty_503',
-        'front_reaches_two_places_by_key_through_one_origin',
-        'outside_reader_address_reaches_registered_reader',
-        'test_reader_hold_uses_live_front_registration',
-        'front_reader_write_leg_preserves_credential',
-        'front_route_events_serve_refuse_or_close_by_name',
-        'front_place_route_asks_the_host_for_a_key_with_no_live_place',
-        'wire_route_reaches_a_keyed_place_through_the_front',
-        'front_dynamic_gzip_round_trip',
-        'front_dynamic_gzip_preserves_identity',
-        'front_upgrade_keeps_the_client_and_read_ahead',
-        'front_listener_full_returns_empty_503',
-    ),
-    ('edge', 'entry', 'evaluator'): (
-        'edge_plain_routes_by_host',
-        'edge_h2_serves_10000_idle_connections',
-        'edge_slim_idle_connections_and_cap',
-        'edge_stop_drain_https_and_http',
-        'front_h2_ingress_edge_default_route',
-        'edge_tls_handoff_waits_for_room',
-        'edge_tls_full_returns_empty_503',
-        'edge_supervised_http01_responds_before_rows_ready',
-        'edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready',
-        'sizing_ingress_uses_planned_listener_grants',
-        'edge_tls_alpn01_accepts_acme_among_multiple_offers',
-        'edge_acme_challenge_lookup_respects_deadline',
-    ),
-    ('fairness', 'entry', 'evaluator'): (
-        'front_hot_session_starves_neither_a_cold_one_nor_a_deadline',
-    ),
-    ('row', 'entry', 'evaluator'): (
-        'front_backlog_overflow_closes_its_session_alone',
-        'front_scratch_exhaustion_closes_the_session_that_needs_it',
-        'front_close_preserves_frame_boundary',
-        'front_h1_shared_credit_pauses_and_resumes_in_order',
-        'front_watermark_gate_orders_and_discards',
-    ),
-    ('h3-early', 'entry', 'evaluator'): (
-        'front_h3_edge_accepts_safe_early_data',
-    ),
     ('row', 'guard', 'evaluator'): ('front_guard_checks_blocked_writes_and_unanswered_probes',),
+    ('h3', 'threads', 'evaluator'): ('front_h3_edge_cold_stream_wave',),
+    ('edge', 'threads', 'evaluator'): ('edge_slim_idle_connections_and_cap',),
+    ('edge', 'idle', 'evaluator'): ('edge_h2_serves_10000_idle_connections',),
     ('edge', 'idle', 'cranelift'): ('edge_h2_serves_10000_idle_connections',),
 }
 EVAL_ONLY_PARTS = frozenset({
@@ -344,17 +299,21 @@ def build_partitions(session_laws, laws, subs, calls, persistent_calls, counts, 
     return r0_partition, r1_partition
 
 
-FRONT_TEST = re.compile(r'^@test\n(?:pub )?fn ([a-z_0-9]+)\(', re.M)
+FRONT_TEST = re.compile(r'^@test\n(?:pub )?fn ([a-z_0-9]+)\(([^)]*)\)', re.M)
 
 
 def front_laws(root, name):
-    """The `@test` laws of runner-front-<name>-law.hirsel, in source order."""
-    return tuple(FRONT_TEST.findall((root / f'core/programs/runner/runner-front-{name}-law.hirsel').read_text()))
+    """Each `@test` law of runner-front-<name>-law.hirsel, in source order, with the
+    capability types of its parameters."""
+    text = (root / f'core/programs/runner/runner-front-{name}-law.hirsel').read_text()
+    return {law: frozenset(p.split(':')[1].strip() for p in params.split(',') if p.strip())
+            for law, params in FRONT_TEST.findall(text)}
 
 
 def front_selection(root, part, cases, engine):
     """(file, law) pairs `--part` runs on `engine`, narrowed to `cases` when given. A FRONT_GROUPS
-    group runs as its own part; `front-<name>` leaves out the file's groups for `engine`."""
+    group runs as its own part; `front-<name>` leaves out the file's groups for `engine`. On the
+    evaluator only laws whose parameters are all EVALUATOR_GRANTS run."""
     groups = {f'front-{name}-{group}': (name, laws) for (name, group, _), laws in FRONT_GROUPS.items()}
     if part in groups:
         name, laws = groups[part]
@@ -365,6 +324,9 @@ def front_selection(root, part, cases, engine):
         if part != 'front':
             apart = {law for (name, _, eng), laws in FRONT_GROUPS.items() if name in files and eng == engine for law in laws}
         selected = [(name, law) for name in files for law in front_laws(root, name) if law not in apart]
+    if engine == 'evaluator':
+        grants = {law: g for name in {name for name, _ in selected} for law, g in front_laws(root, name).items()}
+        selected = [(name, law) for name, law in selected if grants[law] <= EVALUATOR_GRANTS]
     if cases:
         if unknown := sorted(set(cases) - {law for _, law in selected}):
             raise ValueError(f'--case {", ".join(unknown)} names no law of --part {part} on {engine}')

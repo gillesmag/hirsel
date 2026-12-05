@@ -211,9 +211,13 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(set(covered), set(expected), "Buck R1 targets miss or add laws")
 
     def test_front_buck_targets_run_every_front_law_once_per_engine(self):
-        # A new @test in a Front law file joins its file's leaves; no leaf is empty, and a
-        # FRONT_GROUPS group runs only in its own leaf on its engine.
-        from runner_rest import FRONT_ENGINES, FRONT_FILES, FRONT_GROUPS, front_laws, front_selection
+        # A new @test in a Front law file joins its file's leaves; no leaf is empty, a
+        # FRONT_GROUPS group runs only in its own leaf on its engine, and the evaluator runs
+        # exactly the laws whose parameters the evaluator's test grants model.
+        from runner_rest import (EVALUATOR_GRANTS, FRONT_ENGINES, FRONT_FILES, FRONT_GROUPS, front_laws,
+                                 front_selection)
+        model = re.search(r'const MODEL_GRANTS: [^=]*= \[(.*?)\];', (ROOT / 'crates/hirsel-core-driver/src/test_eval.rs').read_text(), re.S)
+        self.assertEqual(EVALUATOR_GRANTS, frozenset(re.findall(r'\("core@1/core/\w+", "(\w+)"\)', model[1])))
         self.assertEqual(runner_gates.FRONT_FILES, FRONT_FILES)
         self.assertEqual(set(runner_gates.FRONT_GROUP_LEAVES), set(FRONT_GROUPS))
         covered = []
@@ -225,7 +229,8 @@ class RunnerPartitionTest(unittest.TestCase):
             covered.extend((backends[0], law) for _, law in laws)
         self.assertEqual(len(covered), len(set(covered)), "a Front law runs in two leaves")
         self.assertEqual(set(covered), {(eng, law) for eng in FRONT_ENGINES for name in FRONT_FILES
-                                        for law in front_laws(ROOT, name)})
+                                        for law, grants in front_laws(ROOT, name).items()
+                                        if eng != 'evaluator' or grants <= EVALUATOR_GRANTS})
 
     def test_observe_drive_children_preserve_every_original_group_and_mix(self):
         groups = starlark_emit.OBSERVE_DRIVE_GROUPS

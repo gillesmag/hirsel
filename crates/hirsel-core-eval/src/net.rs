@@ -91,7 +91,9 @@ impl Machine<'_> {
             })
     }
 
-    /// A fixed `List[Bytes]` carrier viewing each of `items`.
+    /// A fixed `List[Bytes]` carrier viewing each of `items`. A `List` with
+    /// elements has capacity at least its length (`docs/spec/core.md`,
+    /// "Literals"), so the view's capacity is its length.
     pub(super) fn host_list_view(&mut self, items: &[Vec<u8>]) -> u64 {
         let elements = self.block(24 * items.len() as u64, None, 0, None);
         for (i, item) in items.iter().enumerate() {
@@ -104,6 +106,7 @@ impl Machine<'_> {
         let carrier = self.block(24, None, 0, None);
         self.store(carrier, 8, elements);
         self.store(carrier + 8, 8, items.len() as u64);
+        self.store(carrier + 16, 8, items.len() as u64);
         self.mem[split(carrier).0].fixed = true;
         carrier
     }

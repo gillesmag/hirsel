@@ -11,6 +11,13 @@ pub enum RandomStream {
     },
 }
 
+/// The seed-zero stream.
+impl Default for RandomStream {
+    fn default() -> Self {
+        Self::Seeded(0)
+    }
+}
+
 impl RandomStream {
     /// Keep every byte and the cursor unchanged if the stream is too short.
     pub fn fill(&mut self, out: &mut [u8]) -> bool {

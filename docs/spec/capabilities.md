@@ -413,17 +413,18 @@ used ([runner](../../core/std/api/runner.md#store-triggers)).
 
 **Simulation.** Grant the **model world** simulation provider (CAP-5) to a test that
 needs controlled inputs. On the evaluator it is the whole host: `Args`, `Stdout`,
-`Stderr`, a virtual `Clock`, `Dir` and its files, `Random` and `Net`, each capability
-parameter of a law or case bound to a fresh one (`crates/hirsel-core-eval/src/lib.rs`). Its
-network and clock are the deterministic model of `crates/hirsel-core-net` (`model`), which
-native runs select through the runtime's model provider for `Net` and `Clock`, with every
-other operation going to the host. Wire cause number 9 stays retired. Choose a testing or
-recording tool by what the run needs:
+`Stderr`, a virtual `Clock`, `Dir` and its files, a seeded `Random` and a `Net` that grants
+nothing until a harness supplies its rules and sockets, each capability parameter of a law or
+case bound to a fresh one (`crates/hirsel-core-eval/src/world.rs`). `hirsel test` evaluates
+only tests whose parameters are `Clock`, `Random` and `Tasks`
+([test engines](cli.md#test-engines)). A test that needs a simulated network serves one
+itself with `provide.net` ([`std.sim.net`](../../core/std/api/sim/net.md)), on any engine.
+Wire cause number 9 stays retired. Choose a testing or recording tool by what the run needs:
 
 | need | tool |
 |---|---|
 | a substitute `Clock`, `Args`, `Stdout`, `Stderr` or `Dir` for a test | the model world on the evaluator; natively, a granted scratch directory and the host's streams |
-| controlled network input and time | the model world's network and virtual clock, on the evaluator and natively |
+| controlled network input and time | a `std.sim.net` network served with `provide.net`, and a virtual clock, on any engine |
 | recording a run and its scheduling, then replaying it with no host | a recording build and replay (above) |
 | a program's own record of its calls, for re-execution | ordinary code over the store, as the replay corpus (`core/corpus/m2b/replay`, `m2b.journal`) and the runner's durable replies do |
 

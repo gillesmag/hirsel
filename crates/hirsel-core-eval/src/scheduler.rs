@@ -128,6 +128,7 @@ pub(super) fn run_world(
     let m = native.as_ref();
     work_tally::module(m);
     let mut mach = Machine::new(m, recipes, limit, &input);
+    mach.host.world.random = RandomStream::Seeded(world::random_seed(m, f));
     if input.omit_cleanup_trace {
         mach.trace = None;
     }

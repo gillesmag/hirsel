@@ -1662,9 +1662,16 @@ the terminal label is
 `DEFINITION (ENGINE)` or `DEFINITION (seed S, ENGINE)`, and `--test-outputs DIR` writes
 each engine's streams under `DIR/ENGINE`. An evaluated run reports as a native run does,
 by [PROG-3](programs.md)'s status table and cause lines, so its `failure` row has the
-same fields. Its world is a model: a test may take only Clock and Tasks, and its clock
-reads 1 first and advances by one per read. Recorded passes are keyed by engine; an
-evaluated run records none.
+same fields. Its world is a model, and the evaluator runs a test only when the model
+provides every parameter: `Clock`, which reads 1 first and advances by one per read;
+`Random`, SplitMix64 seeded with the first eight bytes, little-endian, of
+`H("hirsel.eval-random.v1", D)` ([PROG-10](programs.md#prog-10-code-addresses)), where `D` is the test's definition
+path, so a test draws the same bytes on every evaluated run; and `Tasks`. A test that
+takes any other capability (`Net`, `Dir`, `Secret`, `Telemetry` and the rest) stops on the
+evaluator before it starts, and its failure names the parameter; a harness that sorts tests
+by engine leaves such a test off the evaluator. The seed is not the runner's: a native
+`Random` draws from the host, and `--seed` changes neither. Recorded passes are keyed by
+engine; an evaluated run records none.
 
 Modes that record, replay or report one engine's run are refused with several engines
 or with `eval`: `--replay`, `--debug`, `--laws`, the coverage options,

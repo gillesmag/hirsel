@@ -13,6 +13,8 @@ use super::*;
 ///   File mtime is the model clock at creation or last write. Directory
 ///   metadata is kind Directory, size and mtime zero. Each node has a stable inode.
 ///   No model operation introduces symbolic links.
+/// - A host `Random` draws SplitMix64 seeded by [`random_seed`] of the
+///   entry, so each entry's draws are fixed and differ from another entry's.
 ///
 /// - Nothing is ever cancelled.
 #[derive(Default)]
@@ -35,7 +37,7 @@ pub(super) struct World {
     pub(super) listings: Vec<Option<VecDeque<Vec<u8>>>>,
     pub(super) files: Vec<Option<OpenFile>>,
     pub(super) temporaries: u64,
-    pub(super) random: u8,
+    pub(super) random: RandomStream,
     pub(super) network: Network,
     pub(super) grant_charges: Vec<(Limit, u64)>,
     /// Each Clock, Random or Process cell's charge by cell, freed when its
@@ -317,6 +319,18 @@ pub(super) const DENIED: u64 = 2;
 pub(super) const EXISTS: u64 = 3;
 pub(super) const CLOSED: u64 = 4;
 pub(super) const OTHER: u64 = 5;
+
+/// The seed of an entry's host `Random`: the first eight bytes, little-endian,
+/// of H("hirsel.eval-random.v1", the entry's definition path).
+pub(super) fn random_seed(m: &Module, f: FuncId) -> u64 {
+    let function = &m.functions[f.index()];
+    let definition = m.instances[function.instance.index()]
+        .definition
+        .to_string();
+    let hash =
+        hirsel_core_ids::ContentHash::of_parts("hirsel.eval-random.v1", [definition.as_bytes()]);
+    u64::from_le_bytes(hash.0[..8].try_into().expect("eight bytes"))
+}
 
 impl World {
     pub(super) fn dir_key(&self, mut dir: u64, path: &[u8]) -> Result<DirKey, (u64, u64)> {

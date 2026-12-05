@@ -119,14 +119,16 @@ RUNNER_R1_SPLITS = (
 
 
 # The Runner Front's laws (NW-FR3) through `hirsel test`: a leaf per law file and engine (none
-# where every law of the file is in a group for that engine) and one per runner_rest.FRONT_GROUPS
-# group. The evaluator groups are known reds, never in the pull-request step.
+# where no law of the file is left for that engine: each is in a group, or on the evaluator takes a
+# grant outside runner_rest.EVALUATOR_GRANTS) and one per runner_rest.FRONT_GROUPS group. The
+# evaluator guard and threads groups are known reds, never in the pull-request step.
 # tools/tests/runner_partition.py checks these tables against runner_rest.
 FRONT_FILES = ("h2", "h3", "route", "edge", "fairness", "row", "h3-early")
 FRONT_FILE_LEAVES = tuple((name, "cranelift") for name in FRONT_FILES) + tuple(
-    (name, "evaluator") for name in ("h2", "route", "edge", "fairness", "row"))
-FRONT_GROUP_LEAVES = tuple((name, "entry", "evaluator") for name in FRONT_FILES) + (
-    ("row", "guard", "evaluator"), ("edge", "idle", "cranelift"))
+    (name, "evaluator") for name in ("h2", "h3", "route", "edge", "fairness", "row"))
+FRONT_GROUP_LEAVES = (("row", "guard", "evaluator"), ("h3", "threads", "evaluator"),
+                      ("edge", "threads", "evaluator"), ("edge", "idle", "evaluator"),
+                      ("edge", "idle", "cranelift"))
 RUNNER_FRONT_DATA = (
     'glob(["core/core/**", "core/std/**", "core/programs/runner/**", "crates/hirsel-core-rt/include/**", ' + WORKSPACE
     + ']) + ["core/tools/runner_host_laws.py", "core/tools/frame_vectors.py", "core/tools/runner_host.py", '

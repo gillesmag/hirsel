@@ -16,9 +16,13 @@ pub struct Evaluated {
 }
 
 /// The capability parameters an evaluated test may take: each is handle 0 of a
-/// fresh model world, whose clock starts at 0 and advances by one per read.
-const MODEL_GRANTS: [(&str, &str); 2] = [
+/// fresh model world, whose clock starts at 0 and advances by one per read and
+/// whose Random is seeded by the test's definition path (`docs/spec/cli.md`,
+/// "Test engines"). `core/tools/runner_rest.py` `EVALUATOR_GRANTS` keeps the
+/// Runner Front's evaluator labels to the tests this table admits.
+const MODEL_GRANTS: [(&str, &str); 3] = [
     ("core@1/core/Clock", "Clock"),
+    ("core@1/core/Random", "Random"),
     ("core@1/core/Tasks", "Tasks"),
 ];
 
@@ -35,9 +39,12 @@ impl CheckProduct {
         let decl = self.entry_decl(test)?;
         for parameter in &decl.parameters {
             let Some((_, grant)) = MODEL_GRANTS.iter().find(|(ty, _)| *ty == parameter.ty) else {
+                let [names @ .., last] = MODEL_GRANTS.map(|(_, grant)| grant);
                 return Err(stop(&format_args!(
-                    "the evaluator runs tests that take only Clock and Tasks; `{}` is a {}",
-                    parameter.name, parameter.ty
+                    "the evaluator runs tests that take only {} and {last}; `{}` is a {}",
+                    names.join(", "),
+                    parameter.name,
+                    parameter.ty
                 )));
             };
             let kind = hirsel_pkg::grant::kind(grant).expect("a model grant is a grant kind");

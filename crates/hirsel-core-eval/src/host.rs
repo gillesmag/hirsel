@@ -581,14 +581,11 @@ impl Machine<'_> {
                 let data = self.load(a[1], 8);
                 let cap = self.load(a[1] + 16, 8);
                 let (block, offset) = self.check_write(data, cap as usize);
-                let start = self.host.world.random;
-                for (i, byte) in self.mem[block].bytes[offset..offset + cap as usize]
-                    .iter_mut()
-                    .enumerate()
-                {
-                    *byte = start.wrapping_add(i as u8);
-                }
-                self.host.world.random = start.wrapping_add(cap as u8);
+                let bytes = &mut self.mem[block].bytes[offset..offset + cap as usize];
+                assert!(
+                    self.host.world.random.fill(bytes),
+                    "a seeded stream never runs out"
+                );
                 self.store(a[1] + 8, 8, cap);
                 vec![]
             }
