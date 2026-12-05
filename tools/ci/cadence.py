@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start Linux CI tiers M and N on origin/main from a host timer.
+"""Start Linux CI tiers M and N and the Darwin anti-rot gate on origin/main from a host timer.
 
     cadence.py install      install and start hirsel-ci-cadence.{service,timer}
     cadence.py uninstall    stop and remove the units
@@ -12,7 +12,11 @@ dispatches that workflow at main through `tools/ci-dispatch` when the tier is du
 
 - tier M (linux-ci.yml) when HEAD carries no completed `ci/main`;
 - tier N (linux-full.yml) when no run on main was created since the newest NIGHTLY slot (00:10Z),
-  not counting a cancelled run.
+  not counting a cancelled run;
+- darwin-antirot.yml when `git diff` from the head of its newest non-cancelled run on main (any
+  event: a dispatch or its 04:15Z cron) to HEAD touches a DARWIN_PATHS pattern, or when it has no
+  such run. Lanes land without pull requests, so this is that workflow's per-change trigger; its
+  own cron stays the one nightly backstop, off this host.
 
 Skipping while a run is in flight keeps one run per tier at a time. A tier whose step raises is
 logged and the tick goes on to the other, then exits non-zero. Tier N's due test is state, not
@@ -23,6 +27,7 @@ from GitHub's schedule, the one clock off this host.
 import argparse
 from datetime import datetime, time, timedelta, timezone
 import fcntl
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import traceback
@@ -38,8 +43,22 @@ REPOSITORY = HERE.parents[1]
 REPO = "hirsel-lang/hirsel"
 TIER_M = "linux-ci.yml"
 TIER_N = "linux-full.yml"
+DARWIN = "darwin-antirot.yml"
 # tools/check_ci_reach.py counts these workflows' workflow_dispatch as a landed event.
-WORKFLOWS = (TIER_M, TIER_N)
+WORKFLOWS = (TIER_M, TIER_N, DARWIN)
+# Paths darwin-antirot.yml's jobs depend on more than Linux CI does, as fnmatch patterns (`*` crosses
+# `/`, case-sensitive). The rest of its closure (the whole workspace) rides the nightly cron.
+DARWIN_PATHS = (
+    "*darwin*",                         # Darwin host modules, *_darwin.rs, the Darwin laws, this workflow
+    "*macho*",                          # Mach-O split, link, stubs and debug paths the corpus cross-links
+    "*apple*",                          # Apple targets, sysroot fixture, apple_check.py and its rules
+    "crates/*/ios.rs",                  # iOS host modules apple_check.py compiles
+    "tools/buck2/native-toolchain/*",   # the link kit, its laws and the proof job's target
+    "tools/native-toolchain/*",         # pins.bzl and locks behind the kit and the toolchain proof
+    "tools/buck2/runtime_archives.bzl",  # defines the _darwin_sync_ban and _darwin_import_law rules
+    "core/tools/m1.py",                 # the corpus job's harness and DARWIN_HARVEST
+    "rust-toolchain.toml",              # the Rust std the macOS and iOS targets check against
+)
 NIGHTLY = time(0, 10, tzinfo=timezone.utc)
 UNIT_DIR = REPOSITORY / "deploy/ci-cadence"
 SHARE = Path.home() / ".local/share/hirsel-ci-cadence"
@@ -79,10 +98,39 @@ def runs(workflow):
          "--json", "databaseId,status,conclusion,headSha,url,createdAt"], check=True, capture_output=True, text=True).stdout)
 
 
-def not_due(workflow, head, recent, now):
-    """Why WORKFLOW is not due at HEAD, or None when it is."""
+def darwin_not_due(path, head, recent):
+    """Why darwin-antirot is not due at HEAD: its newest non-cancelled run is at HEAD, or nothing
+    since that run's commit touches DARWIN_PATHS. RECENT is newest first, as `gh run list` gives it."""
+    tested = [run for run in recent if run["conclusion"] != "cancelled"]
+    if not tested:
+        return None
+    base = tested[0]["headSha"]
+    if base == head:
+        return f"run {tested[0]['url']} is at {head[:12]}"
+    try:
+        changed = git(path, "diff", "--name-only", "--no-renames", base, head).splitlines()
+    except subprocess.CalledProcessError:  # the run's commit is not in this checkout: test HEAD
+        return None
+    if any(fnmatchcase(name, pattern) for name in changed for pattern in DARWIN_PATHS):
+        return None
+    return f"no Darwin path changed in {base[:12]}..{head[:12]}"
+
+
+def hold(recent):
+    """Why no run may start now: any run of the workflow on main is in flight, so at most one runs."""
+    if busy := [run for run in recent if run["status"] in IN_FLIGHT]:
+        return f"run {busy[0]['url']} at {busy[0]['headSha'][:12]} is {busy[0]['status']}; next tick"
+    return None
+
+
+def not_due(workflow, path, head, recent, now):
+    """Why WORKFLOW must not be dispatched at HEAD now, or None when it is due. RECENT is its runs on main."""
+    if reason := hold(recent):
+        return reason
     if workflow == TIER_M:
         return f"{head[:12]} already carries ci/main" if tiers.completed(REPO, [head], tiers.TIER_M) else None
+    if workflow == DARWIN:
+        return darwin_not_due(path, head, recent)
     slot = last_slot(now)
     started = [run for run in recent if run["conclusion"] != "cancelled"
                and datetime.fromisoformat(run["createdAt"].replace("Z", "+00:00")) >= slot]
@@ -111,10 +159,7 @@ def tick(_args):
 
 def step(workflow, path, head, now):
     recent = runs(workflow)
-    if busy := [run for run in recent if run["status"] in IN_FLIGHT]:
-        log(f"{workflow}: run {busy[0]['url']} at {busy[0]['headSha'][:12]} is {busy[0]['status']}; next tick")
-        return
-    if reason := not_due(workflow, head, recent, now):
+    if reason := not_due(workflow, path, head, recent, now):
         log(f"{workflow}: {reason}")
         return
     done = subprocess.run([sys.executable, str(path / "tools/ci-dispatch"), workflow, "main"], cwd=path)

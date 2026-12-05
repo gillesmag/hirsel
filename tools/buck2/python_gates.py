@@ -277,6 +277,9 @@ def python_gates(out, reads, root):
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+    out.append("\n" + call("hirsel_script_test", name="test-ci-cadence", script="tools/ci/test_cadence.py", needs_llvm=False,
+                           data=["tools/ci/cadence.py", "tools/ci/tiers.py"],
+                           files_env={"HIRSEL_TEST_GIT": "//tools/buck2/native-toolchain:git"}))
     out.append("\n" + call("hirsel_script_test", name="test-install-cargo-toolchain",
                            script="tools/tests/install_cargo_toolchain.py", needs_llvm=False,
                            files_env=exporter,

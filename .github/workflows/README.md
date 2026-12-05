@@ -10,7 +10,7 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
 
 - `core-twins.yml`: daily at 04:00Z (and on `core/**` pull requests).
 - `tree-sitter.yml`: daily at 04:05Z (and on grammar, spec, or README SVG pull requests).
-- `darwin-antirot.yml`: daily at 04:15Z.
+- `darwin-antirot.yml`: dispatched by the host cadence timer (`tools/ci/cadence.py`) when a landing touches a Darwin path, and daily at 04:15Z.
 - `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
 - `formal-proofs.yml`: `proofs-tla`, one matrix cell per Store, Runner and Fleet model module (`proofs/cells.py`): real TLC with its mutants, holes, witnesses and traces, the Store Python models, Quint and Veil. Called by Linux CI (`proofs-tla`, the areas changed since TESTED) and by Linux full (every cell, nightly); dispatchable with an optional `base`. It reports `gate:tla-<cell>`.
 - `lean-extract.yml`: `proofs-lean-extract`, `tools/lean/check.py` (extraction, Lean proofs, evaluator differentials) on the compiler and evaluator its `build` job compiles. Called by Linux CI when `tools/lean`, an extracted source (`core/programs/{runner,store}`, `core/std/omap.hirsel`), the extractor or the evaluator changes since TESTED (`build` skips the compile otherwise) and by Linux full every night without the path gate. It reports `gate:lean-build` and `gate:proofs-lean-extract`.

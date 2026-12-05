@@ -1,6 +1,6 @@
 # Installed by tools/ci/cadence.py install.
 [Unit]
-Description=Dispatch Linux CI tiers M and N on origin/main through tools/ci-dispatch
+Description=Dispatch Linux CI tiers M and N and Darwin anti-rot on origin/main through tools/ci-dispatch
 
 [Service]
 Type=oneshot

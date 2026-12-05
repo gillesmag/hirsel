@@ -1,5 +1,5 @@
 [Unit]
-Description=Start Linux CI tier M when main is untested and tier N once a day, each when idle
+Description=Start Linux tier M when main is untested, tier N daily and Darwin anti-rot on Darwin changes, each when idle
 
 [Timer]
 OnActiveSec=5s

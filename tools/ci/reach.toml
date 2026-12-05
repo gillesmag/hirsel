@@ -12,7 +12,7 @@
 
 [[outside]]
 target = "//tools/buck2/native-toolchain:proof"
-reason = "Darwin native-toolchain proof in its own package, run by darwin-antirot.yml on schedule"
+reason = "Darwin native-toolchain proof in its own package, run by darwin-antirot.yml on schedule and on Darwin-path landings"
 
 [[exclusion]]
 clause = 'filter("-inventory$", //:)'
