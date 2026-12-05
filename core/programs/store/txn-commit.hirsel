@@ -490,8 +490,8 @@ pub fn finish_stage[R, A, Info, Event, Outcome, Failure](
         skipped: skipped,
         ..,
     ) = take prepared
-    // A draft without a Tiered plan makes no call here: the draft's step
-    // overhead is fixed (§13.3 call reserves).
+    // A draft without a Tiered plan makes one call here, option.is_some: the
+    // draft's step overhead is fixed (§13.3 call reserves).
     let freed = match take plan {
         Some(take written) => {
             let pager.TieredWritePlan(freed: take plan_freed, ..) = take written

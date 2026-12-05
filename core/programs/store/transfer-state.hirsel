@@ -144,6 +144,7 @@ fn rebase_kept_delta(mut kept: KeptImportRep, steps: List[ExportStep]) {
 
 // Outside s_e, each metered draft pays for its admission scope (1),
 // draft_call (1), isolate and its callback (2), issued-cell into_inner (1),
-// log.finish (1), and finish_stage (1). Calls inside core's log.finish take
-// no steps; a prepared reply makes finish_stage skip its data-row scan.
-pub const CALL_FIXED_STEPS: u64 = 7
+// log.finish (1), and finish_stage with its option.is_some (2). Calls inside
+// core's log.finish take no steps; a prepared reply makes finish_stage skip its
+// data-row scan.
+pub const CALL_FIXED_STEPS: u64 = 8

@@ -527,17 +527,19 @@ fn latch_body(mut tx: Tx, k: u64, burn: u64) -> Result[Bytes, Bytes] {
     Ok(types.key_word(7))
 }
 
-// L33's seven adapter steps cover the admission scope, draft_call, isolate
-// and its callback, issued-cell extraction, log.finish, and finish_stage.
+// The eight adapter steps cover the admission scope, draft_call, isolate and
+// its callback, issued-cell extraction, log.finish, and finish_stage with its
+// option.is_some.
 // Test that exact overhead after 255 puts and a body that spends all of s_e.
-pub fn law_reserve_latches(c: Clock) -> bool waits {
+@test
+fn test_reserve_latches(c: Clock) -> Result[(), String] waits {
     let k = 255u64
     let mut db = raw_test_db(c, 1073741824)
     let key = types.key_word(29)
     let stream = law_stream_name(key, keyed_time(db))
     let admission = result.unwrap(admit(mut db, stream, 0, request_digest(key, key)))
     let Admitted(take complete) = take admission else {
-        return false
+        return Error("admit refused the stream")
     }
     let ci = next_call_info(db)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
@@ -569,11 +571,11 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     }
     let plan = Plan(n_e: low, s_e: s_e, reply_max: 64, trace: None)
     let Some(grant) = call_reserves(plan) else {
-        return false
+        return Error("call_reserves refused the least admitting plan")
     }
-    let attempt_steps = 200007u64
+    let attempt_steps = 200008u64
     if grant.steps != attempt_steps {
-        return false
+        return Error("call_reserves did not grant s_e plus the fixed overhead")
     }
     // The most steps the body can burn and still return within s_e.
     let mut least = 0u64
@@ -614,7 +616,7 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     )
     match full.stage {
         Ran(_) => (),
-        _ => return false,
+        _ => return Error("the saturated body did not run under the plan"),
     }
     // The outer scope also pays the metered_draft entry.
     let short_grant = CallReserve(retained: grant.retained, steps: attempt_steps - 1u64)
@@ -634,9 +636,9 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     }
     match take short {
         Ok(Error(DraftStopped(OutOfSteps(used)))) if used == short_grant.steps => (),
-        _ => return false,
+        _ => return Error("a grant one step short did not stop at its last step"),
     }
-    let wide_grant = CallReserve(retained: grant.retained, steps: plan.s_e + 7u64)
+    let wide_grant = CallReserve(retained: grant.retained, steps: plan.s_e + 8u64)
     let granted = bound steps attempt_steps + 200u64 {
         metered_draft(
             db,
@@ -653,19 +655,14 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     }
     match take granted {
         Ok(Ok(draft)) => match draft.stage {
-            Ran(_) => true,
-            _ => false,
+            Ran(_) => Ok(()),
+            _ => Error("wide grant drafted but the body did not run"),
         },
-        _ => false,
-    }
-}
-
-@test
-fn test_reserve_latches(c: Clock) -> Result[(), ()] waits {
-    if law_reserve_latches(c) {
-        Ok(())
-    } else {
-        Error(())
+        Ok(
+            Error(DraftStopped(_)),
+        ) => Error("wide grant stopped short of s_e plus the fixed overhead"),
+        Ok(Error(_)) => Error("wide grant refused admission bytes"),
+        Error(_) => Error("outer bound stopped the wide grant"),
     }
 }
 
