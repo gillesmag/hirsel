@@ -75,11 +75,12 @@ fn http_granted_call[G: send, H: shareable + inert + send, A: send](
     let Some(Granted(launch)) = registered_adapter(state.registered, key) else {
         return Refused(NotAllowed)
     }
+    // Lifecycle refusals are Overloaded: a retry binds the published generation.
     let Some(hold) = view state.generation else {
-        return Refused(NotAllowed)
+        return Refused(Overloaded)
     }
     let Some(held) = view hold.generation else {
-        return Refused(NotAllowed)
+        return Refused(Overloaded)
     }
     let deadline = match validate_admitted_call(
         state.registered,

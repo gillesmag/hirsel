@@ -503,13 +503,23 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
         WithApp(run) => run(req, scratch, mut resp, access, state.app),
     }?
     // A granted result reaches the client only while the request's admission still holds.
+    // A managed route has no upgrade allowance, so the server refuses every Upgrade answer.
     if cell.get(released) {
-        if let Reply(mut reply) = result {
-            std.http.guard_read(
-                mut reply,
-                std.stream_watch.copy_guard(context.guard),
-                context.expires_at_ms,
-            )
+        match result {
+            Reply(mut reply) => {
+                std.http.guard_read(
+                    mut reply,
+                    std.stream_watch.copy_guard(context.guard),
+                    context.expires_at_ms,
+                )
+            },
+            Stream(mut spec) => {
+                std.stream.expire_at(mut spec, context.expires_at_ms)
+                if let Some(take check) = std.stream_watch.copy_guard(context.guard) {
+                    std.stream.guard_release(mut spec, take check)
+                }
+            },
+            Upgrade(_) => {},
         }
     }
     Ok(take result)

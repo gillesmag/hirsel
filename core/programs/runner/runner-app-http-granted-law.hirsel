@@ -220,6 +220,49 @@ fn provider_after(
     Ok(take answer)
 }
 
+// Yields its grant's text once, then ends the stream.
+fn provider_grant_text(mut text: Bytes) -> Result[Option[Bytes], ()] {
+    if list.len(text) == 0u64 {
+        return Ok(None)
+    }
+    Ok(Some(replace(mut text, list.new())))
+}
+
+fn provider_grant_stream(take seed: std.stream.Seed) waits {
+    std.stream.produce(take seed, provider_grant_text)
+}
+
+fn provider_session(take _taken: std.upgrade.Taken) {}
+
+// Takes a granted result, revokes the request's admission, then answers with the result
+// in a stream it produces itself (`/after-stream`) or with an upgrade (`/after-upgrade`).
+fn provider_after_open(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _resp: std.http.Responder,
+    context: Ctx,
+    live: Latest[bool],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Returned(
+        raw,
+    ) = ctx.call_granted(context, provider_key(), unrec_encode_u32(1u32), 1000u32) else {
+        return std.http.empty_reply(500u16, false)
+    }
+    let serial = result.unwrap(std.codec.decode(std.codec.of_u32(), raw))
+    let text = string.into_bytes(string.from("grant=\(serial)"))
+    latest.publish(live, arc.new(false))
+    if std.http.path(req) == b"/after-upgrade" {
+        let session = std.upgrade.Encoded(take text, provider_session)
+        return Ok(Upgrade(std.upgrade.spec(req, "law", 0u64, take session)?))
+    }
+    let bounds = std.stream.Bounds(
+        event_max: 128u64,
+        producer_bytes: 16384u64,
+        producer_steps: 256u64,
+    )
+    Ok(Stream(std.stream.spec(req, 200u16, bounds, take text, provider_grant_stream)?))
+}
+
 fn provider_config(
     c: Clock,
     r: Random,
@@ -243,6 +286,8 @@ fn provider_config(
         "/budget",
         "/lost",
         "/after",
+        "/after-stream",
+        "/after-upgrade",
         "/undeclared",
     ] {
         let key = if path == "/scope" || path == "/attempt" {
@@ -265,6 +310,8 @@ fn provider_config(
                 path: string.from(path),
                 handler: if path == "/after" {
                     WithApp(provider_after)
+                } else if path == "/after-stream" || path == "/after-upgrade" {
+                    WithApp(provider_after_open)
                 } else {
                     Scoped(provider_http)
                 },
@@ -272,7 +319,11 @@ fn provider_config(
                 reads: list.new(),
                 subscriptions: list.new(),
                 renderer: None,
-                stream_bytes: None,
+                stream_bytes: if path == "/after-stream" {
+                    Some(131072u64)
+                } else {
+                    None
+                },
                 arg_max: if path == "/budget" {
                     2u64
                 } else {
@@ -479,6 +530,19 @@ fn app_http_granted_request_authority(
     let late = provider_get(n, c, addr, "/after", "service")
     assert(late.status == 401u16 && late.body != b"grant=7")
     assert(result.unwrap(channel.try_receive(hits)) == (7u32, provider_service()))
+    // B1: a granted result answered in a stream or an upgrade is refused once admission
+    // lapses before the answer, and no result byte reaches the socket.
+    latest.publish(seed.live, arc.new(true))
+    let streamed = provider_get(n, c, addr, "/after-stream", "service")
+    assert(streamed.status == 401u16 && streamed.body != b"grant=8")
+    assert(result.unwrap(channel.try_receive(hits)) == (8u32, provider_service()))
+    latest.publish(seed.live, arc.new(true))
+    let upgrade = string.from(
+        "GET /after-upgrade HTTP/1.1\r\nHost: a\r\nAuthorization: service\r\nConnection: Upgrade, close\r\nUpgrade: law\r\n\r\n",
+    )
+    let upgraded = http_law_exchange(n, c, addr, string.as_bytes(upgrade))
+    assert(upgraded.status == 500u16 && upgraded.body != b"grant=9")
+    assert(result.unwrap(channel.try_receive(hits)) == (9u32, provider_service()))
     latest.publish(seed.live, arc.new(true))
     let stream = http_law_stream(host.wall_ms(c), 1u32)
     let stored = http_law_post(n, c, addr, "/stored", b"service", stream, 0u64, b"", 1000u32)
@@ -489,7 +553,7 @@ fn app_http_granted_request_authority(
     assert(provider_get(n, c, app_http_law_addr(missing), "/fetch", "service").status == 403u16)
     app_http_law_end(take missing)
     let final_serial: u32 = latest.read(seed.serial)
-    assert(final_serial == 7u32)
+    assert(final_serial == 9u32)
     if let Error(Empty) = channel.try_receive(hits) {} else {
         fail("unexpected replay")
     }
@@ -686,7 +750,8 @@ fn grant_cut_stage(
 /// Granted calls follow the generation the exchange's state bound. Against an ordinary
 /// call from the same state: a refused candidate leaves launches working; a job blocked
 /// across the cut is cancelled and joined, and only then is the replaced generation
-/// released; a launch after the cut runs on the successor.
+/// released; a launch after the cut runs on the successor; a launch from a state made
+/// before the cut answers Overloaded.
 @test
 fn app_http_granted_calls_follow_the_cut(
     d: Dir,
@@ -1019,6 +1084,9 @@ fn app_http_granted_calls_follow_the_cut(
     if let Ok(3u32) = channel.receive(running) {} else {
         fail("the blocked job did not start under the third grant")
     }
+    // (d) A state made before the cut whose granted call arrives after it.
+    let (take early_input, take early_output) = http_switch_open(n, c, mut front, "GET", "/grant")
+    let mut early_writer = take early_output
     let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
     let (
         take switched,
@@ -1055,6 +1123,15 @@ fn app_http_granted_calls_follow_the_cut(
         "the job blocked across the cut",
     )
     let _ = take blocked_writer
+    // B3: the cut is a lifecycle refusal, so a retry binds the successor; never NotAllowed.
+    http_switch_send(c, mut early_writer, http_switch_get_request("/grant"))
+    grant_cut_expect(
+        http_switch_reply(c, take early_input),
+        503u16,
+        b"overloaded",
+        "launch from a state made before the cut",
+    )
+    let _ = take early_writer
     if !http_switch_released(c, old_handle) {
         fail("the replaced generation was not released after the blocked job's cut")
     }
