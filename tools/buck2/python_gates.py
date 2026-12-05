@@ -264,6 +264,7 @@ def python_gates(out, reads, root):
          ["core/tools/runner_tests.py", "core/tools/runner_host_laws.py", "core/tools/runner_host.py",
           "core/tools/runner_rest.py", "core/tools/frame_vectors.py", "core/tools/operator_fixture.py",
           "core/tools/store_tests.py", "core/tools/store_disk_tests.py", "core/tools/store_journal_tests.py",
+          "core/tools/gate_evaluator.py", "core/tools/sdk_package.py",
           "core/tools/store_crash_tests.py", "core/tools/observe_drive_tests.py",
           "core/tools/observe_model_tests.py", "core/tools/observe_tests.py",
           "//tools/buck2:runner_gates.py", "//tools/buck2:starlark_emit.py",

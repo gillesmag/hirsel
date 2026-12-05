@@ -437,7 +437,7 @@ jobs:
       - name: Recheck provisional native-only laws on the evaluator
         id: evaluator-probe
         if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch' }}
-        run: .buck2/bin/buck2 test -j4 //:core-evaluator -- --test-arg=--probe-native-only
+        run: .buck2/bin/buck2 test -j4 //:core-evaluator-1 -- --test-arg=--probe-native-only
       - name: Check the scalar compute SDK release ceiling
         id: sdk-ceiling
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}

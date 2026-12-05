@@ -9,6 +9,22 @@ import unittest
 import sdk_package
 from std_native import ROOT, discover, run
 
+# //:core-evaluator-{1..SHARDS} split the discovered laws; one leaf ran about 3,250 s
+# (SENTINEL-LEVERS-5372).
+SHARDS = 8
+
+
+def parse_shard(spec):
+    index, _, total = spec.partition('/')
+    if not (index.isdigit() and total.isdigit() and 1 <= int(index) <= int(total)):
+        raise argparse.ArgumentTypeError(f'expected I/N with 1 <= I <= N, got {spec!r}')
+    return int(index), int(total)
+
+
+def shard_laws(contracts, index, total):
+    """Shard I/N of the discovered laws: each law falls in exactly one shard."""
+    return contracts[index - 1::total]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -21,7 +37,10 @@ def main():
                         help='run the laws that launch a confined compiler worker')
     parser.add_argument('--node', default='node')
     parser.add_argument('--probe-native-only', action='store_true',
-                        help='run only the budget and until exclusions through the evaluator')
+                        help='run only the budget and until exclusions through the evaluator, all of them '
+                             'whatever --shard says (the probe selects few laws)')
+    parser.add_argument('--shard', type=parse_shard,
+                        help='run shard I/N of the selected laws; shard 1 also runs the packed SDK check')
     # The combined core gate asks all harnesses for serial bodies. This harness
     # has one unittest body; accept exactly that same serial setting.
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
@@ -31,7 +50,8 @@ def main():
 
     root = args.root.resolve()
     node_dist = os.environ.get('HIRSEL_SDK_NODE_DIST')
-    packed = not args.cgroup and not args.probe_native_only and (sdk_package.SELECTOR in args.filter or (node_dist and not args.filter))
+    packed = (not args.cgroup and not args.probe_native_only and (args.shard is None or args.shard[0] == 1)
+              and (sdk_package.SELECTOR in args.filter or (node_dist and not args.filter)))
     filters = args.filter if args.cgroup else [selector for selector in args.filter if selector != sdk_package.SELECTOR]
     if packed and (not node_dist or not args.compiler or not args.runtime):
         parser.error('the packed SDK check requires the Buck SDK toolchain, compiler and runtime')
@@ -51,6 +71,9 @@ def main():
             if args.probe_native_only:
                 contracts = [case for case in contracts if case.native_only and case.native_only.probe]
                 self.assertTrue(contracts, 'zero provisional native-only laws selected')
+            elif args.shard:
+                contracts = shard_laws(contracts, *args.shard)
+                self.assertTrue(contracts, f'shard {args.shard[0]}/{args.shard[1]} selects no law')
             owners = json.loads(Path(__file__).with_name('std_native_owners.json').read_text())
             rows = run(root, args.compiler.resolve() if args.compiler else None,
                        args.runtime.resolve() if args.runtime else None, contracts, ['evaluator'], None, owners,

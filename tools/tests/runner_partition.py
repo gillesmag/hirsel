@@ -318,6 +318,30 @@ class RunnerPartitionTest(unittest.TestCase):
             self.assertEqual(by_name[name]["args"][2:], ["--backend", backend, "--no-checker", "--schedules-only"])
         self.assertCountEqual([target["name"] for target in targets], expected_names)
 
+    def test_core_evaluator_shards_run_every_discovered_law_once(self):
+        # Every law the single core-evaluator leaf ran (the discovered laws without the cgroup
+        # leaf's) runs in exactly one shard leaf, whatever the inventory's size.
+        import gate_evaluator
+        with patch.object(starlark_emit, "emit") as emit:
+            starlark_emit.emit_core_and_tool_script_gates([], "", lambda: None, lambda: None)
+        gates = [call.kwargs for call in emit.call_args_list
+                 if call.kwargs.get("script") == "core/tools/gate_evaluator.py"]
+        laws = [f"law_{i:02}" for i in range(gate_evaluator.SHARDS * 4 + 3)]
+        covered = []
+        for gate in gates:
+            argv = gate["args"]
+            if "--cgroup" in argv:
+                self.assertEqual((gate["name"], "--shard" in argv), ("core-evaluator-cgroup", False))
+                continue
+            self.assertEqual(argv.count("--shard"), 1, gate["name"])
+            index, total = gate_evaluator.parse_shard(argv[argv.index("--shard") + 1])
+            self.assertEqual((gate["name"], total), (f"core-evaluator-{index}", gate_evaluator.SHARDS))
+            selected = gate_evaluator.shard_laws(laws, index, total)
+            self.assertTrue(selected, gate["name"])
+            covered.extend(selected)
+        self.assertEqual(len(gates), gate_evaluator.SHARDS + 1)
+        self.assertCountEqual(covered, laws)
+
     def test_store_s1_requires_the_declared_config_exporter(self):
         command = [sys.executable, str(ROOT / "core/tools/store_tests.py"), "--checker-only"]
         env = os.environ | {"HIRSEL_CONFIG_EXPORTER": ""}

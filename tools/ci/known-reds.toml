@@ -10,7 +10,7 @@
 # hirsel.tickets`): the fix lane's brief or the triage section that owns the red. The lint (tools/check_ci_reach.py) fails while an entry's
 # ticket file or heading is missing, or the file is closed (`Status: DONE|LANDED|closed|fixed`
 # before its first `## ` heading); close a ticket only once its reds are deleted. gate:edge-prep runs
-# //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator's
+# //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator-1's
 # native-only probe, so each carries its leaf's known red.
 # The workspace law board (tier N's law-board job, core/tools/law_board.py) names one label per red
 # law: `law:<package>@<major>/<module>/<law>`, the law's definition path in the hcfg TestRun and

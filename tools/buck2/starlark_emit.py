@@ -279,7 +279,9 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
     emit(out, "hirsel_dev_fixture_cache", name="dev-fixture-cache", hirsel="//:hirsel-cli-bin-hirsel",
          runtime="//:core-driver-runtime-pic")
     emit_distribution_gates()
-    for name in ("core-evaluator", "core-evaluator-cgroup"):
+    # The evaluator laws run as 8 shards (gate_evaluator.SHARDS); the compiler-worker laws stay one leaf.
+    evaluator_leaves = [(f"core-evaluator-{shard}", ["--shard", f"{shard}/8"]) for shard in range(1, 9)]
+    for name, selection in [*evaluator_leaves, ("core-evaluator-cgroup", ["--cgroup"])]:
         cgroup = name == "core-evaluator-cgroup"
         emit(out, "hirsel_script_test", name=name, host=cgroup,
              labels=["local-execution", "requires-cgroup"] if cgroup else [], script="core/tools/gate_evaluator.py",
@@ -289,7 +291,7 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
                        "node": "//tools/buck2:sdk-node[bin/node]"},
              args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel-core-contract-eval",
                    "--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel",
-                   "--node", f"buck-out/tmp/cargo-bin-exe/{name}/node"] + (["--cgroup"] if cgroup else []),
+                   "--node", f"buck-out/tmp/cargo-bin-exe/{name}/node", *selection],
              files_env=REVIEWED_HTTP1 | {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                         "HIRSEL_SDK_NODE_DIST": "//tools/buck2:sdk-node",
                         "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
