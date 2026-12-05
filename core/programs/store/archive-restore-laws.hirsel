@@ -393,9 +393,97 @@ fn test_la5_backup_fresh_child(
     let _ = take replica
     deploy_result(close_follower_service(take service))?
     deploy_result(close(take db))?
+    restore_law_two_faults(d, exported, c, r, tasks, opts)?
     // The simulated filesystem returns its crash image at run quiescence.
     // Close the live Directory journal before joining that server.
     restore_law_crash_points(exported, c, r, tasks, opts, branch_point)
+}
+
+// STORE-SPEC §15.1, two faults between the staged END and the fold: that END
+// is damaged, and the terminal segment's last frame, the fork born after
+// main's last commit, is cut off (row 0) or rots (row 1). Main's head
+// survives, so only the open's successor HEADER shows the dropped tail; the
+// fold refuses rather than restore a copy missing the fork.
+fn restore_law_two_faults(
+    d: Dir,
+    exported: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    opts: OpenPlan,
+) -> Result[(), DeployError] waits {
+    let RestorePresent(head) = plan_backup_restore(exported, Latest)? else {
+        fail("missing main's head in the stamped backup")
+    }
+    let key = store_key_to_rep(head.token.parent)
+    for row in 0u64 .. 2 {
+        let private_dir = disk_test_directory(d)
+        let stamp = restore_copy_backup(exported, private_dir, head)?
+        if !restore_seal_copy(private_dir, c, opts, head, stamp)? {
+            fail("two-fault fixture staged no frame to fold")
+        }
+        let path = deploy_result(failure_result_from_rep(manifest.journal_path(
+            stamp.terminal,
+            "",
+        )))?
+        let mut raw = deploy_result(failure_result_from_rep(manifest.disk_read_file(
+            private_dir,
+            path,
+            stamp.end,
+        )))?
+        let ctx = format.DiskContext(store: key, role: 2, seq: stamp.terminal)
+        let mut at = 72u64
+        let mut tail_at = 72u64
+        while at < stamp.end limit stamp.end {
+            tail_at = at
+            at = deploy_result(failure_result_from_rep(manifest.disk_frame_bytes(
+                path,
+                ctx,
+                raw,
+                at,
+            )))?
+                .end
+        }
+        let end_path = deploy_result(failure_result_from_rep(manifest.journal_path(
+            stamp.terminal,
+            ".end",
+        )))?
+        deploy_result(failure_result_from_rep(manifest.disk_write_synced(
+            private_dir,
+            end_path,
+            b"rot",
+        )))?
+        let damaged = if row == 0 {
+            clone(list.slice(raw, 0, tail_at))
+        } else {
+            raw[tail_at + 8] = raw[tail_at + 8] ^ 1u8
+            take raw
+        }
+        deploy_result(failure_result_from_rep(manifest.disk_write_synced(
+            private_dir,
+            path,
+            damaged,
+        )))?
+        match restore_fold_copy(tasks, private_dir, c, r, opts, head, stamp) {
+            Error(ExportMismatch) => (),
+            Ok(()) => {
+                let mut reopened: OpenPlan = clone(opts)
+                reopened.create = false
+                reopened.expect = Some(head.token.parent)
+                let folded = deploy_result(open_funded(tasks, private_dir, c, r, reopened))?
+                let kept = branch(folded, "selected")
+                deploy_result(close(take folded))?
+                if let None = kept {
+                    fail(
+                        "two-fault restore folded the staged copy without the fork born after main's last commit",
+                    )
+                }
+                fail("two-fault restore folded a staged copy whose tail it cut")
+            },
+            Error(_) => fail("two-fault restore refused with an error other than ExportMismatch"),
+        }
+    }
+    Ok(())
 }
 
 // Drive the writer with a backward clock, then adopt a fork at its last

@@ -154,27 +154,52 @@ fn restore_fold(
     point: RestorePoint,
     stamp: ExportStamp,
 ) -> Result[(), DeployError] waits {
-    let parent = point.token.parent
+    if restore_seal_copy(private_dir, c, options, point, stamp)? {
+        restore_fold_copy(tasks, private_dir, c, r, options, point, stamp)?
+    }
+    Ok(())
+}
+
+// Verify the staged copy once, bounded by the stamp's end, then write its
+// terminal END and remove EXPORT. Answers whether the copy holds a frame to
+// fold.
+fn restore_seal_copy(
+    private_dir: Dir,
+    c: Clock,
+    options: OpenPlan,
+    point: RestorePoint,
+    stamp: ExportStamp,
+) -> Result[bool, DeployError] waits {
     let recovered = open_copied(private_dir, c, stamp.attempt, options, false)?
     let _ = take recovered
     deploy_result(failure_result_from_rep(restore_staged_end(
         private_dir,
-        store_key_to_rep(parent),
+        store_key_to_rep(point.token.parent),
         stamp.terminal,
         stamp.end,
     )))?
     deploy_result(failure_result_from_rep(manifest.disk_io(host.remove(private_dir, "EXPORT"))))?
     let (_, take checkpoint_image) = deploy_result(read_page_manifest_file(private_dir))?
-    if stamp.terminal == checkpoint_image.first_live && stamp.end == 72 {
-        return Ok(())
-    }
+    Ok(stamp.terminal != checkpoint_image.first_live || stamp.end != 72)
+}
+
+fn restore_fold_copy(
+    tasks: Tasks,
+    private_dir: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    point: RestorePoint,
+    stamp: ExportStamp,
+) -> Result[(), DeployError] waits {
+    let parent = point.token.parent
     let mut selected_options: OpenPlan = clone(options)
     selected_options.create = false
     selected_options.expect = Some(parent)
     let mut db = deploy_result(open_funded(tasks, private_dir, c, r, selected_options))?
     // Restore returns every failure below to its caller, so a Db it drops
     // or closes poisoned hides no fault from the test teardown check.
-    if let Error(e) = restore_fold_cut(mut db, point) {
+    if let Error(e) = restore_fold_cut(mut db, private_dir, point, stamp) {
         allow_unverified_teardown(mut db)
         return Error(e)
     }
@@ -204,8 +229,28 @@ fn restore_staged_end(
     manifest.disk_write_synced(private_dir, path, raw)
 }
 
-fn restore_fold_cut(mut db: Db, point: RestorePoint) -> Result[(), DeployError] waits {
-    if version(snapshot(db)) != point.main_version {
+// The fold's open recovers the staged copy and starts the segment after the
+// last one it read, whose HEADER names where that read ended. Every frame of
+// the copy, on every branch and pin, lies below the stamp's end, so the open
+// must have started segment terminal + 1 at exactly that end. Anything
+// shorter dropped a tail the bounded read verified (a damaged staged END lets
+// recovery take rot there as a torn tail), so the fold is refused.
+fn restore_fold_cut(
+    mut db: Db,
+    private_dir: Dir,
+    point: RestorePoint,
+    stamp: ExportStamp,
+) -> Result[(), DeployError] waits {
+    let successor = deploy_result(failure_result_from_rep(manifest.journal_header(
+        private_dir,
+        store_key_to_rep(point.token.parent),
+        stamp.terminal + 1,
+        None,
+    )))?
+    let Some(opened) = successor else {
+        return Error(ExportMismatch)
+    }
+    if opened.prev_end != stamp.end || version(snapshot(db)) != point.main_version {
         return Error(ExportMismatch)
     }
     // Preserve the captured pin set, including any deployment pin. An ordinary
