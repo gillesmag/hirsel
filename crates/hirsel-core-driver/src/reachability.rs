@@ -68,9 +68,13 @@ impl RecipeGraph {
                 continue;
             }
             for body in [false, true] {
-                if let Some(edges) = self.graph.get(&(path.clone(), body))
-                    && *edges != product.expand(&mut rows, path, body, image, false)?
-                {
+                let Some(edges) = self.graph.get(&(path.clone(), body)) else {
+                    continue;
+                };
+                let live = product.expand(&mut rows, path, body, image, false)?;
+                // A declared body that is now unavailable stops the walk that
+                // finds it, so the record no longer describes the graph.
+                if *edges != live || live.1 && product.headers.get(path).is_some() {
                     return Ok(false);
                 }
             }
@@ -810,7 +814,6 @@ impl CheckProduct {
         } else {
             reached.unavailable()
         };
-        let complete_graph = unavailable.is_empty();
         for path in unavailable {
             if let Some(h) = self.headers.get(&path) {
                 stop_sites.entry(path.to_string()).or_insert(h.site);
@@ -906,7 +909,6 @@ impl CheckProduct {
         if let (Some(record), Some(rows), Some(graph), Ok(instances)) =
             (recipe_record, recipe_rows, &graph, &instances)
             && clean
-            && complete_graph
             && diagnostics.is_empty()
             && incomplete.is_empty()
             && resources.is_empty()
