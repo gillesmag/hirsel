@@ -48,22 +48,24 @@ fn program_facts_source_changes(backend: Backend) {
             let ir = checked.demand(&caller).unwrap().ir().unwrap();
             let f = ir.functions.iter().position(|f| f.body.is_some()).unwrap();
             let code = ir.code_identity(hirsel_core_ir::FuncId(f as u32));
-            // The fresh selection whose record decodes as facts rows.
+            // The fresh selection whose record decodes as the facts record:
+            // its key, then the consumed rows.
             let store = Store::cas(&options.cas).unwrap();
             let fresh: Vec<_> = facts_selections(&options.cas)
                 .difference(&before)
                 .copied()
                 .filter(|address| {
-                    store.get(*address).unwrap().is_some_and(|bytes| {
-                        decode::<Vec<Vec<hirsel_core_ir::roles::BodyFacts>>>(&bytes).is_some()
-                    })
+                    store
+                        .get(*address)
+                        .unwrap()
+                        .is_some_and(|bytes| decode::<FactsRecord>(&bytes).is_some())
                 })
                 .collect();
             let [address] = fresh.as_slice() else {
                 panic!("one fresh facts selection, got {fresh:?}")
             };
             let bytes = store.get(*address).unwrap().unwrap();
-            let rows = decode::<Vec<Vec<hirsel_core_ir::roles::BodyFacts>>>(&bytes).unwrap();
+            let (_, rows) = decode::<FactsRecord>(&bytes).unwrap();
             let caller_rows: Vec<_> = rows
                 .concat()
                 .into_iter()
@@ -94,6 +96,7 @@ fn program_facts_source_changes(backend: Backend) {
         );
     }
 }
+type FactsRecord = (ContentHash, Vec<Vec<hirsel_core_ir::roles::BodyFacts>>);
 fn facts_selections(store: &Path) -> std::collections::BTreeSet<ContentHash> {
     Store::cas(store).unwrap().selected().into_iter().collect()
 }
