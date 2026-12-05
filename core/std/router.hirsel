@@ -637,9 +637,6 @@ pub fn captures(pattern: String) -> Result[(List[String], bool), AddError] {
             list.push(mut names, string.from(name))
         }
     }
-    let tail = match parsed.tail {
-        Some(_) => true,
-        None => false
-    }
+    let tail = option.is_some(parsed.tail)
     Ok((take names, tail))
 }

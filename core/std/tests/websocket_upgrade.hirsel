@@ -526,10 +526,7 @@ fn served_reader(take a: ServedReader) -> bool waits {
 }
 
 fn answered(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
-    match provide.reply(mut s, take c, provide.net_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.net_reply(r)))
 }
 
 // Answers the connect, the upgrade's receive with request_bytes() and its

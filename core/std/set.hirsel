@@ -36,10 +36,7 @@ pub fn insert[K: key](mut s: Set[K], take k: K) -> bool {
 /// Removes k; true when it was present. Alloc: nothing. Cost: expected O(1).
 /// Ex: `std.set.remove(mut seen, id)`
 pub fn remove[K: key](mut s: Set[K], k: K) -> bool {
-    match map.remove(mut s.m, k) {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(map.remove(mut s.m, k))
 }
 
 /// A view of the backing map in insertion order, for `for (k, _) in set.entries(s)`.

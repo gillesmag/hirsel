@@ -267,10 +267,7 @@ fn lock_held_then_free(d: Dir) -> bool waits {
         Ok(f) => f,
         Error(_) => return false,
     }
-    let ok = match file.try_lock(take refused) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let ok = result.is_ok(file.try_lock(take refused))
     let _ = file.close(take back)
     ok
 }

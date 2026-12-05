@@ -88,10 +88,7 @@ fn upserted(grow: bool) -> Result[Result[Result[u64, Capacity], Causes], Capacit
 }
 
 fn insert_upsert() -> u64 {
-    let refused = match caught(upserted(true)) {
-        Some(_) => true,
-        None => false,
-    }
+    let refused = option.is_some(caught(upserted(true)))
     match upserted(false) {
         Ok(Ok(Ok(n))) => if refused {
             n

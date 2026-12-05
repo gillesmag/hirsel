@@ -1753,8 +1753,8 @@ fn json_streaming_contract() -> bool {
 
 fn missing_pointer(doc: json.Json, path: String) -> bool {
     match json.pointer(doc, path) {
-        None => true,
         Some(_) => false,
+        None => true
     }
 }
 
@@ -2067,10 +2067,7 @@ fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: b
         for (document, expected) in cases {
             let value = result.unwrap(json.parse(r, document))
             let admits = schema_admits_members(schema, schema, value)
-            let decodes = match json.from_string(format, document, 65536) {
-                Ok(_) => true,
-                Error(_) => false,
-            }
+            let decodes = result.is_ok(json.from_string(format, document, 65536))
             if admits != expected || decodes != expected {
                 let mut issue = string.from(
                     if admits != expected {

@@ -909,10 +909,7 @@ fn generate[T](
         fn() -> Result[(T, Source), OutOfTime] {
             bound steps cfg.gen_steps {
                 let mut s = source(cfg.seed, index, cfg.max_choices, prefix)
-                let fresh = match s.prefix {
-                    Some(_) => false,
-                    None => true,
-                }
+                let fresh = option.is_none(s.prefix)
                 if fresh && index < cfg.edge_cases {
                     s.edge = Some(index)
                 }

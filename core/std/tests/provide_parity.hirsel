@@ -5,10 +5,7 @@
 // against a provide.dir or provide.net must stop at the same admission and
 // the same step, whatever the bound.
 fn answer(mut s: Served[DirOp], take c: Call[DirOp], r: DirReply) -> bool {
-    match provide.reply(mut s, take c, provide.dir_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.dir_reply(r)))
 }
 
 type Attempt: send {
@@ -175,10 +172,7 @@ fn dir_parity(dir: Dir, tasks: Tasks) -> bool waits {
 }
 
 fn net_answer(mut s: Served[NetOp], take c: Call[NetOp], r: NetReply) -> bool {
-    match provide.reply(mut s, take c, provide.net_reply(r)) {
-        Ok(_) => true,
-        _ => false
-    }
+    result.is_ok(provide.reply(mut s, take c, provide.net_reply(r)))
 }
 
 type Dial: send {
@@ -447,14 +441,7 @@ fn rename_survival(tasks: Tasks, c: Clock, barrier: bool, seed: u64, any_cut: bo
         SimMount(fs: take fs, port: take sr, clock: c),
         serve_sim,
     )
-    let after_rename = barrier
-        || (
-            any_cut
-                && match host.stat(recovered, "snap") {
-                    Ok(_) => true,
-                    Error(_) => false,
-                }
-        )
+    let after_rename = barrier || (any_cut && result.is_ok(host.stat(recovered, "snap")))
     let recovered_bytes = if after_rename {
         recovered_file(recovered, "snap", "temp")
     } else {
@@ -1438,10 +1425,7 @@ fn exec_narrow_client(take input: (Exec, u64)) -> bool {
     let streams = result.unwrap(exec.narrow(e, NoTerminal(program: "git")))
     let rule = Form(program: "git", form: take form)
     let attempted = bound bytes room {
-        match exec.narrow(streams, rule) {
-            Ok(_) => true,
-            _ => false
-        }
+        result.is_ok(exec.narrow(streams, rule))
     }
     result.unwrap(attempted)
 }

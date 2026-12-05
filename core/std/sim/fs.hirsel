@@ -920,10 +920,7 @@ fn write(
         None => sim.world.write_fault(mut plan),
     }
     let landed = sim.fs_disk.write(mut v, at, data, effect, mut plan)
-    let damaging = match effect {
-        Some(_) => true,
-        None => false
-    }
+    let damaging = option.is_some(effect)
     if damaging {
         emit(mut fs, session, "write", f.node, (at, n, landed), effect, Acknowledged)
         if f.durable {

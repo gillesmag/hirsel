@@ -238,18 +238,8 @@ fn rfc_atomic() -> bool {
     )
     out_of_range(range)
         && s == "prefix"
-        && (
-            match caught(take cap) {
-                Some(_) => true,
-                None => false,
-            }
-        )
-        && (
-            match caught(take date_cap) {
-                Some(_) => true,
-                None => false,
-            }
-        )
+        && (option.is_some(caught(take cap)))
+        && (option.is_some(caught(take date_cap)))
 }
 
 // T4. The fraction width is at most nine. Mutant: accept ten as a width.

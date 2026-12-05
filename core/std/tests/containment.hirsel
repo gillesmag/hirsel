@@ -120,19 +120,13 @@ fn nested_bound_does_not_widen() -> bool {
             list.fill(mut xs, 64, 1)
             list.len(xs)
         }
-        match inner {
-            Error(_) => true,
-            Ok(_) => false,
-        }
+        result.is_err(inner)
     }
     let steps = bound steps 8 {
         let inner = bound steps 16 {
             7u64
         }
-        match inner {
-            Error(_) => true,
-            Ok(_) => false,
-        }
+        result.is_err(inner)
     }
     match (ran, steps) {
         (Ok(true), Ok(true)) => true,

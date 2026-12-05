@@ -1730,10 +1730,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         None => (None, None),
     }
     let http_slots = order.min(settings.http_max, settings.sockets_max)
-    let has_retirement = match request_done {
-        Some(_) => true,
-        None => false
-    }
+    let has_retirement = option.is_some(request_done)
     let has_context = has_retirement
         || match routing {
             Published(..) => true,

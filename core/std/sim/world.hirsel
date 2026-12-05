@@ -476,10 +476,7 @@ pub fn step(mut w: World) -> bool waits noalloc {
 
 /// True once `clocks` has taken the world's hand.
 pub fn driven(w: World) -> bool noalloc {
-    match w.hand {
-        Some(_) => false,
-        None => true
-    }
+    option.is_none(w.hand)
 }
 
 const ppm: u64 = 1000000

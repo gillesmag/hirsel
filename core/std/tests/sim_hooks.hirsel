@@ -32,10 +32,7 @@ fn message_hold_and_clock_pause(tasks: Tasks) -> bool waits {
     let mut repro = string.new()
     sim.message.repro(queue, mut repro, clocks)
     sim.message.send(mut queue, move_command())
-    let blocked = match sim.message.receive(mut queue, b) {
-        None => true,
-        Some(_) => false
-    }
+    let blocked = option.is_none(sim.message.receive(mut queue, b))
     sim.message.send(mut queue, sim.message.Message(from: a, to: b, name: "new epoch", value: 9))
     let Some(epoch) = sim.message.receive(mut queue, b) else {
         fail(take repro)

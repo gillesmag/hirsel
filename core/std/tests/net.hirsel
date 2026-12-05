@@ -467,10 +467,7 @@ fn lent_server(take input: LentPort) -> bool waits {
         || !lent_recv(mut s, b"") {
         return false
     }
-    match lent_next(mut s) {
-        None => true,
-        Some(_) => false,
-    }
+    option.is_none(lent_next(mut s))
 }
 
 // The next wake of a lent half, waiting for the note while none is due.
@@ -2003,10 +2000,7 @@ type Wake: send {
 fn wake_and_dial(take input: Wake) -> (u64, bool) waits {
     host.sleep_until(input.node, 1000000000)
     let base = host.mono_ns(input.base)
-    let dialed = match host.connect(input.n, input.at, Never) {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    let dialed = result.is_ok(host.connect(input.n, input.at, Never))
     (base, dialed)
 }
 
@@ -2125,10 +2119,7 @@ fn one_way_cut_heals_at_its_time(tasks: Tasks) -> bool waits {
     let healed_send = sent(host.send_pair(mut a_out, b"a", b"", Never)) == Some(1)
         && host.mono_ns(c) == 10000
     let delivered = got(mut b_in, Never) == Some(97u8)
-    let reconnected = match host.connect(n, at, Never) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let reconnected = result.is_ok(host.connect(n, at, Never))
     let healed = applied(result.unwrap(task.join(take healer)))
     let _ = take a_in
     let _ = take a_out

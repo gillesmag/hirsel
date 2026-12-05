@@ -243,10 +243,7 @@ fn fits(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {
     let attempt = isolate(
         fn() -> Result[bool, Capacity] {
             bound bytes room {
-                match data.decode(w, source, limits()) {
-                    Ok(_) => true,
-                    _ => false
-                }
+                result.is_ok(data.decode(w, source, limits()))
             }
         },
     )
@@ -260,10 +257,7 @@ fn capacity_refused(w: data.Witness[Keys], source: Bytes, room: u64) -> bool {
     let last = isolate(
         fn() -> Result[bool, Capacity] {
             bound bytes room {
-                match data.decode(w, source, limits()) {
-                    Ok(_) => true,
-                    _ => false
-                }
+                result.is_ok(data.decode(w, source, limits()))
             }
         },
     )
@@ -315,10 +309,7 @@ fn guest_refunds() -> bool {
             }
             let capacity = capacity_refused(w, source, lo)
             let timed = bound steps 12 {
-                match data.decode(w, source, limits()) {
-                    Ok(_) => true,
-                    _ => false
-                }
+                result.is_ok(data.decode(w, source, limits()))
             }
             let short = match timed {
                 Error(t) => t.steps == 12,

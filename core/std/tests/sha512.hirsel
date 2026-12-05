@@ -189,10 +189,7 @@ fn try_add(take st: sha512.Sha512, input: Bytes, cap: u64) -> bool {
         sha512.add(mut s, input, 0, list.len(input))
         take s
     }
-    match attempt {
-        Ok(_) => true,
-        Error(_) => false
-    }
+    result.is_ok(attempt)
 }
 
 // H4. Measure the least budget for 256 bytes (2 blocks, 8 work steps at MEM-30's

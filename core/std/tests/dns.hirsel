@@ -39,10 +39,7 @@ fn refuses(message: Bytes, expected: dns.Error) -> bool {
 }
 
 fn decodes(message: Bytes) -> bool {
-    match dns.decode(message) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    result.is_ok(dns.decode(message))
 }
 
 fn push_length(mut out: Bytes, n: u64) {

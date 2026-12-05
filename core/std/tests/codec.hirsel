@@ -3259,10 +3259,7 @@ fn typed_json_codec_admission() -> bool {
             )
         },
     )
-    let exhausted = match caught(take starved) {
-        Some(_) => true,
-        None => false,
-    }
+    let exhausted = option.is_some(caught(take starved))
     correct
         && decoded_row.range.w.lo == 2
         && decoded_row.range.w.hi == 9
@@ -3344,10 +3341,7 @@ fn option_field_needs_writer() -> (bool, bool, bool) {
     let lacks = grown_writer(path, unhex(""))
     let plain = grown_writer(path, unhex("00 01000000 62 05"))
     let optional = grown_writer(path, unhex("00 01000000 62 10 05"))
-    let resolves = match codec.resolve(c, optional) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    let resolves = result.is_ok(codec.resolve(c, optional))
     (wrong_writer(c, lacks), wrong_writer(c, plain), resolves)
 }
 
@@ -3377,10 +3371,7 @@ fn grown_writer(path: Bytes, extra: Bytes) -> Bytes {
 }
 
 fn wrong_writer[T](c: codec.Codec[T], writer: Bytes) -> bool {
-    match codec.resolve(c, writer) {
-        Error(_) => true,
-        Ok(_) => false,
-    }
+    result.is_err(codec.resolve(c, writer))
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

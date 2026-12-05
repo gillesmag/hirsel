@@ -663,7 +663,7 @@ fn split_once_empty_sep() -> bool {
 fn split_once_absent() -> bool {
     match string.split_once("abc", "x") {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 
@@ -679,7 +679,7 @@ fn strip_prefix_present() -> bool {
 fn strip_prefix_absent() -> bool {
     match string.strip_prefix("PUT /x", "GET ") {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 
@@ -695,7 +695,7 @@ fn strip_suffix_present() -> bool {
 fn strip_suffix_absent() -> bool {
     match string.strip_suffix("a.js", ".json") {
         Some(_) => true,
-        None => false,
+        None => false
     }
 }
 
@@ -991,10 +991,7 @@ fn from_utf8_malformed_boundaries() -> bool {
     let ample = bound steps 10000 {
         utf8.validate(valid_long)
     }
-    let ok_tight = match tight {
-        Error(_) => true,
-        Ok(_) => false,
-    }
+    let ok_tight = result.is_err(tight)
     let ok_ample = match ample {
         Ok(Ok(())) => true,
         _ => false,

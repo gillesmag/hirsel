@@ -141,10 +141,7 @@ fn certificate(version: Bytes, extensions: Bytes) -> Bytes {
 }
 
 fn no_names(version: Bytes, extensions: Bytes) -> bool {
-    match x509_key.dns_names(certificate(version, extensions)) {
-        None => true,
-        Some(_) => false,
-    }
+    option.is_none(x509_key.dns_names(certificate(version, extensions)))
 }
 
 // RFC 5280: extensions appear only in version 3 (4.1.2.1), an extension appears at

@@ -184,10 +184,7 @@ pub fn valid_authority(b: Bytes) -> bool noalloc {
     if b[at] != b':' || n - at < 2 || n - at > 6 {
         return false
     }
-    match int.parse_decimal_span(b, at + 1, n, 65535) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    result.is_ok(int.parse_decimal_span(b, at + 1, n, 65535))
 }
 
 /// Splits an authority-form target (`uri-host ":" port`, RFC 9112 §3.2.3) into the end of

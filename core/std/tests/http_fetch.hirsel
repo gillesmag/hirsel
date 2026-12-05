@@ -937,10 +937,7 @@ fn fetch_endpoint_confined(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         _ => false,
     }
     let mut other = take site_b
-    let other_quiet = match host.accept(mut other, At(c, host.mono_ns(c) + 50000000)) {
-        Ok(_) => false,
-        Error(_) => true,
-    }
+    let other_quiet = result.is_err(host.accept(mut other, At(c, host.mono_ns(c) + 50000000)))
     refused && other_quiet && result.unwrap(task.join(take peer))
 }
 
@@ -1920,10 +1917,7 @@ type Seen: send {
 }
 
 fn handshake_refused(seen: Seen) -> bool {
-    match seen.refused {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(seen.refused)
 }
 
 fn https_url(ip: String, port: u16, path: String) -> String {

@@ -108,7 +108,7 @@ pub fn get_or[T: plain](p: Pool[T], h: Id[T], x: T) -> T noalloc {
 pub fn contains[T](p: Pool[T], h: Id[T]) -> bool noalloc {
     match get(p, h) {
         Ok(_) => true,
-        Error(_) => false,
+        Error(_) => false
     }
 }
 

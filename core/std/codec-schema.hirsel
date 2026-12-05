@@ -53,10 +53,7 @@ fn storage_builder(key: bool) -> Schema noalloc {
 }
 
 fn storage_mode(s: Schema) -> bool noalloc {
-    match s.storage {
-        Some(_) => true,
-        None => false
-    }
+    option.is_some(s.storage)
 }
 
 // `framed` is the type text of a Codec[T] or Key[T] (code.type_text).

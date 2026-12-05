@@ -312,10 +312,7 @@ fn refused_new() -> bool {
             }
         },
     )
-    match caught(take r) {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(caught(take r))
 }
 
 // A handle whose block is refused under a zero-byte bound is Capacity and changes

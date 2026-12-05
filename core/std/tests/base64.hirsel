@@ -253,17 +253,11 @@ fn encode_capacity_and_steps() -> bool {
             }
         },
     )
-    let ok_cap = match caught(take cap_refused) {
-        Some(_) => true,
-        None => false,
-    }
+    let ok_cap = option.is_some(caught(take cap_refused))
     let tight = bound steps 1 {
         text(raw)
     }
-    let ok_steps = match tight {
-        Error(_) => true,
-        Ok(_) => false,
-    }
+    let ok_steps = result.is_err(tight)
     ok_cap && ok_steps
 }
 

@@ -403,11 +403,7 @@ pub fn wrote(mut b: WriteBuffer, count: u64) {
 
 /// Whether both the pending frame and control debt have drained.
 pub fn idle(b: WriteBuffer) -> bool noalloc {
-    b.cursor == list.len(b.pending)
-        && match b.pong {
-            None => true,
-            Some(_) => false
-        }
+    b.cursor == list.len(b.pending) && option.is_none(b.pong)
 }
 
 /// Retire a completed frame, then encode the owed Pong. Never interrupt a

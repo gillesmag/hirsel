@@ -622,19 +622,10 @@ fn pending_released(c: Clock) -> bool waits {
         Some(take lease) => take lease,
         None => return false
     }
-    let full = match result.unwrap(wsock.acquire(pool)) {
-        None => true,
-        Some(_) => false
-    }
+    let full = option.is_none(result.unwrap(wsock.acquire(pool)))
     timed_pending(take slot, c)
-    let returned = match result.unwrap(wsock.acquire(pool)) {
-        Some(_) => true,
-        None => false
-    }
-    let returned_again = match result.unwrap(wsock.acquire(pool)) {
-        Some(_) => true,
-        None => false
-    }
+    let returned = option.is_some(result.unwrap(wsock.acquire(pool)))
+    let returned_again = option.is_some(result.unwrap(wsock.acquire(pool)))
     full && returned && returned_again
 }
 
@@ -696,10 +687,7 @@ fn blocked_pong_drains() -> bool {
     wsock.wrote(mut pending, 3)
     let mut other: Bytes = list.new()
     result.unwrap(wsock.encode(mut encoder, mut other, true, 2, b"later"))
-    let priority = match wsock.offer(mut pending, take other) {
-        Error(_) => true,
-        Ok(_) => false
-    }
+    let priority = result.is_err(wsock.offer(mut pending, take other))
     let drained = !result.unwrap(wsock.prepare(mut pending, mut encoder))
         && wsock.remaining(pending) == b"\x8a\x01p"
     wsock.wrote(mut pending, 3)

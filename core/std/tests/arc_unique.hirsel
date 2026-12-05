@@ -54,10 +54,7 @@ fn update_capacity_keeps_holder() -> bool {
             }
         },
     )
-    let refused = match caught(take r) {
-        Some(_) => true,
-        None => false,
-    }
+    let refused = option.is_some(caught(take r))
     refused && a.n == 41 && g.n == 41
 }
 

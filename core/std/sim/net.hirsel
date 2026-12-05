@@ -793,7 +793,7 @@ fn peer_handshake(
     }
     let has_hello = match map.get(state.tls_hellos, local.peer) {
         Some(_) => true,
-        None => false,
+        None => false
     }
     if !has_hello {
         let Some(take hostname) = payload_name(c, 1, namelen) else {

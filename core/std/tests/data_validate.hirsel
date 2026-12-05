@@ -364,10 +364,7 @@ fn fits[T](w: data.Witness[T], source: Bytes, room: u64) -> bool {
     let attempt = isolate(
         fn() -> Result[bool, Capacity] {
             bound bytes room {
-                match data.decode(w, source, limits()) {
-                    Ok(_) => true,
-                    _ => false
-                }
+                result.is_ok(data.decode(w, source, limits()))
             }
         },
     )

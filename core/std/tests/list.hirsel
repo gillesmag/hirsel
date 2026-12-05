@@ -1360,10 +1360,7 @@ fn append_zero_sized_count_overflows() -> bool {
             Ok(list.len(xs))
         },
     )
-    match caught(take r) {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(caught(take r))
 }
 
 // Search only the tens key, not the whole value, retaining the first equal index.
@@ -1640,14 +1637,8 @@ fn find_byte_step_bound() -> bool {
     let ample4 = bound steps 10000 {
         list.find_byte4(xs, 0, 512, b'"', b',', 13, b'a')
     }
-    let ok_t1 = match tight1 {
-        Error(_) => true,
-        Ok(_) => false,
-    }
-    let ok_t4 = match tight4 {
-        Error(_) => true,
-        Ok(_) => false,
-    }
+    let ok_t1 = result.is_err(tight1)
+    let ok_t4 = result.is_err(tight4)
     let ok_a1 = match ample1 {
         Ok(Some(511)) => true,
         _ => false,
