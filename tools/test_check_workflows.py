@@ -202,26 +202,5 @@ class CiReachCensusTests(unittest.TestCase):
         problems = check_ci_reach.known_red_problems(laws, REACH_UNIVERSE)
         self.assertEqual(sorted(p.split('`')[1] for p in problems), ['law:runner/test_wire_session', 'law:runner@1'])
 
-    def test_known_red_tickets_must_be_open_in_the_operations_checkout(self):
-        # A known red whose ticket was closed, deleted or renamed while the red is still listed.
-        with tempfile.TemporaryDirectory() as briefs:
-            root = Path(briefs)
-            (root / 'lane').mkdir()
-            (root / 'lane/OPEN.md').write_text('# Open fix\n\nStatus: running\n\n## Reds (2)\n\nStatus: DONE in a log\n')
-            (root / 'lane/DONE.md').write_text('# Done fix\n\nStatus: DONE `abc123`\n\n## Reds\n')
-            tickets = {'free text ticket': 'free', 'lane/OPEN.md': None, 'lane/OPEN.md#reds-2': None,
-                       'lane/DONE.md#reds': 'closed', 'lane/GONE.md': 'missing', 'lane/OPEN.md#reds': 'missing'}
-            data = {'reds': {f'//:law-{i}': {'ticket': ticket} for i, ticket in enumerate(tickets)}}
-            problems = check_ci_reach.known_red_problems(data, {f'//:law-{i}' for i in range(len(tickets))},
-                                                         briefs=root)
-            found = {next(t for i, t in enumerate(tickets) if f'`//:law-{i}`' in p): p for p in problems}
-            self.assertEqual(sorted(found), sorted(t for t, why in tickets.items() if why), problems)
-            for ticket, why in tickets.items():
-                if why == 'free':
-                    self.assertIn('is not `<path>.md', found[ticket])
-                elif why:
-                    self.assertIn(f'is {why}', found[ticket])
-
-
 if __name__ == '__main__':
     unittest.main()

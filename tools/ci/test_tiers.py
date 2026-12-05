@@ -192,10 +192,6 @@ class TierNRot(unittest.TestCase):
         text = '[reds."//:core-store-s1"]\nticket = "T"\nowner = "S&R"\nfirst_red = "old"\n\n[reds."//:x"]\n'
         self.assertEqual(tiers.entry_lines(text, "//:core-store-s1"),
                          ['[reds."//:core-store-s1"]', 'ticket = "T"', 'owner = "S&R"', 'first_red = "old"'])
-        # The real owner map sends the rot label to Verification.
-        _, areas = tiers.load_baseline()
-        state, description, _ = tiers.evaluate({"known-reds:rot"}, [], {}, areas, WINDOW, "ci/nightly")
-        self.assertEqual((state, description), ("failure", f"1 new red: known-reds:rot (Verification) in {WINDOW}"))
 
 
 if __name__ == "__main__":

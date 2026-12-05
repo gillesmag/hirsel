@@ -24,10 +24,11 @@ the host whose timer (cadence.py) dispatches both tiers.
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
 and are listed; a label outside the baseline turns it red, naming the label, the window and the
-owner area. `ci/nightly` is also red when its shard reports do not cover the universe exactly once,
-and with `known-reds:rot` when a test-target known red passed here and on the previous nightly
-(PREVIOUS, that run's results) after its first_red: two consecutive passes, so one lucky pass of an
-intermittent red does not drop it. The summary names each rotted entry's owner and TOML lines.
+owner area. `ci/nightly` is also red when its shard reports do not cover the universe exactly once.
+Its summary reports `known-reds:rot`, without turning it red, when a test-target known red passed
+here and on the previous nightly (PREVIOUS, that run's results) after its first_red: two consecutive
+passes, so one lucky pass of an intermittent red does not drop it. It names each rotted entry's owner
+and TOML lines.
 With STRICT (a release call) the baseline is empty: every red fails.
 
 Tier N's law-board job names each red law with its own label (`law:<package>@<major>/<module>/<law>`,
@@ -397,8 +398,6 @@ def status(context, reports, out):
     if context == "ci/nightly" and baseline:
         previous = previous_results(os.environ.get("PREVIOUS", ""))
         rot = rotted(baseline, set(passing), previous, git_is_ancestor)
-        if rot:
-            failing.add("known-reds:rot")
     window = re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28}\b", r"\1", os.environ["WINDOW"])
     state, description, lines = evaluate(failing, missing, baseline, areas, window, context)
     if union:

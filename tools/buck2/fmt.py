@@ -663,8 +663,7 @@ STAGES = (
     Stage('doc gate', script('tools/doc_gate.py')),
     Stage('rustfmt', run_rustfmt, lambda plan: bool(plan.rust_roots()), rustfmt_reads),
     Stage('build inputs', script('tools/buck2/sync.py', '--if-stale')),
-    # No receipt: known-red tickets live outside the checkout and can close without a source change.
-    Stage('ci reach', preflight(lambda: check_ci_reach(ROOT))),
+    Stage('ci reach', preflight(lambda: check_ci_reach(ROOT)), reads=lambda plan: Reads(match=lambda path: True)),
     Stage('target', preflight(lambda: check_target(ROOT)), reads=lambda plan: Reads(
         match=lambda path: path.startswith('crates/') and path.endswith('.rs'),
         paths=('tools/check_target.py', 'tools/check_file_lengths.py'))),

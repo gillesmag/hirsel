@@ -5,8 +5,8 @@ name: Linux full
 # formal model cell (formal-proofs.yml, its mutants included), the Lean extraction proofs without
 # their path gate (lean-extract.yml), then
 # `ci/nightly` on that SHA: green iff every failing label is in tools/ci/known-reds.toml and the
-# shard reports cover the universe exactly once, and red with known-reds:rot when a known red passed
-# here and on the previous nightly.
+# shard reports cover the universe exactly once; its summary reports known-reds:rot when a known red
+# passed here and on the previous nightly.
 # Tier R: the release call passes `strict`, which posts nothing and fails on any red.
 # The host timer in tools/ci/cadence.py dispatches it on main once a day after 00:10Z; GitHub's
 # `schedule` fired hours late or not at all.

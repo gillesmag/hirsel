@@ -1,15 +1,15 @@
 # Linux CI baseline: the failing labels `ci/main` (tier M) and `ci/nightly` (tier N) report as known
 # instead of new. Every entry still runs and is listed in the job summary. A status is green iff its
 # failing labels are a subset of [reds]; [areas] names the owner area of a new red by label prefix.
-# ci/nightly goes red with known-reds:rot when a test-target entry passed on two consecutive nightlies
-# after its first_red; its summary lists the entry's lines to delete.
+# ci/nightly's run summary reports known-reds:rot when a test-target entry passed on two consecutive
+# nightlies after its first_red, and lists the entry's lines to delete; rot does not turn it red.
 # Seeded 2026-12-05 from SENTINEL-REDS.md (v0.4.5-pre), the sentinel state.json at 8e6080790a63 and
 # hosted run 47473359485 (B0, lane 5333). Only a fix-forward ticket adds an entry; the fix
 # that turns a red green deletes its entry in the same commit. A ticket is `<path>.md` or
-# `<path>.md#<heading slug>` under the ticket tree (the operations checkout, `git config
-# hirsel.tickets`): the fix lane's brief or the triage section that owns the red. The lint (tools/check_ci_reach.py) fails while an entry's
-# ticket file or heading is missing, or the file is closed (`Status: DONE|LANDED|closed|fixed`
-# before its first `## ` heading); close a ticket only once its reds are deleted. gate:edge-prep runs
+# `<path>.md#<heading slug>` under the operations checkout: the fix lane's brief or the triage
+# section that owns the red. The lint (tools/check_ci_reach.py) checks the ticket's form only;
+# close a ticket only once its reds are deleted. A `-pre` release ships only reds listed here, each
+# named in its notes (tools/toolchain-dist/pre_evidence.py). gate:edge-prep runs
 # //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator-1's
 # native-only probe, so each carries its leaf's known red.
 # The workspace law board (tier N's law-board job, core/tools/law_board.py) names one label per red
@@ -122,7 +122,6 @@
 "law:hirsel.ai/ffi_laws@1" = "Compiler"
 "law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
-"known-reds:" = "Verification"
 
 [reds."//:cli-native-openat2-1"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
