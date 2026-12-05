@@ -6,17 +6,20 @@ pkg_v1.Package(
     sources: [("main.hirsel", "main")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("doc", Published(
-            package: "hirsel.ai/doc",
-            major: 1,
-            root: "sha256:5114c51098574499fd057cba524ea48bda5c8cd51a6640067d32e77e150b35e1",
-            locator: Git(
-                url: "https://github.com/hirsel-lang/doc",
-                rev: "6ec44f1a55398094c5fadcfb3f3ee0793e1d95a6",
-                reference: None,
-                dir: None,
+        (
+            "doc",
+            Published(
+                package: "hirsel.ai/doc",
+                major: 1,
+                root: "sha256:5114c51098574499fd057cba524ea48bda5c8cd51a6640067d32e77e150b35e1",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/doc",
+                    rev: "6ec44f1a55398094c5fadcfb3f3ee0793e1d95a6",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [],
             ),
-            authority: [],
-        )),
+        ),
     ],
 )

@@ -4,6 +4,15 @@ pkg_v1.Package(
     min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
-    dependencies: [("numbers", Path(package: "fixture.test/producer", major: 1, path: "../producer",
-        authority: [Clock]))],
+    dependencies: [
+        (
+            "numbers",
+            Path(
+                package: "fixture.test/producer",
+                major: 1,
+                path: "../producer",
+                authority: [Clock],
+            ),
+        ),
+    ],
 )

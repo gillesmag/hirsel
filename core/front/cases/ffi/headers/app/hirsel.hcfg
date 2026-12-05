@@ -5,7 +5,9 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [
-        ("ffi_laws", Path(package: "local/ffi_laws", major: 1, path: "../ffi_laws", authority: [
-            Foreign])),
+        (
+            "ffi_laws",
+            Path(package: "local/ffi_laws", major: 1, path: "../ffi_laws", authority: [Foreign]),
+        ),
     ],
 )

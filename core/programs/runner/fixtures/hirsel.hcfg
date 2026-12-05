@@ -6,9 +6,35 @@ pkg_v1.Package(
     sources: [("ingress.hirsel", "ingress")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../../store", authority: [Dir, Clock,
-            Random, Telemetry, Tasks])),
-        ("runner", Path(package: "runner", major: 1, path: "..", authority: [Dir, Net, Clock,
-            Random, Telemetry, Stderr, Process, Tasks, Args, Secret, Cred])),
+        (
+            "store",
+            Path(
+                package: "store",
+                major: 1,
+                path: "../../store",
+                authority: [Dir, Clock, Random, Telemetry, Tasks],
+            ),
+        ),
+        (
+            "runner",
+            Path(
+                package: "runner",
+                major: 1,
+                path: "..",
+                authority: [
+                    Dir,
+                    Net,
+                    Clock,
+                    Random,
+                    Telemetry,
+                    Stderr,
+                    Process,
+                    Tasks,
+                    Args,
+                    Secret,
+                    Cred,
+                ],
+            ),
+        ),
     ],
 )

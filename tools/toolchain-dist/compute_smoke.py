@@ -637,7 +637,7 @@ class SizeRefusal(ValueError):
 def doc_binding():
     """The Published binding shared by the perf canary and the Wasm checks."""
     manifest = (ROOT / 'bench/perf-canary/doc/hirsel.hcfg').read_text()
-    binding = re.search(r'        \("doc", Published\([\s\S]*?^        \)\),$', manifest, re.M)
+    binding = re.search(r'^        \(\n            "doc",\n            Published\([\s\S]*?^        \),$', manifest, re.M)
     if binding is None:
         raise ValueError('Doc canary manifest lacks its package pin')
     return binding[0]

@@ -378,12 +378,24 @@ pkg_v1.Package(
         ("store-edge.hirsel", "store"),
         ("main.hirsel", "main"),
     ],
-    dependencies: [("s3", Published(package: "hirsel.ai/s3", major: 1,
-        root: "sha256:b9400f87f94621dcf326f9559b3ef20d13e02219f706eef383c421fa8da2ce31",
-        locator: Git(url: "https://github.com/hirsel-lang/s3",
-        rev: "16c74b70d4df4c3ee87629020b21a82671ab4fdb", reference: None, dir: None), authority: [
-        Net, Clock, Random, Tasks, Secret, Cred])), ("std", Toolchain(package: "std", major: 1,
-        authority: []))],
+    dependencies: [
+        (
+            "s3",
+            Published(
+                package: "hirsel.ai/s3",
+                major: 1,
+                root: "sha256:b9400f87f94621dcf326f9559b3ef20d13e02219f706eef383c421fa8da2ce31",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/s3",
+                    rev: "16c74b70d4df4c3ee87629020b21a82671ab4fdb",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [Net, Clock, Random, Tasks, Secret, Cred],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     program: Some(Program(module: Some("main"))),
     tests: Some(Tests(
         sources: [
@@ -556,178 +568,331 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
-            ("store@1/store/store_directory_admission_refuses_before_mutation", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/store_directory_admission_native", TestRun(root_limit: Some(
-                268435456))),
+            (
+                "store@1/store/store_directory_admission_refuses_before_mutation",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/store_directory_admission_native",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/journal_follow_publishes_once", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/journal_follow_publishes_byte_cap_prefix", TestRun(
-                root_limit: Some(134217728))),
+            (
+                "store@1/store/journal_follow_publishes_byte_cap_prefix",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
             ("store@1/store/test_ld3_ld4_timeline_desk", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_la7_timeline_reader_races_expiry", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_la7_timeline_reader_races_expiry",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_reader_capture_hold", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/directory_grant_covers_journal_worker", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/directory_grant_covers_journal_worker",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/bucket_place_plan_at_floor", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/bucket_racing_genesis_explicit_limits", TestRun(
-                root_limit: Some(134217728))),
+            (
+                "store@1/store/bucket_racing_genesis_explicit_limits",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/bucket_stream_register_q5", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_stream_ack_after_create", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/bucket_stream_ack_after_lost_read", TestRun(root_limit: Some(
-                134217728))),
+            (
+                "store@1/store/bucket_stream_ack_after_lost_read",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/bucket_stream_streamed_genesis", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_stream_slot_refusals", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/bucket_stream_reissues_overwritten_settle", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/bucket_stream_reissues_overwritten_settle",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/bucket_stream_claim_admission", TestRun(root_limit: Some(402653184))),
-            ("store@1/store/fleet_stream_observes_assigned_head", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/fleet_stream_closing_checks_live_predecessor", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/fleet_stream_restart_keeps_same_sid_in_its_root", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/fleet_stream_rechecks_hold_and_head_conflicts", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/fleet_stream_observes_assigned_head",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/fleet_stream_closing_checks_live_predecessor",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/fleet_stream_restart_keeps_same_sid_in_its_root",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/fleet_stream_rechecks_hold_and_head_conflicts",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/terminal_retry_switch", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/fleet_stream_terms_only_the_admitted_head", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/fleet_stream_terms_only_the_admitted_head",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/terminal_late_batch", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/fleet_stream_slot_refuses_switched_head", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/fleet_stream_slot_refuses_switched_head",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/terminal_predecessor_refusal", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_stream_unhold_race", TestRun(root_limit: Some(402653184))),
-            ("store@1/store/bucket_stream_unhold_token_pinning", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_stream_unhold_idle_settle", TestRun(root_limit: Some(
-                402653184))),
+            (
+                "store@1/store/bucket_stream_unhold_token_pinning",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_stream_unhold_idle_settle",
+                TestRun(root_limit: Some(402653184)),
+            ),
             ("store@1/store/bucket_stream_orphan_hold_close", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_crash_steps", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_terminal_fence", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_zombie_election", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_404_cases", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_pin_limit", TestRun(root_limit: Some(402653184))),
-            ("store@1/store/bucket_stream_orphan_hold_no_head_task", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/fleet_removal_head_releases_offline_stream_hold", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_claim_auth_permit_delivered_twice", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_claim_auth_deposed_standalone_meets_attached", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_claim_auth_janitor_cleanup_done", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_claim_auth_janitor_wrong_store", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_stream_capacity_and_janitor", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/bucket_stream_janitor_straggler_pin", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/test_l70_tiered_sizes_include_cut_quota", TestRun(
-                root_limit: Some(83886080))),
-            ("store@1/store/test_directory_follower_after_demotion", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_directory_follower_first_cold_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_directory_follower_cold_value", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_directory_follower_cold_grant", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_directory_follower_cold_projector_image", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l66_directory_follower_publication_ends_capture", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l66_directory_follower_erased_pack", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l66_directory_follower_paused_pack_open", TestRun(
-                root_limit: Some(1073741824))),
-            ("store@1/store/test_l66_directory_follower_restart_unlink", TestRun(
-                root_limit: Some(1073741824))),
-            ("store@1/store/test_l66_directory_follower_o1_ends_capture", TestRun(
-                root_limit: Some(1073741824))),
-            ("store@1/store/test_l66_directory_follower_floor_o1", TestRun(
-                root_limit: Some(1073741824))),
-            ("store@1/store/test_l107_directory_follower_image_ends_capture", TestRun(
-                root_limit: Some(1073741824))),
-            ("store@1/store/claim_reopen_respects_tiered_memory_room", TestRun(
-                root_limit: Some(1073741824))),
-            ("store@1/store/claim_queue_cut_pins_fit_after_reopen", TestRun(
-                root_limit: Some(1073741824))),
+            (
+                "store@1/store/bucket_stream_orphan_hold_no_head_task",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/fleet_removal_head_releases_offline_stream_hold",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_permit_delivered_twice",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_deposed_standalone_meets_attached",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_janitor_cleanup_done",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_janitor_wrong_store",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_stream_capacity_and_janitor",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_stream_janitor_straggler_pin",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/test_l70_tiered_sizes_include_cut_quota",
+                TestRun(root_limit: Some(83886080)),
+            ),
+            (
+                "store@1/store/test_directory_follower_after_demotion",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_directory_follower_first_cold_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_directory_follower_cold_value",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_directory_follower_cold_grant",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_directory_follower_cold_projector_image",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l66_directory_follower_publication_ends_capture",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l66_directory_follower_erased_pack",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l66_directory_follower_paused_pack_open",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/test_l66_directory_follower_restart_unlink",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/test_l66_directory_follower_o1_ends_capture",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/test_l66_directory_follower_floor_o1",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/test_l107_directory_follower_image_ends_capture",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/claim_reopen_respects_tiered_memory_room",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/claim_queue_cut_pins_fit_after_reopen",
+                TestRun(root_limit: Some(1073741824)),
+            ),
             ("store@1/store/test_l70_tiered_open_at_floor", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_l68_cut_emits_hot_tiered_write", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l68_served_write_to_cold_tiered", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l69_cut_files_replaced_cold_frames", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l68_refused_cut_keeps_acknowledged_write", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l68_fold_cut_publishes_emptied_table", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_f3_corrupt_fold_refuses_the_call", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l88_compaction_retires_a_cold_pack", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_l68_cut_emits_hot_tiered_write",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l68_served_write_to_cold_tiered",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l69_cut_files_replaced_cold_frames",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l68_refused_cut_keeps_acknowledged_write",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l68_fold_cut_publishes_emptied_table",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_f3_corrupt_fold_refuses_the_call",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l88_compaction_retires_a_cold_pack",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_l87_probe_across_a_fork", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_directory_drain_to_baseline", TestRun(root_limit: Some(
-                268435456))),
-            ("store@1/store/test_l88_compaction_relocates_blobs", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l88_refused_probe_publishes_mandatory_steps", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l68_fold_cut_publishes_replayed_writes", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l68_fold_cut_counts_pinned_cold_root", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_fold_cut_queues_detached_leaf", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_live_trims_queue_detached_subtrees", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_cuts_drain_queued_pages", TestRun(root_limit: Some(
-                268435456))),
-            ("store@1/store/test_l87_pin_materialization_adds_no_queue_row", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_each_promoted_holder_materializes_once", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_each_promoted_holder_refused_cut", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_pin_materialization_crash_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_pin_materialization_crash_after_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_each_promoted_holder_crash_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_each_promoted_holder_crash_after_rename", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_directory_drain_to_baseline",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l88_compaction_relocates_blobs",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l88_refused_probe_publishes_mandatory_steps",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l68_fold_cut_publishes_replayed_writes",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l68_fold_cut_counts_pinned_cold_root",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_fold_cut_queues_detached_leaf",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_live_trims_queue_detached_subtrees",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_cuts_drain_queued_pages",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_pin_materialization_adds_no_queue_row",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_each_promoted_holder_materializes_once",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_each_promoted_holder_refused_cut",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_pin_materialization_crash_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_pin_materialization_crash_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_each_promoted_holder_crash_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_each_promoted_holder_crash_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_l87_merge_across_a_fork", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_l87_merge_across_a_fork_refused_cut", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_merge_across_a_fork_crash_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_merge_across_a_fork_crash_after_rename", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_l87_merge_across_a_fork_refused_cut",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_merge_across_a_fork_crash_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_merge_across_a_fork_crash_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/bucket_test_l4_cuts", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_fence", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_scrub_repair", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_read_only_capture", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/bucket_test_ignored_conditions_refuse_genesis", TestRun(
-                root_limit: Some(134217728))),
-            ("store@1/store/bucket_test_m2_register_fence", TestRun(
-                grant_change: Some(ReplaceNonDir([Clock, Tasks, Env(["HIRSEL_TEST_SIM_SEED"]),
-                    Stdout])),
-            )),
-            ("store@1/store/bucket_test_soak", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Env([
-                    "HIRSEL_TEST_SIM_SEED"]), Stdout])),
-            )),
-            ("store@1/store/bucket_test_claim_cut", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Env([
-                    "HIRSEL_TEST_SIM_SEED"]), Stdout])),
-            )),
+            (
+                "store@1/store/bucket_test_ignored_conditions_refuse_genesis",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
+                "store@1/store/bucket_test_m2_register_fence",
+                TestRun(
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Tasks,
+                        Env(["HIRSEL_TEST_SIM_SEED"]),
+                        Stdout,
+                    ])),
+                ),
+            ),
+            (
+                "store@1/store/bucket_test_soak",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Env(["HIRSEL_TEST_SIM_SEED"]),
+                        Stdout,
+                    ])),
+                ),
+            ),
+            (
+                "store@1/store/bucket_test_claim_cut",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Env(["HIRSEL_TEST_SIM_SEED"]),
+                        Stdout,
+                    ])),
+                ),
+            ),
             ("store@1/store/disk_pack_bound", TestRun(root_limit: Some(536870912))),
             ("store@1/store/journal_frame_size_boundary", TestRun(root_limit: Some(536870912))),
             ("store@1/store/journal_test_cap_restart", TestRun(root_limit: Some(536870912))),
@@ -741,17 +906,27 @@ pkg_v1.Package(
             ("store@1/store/bucket_test_m2_follower", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_m2_follower_steps", TestRun(root_limit: Some(335544320))),
             ("store@1/store/bucket_test_m2_object_writer", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/bucket_test_m2_retention_witness", TestRun(root_limit: Some(
-                268435456))),
-            ("store@1/store/bucket_test_m2_standalone_import", TestRun(root_limit: Some(
-                134217728))),
+            (
+                "store@1/store/bucket_test_m2_retention_witness",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/bucket_test_m2_standalone_import",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/bucket_test_m2_prepared_install", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/bucket_test_se_r5b_prepared_catchup_and_install", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/bucket_test_se_r5b_cross_checkpoint_and_reclaim", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/bucket_test_se_r5b_steps_and_refusals", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/bucket_test_se_r5b_prepared_catchup_and_install",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/bucket_test_se_r5b_cross_checkpoint_and_reclaim",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/bucket_test_se_r5b_steps_and_refusals",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/bucket_test_m2_binding", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_m2_replication", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_test_m2_follower_overlap", TestRun(root_limit: Some(134217728))),
@@ -761,280 +936,530 @@ pkg_v1.Package(
             ("store@1/store/bucket_test_m2_q5_matrix", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_test_m2_genesis_debris", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_m2_sim_levels", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_l88_crash_before_publication_keeps_the_probed_pack", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l88_crash_after_publication_resumes_remove", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_class4_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_class4_after_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_second_branch_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_second_branch_after_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_snapshot_lease_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_snapshot_lease_after_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_mid_probe_before_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_crash_arm_mid_probe_after_rename", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/publication_holds_survive_power_cuts_and_release", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/unfunded_publication_leaves_no_hold", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/publication_charges_return_to_fresh_twin", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_l88_crash_before_publication_keeps_the_probed_pack",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l88_crash_after_publication_resumes_remove",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_class4_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_class4_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_second_branch_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_second_branch_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_snapshot_lease_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_snapshot_lease_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_mid_probe_before_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_crash_arm_mid_probe_after_rename",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/publication_holds_survive_power_cuts_and_release",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/unfunded_publication_leaves_no_hold",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/publication_charges_return_to_fresh_twin",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_seq_transactions", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_store_crash_sim", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Tasks, Env(["HIRSEL_TEST_SIM_SEED",
-                    "HIRSEL_TEST_CSIM_REPLAY", "HIRSEL_TEST_CSIM_PROFILE"])])),
-            )),
-            ("store@1/store/test_store_crash_outcome_coverage", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_store_crash_outcome_coverage_negative", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/claim_regenerated_admissions", TestRun(
-                root_limit: Some(268435456),
-                grant_change: Some(ReplaceNonDir([Tasks, Env(["HIRSEL_TEST_SIM_SEED"])])),
-            )),
-            ("store@1/store/test_directory_checkpoint_barrier_order", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_store_sector_tear_tail_block", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_store_sector_tear_tail_block_pinned", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_store_sector_tear_tail_block_forked", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_store_sector_tear_oversized", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_store_sector_tear_oversized_pinned", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_store_sector_tear_oversized_forked", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_store_name_subset_checkpoint", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_threshold_writer_publication", TestRun(root_limit: Some(
-                536870912))),
+            (
+                "store@1/store/test_store_crash_sim",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([
+                        Tasks,
+                        Env([
+                            "HIRSEL_TEST_SIM_SEED",
+                            "HIRSEL_TEST_CSIM_REPLAY",
+                            "HIRSEL_TEST_CSIM_PROFILE",
+                        ]),
+                    ])),
+                ),
+            ),
+            (
+                "store@1/store/test_store_crash_outcome_coverage",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_crash_outcome_coverage_negative",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/claim_regenerated_admissions",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([Tasks, Env(["HIRSEL_TEST_SIM_SEED"])])),
+                ),
+            ),
+            (
+                "store@1/store/test_directory_checkpoint_barrier_order",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_sector_tear_tail_block",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_sector_tear_tail_block_pinned",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_sector_tear_tail_block_forked",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_sector_tear_oversized",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_sector_tear_oversized_pinned",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_sector_tear_oversized_forked",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_name_subset_checkpoint",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_threshold_writer_publication",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_store_split_slot_recovery", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_store_retention_trace", TestRun(root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
-            ("store@1/store/test_l69_random_arm", TestRun(
-                root_limit: Some(268435456),
-                grant_change: Some(ReplaceNonDir([Tasks, Env(["HIRSEL_TEST_SIM_SEED",
-                    "HIRSEL_TEST_SWARM_REPLAY"])])),
-            )),
+            (
+                "store@1/store/test_store_retention_trace",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([Tasks, Stdout])),
+                ),
+            ),
+            (
+                "store@1/store/test_l69_random_arm",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Tasks,
+                        Env(["HIRSEL_TEST_SIM_SEED", "HIRSEL_TEST_SWARM_REPLAY"]),
+                    ])),
+                ),
+            ),
             ("store@1/store/test_local_projector_laws", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_tail_tiered", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l104_mixed_tail", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l105_mixed_tail_staged", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_l106_admission_captured_set", TestRun(root_limit: Some(
-                268435456))),
-            ("store@1/store/test_l109_differences_across_residency", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_l106_admission_captured_set",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l109_differences_across_residency",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_l110_leased_old_rows", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_l63_parked_rerun_takes_moved_prior", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l63_change_pages_between_cold_snapshots", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l63_change_pages_between_large_cold_snapshots", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_l63_parked_rerun_takes_moved_prior",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l63_change_pages_between_cold_snapshots",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l63_change_pages_between_large_cold_snapshots",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_l63_seeded_call_schedule", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_l69_pin_after_its_pack_retires", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l98_index_residency_pairs_read_the_model", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_l69_pin_after_its_pack_retires",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l98_index_residency_pairs_read_the_model",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/generation_merge_cold", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_tiered_plan_steps_grow_with_rows", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_set_residency_moves_a_table_to_tiered", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_set_residency_refused_admission_changes_nothing", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_set_residency_moves_a_table_back_to_memory", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_set_residency_empty_table_tiered_to_memory", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_set_residency_restamps_hot_pages_back_to_memory", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_set_residency_refused_load_changes_nothing", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_tiered_log_range_reads_cold_leaves_and_staged_tail", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_fetch_many_cold_keys_rerun_once", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_tiered_plan_steps_grow_with_rows",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_set_residency_moves_a_table_to_tiered",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_set_residency_refused_admission_changes_nothing",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_set_residency_moves_a_table_back_to_memory",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_set_residency_empty_table_tiered_to_memory",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_set_residency_restamps_hot_pages_back_to_memory",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_set_residency_refused_load_changes_nothing",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_tiered_log_range_reads_cold_leaves_and_staged_tail",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_fetch_many_cold_keys_rerun_once",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_tx_scan_sibling_window", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_fetch_many_blob_values_rerun_once", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_index_walk_cold_primaries_rerun_once", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_snapshot_index_page_cold_primaries_rerun_once", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_l87_queue_rows_move_as_roots", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_l87_queue_rows_move_as_roots_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l87_queue_rows_move_as_roots_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l87_queue_rows_move_as_roots_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l87_queue_rows_move_as_roots_retry_after_rename", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_fetch_many_blob_values_rerun_once",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_index_walk_cold_primaries_rerun_once",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_snapshot_index_page_cold_primaries_rerun_once",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_l87_queue_rows_move_as_roots",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l87_queue_rows_move_as_roots_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l87_queue_rows_move_as_roots_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l87_queue_rows_move_as_roots_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l87_queue_rows_move_as_roots_retry_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_l100_pin_after_idle_probe", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_l100_pin_after_idle_probe_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_pin_after_idle_probe_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_zero_live_pin_survives_probe", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_zero_live_pin_survives_probe_memory_main", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_tiered_idle_retires_without_pager", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_tiered_idle_retires_without_pager_crash_after_rename",
-                TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_l100_idle_retires_whole_pack_over_budget_then_pin", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_idle_retire_lease_defers_remove_until_pin", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_takes_the_moved_leaf", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_l88_pin_takes_the_moved_leaf_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_takes_the_moved_leaf_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_takes_the_moved_leaf_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_copies_behind_the_cursor", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_copies_behind_the_cursor_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_copies_behind_the_cursor_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_copies_behind_the_cursor_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_pins_share_one_copy", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_l88_two_pins_share_one_copy_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_pins_share_one_copy_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_pins_share_one_copy_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_generations_share_one_copy", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_generations_share_one_copy_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_generations_share_one_copy_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_two_generations_share_one_copy_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_every_cut_restarts_no_probe", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_every_cut_restarts_no_probe_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_every_cut_restarts_no_probe_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_every_cut_restarts_no_probe_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_hot_slot_takes_the_sealed_copy", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_hot_slot_takes_the_sealed_copy_refused_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_hot_slot_takes_the_sealed_copy_crash_before_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_hot_slot_takes_the_sealed_copy_crash_after_rename", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l88_pin_overlaid_empty_tiered_base", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_l100_pin_after_idle_probe_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_pin_after_idle_probe_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_zero_live_pin_survives_probe",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_zero_live_pin_survives_probe_memory_main",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_tiered_idle_retires_without_pager",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_tiered_idle_retires_without_pager_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_idle_retires_whole_pack_over_budget_then_pin",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_idle_retire_lease_defers_remove_until_pin",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_takes_the_moved_leaf",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_takes_the_moved_leaf_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_takes_the_moved_leaf_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_takes_the_moved_leaf_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_copies_behind_the_cursor",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_copies_behind_the_cursor_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_copies_behind_the_cursor_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_copies_behind_the_cursor_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_pins_share_one_copy",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_pins_share_one_copy_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_pins_share_one_copy_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_pins_share_one_copy_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_generations_share_one_copy",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_generations_share_one_copy_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_generations_share_one_copy_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_two_generations_share_one_copy_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_every_cut_restarts_no_probe",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_every_cut_restarts_no_probe_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_every_cut_restarts_no_probe_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_every_cut_restarts_no_probe_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_hot_slot_takes_the_sealed_copy",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_hot_slot_takes_the_sealed_copy_refused_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_hot_slot_takes_the_sealed_copy_crash_before_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_hot_slot_takes_the_sealed_copy_crash_after_rename",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l88_pin_overlaid_empty_tiered_base",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/bucket_stream_cost_no_wait", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/bucket_stream_cost_window", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/bucket_stream_direct_service", TestRun(root_limit: Some(536870912))),
             ("store@1/store/terminal_sealed_only", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_stream_follower_round", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_stream_blast_radius", TestRun(root_limit: Some(1073741824))),
-            ("store@1/store/bucket_stream_exits_and_sealed_cursor", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/bucket_stream_exits_and_sealed_cursor",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/check_detects", TestRun(root_limit: Some(134217728))),
             ("store@1/store/backup_offline_routes_and_packs", TestRun(root_limit: Some(268435456))),
             ("store@1/store/need_covers", TestRun(root_limit: Some(536870912))),
             ("store@1/store/describe_suffix_free", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/inspect_catalog_reads_cold_tiered_roots", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/read_only_capture_reads_tiered_rows", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/test_blobs_tiered_resume_after_reopen_and_pinned_read", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/disk_test_scrub_pack_index_names_its_frames", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/disk_test_scrub_repair_tiered_from_image", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/disk_test_scrub_repair_tiered_from_archive", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/disk_test_scrub_paced_and_history", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/disk_test_scrub_history_provenance_and_v1_refusal", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/disk_test_scrub_paced_mixed_pack_bytes", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/inspect_catalog_reads_cold_tiered_roots",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/read_only_capture_reads_tiered_rows",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/test_blobs_tiered_resume_after_reopen_and_pinned_read",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_pack_index_names_its_frames",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_repair_tiered_from_image",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_repair_tiered_from_archive",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_paced_and_history",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_history_provenance_and_v1_refusal",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_paced_mixed_pack_bytes",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/read_only_replay_step_budget", TestRun(root_limit: Some(134217728))),
             ("store@1/store/test_seq_format18_before_opt_in", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_seq_format18_claim", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_frozen_format_corpus", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/bucket_test_pack_cache", TestRun(
-                root_limit: Some(134217728),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Env([
-                    "HIRSEL_TEST_SIM_SEED"]), Stdout])),
-            )),
-            ("store@1/store/bucket_test_pack_cache_during_fill", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/bucket_test_pack_cache",
+                TestRun(
+                    root_limit: Some(134217728),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Env(["HIRSEL_TEST_SIM_SEED"]),
+                        Stdout,
+                    ])),
+                ),
+            ),
+            (
+                "store@1/store/bucket_test_pack_cache_during_fill",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/bucket_test_empty_commit_fenced", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/bucket_stream_empty_commit_fenced", TestRun(root_limit: Some(
-                402653184))),
-            ("store@1/store/journal_test_empty_commit_at_limit_and_due_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_empty_commit_follower_and_weak_level", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/bucket_stream_empty_commit_fenced",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/journal_test_empty_commit_at_limit_and_due_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_empty_commit_follower_and_weak_level",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_l98_memory_index_cost", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/test_l98_tiered_index_round_trip_keeps_account_and_refusal", TestRun(
-                root_limit: Some(268435456))),
+            (
+                "store@1/store/test_l98_tiered_index_round_trip_keeps_account_and_refusal",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_l68_demote_prior_one", TestRun(root_limit: Some(134217728))),
             ("store@1/store/test_l68_demote_insert", TestRun(root_limit: Some(134217728))),
             ("store@1/store/test_l68_drift_before_rename", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/test_lix_tiered_index_build_reopen", TestRun(
-                root_limit: Some(134217728))),
+            (
+                "store@1/store/test_lix_tiered_index_build_reopen",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/test_l68_demote_fork", TestRun(root_limit: Some(134217728))),
             ("store@1/store/test_l68_demote_unique_insert", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/test_l96_a_tiered_table_backup_restore_and_offline", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l96_b_leased_tiered_pack_survives_retiring_cut", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l96_c_export_restore_crash_table", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l96_d_corrupt_incoming_cold_pointer_at_r4", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l96_e_tiered_and_last_conversion_admission", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_l100_c_backup_restore_zero_live_pin_and_idle", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/bucket_claim_auth_race_a_delayed_move", TestRun(
-                root_limit: Some(134217728))),
+            (
+                "store@1/store/test_l96_a_tiered_table_backup_restore_and_offline",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l96_b_leased_tiered_pack_survives_retiring_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l96_c_export_restore_crash_table",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l96_d_corrupt_incoming_cold_pointer_at_r4",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l96_e_tiered_and_last_conversion_admission",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_l100_c_backup_restore_zero_live_pin_and_idle",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_race_a_delayed_move",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/bucket_claim_auth_progress", TestRun(root_limit: Some(134217728))),
-            ("store@1/store/bucket_claim_auth_progress_cas_race", TestRun(
-                root_limit: Some(134217728))),
-            ("store@1/store/bucket_claim_auth_attempt_as_holder_negative", TestRun(
-                root_limit: Some(134217728))),
-            ("store@1/store/bucket_claim_auth_race_c_stream_janitor_after_move", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/test_f4_superseded_redefinition_and_tiered_catchup_diff", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_tiered_catchup_threshold_counts_tiered_bytes", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_tiered_catchup_reads_changed_leaves", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/bucket_claim_auth_progress_cas_race",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_attempt_as_holder_negative",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
+                "store@1/store/bucket_claim_auth_race_c_stream_janitor_after_move",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/test_f4_superseded_redefinition_and_tiered_catchup_diff",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_tiered_catchup_threshold_counts_tiered_bytes",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_tiered_catchup_reads_changed_leaves",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_l102_hot_build_untouched", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_index_build", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_memory_index", TestRun(root_limit: Some(1073741824))),
@@ -1042,95 +1467,164 @@ pkg_v1.Package(
             ("store@1/store/test_l102_hot_unique_conflict", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_build_two_orphans", TestRun(root_limit: Some(536870912))),
             ("store@1/store/tiered_l70_refusals", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/tiered_residency_object_crash", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Tasks, Stdout])),
-            )),
-            ("store@1/store/bucket_stream_cancelled_settle_joins_worker", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/fleet_stream_missing_pinned_head", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/fleet_stream_retirement_requires_drain", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/fleet_stream_clearance_without_row_or_pin", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/fleet_stream_clearance_survives_election", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/tiered_residency_object_crash",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([Clock, Tasks, Stdout])),
+                ),
+            ),
+            (
+                "store@1/store/bucket_stream_cancelled_settle_joins_worker",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/fleet_stream_missing_pinned_head",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/fleet_stream_retirement_requires_drain",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/fleet_stream_clearance_without_row_or_pin",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/fleet_stream_clearance_survives_election",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/terminal_clear_shared_batch", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/fleet_stream_hold_fenced_by_clearance", TestRun(
-                root_limit: Some(402653184))),
+            (
+                "store@1/store/fleet_stream_hold_fenced_by_clearance",
+                TestRun(root_limit: Some(402653184)),
+            ),
             ("store@1/store/terminal_clear_fences_hold", TestRun(root_limit: Some(402653184))),
-            ("store@1/store/bucket_stream_claim_reuses_grant_after_conflict", TestRun(
-                root_limit: Some(402653184))),
-            ("store@1/store/test_la13_claim_adopts_journal_packs", TestRun(
-                root_limit: Some(134217728))),
-            ("store@1/store/test_direct_blob_bucket_idle_retirement", TestRun(
-                root_limit: Some(134217728))),
-            ("store@1/store/direct_blob_bucket_cut_adopts_resident_edges", TestRun(
-                root_limit: Some(134217728))),
+            (
+                "store@1/store/bucket_stream_claim_reuses_grant_after_conflict",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/test_la13_claim_adopts_journal_packs",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
+                "store@1/store/test_direct_blob_bucket_idle_retirement",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
+                "store@1/store/direct_blob_bucket_cut_adopts_resident_edges",
+                TestRun(root_limit: Some(134217728)),
+            ),
             ("store@1/store/test_la13_attached_direct", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la13_bucket_stamp_rebase", TestRun(root_limit: Some(268435456))),
-            ("store@1/store/test_la13_direct_journal_consumers", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_la2_directory_durable_hold_and_budget", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_la1_named_after_stored_and_no_relisting", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_la3_typed_gap_mandatory_and_attention", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_la13_direct_journal_consumers",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_la2_directory_durable_hold_and_budget",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_la1_named_after_stored_and_no_relisting",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_la3_typed_gap_mandatory_and_attention",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_la6_stale_archiver_fenced", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_la8_attached_place_settle_then_archive", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
-            )),
-            ("store@1/store/test_local_tiered_pager_batch_opens", TestRun(
-                grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
-            ("store@1/store/test_la14_foreign_pack_mount", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
-            )),
-            ("store@1/store/test_la14_existing_upload_fold", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
-            )),
-            ("store@1/store/test_archive_retention_trace", TestRun(
-                root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
-            )),
-            ("store@1/store/test_la10_directory_thirteen_handoff_cuts", TestRun(
-                root_limit: Some(268435456))),
-            ("store@1/store/test_la4_archive_target_resolution", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_restore_parallel_delayed_first", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_restore_parallel_corrupted_last", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_la8_attached_place_settle_then_archive",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
+                ),
+            ),
+            (
+                "store@1/store/test_local_tiered_pager_batch_opens",
+                TestRun(grant_change: Some(ReplaceNonDir([Tasks, Stdout]))),
+            ),
+            (
+                "store@1/store/test_la14_foreign_pack_mount",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
+                ),
+            ),
+            (
+                "store@1/store/test_la14_existing_upload_fold",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
+                ),
+            ),
+            (
+                "store@1/store/test_archive_retention_trace",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
+                ),
+            ),
+            (
+                "store@1/store/test_la10_directory_thirteen_handoff_cuts",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_la4_archive_target_resolution",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_restore_parallel_delayed_first",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_restore_parallel_corrupted_last",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_restore_parallel_cancelled", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_archive_walk_outlasts_op_ms", TestRun(root_limit: Some(
-                536870912))),
-            ("store@1/store/test_archive_bucket_walk_outlasts_op_ms", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_archive_walk_outlasts_op_ms",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_archive_bucket_walk_outlasts_op_ms",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_la5_backup_fresh_child", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_la11_tiered_bucket_above_resident_limit", TestRun(
-                root_limit: Some(1342177280))),
+            (
+                "store@1/store/test_la11_tiered_bucket_above_resident_limit",
+                TestRun(root_limit: Some(1342177280)),
+            ),
             ("store@1/store/test_restored_bucket_follower", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_la11_tiered_bucket_restore", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la11_bucket_genesis", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la12_archive_recreation", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_la12_recreated_archive_survives_old_eraser", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/test_la12_preview_floor_and_stamp", TestRun(root_limit: Some(
-                536870912))),
+            (
+                "store@1/store/test_la12_recreated_archive_survives_old_eraser",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_la12_preview_floor_and_stamp",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_la7_managed_protection", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la7_expiry_fences", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_k7_warm_hints", TestRun(root_limit: Some(1073741824))),
-            ("store@1/store/test_bucket_drain_with_warm_hint", TestRun(root_limit: Some(
-                1073741824))),
-            ("store@1/store/disk_test_manifest_dual_slot_rot_recovery", TestRun(
-                root_limit: Some(536870912))),
-            ("store@1/store/disk_test_scrub_live_segment_detects_rot_and_cuts", TestRun(
-                root_limit: Some(536870912))),
+            (
+                "store@1/store/test_bucket_drain_with_warm_hint",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/disk_test_manifest_dual_slot_rot_recovery",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/disk_test_scrub_live_segment_detects_rot_and_cuts",
+                TestRun(root_limit: Some(536870912)),
+            ),
         ],
     )),
 )

@@ -12,20 +12,23 @@ pkg_v1.Package(
         runs: [],
     )),
     foreign: Some([
-        ("native", Native(
-            symbols: "hfl_",
-            archives: [
-                ArchiveFile(
-                    target: "x86_64-unknown-linux-gnu",
-                    file: "libffi_laws.a",
-                    sha256: "ec5823989814d3ab5a0554b291f00720d91e3bcd9a4c952b01a02d9208cea7db",
-                ),
-                ArchiveFile(
-                    target: "aarch64-apple-darwin",
-                    file: "libffi_laws-aarch64-apple-darwin.a",
-                    sha256: "fdea66ce7e912319569c743959134a975b3f9aa88496a015b6d39fadb850d1d5",
-                ),
-            ],
-        )),
+        (
+            "native",
+            Native(
+                symbols: "hfl_",
+                archives: [
+                    ArchiveFile(
+                        target: "x86_64-unknown-linux-gnu",
+                        file: "libffi_laws.a",
+                        sha256: "ec5823989814d3ab5a0554b291f00720d91e3bcd9a4c952b01a02d9208cea7db",
+                    ),
+                    ArchiveFile(
+                        target: "aarch64-apple-darwin",
+                        file: "libffi_laws-aarch64-apple-darwin.a",
+                        sha256: "fdea66ce7e912319569c743959134a975b3f9aa88496a015b6d39fadb850d1d5",
+                    ),
+                ],
+            ),
+        ),
     ]),
 )

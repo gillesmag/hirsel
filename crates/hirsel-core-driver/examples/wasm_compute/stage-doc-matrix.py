@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage the existing Wasm laws with the pinned Doc package."""
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -33,9 +34,13 @@ def native_frames(golden):
 def stage(work, golden):
     manifest = Path("wasm_laws/hirsel.hcfg")
     source = (ROOT / "core/programs" / manifest).read_text()
-    end_sources = '"matrix_law")],'
-    assert source.count(end_sources) == 1
-    source = source.replace(end_sources, '"matrix_law"), ("docs.hirsel", "docs")],')
+    source, count = re.subn(
+        r'^(        \("matrix_law\.hirsel", "matrix_law"\),)$',
+        r'\1\n        ("docs.hirsel", "docs"),',
+        source,
+        flags=re.M,
+    )
+    assert count == 1, count
     source = source.replace('    dependencies: [\n',
                             '    dependencies: [\n' + doc_binding() + '\n', 1)
     docs = (HERE / "docs.hirsel").read_text()

@@ -44,9 +44,9 @@
 // expect: run u64_boundary32(1602224127) = 1
 // expect: run u64_boundary32(1602224128) = 2
 // expect: run folded_trunc32() = true
-// expect: run checked_sum(255) = fail Overflow@239:5
-// expect: run checked_div(-9223372036854775808,-1) = fail Overflow@243:5
-// expect: run checked_div(1,0) = fail Division@243:5
+// expect: run checked_sum(255) = fail Overflow@240:5
+// expect: run checked_div(-9223372036854775808,-1) = fail Overflow@244:5
+// expect: run checked_div(1,0) = fail Division@244:5
 // expect: run bits32(2147483648) = 2147483648
 // expect: run bits32(2147483647) = 2143289344
 // expect: run bits64(18446744073709551615) = 9221120237041090560

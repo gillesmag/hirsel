@@ -3,22 +3,45 @@ pkg_v1.Package(
     version: "1.0.0",
     min_hirsel: "0.4.4",
     charge: ChargeV1,
-    sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("main.hirsel", "main"), (
-        "compute.hirsel", "compute"), ("rules.hirsel", "rules"), ("numbers.hirsel", "numbers"), (
-        "matrix_law.hirsel", "matrix_law")],
+    sources: [
+        ("laws.hirsel", "laws"),
+        ("native.hirsel", "native"),
+        ("main.hirsel", "main"),
+        ("compute.hirsel", "compute"),
+        ("rules.hirsel", "rules"),
+        ("numbers.hirsel", "numbers"),
+        ("matrix_law.hirsel", "matrix_law"),
+    ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("checkbox_rules", Path(package: "hirsel.ai/checkbox_rules", major: 1,
-            path: "../checkbox_rules", authority: [])),
-        ("wasm_numbers", Path(package: "hirsel.ai/wasm_numbers", major: 1, path: "../wasm_numbers",
-            authority: [])),
+        (
+            "checkbox_rules",
+            Path(
+                package: "hirsel.ai/checkbox_rules",
+                major: 1,
+                path: "../checkbox_rules",
+                authority: [],
+            ),
+        ),
+        (
+            "wasm_numbers",
+            Path(
+                package: "hirsel.ai/wasm_numbers",
+                major: 1,
+                path: "../wasm_numbers",
+                authority: [],
+            ),
+        ),
     ],
     foreign: Some([
-        ("native", Contained(
-            symbols: "hwl_",
-            file: "box.wasm",
-            sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
-        )),
+        (
+            "native",
+            Contained(
+                symbols: "hwl_",
+                file: "box.wasm",
+                sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+            ),
+        ),
     ]),
     tests: Some(Tests(
         sources: [("digest_law.hirsel", "digest_law")],

@@ -2,9 +2,6 @@ pkg_v1.Package(
     name: "registry_policy",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [
-        ("policy-schema.hirsel", "registry_policy"),
-        ("witness.hirsel", "registry_policy"),
-    ],
+    sources: [("policy-schema.hirsel", "registry_policy"), ("witness.hirsel", "registry_policy")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
 )
