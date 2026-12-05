@@ -55,6 +55,7 @@ const DIRECT: u8 = 6;
 const READ_DEVICE: u8 = 7;
 const TRY_LOCK_SHARED: u8 = 172;
 const ZERO_AT: u8 = 173;
+const DIR_WINDOWS_BACKED: u8 = 215; // Modelled directories are never Windows-backed mounts.
 
 fn durable(mode: u8) -> bool {
     matches!(mode, DURABLE | DIRECT)
@@ -645,6 +646,7 @@ impl Bridge {
                 value: 1,
                 ..Outcome::default()
             },
+            DIR_WINDOWS_BACKED => Outcome::default(),
             18 => {
                 for byte in &mut data[len..] {
                     *byte = self.random;
