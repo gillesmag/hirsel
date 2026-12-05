@@ -1,9 +1,12 @@
 /// Each head sees this router and state together. The underlying listener,
 /// connection accounting and source policy belong to the serving task.
 pub type Serving: shareable + send {
-    router: Arc[std.router.Router[State]],
+    router: Arc[std.router.Router[Handled]],
     state: Arc[State],
 }
+
+// What a handler sees: the head's plan state; each connection owns nothing yet.
+type Handled = std.http.PlannedState[State, ()]
 
 pub opaque type State: shareable + send {
     plan: Arc[front_plan.Plan],
@@ -99,7 +102,7 @@ pub fn bind(
         }
         list.push(mut actions, take action)
     }
-    let mut builder: std.router.Builder[State] = std.router.builder()
+    let mut builder: std.router.Builder[Handled] = std.router.builder()
     for row in plan.tables[table].rows {
         let route = view plan.routes[row.route]
         let mut handler = std.router.raw(handle)
@@ -191,8 +194,9 @@ fn handle(
     req: std.http.Request,
     _region: Region,
     mut out: std.http.Responder,
-    state: State,
+    selected: Handled,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let state = view selected.shared
     let Some(take origin) = std.http.origin_target(req) else {
         return Ok(Reply(std.http.response(400, list.new(), false)?))
     }
@@ -357,7 +361,7 @@ pub type Server: send {
     stop: Receiver[u64],
 }
 
-fn router(plan: Generation) -> Arc[std.router.Router[State]] noalloc {
+fn router(plan: Generation) -> Arc[std.router.Router[Handled]] noalloc {
     arc.share(plan.value.router)
 }
 
@@ -365,7 +369,7 @@ fn serving_state(plan: Generation) -> Arc[State] noalloc {
     arc.share(plan.value.state)
 }
 
-fn body_policy(plan: Generation, head: std.http.AdmissionHead[State]) -> std.http.BodyDecision {
+fn body_policy(plan: Generation, head: std.http.AdmissionHead[Handled]) -> std.http.BodyDecision {
     let Some(origin) = head.origin_target else {
         return KeepCap
     }
@@ -397,10 +401,14 @@ pub fn run(take server: Server) -> Result[(), std.http.ServeError] waits {
         State,
         (),
         (),
+        (),
     ] = std.http.PlanServing(
         routes: router,
         body_policy: Some(std.http.BodyPolicy(steps: 32768, decide: body_policy)),
         state: serving_state,
+        connection_bytes: 0,
+        make_connection: fn() {},
+        request_done: None,
         stream_bytes: 0,
         make_stream: fn(_plan: Arc[Generation]) -> Option[()] {
             None

@@ -335,12 +335,19 @@ type TestStatus: shareable + send {
     code: u16
 }
 
+// What one planned connection owns: where its handlers and request_done report.
+type PlanConnection: send {
+    heard: Sender[u16]
+}
+
+type Selected = http.PlannedState[TestStatus, PlanConnection]
+
 type TestPlan: shareable + send {
-    routes: Arc[router.Router[TestStatus]],
+    routes: Arc[router.Router[Selected]],
     status: Arc[TestStatus]
 }
 
-fn selected_router(plan: TestPlan) -> Arc[router.Router[TestStatus]] noalloc {
+fn selected_router(plan: TestPlan) -> Arc[router.Router[Selected]] noalloc {
     arc.share(plan.routes)
 }
 
@@ -352,16 +359,34 @@ fn which_plan(
     _request: http.Request,
     _scratch: Region,
     mut _body: http.Responder,
-    selected: TestStatus,
+    selected: Selected,
 ) -> Result[http.Outcome, http.HandlerError] {
-    http.empty_reply(selected.code, false)
+    http.empty_reply(selected.shared.code, false)
+}
+
+// Reports the head's plan on the connection's own channel.
+fn note_plan(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    selected: Selected,
+) -> Result[http.Outcome, http.HandlerError] {
+    result.unwrap(channel.try_send(selected.connection.heard, selected.shared.code))
+    http.empty_reply(selected.shared.code, false)
+}
+
+// Marks each completed request on the connection's channel after its reply is written.
+fn plan_request_done(selected: Selected, end: http.RequestEnd) {
+    if let Completed = end {
+        let _ = channel.try_send(selected.connection.heard, 0)
+    }
 }
 
 fn plan_stream(
     req: http.Request,
     _scratch: Region,
     mut body: http.Responder,
-    selected: TestStatus,
+    selected: Selected,
 ) -> Result[http.Outcome, http.HandlerError] waits {
     let mut input: Bytes = list.with_capacity(1)
     if http.read(mut body, mut input) != Ok(1) || input != b"x" {
@@ -370,13 +395,13 @@ fn plan_stream(
     Ok(Stream(
         stream.spec_contextual(
             req,
-            selected.code,
+            selected.shared.code,
             stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192),
         )?,
     ))
 }
 
-fn admission_cap(plan: TestPlan, head: http.AdmissionHead[TestStatus]) -> http.BodyDecision {
+fn admission_cap(plan: TestPlan, head: http.AdmissionHead[Selected]) -> http.BodyDecision {
     if head.entry.tag != 17 {
         return KeepCap
     }
@@ -417,7 +442,7 @@ fn cap_body(
     req: http.Request,
     _scratch: Region,
     mut body: http.Responder,
-    state: TestStatus,
+    state: Selected,
 ) -> Result[http.Outcome, http.HandlerError] waits {
     if http.field(req, b"expect") != None {
         return http.empty_reply(409, true)
@@ -428,11 +453,12 @@ fn cap_body(
     }
     assert(list.capacity(decoded) <= 32)
     assert(decoded == b"x" || decoded == b"xy")
-    http.empty_reply(state.code, false)
+    http.empty_reply(state.shared.code, false)
 }
 
 fn test_plan(code: u16, first: bool) -> Arc[TestPlan] {
-    let mut builder: router.Builder[TestStatus] = router.builder()
+    let mut builder: router.Builder[Selected] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/note", router.raw(note_plan)))
     let mut cap = router.raw(cap_body)
     cap.body_max = Some(4096)
     result.unwrap(router.add_tagged(mut builder, "POST", "/p/{path...}", 17, take cap))
@@ -489,6 +515,7 @@ type PlannedServer: send {
     plans: Latest[TestPlan],
     entered: Sender[(u16, Sender[()])],
     retired: Sender[()],
+    minted: Sender[Receiver[u16]],
     stop: Receiver[u64]
 }
 
@@ -511,21 +538,31 @@ fn run_plans(take job: PlannedServer) waits {
         plans: take plans,
         entered: take entered,
         retired: take retired,
+        minted: take minted,
         stop: take stop,
     ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
     let cfg = plan_config()
     let (err, _) = provide.stderr(bytes 0, None)
+    // Each admitted connection gets its own channel; its receiver goes to the law.
     let serving: http.PlanServing[
         TestPlan,
         TestStatus,
+        PlanConnection,
         StreamWitness,
         (),
     ] = http.PlanServing(
         routes: selected_router,
         body_policy: Some(http.BodyPolicy(steps: 65536, decide: admission_cap)),
         state: selected_state,
+        connection_bytes: PLAN_CONNECTION_BYTES,
+        make_connection: fn() -> PlanConnection {
+            let (heard, told): (Sender[u16], Receiver[u16]) = channel.new(4)
+            let _ = channel.try_send(minted, take told)
+            PlanConnection(heard: take heard)
+        },
+        request_done: Some(plan_request_done),
         stream_bytes: 0,
         make_stream: fn(plan: Arc[TestPlan]) -> Option[StreamWitness] {
             Some(StreamWitness(epoch: plan.status.code, entered: channel.sender(entered)))
@@ -551,21 +588,38 @@ fn run_plans(take job: PlannedServer) waits {
     ))
 }
 
+const PLAN_CONNECTION_BYTES: u64 = 256
+
 fn launch_plans(
     n: Net,
     c: Clock,
     tasks: Tasks,
     take plans: Latest[TestPlan],
-) -> (Task[()], Addr, Receiver[(u16, Sender[()])], Receiver[()], Sender[u64]) waits {
+) -> (
+    Task[()],
+    Addr,
+    Receiver[(u16, Sender[()])],
+    Receiver[()],
+    Receiver[Receiver[u16]],
+    Sender[u64],
+) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (
         entered,
         observed,
     ): (Sender[(u16, Sender[()])], Receiver[(u16, Sender[()])]) = channel.new(1)
     let (retired, joined): (Sender[()], Receiver[()]) = channel.new(1)
+    let (minted, connections): (Sender[Receiver[u16]], Receiver[Receiver[u16]]) = channel.new(4)
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let funding = option
-        .unwrap(http.planned_supervisor_bytes(plan_config(), 1, 0, None, Some(131072)))
+        .unwrap(http.planned_supervisor_bytes(
+        plan_config(),
+        1,
+        PLAN_CONNECTION_BYTES,
+        0,
+        None,
+        Some(131072),
+    ))
     let server = task.spawn(
         tasks,
         bytes funding,
@@ -576,13 +630,16 @@ fn launch_plans(
             plans: take plans,
             entered: take entered,
             retired: take retired,
+            minted: take minted,
             stop: take stop,
         ),
         run_plans,
     )
-    (take server, addr, take observed, take joined, take halt)
+    (take server, addr, take observed, take joined, take connections, take halt)
 }
 
+// A promoted stream holds its head's plan and its connection's context until the stream
+// ends, not just until the socket leaves the HTTP connection.
 // expect: run published_plan_spans_head_and_promotion(network) = true
 fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let old = test_plan(201, true)
@@ -592,6 +649,7 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
         addr,
         take observed,
         take joined,
+        take connections,
         take halt,
     ) = launch_plans(n, c, tasks, latest.handle(root))
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
@@ -610,6 +668,8 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
         until,
     )
     assert(status(mut stream_input, until) == 100)
+    let _ = result.unwrap(channel.try_receive(connections))
+    let streamed = result.unwrap(channel.try_receive(connections))
     latest.publish(root, test_plan(202, false))
     send_request(mut request, query, until)
     assert(status(mut client, until) == 202)
@@ -634,12 +694,85 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
         Error(take held) => take held,
         Ok(_) => fail("promoted stream released the head plan"),
     }
+    assert(
+        match channel.try_receive(streamed) {
+            Error(Empty) => true,
+            _ => false,
+        },
+    )
     result.unwrap(channel.send(release, ()))
     result.unwrap(channel.receive_until(joined, until))
+    assert(
+        match channel.try_receive(streamed) {
+            Error(Closed) => true,
+            _ => false,
+        },
+    )
     assert(
         match arc.try_unwrap(take remaining) {
             Ok(plan) => plan.status.code == 201u16,
             Error(_) => false,
+        },
+    )
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    true
+}
+
+// One keep-alive connection keeps the context it was admitted with while each head
+// rebinds the published plan; a second connection gets its own context, and a
+// connection's context ends with it.
+// expect: run planned_context_is_per_connection_across_publications(network) = true
+fn planned_context_is_per_connection_across_publications(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
+    let root = latest.new(test_plan(201, true))
+    let (
+        take server,
+        addr,
+        take _observed,
+        take _joined,
+        take connections,
+        take halt,
+    ) = launch_plans(n, c, tasks, latest.handle(root))
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let note = b"GET /note HTTP/1.1\r\nHost: a\r\n\r\n"
+    let (take first_in, take first_out) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut first_input = take first_in
+    let mut first_output = take first_out
+    send_request(mut first_output, note, until)
+    assert(status(mut first_input, until) == 201)
+    let first = result.unwrap(channel.receive_until(connections, until))
+    assert(result.unwrap(channel.receive_until(first, until)) == 201)
+    assert(result.unwrap(channel.receive_until(first, until)) == 0)
+    latest.publish(root, test_plan(202, false))
+    send_request(mut first_output, note, until)
+    assert(status(mut first_input, until) == 202)
+    assert(result.unwrap(channel.receive_until(first, until)) == 202)
+    assert(result.unwrap(channel.receive_until(first, until)) == 0)
+    let (take second_in, take second_out) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut second_input = take second_in
+    let mut second_output = take second_out
+    send_request(mut second_output, note, until)
+    assert(status(mut second_input, until) == 202)
+    let second = result.unwrap(channel.receive_until(connections, until))
+    assert(result.unwrap(channel.receive_until(second, until)) == 202)
+    assert(result.unwrap(channel.receive_until(second, until)) == 0)
+    assert(
+        match channel.try_receive(first) {
+            Error(Empty) => true,
+            _ => false,
+        },
+    )
+    // Closing the client ends the connection, which drops its context and its sender.
+    let _ = take first_output
+    let _ = take first_input
+    assert(
+        match channel.receive_until(first, until) {
+            Error(Closed) => true,
+            _ => false,
         },
     )
     result.unwrap(channel.send(halt, host.mono_ns(c)))
@@ -663,6 +796,7 @@ fn head_policy_refines_fixed_and_chunked_admission(n: Net, c: Clock, tasks: Task
         addr,
         take _observed,
         take _joined,
+        take _connections,
         take halt,
     ) = launch_plans(n, c, tasks, latest.handle(root))
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))

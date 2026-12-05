@@ -789,6 +789,14 @@ fn notify_owned[S: send](hook: fn(S, RequestEnd) waits, state: Box[S], end: Requ
     hook(state, end)
 }
 
+fn notify_direct[S: send](hook: fn(S, RequestEnd) waits, state: S, end: RequestEnd) waits {
+    hook(state, end)
+}
+
+fn finish_direct[S: send](hook: fn(S), state: S) {
+    hook(state)
+}
+
 fn route_lease[S: send](entry: router.Entry[S]) -> RouteLease noalloc {
     RouteLease(name: arc.share(entry.name), upgrades_max: entry.admission.upgrades_max)
 }

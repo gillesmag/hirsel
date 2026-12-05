@@ -81,7 +81,8 @@ read it in place, and it needs no owning task and no channel. Only state
 that changes needs an owning task. A `Sender` to that task is a resource
 and is not `shareable`, so pass such state through `serve_with_factory`:
 the factory gives each connection `channel.sender(calls)` and shares the
-read-only part with `arc.share(table)`.
+read-only part with `arc.share(table)`. `serve_connection_ingress` does the same over
+an `Ingress`, and a `serve_planned` server keeps the sender in its per-connection `C`.
 
 ```hirsel
 type Pages: shareable + send { titles: Map[String, String] }
@@ -112,13 +113,28 @@ and `drive`. Set `lifecycle` to `promotion_defaults(state_bytes)` for zero
 stream-context bytes and idle lifecycle hooks. Set an unused `retired` or
 `make_session` callback to `None`.
 
-`serve_planned` takes a `Latest[P]` and a `PlanServing[P, S, Q, U]`. Each complete
+`serve_planned` takes a `Latest[P]` and a `PlanServing[P, S, C, Q, U]`. Each complete
 request head reads the current plan. The `routes` and `state` functions share its router
 and handler state. The stream and contextual upgrade factories receive the same plan.
 Keep the publishing handle to call `latest.publish`. An idle keep-alive connection
 uses the next publication for its next head. Listener configuration, source resolution
 and pre-head reservations belong to the ingress. Size its supervisor with
-`planned_supervisor_bytes`. The publisher funds the root and all live generations.
+`planned_supervisor_bytes`, passing the same `connection_bytes`. The publisher funds
+the root and all live generations.
+
+A planned handler gets a `PlannedState[S, C]`: `shared` is the head's `Arc[S]` from the
+plan, and `connection` is the connection's own `C: send`. The supervisor calls
+`make_connection` once per admitted connection, within `connection_bytes`, so `C` can
+hold a `channel.sender` to an owning task, a lease slot or any other resource.
+`C` stays with the connection across heads and plan publications; between heads the
+connection holds only `C`, never a plan. `request_done`, when set, runs after each
+request's reply is written or abandoned and sees the same `PlannedState`, so it can
+release what the handler parked in `C`. `C` lives as long as the socket: when a head
+becomes a stream or an upgrade, `request_done` sees `Transferred` and the promoted owner
+holds `C`, with the head's plan, until it ends. `connection_bytes` also covers one `C`
+in the connection's promotion slot. If the handler traps, `C` drops with the
+connection. Use `C = ()`, `connection_bytes: 0`, `make_connection: fn() {}` and
+`request_done: None` when a plan's shared state is enough.
 
 A planned server can supply a `body_policy` with a step allowance and a
 non-waiting `decide(plan, head)` function. After lookup, the function borrows the

@@ -533,6 +533,14 @@ The listener retains its source policy, pre-head limits and socket counts across
 A new route limit counts outstanding claims for the same registered method and pattern
 across plan generations.
 
+A planned handler's state is `PlannedState[S, C]`: the head's `Arc[S]` beside the
+connection's own `C: send`. The supervisor makes `C` once per admitted connection under
+`connection_bytes`, the connection carries it across heads and publications, and between
+heads the connection holds `C` alone, so an idle connection pins no plan generation.
+`request_done` sees the same pair after each request ends on the wire. A promoted stream
+or upgrade holds `C` and the head's plan until its owner ends, so `C` lives as long as
+the socket. A trap or cancel drops `C` with the connection.
+
 `http.serve_ingress` with `StateRoutes(start, select)` takes each connection's router from
 its owned state. The connection binds `select(state)` once, when it starts, and every head
 on it dispatches through that router, so a handler never runs with a router and a state

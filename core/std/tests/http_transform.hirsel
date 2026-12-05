@@ -52,8 +52,10 @@ type TransformStatus: shareable + send {
     site: TransformSite
 }
 
+type Transforming = http.PlannedState[TransformStatus, ()]
+
 type TransformPlan: shareable + send {
-    routes: Arc[router.Router[TransformStatus]],
+    routes: Arc[router.Router[Transforming]],
     status: Arc[TransformStatus]
 }
 
@@ -84,8 +86,9 @@ fn convert_route(
     req: http.Request,
     _region: Region,
     mut body: http.Responder,
-    state: TransformStatus,
+    selected: Transforming,
 ) -> Result[http.Outcome, http.HandlerError] waits {
+    let state = view selected.shared
     let site = state.site
     let Some(take permit) = http.read_slot(body, site.tasks) else {
         return http.empty_reply(503, true)
@@ -121,13 +124,13 @@ fn which_plan(
     _request: http.Request,
     _scratch: Region,
     mut _body: http.Responder,
-    selected: TransformStatus,
+    selected: Transforming,
 ) -> Result[http.Outcome, http.HandlerError] {
-    http.empty_reply(selected.code, false)
+    http.empty_reply(selected.shared.code, false)
 }
 
 fn transform_plan(code: u16, room: u64, site: TransformSite) -> Arc[TransformPlan] {
-    let mut builder: router.Builder[TransformStatus] = router.builder()
+    let mut builder: router.Builder[Transforming] = router.builder()
     result.unwrap(router.add(mut builder, "GET", "/convert", router.raw(convert_route)))
     result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
     arc
@@ -137,7 +140,7 @@ fn transform_plan(code: u16, room: u64, site: TransformSite) -> Arc[TransformPla
     ))
 }
 
-fn plan_router(plan: TransformPlan) -> Arc[router.Router[TransformStatus]] noalloc {
+fn plan_router(plan: TransformPlan) -> Arc[router.Router[Transforming]] noalloc {
     arc.share(plan.routes)
 }
 
@@ -190,10 +193,14 @@ fn run_transform_server(take job: TransformServer) waits {
         TransformStatus,
         (),
         (),
+        (),
     ] = http.PlanServing(
         routes: plan_router,
         body_policy: None,
         state: plan_state,
+        connection_bytes: 0,
+        make_connection: fn() {},
+        request_done: None,
         stream_bytes: 0,
         make_stream: fn(_plan: Arc[TransformPlan]) -> Option[()] {
             None
@@ -286,7 +293,7 @@ fn transform_storage_spans_published_plans(n: Net, c: Clock, tasks: Tasks) -> bo
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let funding = option
-        .unwrap(http.planned_supervisor_bytes(transform_config(), 1, 0, None, Some(131072)))
+        .unwrap(http.planned_supervisor_bytes(transform_config(), 1, 0, 0, None, Some(131072)))
     let server = task.spawn(
         tasks,
         bytes funding,

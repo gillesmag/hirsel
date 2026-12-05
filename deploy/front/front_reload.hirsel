@@ -80,14 +80,14 @@ pub fn fixed[G: shareable + send](take value: Arc[G], digest: String) -> Plans[G
     )
 }
 
-pub fn serve[G: shareable + send, S: shareable + send, Q: send, U: send](
+pub fn serve[G: shareable + send, S: shareable + send, C: send, Q: send, U: send](
     take view_plans: Plans[G],
     take ingress: std.http.Ingress,
     c: Clock,
     tasks: Tasks,
     err: Stderr,
     take cfg: std.http.Config,
-    serving: std.http.PlanServing[Generation[G], S, Q, U],
+    serving: std.http.PlanServing[Generation[G], S, C, Q, U],
     take incoming: Receiver[u64],
 ) -> Result[(), std.http.ServeError] waits {
     let Plans(root: take root) = take view_plans

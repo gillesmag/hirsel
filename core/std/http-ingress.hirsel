@@ -96,11 +96,11 @@ type UpgradeDriver[
     U: send,
 ]: send = Direct(fn(take upgrade.Taken) waits) | Session(upgrade.Session[U])
 
-type UpgradeJob[U: send, P: shareable + send]: send {
+type UpgradeJob[U: send, K: send]: send {
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
     route: Arc[router.RouteName],
-    plan: Option[Arc[P]],
+    plan: Option[K],
     reserve: u64,
     transfer: upgrade.Transfer,
     run: UpgradeDriver[U],
@@ -115,19 +115,19 @@ type StreamRequest: send {
     reply: Sender[Option[stream.Transfer]]
 }
 
-type StreamJob[Q: send, P: shareable + send]: send {
+type StreamJob[Q: send, K: send]: send {
     reports: Sender[http_diagnostics.Note],
     route: Arc[router.RouteName],
-    plan: Option[Arc[P]],
+    plan: Option[K],
     work: stream.Transport,
     completion: Completion,
     state: Option[Q],
     drive_managed: fn(take stream.Work, take Q) waits,
 }
 
-scoped type StreamHooks[Q: send, R: send, P: shareable + send] {
-    snapshot: fn(Option[R]) -> Option[Arc[P]],
-    make: scoped[view] fn(Option[R], Option[Arc[P]]) -> Result[Option[Q], Capacity],
+scoped type StreamHooks[Q: send, R: send, K: send] {
+    snapshot: fn(Option[R]) -> Option[K],
+    make: scoped[view] fn(Option[R], Option[K]) -> Result[Option[Q], Capacity],
     drive: fn(take stream.Work, take Q) waits,
     retired: scoped[view] fn(),
 }
@@ -158,13 +158,7 @@ fn retire_connection[R: send](take job: RetireConnection[R]) waits {
     run(take context)
 }
 
-fn ignore_retirement[R: send](take _context: R) {}
-
-fn no_connection_retirement[R: send](_context: R) -> bool noalloc {
-    false
-}
-
-fn upgraded[U: send, P: shareable + send](take job: UpgradeJob[U, P]) waits {
+fn upgraded[U: send, K: send](take job: UpgradeJob[U, K]) waits {
     let UpgradeJob(
         tasks,
         reports: take reports,
@@ -200,7 +194,7 @@ fn protocol_entry[U: send](take socket: upgrade.Taken, take run: UpgradeDriver[U
     }
 }
 
-fn streaming[Q: send, P: shareable + send](take job: StreamJob[Q, P]) waits {
+fn streaming[Q: send, K: send](take job: StreamJob[Q, K]) waits {
     let StreamJob(
         reports: take reports,
         route: take route,
@@ -402,7 +396,8 @@ fn shared_connection[S: shareable + send](
 ) waits {
     let run: fn(take Invocation[S], Arc[S]) -> Result[Answer, HandlerError] waits = invoke_shared
     let notify: fn(fn(S, RequestEnd) waits, Arc[S], RequestEnd) waits = notify_shared
-    plain_connection(take opening, Some(take state), None, run, notify, finish_shared)
+    let unbound: Option[HeadState[(), (), (), Arc[S]]] = None
+    plain_connection(take opening, Some(take state), take unbound, None, run, notify, finish_shared)
 }
 
 fn owned_connection[S: send](take opening: ConnectionStart[S, ()], take state: Box[S]) waits {
@@ -418,15 +413,17 @@ fn owned_connection[S: send](take opening: ConnectionStart[S, ()], take state: B
     }
     let run: fn(take Invocation[S], Box[S]) -> Result[Answer, HandlerError] waits = invoke_owned
     let notify: fn(fn(S, RequestEnd) waits, Box[S], RequestEnd) waits = notify_owned
-    plain_connection(take start, Some(take state), None, run, notify, finish_owned)
+    let unbound: Option[HeadState[(), (), (), Box[S]]] = None
+    plain_connection(take start, Some(take state), take unbound, None, run, notify, finish_owned)
 }
 
 // Under a TLS ingress the handshake runs here, in the connection's own task,
 // under the first head's deadline and before any request.
-fn plain_connection[S: send, E: send, P: shareable + send](
+fn plain_connection[S: send, E: send, P: shareable + send, X: shareable + send, C: send](
     take opening: ConnectionStart[S, P],
     take state: Option[E],
-    take binding: Option[HeadState[P, E]],
+    take binding: Option[HeadState[P, X, C, E]],
+    take context: Option[C],
     run: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
     notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
     finish_route: fn(fn(S), E),
@@ -477,6 +474,7 @@ fn plain_connection[S: send, E: send, P: shareable + send](
         routes,
         take state,
         binding,
+        take context,
         inbox,
         slot,
         signal,
@@ -512,7 +510,7 @@ fn reply_head_error(
     }
 }
 
-fn run_connection[S: send, E: send, P: shareable + send](
+fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C: send](
     take r: ReadHalf,
     take w: WriteHalf,
     c: Clock,
@@ -523,7 +521,8 @@ fn run_connection[S: send, E: send, P: shareable + send](
     accepted: u64,
     routes: HeadRouting[S, P],
     take initial_state: Option[E],
-    binding: Option[HeadState[P, E]],
+    binding: Option[HeadState[P, X, C, E]],
+    take initial_context: Option[C],
     inbox: Sender[ConnectionSignal],
     slot: u64,
     signal: Option[DrainSignal],
@@ -536,6 +535,9 @@ fn run_connection[S: send, E: send, P: shareable + send](
     finish_route: fn(fn(S), E),
 ) -> u64 waits {
     let mut state = take initial_state
+    // A planned connection's own context waits here between heads; each head moves it
+    // into the state it binds and back out when the head ends.
+    let mut context = take initial_context
     let mut note: Option[http_diagnostics.Note] = None
     let mut reader = take r
     let mut writer = take w
@@ -579,7 +581,10 @@ fn run_connection[S: send, E: send, P: shareable + send](
             let Some(snapshot) = view plan else {
                 fail("missing head plan")
             }
-            state = Some((head_state.state)(snapshot))
+            let Some(take carried) = replace(mut context, None) else {
+                fail("missing connection context")
+            }
+            state = Some((head_state.bind)((head_state.state)(snapshot), take carried))
         }
         if let Some(expected) = exchange_target {
             if part(input, head.target) != expected.target
@@ -775,7 +780,13 @@ fn run_connection[S: send, E: send, P: shareable + send](
         }
         if let Some((take route, take accepted_offer)) = take offer {
             if let Some(head_state) = binding {
-                if let Error(_) = channel.try_send(head_state.promotion, option.unwrap(take plan)) {
+                // The promoted owner holds the plan and the context until it ends.
+                let Some(take bound) = replace(mut state, None) else {
+                    fail("missing head state")
+                }
+                let leaving = (head_state.unbind)(take bound)
+                let handed = Promoted(plan: option.unwrap(take plan), connection: take leaving)
+                if let Error(_) = channel.try_send(head_state.promotion, take handed) {
                     return completed_replies
                 }
             }
@@ -858,8 +869,11 @@ fn run_connection[S: send, E: send, P: shareable + send](
         list.drop_prefix(mut input, input_at)
         let _ = list.append(mut input, list.slice(scratch, scratch_at, list.len(scratch)))
         first = false
-        if let Some(_) = binding {
-            state = None
+        if let Some(head_state) = binding {
+            // The head's plan goes; the connection's context stays for the next head.
+            if let Some(take bound) = replace(mut state, None) {
+                context = Some((head_state.unbind)(take bound))
+            }
         }
         batch += 1
         if batch == 16 {
@@ -1171,27 +1185,6 @@ pub fn supervisor_bytes(
     )
 }
 
-/// HTTP-15 reservation for serve_planned. The publisher separately funds its plan generations.
-pub fn planned_supervisor_bytes(
-    cfg: Config,
-    listeners: u64,
-    stream_context: u64,
-    upgrade_limit: Option[u64],
-    stream_group: Option[u64],
-) -> Option[u64] noalloc {
-    serving_bytes(
-        cfg,
-        0,
-        bytes[Option[Receiver[Arc[()]]]],
-        listeners,
-        charge.channel(bytes[Arc[()]], 1)?,
-        stream_context,
-        0,
-        upgrade_limit,
-        stream_group,
-    )
-}
-
 fn serving_bytes(
     cfg: Config,
     router_charge: u64,
@@ -1353,7 +1346,7 @@ fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u6
     end
 }
 
-fn promote_upgrade[U: send, R: send, P: shareable + send](
+fn promote_upgrade[U: send, R: send, K: send](
     mut group: ServerTasks,
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
@@ -1363,9 +1356,9 @@ fn promote_upgrade[U: send, R: send, P: shareable + send](
     mut generation: u64,
     signal: Option[DrainSignal],
     state_max: u64,
-    make_session: scoped[view] fn(u64, Option[R], Option[Arc[P]]) -> Option[upgrade.Session[U]],
+    make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
     states: List[Option[R]],
-    snapshot: fn(Option[R]) -> Option[Arc[P]],
+    snapshot: fn(Option[R]) -> Option[K],
     take request: UpgradeRequest,
 ) {
     let UpgradeRequest(
@@ -1444,7 +1437,7 @@ fn promote_upgrade[U: send, R: send, P: shareable + send](
         notice: take mark,
         completion: take completion,
     )
-    let start: fn(take UpgradeJob[U, P]) waits = upgraded
+    let start: fn(take UpgradeJob[U, K]) waits = upgraded
     match task.try_spawn(tasks, bytes upgrade.owner_bytes(reserve), take job, start) {
         Ok(take child) => {
             group.promoted[
@@ -1472,7 +1465,7 @@ fn promote_upgrade[U: send, R: send, P: shareable + send](
     group.connections[slot] = Some(take source)
 }
 
-fn promote_stream[Q: send, R: send, P: shareable + send](
+fn promote_stream[Q: send, R: send, K: send](
     mut group: ServerTasks,
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
@@ -1482,7 +1475,7 @@ fn promote_stream[Q: send, R: send, P: shareable + send](
     mut in_first_phase: u64,
     mut generation: u64,
     signal: Option[DrainSignal],
-    hooks: StreamHooks[Q, R, P],
+    hooks: StreamHooks[Q, R, K],
     states: List[Option[R]],
     take request: StreamRequest,
 ) {
@@ -1561,7 +1554,7 @@ fn promote_stream[Q: send, R: send, P: shareable + send](
         state: take context,
         drive_managed: hooks.drive,
     )
-    let run: fn(take StreamJob[Q, P]) waits = streaming
+    let run: fn(take StreamJob[Q, K]) waits = streaming
     match task.try_spawn(tasks, bytes reserve, take job, run) {
         Ok(take child) => {
             group.promoted[
@@ -1671,7 +1664,7 @@ fn accept_on(
     list.push(mut acceptors, task.spawn(tasks, bytes 64, take job, acceptor))
 }
 
-fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + send](
+fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + send, K: send](
     take ingress: Ingress,
     c: Clock,
     tasks: Tasks,
@@ -1680,8 +1673,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     take routing: HeadRouting[S, P],
     make_state: scoped[view] fn() -> Result[ConnectionPlan[E, R], Capacity],
     run: fn(take ConnectionStart[S, P], take E) waits,
-    hooks: StreamHooks[Q, R, P],
-    make_session: scoped[view] fn(u64, Option[R], Option[Arc[P]]) -> Option[upgrade.Session[U]],
+    hooks: StreamHooks[Q, R, K],
+    make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
     request_done: Option[fn(S, RequestEnd) waits],
     needs_retirement: fn(R) -> bool,
     retire: fn(take R) waits,

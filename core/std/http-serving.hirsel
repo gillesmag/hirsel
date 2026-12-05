@@ -107,11 +107,11 @@ fn serve_without_managed[S: send, E: send](
 ) -> Result[(), ServeError] waits {
     let make_unused: scoped[view] fn(
         Option[()],
-        Option[Arc[()]],
+        Option[()],
     ) -> Result[
         Option[()],
         Capacity,
-    ] = fn(_retirement: Option[()], _plan: Option[Arc[()]]) -> Result[Option[()], Capacity] {
+    ] = fn(_retirement: Option[()], _plan: Option[()]) -> Result[Option[()], Capacity] {
         Ok(None)
     }
     let no_retirement: scoped[view] fn() = fn() {}
@@ -402,11 +402,11 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
     }
     let subscription: scoped[view] fn(
         Option[R],
-        Option[Arc[()]],
+        Option[()],
     ) -> Result[
         Option[Q],
         Capacity,
-    ] = fn(retirement: Option[R], _plan: Option[Arc[()]]) -> Result[Option[Q], Capacity] {
+    ] = fn(retirement: Option[R], _plan: Option[()]) -> Result[Option[Q], Capacity] {
         bound bytes promotion.lifecycle.stream_bytes {
             (promotion.make_stream)(retirement)
         }
@@ -419,10 +419,10 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
     let session: scoped[view] fn(
         u64,
         Option[R],
-        Option[Arc[()]],
+        Option[()],
     ) -> Option[
         upgrade.Session[U],
-    ] = fn(key: u64, context: Option[R], _plan: Option[Arc[()]]) -> Option[upgrade.Session[U]] {
+    ] = fn(key: u64, context: Option[R], _plan: Option[()]) -> Option[upgrade.Session[U]] {
         if let Some(callback) = view promotion.make_session {
             callback(key, context)
         } else {
@@ -506,33 +506,94 @@ fn bind_routes[S: send, P: shareable + send](
     }
 }
 
-type HeadState[P: shareable + send, E: send]: send {
-    state: fn(P) -> E noalloc,
-    promotion: Sender[Arc[P]]
+/// A planned server's handler state for one head: `shared` comes from the plan the head
+/// bound, and `connection` is the connection's own context, made once when the supervisor
+/// admits the connection and kept across its heads.
+pub type PlannedState[S: shareable + send, C: send]: send {
+    shared: Arc[S],
+    connection: C
 }
 
-fn planned_connection[S: shareable + send, P: shareable + send](
-    take opening: ConnectionStart[S, P],
-    take binding: HeadState[P, Arc[S]],
+// How a connection binds each head: the plan's shared state, joined to the connection's
+// context for that head and split from it again when the head ends.
+type HeadState[P: shareable + send, X: shareable + send, C: send, E: send]: send {
+    state: fn(P) -> Arc[X] noalloc,
+    bind: fn(take Arc[X], take C) -> E,
+    unbind: fn(take E) -> C,
+    promotion: Sender[Promoted[P, C]]
+}
+
+// What a promoted stream or upgrade holds until its owner ends: the plan its head bound
+// and the connection's context, which leaves with the socket.
+type Promoted[P: shareable + send, C: send]: send {
+    plan: Arc[P],
+    connection: C
+}
+
+type PlannedOpening[P: shareable + send, S: shareable + send, C: send]: send {
+    head: HeadState[P, S, C, PlannedState[S, C]],
+    connection: C
+}
+
+fn bind_planned[S: shareable + send, C: send](
+    take shared: Arc[S],
+    take own: C,
+) -> PlannedState[S, C] {
+    PlannedState(shared: take shared, connection: take own)
+}
+
+fn unbind_planned[S: shareable + send, C: send](take bound: PlannedState[S, C]) -> C {
+    let PlannedState(shared: take released, connection: take own) = take bound
+    let _ = take released
+    take own
+}
+
+fn planned_connection[S: shareable + send, P: shareable + send, C: send](
+    take opening: ConnectionStart[PlannedState[S, C], P],
+    take start: PlannedOpening[P, S, C],
 ) waits {
-    let run: fn(take Invocation[S], Arc[S]) -> Result[Answer, HandlerError] waits = invoke_shared
-    let notify: fn(fn(S, RequestEnd) waits, Arc[S], RequestEnd) waits = notify_shared
-    plain_connection(take opening, None, Some(take binding), run, notify, finish_shared)
+    let PlannedOpening(head: take binding, connection: take context) = take start
+    let run: fn(
+        take Invocation[PlannedState[S, C]],
+        PlannedState[S, C],
+    ) -> Result[Answer, HandlerError] waits = run_handler
+    let notify: fn(
+        fn(PlannedState[S, C], RequestEnd) waits,
+        PlannedState[S, C],
+        RequestEnd,
+    ) waits = notify_direct
+    plain_connection(
+        take opening,
+        None,
+        Some(take binding),
+        Some(take context),
+        run,
+        notify,
+        finish_direct,
+    )
 }
 
-fn no_snapshot[R: send](_context: Option[R]) -> Option[Arc[()]] noalloc {
+fn ignore_retirement[R: send](take _context: R) {}
+
+fn no_connection_retirement[R: send](_context: R) -> bool noalloc {
+    false
+}
+
+fn no_snapshot[R: send](_context: Option[R]) -> Option[()] noalloc {
     None
 }
 
 fn no_plan_session(
     _key: u64,
     _context: Option[()],
-    _plan: Option[Arc[()]],
+    _plan: Option[()],
 ) -> Option[upgrade.Session[()]] noalloc {
     None
 }
 
-fn promotion_snapshot[P: shareable + send](context: Option[Receiver[Arc[P]]]) -> Option[Arc[P]] {
+fn promotion_snapshot[P: shareable + send, C: send](
+    context: Option[Receiver[Promoted[P, C]]],
+) -> Option[Promoted[P, C]] {
     let Some(inbox) = context else {
         fail("missing promotion context")
     }
@@ -556,10 +617,20 @@ pub type BodyPolicy[P: shareable + send, S: send]: send {
 }
 
 /// Views and promotion factories for an application-defined immutable head plan.
-pub scoped type PlanServing[P: shareable + send, S: shareable + send, Q: send, U: send] {
-    routes: fn(P) -> Arc[router.Router[S]] noalloc,
-    body_policy: Option[BodyPolicy[P, S]],
+/// Handlers see `PlannedState[S, C]`: `shared` from the head's plan, and `connection`
+/// from `make_connection`, which the supervisor calls once per admitted connection.
+/// `connection_bytes` covers what it allocates and room for one `C` in the connection's
+/// promotion slot. Put what every connection reads in `S`, and what one connection owns
+/// or sends with (a `Sender`, a resource released on drop) in `C`. `C` lives as long as
+/// the socket: a promoted stream or upgrade holds it until its owner ends.
+/// `request_done` runs after each request's reply is written or abandoned.
+pub scoped type PlanServing[P: shareable + send, S: shareable + send, C: send, Q: send, U: send] {
+    routes: fn(P) -> Arc[router.Router[PlannedState[S, C]]] noalloc,
+    body_policy: Option[BodyPolicy[P, PlannedState[S, C]]],
     state: fn(P) -> Arc[S] noalloc,
+    connection_bytes: u64,
+    make_connection: scoped[view] fn() -> C,
+    request_done: Option[fn(PlannedState[S, C], RequestEnd) waits],
     stream_bytes: u64,
     make_stream: scoped[view] fn(Arc[P]) -> Option[Q],
     drive: fn(take stream.Work, take Q) waits,
@@ -567,69 +638,111 @@ pub scoped type PlanServing[P: shareable + send, S: shareable + send, Q: send, U
     make_session: Option[scoped[view] fn(u64, Arc[P]) -> Option[upgrade.Session[U]]]
 }
 
+/// HTTP-15 reservation for serve_planned. The publisher separately funds its plan generations.
+/// `connection_bytes` is the `PlanServing` allowance for each connection's context.
+pub fn planned_supervisor_bytes(
+    cfg: Config,
+    listeners: u64,
+    connection_bytes: u64,
+    stream_context: u64,
+    upgrade_limit: Option[u64],
+    stream_group: Option[u64],
+) -> Option[u64] noalloc {
+    serving_bytes(
+        cfg,
+        0,
+        bytes[Option[Receiver[Arc[()]]]],
+        listeners,
+        int.checked_add(charge.channel(bytes[Arc[()]], 1)?, connection_bytes)?,
+        stream_context,
+        0,
+        upgrade_limit,
+        stream_group,
+    )
+}
+
 /// Bind the published plan once per parsed head, before the listener attributes its source.
 /// The HTTP child transfers that reference to the supervisor before offering its socket.
-pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send](
+pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send, U: send](
     take ingress: Ingress,
     c: Clock,
     tasks: Tasks,
     err: Stderr,
     take cfg: Config,
     take plans: Latest[P],
-    serving: PlanServing[P, S, Q, U],
+    serving: PlanServing[P, S, C, Q, U],
     take incoming: Option[Receiver[u64]],
 ) -> Result[(), ServeError] waits {
+    // One allowance covers the context and its promotion slot, the same sum
+    // planned_supervisor_bytes reserves for each connection.
+    let Some(slot) = charge.channel(bytes[Arc[()]], 1) else {
+        return Error(Configuration)
+    }
+    let Some(allowance) = int.checked_add(slot, serving.connection_bytes) else {
+        return Error(Configuration)
+    }
     let make: scoped[view] fn() -> Result[
-        ConnectionPlan[HeadState[P, Arc[S]], Receiver[Arc[P]]],
+        ConnectionPlan[PlannedOpening[P, S, C], Receiver[Promoted[P, C]]],
         Capacity,
-    ] = fn() -> Result[ConnectionPlan[HeadState[P, Arc[S]], Receiver[Arc[P]]], Capacity] {
-        let (
-            tx,
-            rx,
-        ): (
-            Sender[Arc[P]],
-            Receiver[Arc[P]],
-        ) = (
-            bound bytes option.unwrap(charge.channel(bytes[Arc[P]], 1)) {
-                channel.new(1)
-            }
-        )?
+    ] = fn() -> Result[
+        ConnectionPlan[PlannedOpening[P, S, C], Receiver[Promoted[P, C]]],
+        Capacity,
+    ] {
+        let made: Result[
+            (C, Sender[Promoted[P, C]], Receiver[Promoted[P, C]]),
+            Capacity,
+        ] = bound bytes allowance {
+            let (tx, rx): (Sender[Promoted[P, C]], Receiver[Promoted[P, C]]) = channel.new(1)
+            ((serving.make_connection)(), take tx, take rx)
+        }
+        let (take own, take tx, take rx) = made?
+        let head: HeadState[
+            P,
+            S,
+            C,
+            PlannedState[S, C],
+        ] = HeadState(
+            state: serving.state,
+            bind: bind_planned,
+            unbind: unbind_planned,
+            promotion: take tx,
+        )
         Ok(ConnectionPlan(
-            state: HeadState(state: serving.state, promotion: take tx),
+            state: PlannedOpening(head: take head, connection: take own),
             retire: Some(take rx),
         ))
     }
     let subscription: scoped[view] fn(
-        Option[Receiver[Arc[P]]],
-        Option[Arc[P]],
+        Option[Receiver[Promoted[P, C]]],
+        Option[Promoted[P, C]],
     ) -> Result[
         Option[Q],
         Capacity,
     ] = fn(
-        _context: Option[Receiver[Arc[P]]],
-        plan: Option[Arc[P]],
+        _context: Option[Receiver[Promoted[P, C]]],
+        promoted: Option[Promoted[P, C]],
     ) -> Result[Option[Q], Capacity] {
-        let Some(bound_plan) = plan else {
+        let Some(handed) = promoted else {
             return Ok(None)
         }
         bound bytes serving.stream_bytes {
-            (serving.make_stream)(bound_plan)
+            (serving.make_stream)(handed.plan)
         }
     }
     let session: scoped[view] fn(
         u64,
-        Option[Receiver[Arc[P]]],
-        Option[Arc[P]],
+        Option[Receiver[Promoted[P, C]]],
+        Option[Promoted[P, C]],
     ) -> Option[
         upgrade.Session[U],
     ] = fn(
         key: u64,
-        _context: Option[Receiver[Arc[P]]],
-        plan: Option[Arc[P]],
+        _context: Option[Receiver[Promoted[P, C]]],
+        promoted: Option[Promoted[P, C]],
     ) -> Option[upgrade.Session[U]] {
         if let Some(callback) = view serving.make_session {
-            if let Some(bound_plan) = plan {
-                return callback(key, bound_plan)
+            if let Some(handed) = promoted {
+                return callback(key, handed.plan)
             }
         }
         None
@@ -641,15 +754,18 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send]
     }
     let hooks: StreamHooks[
         Q,
-        Receiver[Arc[P]],
-        P,
+        Receiver[Promoted[P, C]],
+        Promoted[P, C],
     ] = StreamHooks(
         snapshot: promotion_snapshot,
         make: subscription,
         drive: serving.drive,
         retired: cleanup,
     )
-    let run: fn(take ConnectionStart[S, P], take HeadState[P, Arc[S]]) waits = planned_connection
+    let run: fn(
+        take ConnectionStart[PlannedState[S, C], P],
+        take PlannedOpening[P, S, C],
+    ) waits = planned_connection
     serve_internal(
         take ingress,
         c,
@@ -661,7 +777,7 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, Q: send, U: send]
         run,
         hooks,
         session,
-        None,
+        serving.request_done,
         no_connection_retirement,
         ignore_retirement,
         take incoming,
