@@ -42,8 +42,9 @@ SHARED = ["proofs/formal_tools.py", "proofs/cells.py", ".github/workflows/formal
 TOOLS = {"Quint": "quint", "Veil": "veil", "python": "none"}
 # Cells only tier N runs, and their job timeout in minutes (others take TIMEOUT). The deep Store
 # baselines (the fork row and the export lease, S&R review on lane 5369) are 5-25 minutes each on
-# 8 workers; the timeout grows for them, never the bounds shrink.
-NIGHTLY = {"store-StoreRetention-deep": 240}
+# 8 workers locally, but the fork row alone took 103 min on a hosted runner (run 47554650272) and
+# the pair overran 240 min; 360 is the hosted-runner ceiling. The timeout grows, never the bounds shrink.
+NIGHTLY = {"store-StoreRetention-deep": 360}
 TIMEOUT = 120
 COUNTS = re.compile(r"^\s*(\d+)/(\d+) (?:head )?mutants (?:caught|refused)$", re.MULTILINE)
 

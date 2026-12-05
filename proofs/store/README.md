@@ -21,7 +21,7 @@ all. Hosted CI runs each module as its own `proofs-tla` cell (`proofs/cells.py`,
 runs every cell nightly. The four largest StoreRetention baselines are cells of their own
 (`StoreRetention-count3157`, `-v2164`, `-build`, `-tail`, `OWN_CELL` in `check_proofs.py`), so no
 Linux CI cell runs past the 34 min of count3157. The `--deep` baselines are the cell
-`StoreRetention-deep`, which only Linux full runs (240 min timeout). A surviving mutant or an
+`StoreRetention-deep`, which only Linux full runs (360 min timeout). A surviving mutant or an
 unreached witness is red.
 
 **Standing rule (STORE-SPEC §3.9).** A STORE-SPEC revision that touches retention (the probe,
