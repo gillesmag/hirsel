@@ -485,12 +485,12 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
 
 // Two enrolled nodes, the second revoked: rows the incumbent commits before the
 // takeover, which the successor must load from the Store rather than rebuild.
-fn enroll_rows(mut i: Incumbent) waits {
+fn enroll_rows(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster]) waits {
     for node in 2u64 .. 4u64 {
         let _ = result
             .unwrap(host_links.commit(
-            mut i.db,
-            i.roster,
+            mut db,
+            cell,
             64,
             Invite(
                 node,
@@ -501,7 +501,7 @@ fn enroll_rows(mut i: Incumbent) waits {
             ),
         ))
     }
-    let _ = result.unwrap(host_links.commit(mut i.db, i.roster, 64, Revoke(3)))
+    let _ = result.unwrap(host_links.commit(mut db, cell, 64, Revoke(3)))
 }
 
 fn row_pin(node: u64) -> fleet_kernel.roster.Pin {
@@ -651,7 +651,7 @@ fn orphan_entry(report: s3.sim.Report, adopt: u64, key: String, epoch: u64) {
 fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
     let mut inc = found_incumbent(bucket, tasks)
-    enroll_rows(mut inc)
+    enroll_rows(mut inc.db, inc.roster)
     let standby = start_standby(bucket, tasks, inc)
     beat_for(mut inc, ELECT_BEATS)
     let won = result.unwrap(task.join(take standby))
@@ -696,5 +696,52 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     for key in t.deposed_applied {
         orphan_entry(report, t.adopt, key, epoch)
     }
+    Ok(())
+}
+
+/// FLT-3 publication (docs/spec/fleet.md): the launcher publishes the Directory
+/// controller's acknowledged state to a fresh control prefix as a Store other than
+/// the Directory's, and every controller open names that StoreId with creation
+/// disabled. A controller adopting the published child loads the Directory's
+/// incarnation, beat and roster.
+@test
+fn control_publication_carries_directory_state(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut source_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let source = result.unwrap(host.mkdtemp(d, mut source_name))
+    let mut work_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let work = result.unwrap(host.mkdtemp(d, mut work_name))
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let mut opening = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    opening.settings.create = Some(true)
+    let mut db = result.unwrap(store.open(tasks, source, bucket.time, provide.random(41), opening))
+    let Ok(
+        (roster, take tables, take sent, _, epoch, beat),
+    ) = controller_schema(mut db, Migrate) else {
+        fail("the Directory controller could not declare the controller schema")
+    }
+    let _ = (take tables, take sent)
+    enroll_rows(mut db, roster)
+    assert(next_incarnation(mut db, epoch) == Some(1))
+    assert(next_incarnation(mut db, beat) == Some(1))
+    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 41)
+    let mut dst = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(42)))
+    let parent = store.identity(db)
+    let Ok(
+        child,
+    ) = publish_control(mut db, mut dst, work, tasks, bucket.time, provide.random(43)) else {
+        fail("the Directory controller Store did not publish")
+    }
+    assert(child != parent)
+    result.unwrap(store.close(take db))
+    let _ = take dst
+    let (beats, incarnation, loaded) = adopt_and_read(bucket, tasks, child)
+    assert(beats == Some(1) && incarnation == Some(1))
+    check_roster(loaded)
+    let _ = s3.bucket.finish(take bucket)
     Ok(())
 }

@@ -266,16 +266,44 @@ pub fn publish_main(
     op.settings.create = Some(false)
     let mut parent = store.open(tasks, source, c, r, op)
         ?=> |_| refuse(err, "bucket", "cannot lock the local controller Store", 75)
+    let child = match publish_control(mut parent, mut dst, work, tasks, c, r) {
+        Ok(id) => id,
+        Error(Some(why)) => return Error(refuse(err, "bucket", why, 74)),
+        Error(None) => return Error(Exit(status: 74)),
+    }
+    let mut line = string.new()
+    string.push_u64(mut line, child.hi)
+    string.push(mut line, " ")
+    string.push_u64(mut line, child.lo)
+    string.push(mut line, "\n")
+    stdout.write(out, line) ?=> |_| Exit(status: 74)
+    let mut ack: Bytes = list.with_capacity(1)
+    let _ = stdin.read(input, mut ack, Never)
+    store.close(take parent) ?=> |_| Exit(status: 74)
+    Ok(())
+}
+
+// Back up the Directory controller Store under `work`, restore the backup into
+// `dst` as a fresh child Store and verify it: the child's StoreId, for the
+// launcher's bootstrap. A refusal with a reason names it; `None` is an I/O failure.
+fn publish_control(
+    mut parent: store.Db,
+    mut dst: s3.Client,
+    work: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[store.StoreId, Option[String]] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let scratch = host.mkdtemp(work, mut name) ?=> |_| Exit(status: 74)
+    let scratch = host.mkdtemp(work, mut name) ?=> |_| None
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let capture = host.mkdtemp(scratch, mut leaf) ?=> |_| Exit(status: 74)
+    let capture = host.mkdtemp(scratch, mut leaf) ?=> |_| None
     let mut attempt: Bytes = list.with_capacity(16)
     host.random(r, mut attempt)
-    let job = store.begin_backup(mut parent, capture, clone(attempt)) ?=> |_| Exit(status: 74)
+    let job = store.begin_backup(mut parent, capture, clone(attempt)) ?=> |_| None
     let copied = store.export_copy(take job)
     store.release_export(mut parent, attempt)
-    let stamp = copied ?=> |_| Exit(status: 74)
+    let stamp = copied ?=> |_| None
     let mut id: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         id[i] = attempt[i]
@@ -296,24 +324,15 @@ pub fn publish_main(
         30000,
         store.plain_restore_release,
     )
-        ?=> |_| refuse(err, "bucket", "control backup publication failed", 74)
-    let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| Exit(status: 74)
+        ?=> |_| Some("control backup publication failed")
+    let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| None
     if receipt.child == store.identity(parent)
         || receipt.point.token.parent != store.identity(parent)
         || receipt.point.main_version != stamp.stamp.head {
-        return Error(refuse(err, "bucket", "control backup boundary mismatch", 74))
+        return Error(Some("control backup boundary mismatch"))
     }
     let _ = host.remove_tree(work, name)
-    let mut line = string.new()
-    string.push_u64(mut line, receipt.child.hi)
-    string.push(mut line, " ")
-    string.push_u64(mut line, receipt.child.lo)
-    string.push(mut line, "\n")
-    stdout.write(out, line) ?=> |_| Exit(status: 74)
-    let mut ack: Bytes = list.with_capacity(1)
-    let _ = stdin.read(input, mut ack, Never)
-    store.close(take parent) ?=> |_| Exit(status: 74)
-    Ok(())
+    Ok(receipt.child)
 }
 
 // The Directory controller owns the local lifetime lock. The Bucket controller
