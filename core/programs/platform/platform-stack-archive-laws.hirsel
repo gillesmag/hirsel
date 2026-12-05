@@ -33,7 +33,9 @@ fn stack_archive_imds(take env: (Listener, Clock)) waits {
         for body in bodies {
             let until = At(wall, std.clock.deadline_after_ms(host.mono_ns(wall), 120000u64))
             let Ok((take socket, _)) = host.accept(mut listener, until) else {
-                fail("the IMDS endpoint served \(served) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections")
+                fail(
+                    "the IMDS endpoint served \(served) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections",
+                )
             }
             let (take input, take tx) = net.split(take socket)
             let mut reading = take input
@@ -47,15 +49,23 @@ fn stack_archive_imds(take env: (Listener, Clock)) waits {
                 }
                 let room = 4096u64 - list.len(wire)
                 assert(room > 0u64)
-                let read_count = result.unwrap(host.recv_bounded(mut reading, mut wire, room, until))
+                let read_count = result
+                    .unwrap(host.recv_bounded(mut reading, mut wire, room, until))
                 assert(read_count > 0u64)
             }
             let mut output = take tx
-            let raw = string.as_bytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)")
+            let raw = string.as_bytes(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)",
+            )
             let mut sent = 0u64
             while sent < list.len(raw) {
-                let wrote = result.unwrap(host.send_pair(mut output, list.slice(raw, sent,
-                    list.len(raw)), b"", until))
+                let wrote = result
+                    .unwrap(host.send_pair(
+                    mut output,
+                    list.slice(raw, sent, list.len(raw)),
+                    b"",
+                    until,
+                ))
                 assert(wrote > 0u64)
                 sent += wrote
             }
@@ -74,17 +84,26 @@ fn stack_archive_provider(take env: (Listener, Clock)) waits {
     for inspected in 0u64 .. STACK_ARCHIVE_INSPECTIONS {
         let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64))
         let Ok((take socket, _)) = host.accept(mut listener, until) else {
-            fail("the provider answered \(inspected) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections")
+            fail(
+                "the provider answered \(inspected) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections",
+            )
         }
         let (take input, take tx) = net.split(take socket)
         let mut output = take tx
         inspection_authorized(take input, until)
         let body = "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>"
-        let raw = string.as_bytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)")
+        let raw = string.as_bytes(
+            "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)",
+        )
         let mut sent = 0u64
         while sent < list.len(raw) {
-            let wrote = result.unwrap(host.send_pair(mut output, list.slice(raw, sent,
-                list.len(raw)), b"", until))
+            let wrote = result
+                .unwrap(host.send_pair(
+                mut output,
+                list.slice(raw, sent, list.len(raw)),
+                b"",
+                until,
+            ))
             assert(wrote > 0u64)
             sent += wrote
         }
@@ -103,10 +122,14 @@ fn stack_archive_refusal(r: Rig, conn: u64, what: String) {
 
 fn stack_archive_desired(name: String, days: Option[u32]) -> Bytes {
     let keep = match days {
-        Some(n) => "{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[\(n)]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}",
+        Some(
+            n,
+        ) => "{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[\(n)]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}",
         None => "{\"case\":\"None\",\"fields\":[]}",
     }
-    string.into_bytes("[\"hirsel.deploy.desired.v1\",{\"\(name)\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":\(keep)}]}}}}]")
+    string.into_bytes(
+        "[\"hirsel.deploy.desired.v1\",{\"\(name)\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":\(keep)}]}}}}]",
+    )
 }
 
 // A later Stack over both existing roots: each root a Begin of image three whose
@@ -124,17 +147,37 @@ fn stack_archive_release(
         let mut spec = registration(name, "archive-\(name)")
         spec.pitr_days = days
         spec.desired = stack_archive_desired(name, days)
-        let ask: operator.Ask = BeginAsk(request_id(first + i),
-            must(subject_of(r.h, name), "existing root"), AttestedBegin(image_three()), list.new(),
-            list.new(), take spec, false)
+        let ask: operator.Ask = BeginAsk(
+            request_id(first + i),
+            must(subject_of(r.h, name), "existing root"),
+            AttestedBegin(image_three()),
+            list.new(),
+            list.new(),
+            take spec,
+            false,
+        )
         let frame = operator.ask_bytes(ask)
-        list.push(mut roots, operator.StackRoot(begin: clone(frame), intent_digest: digest_of(frame),
-            dependencies: list.new(), job: false))
+        list.push(
+            mut roots,
+            operator.StackRoot(
+                begin: clone(frame),
+                intent_digest: digest_of(frame),
+                dependencies: list.new(),
+                job: false,
+            ),
+        )
         list.push(mut begins, take ask)
         i += 1u64
     }
-    (StackSaveAsk(operator.StackPlan(name: clone(stack), previous: None, parallel: 2u64,
-        roots: take roots)), take begins)
+    (
+        StackSaveAsk(operator.StackPlan(
+            name: clone(stack),
+            previous: None,
+            parallel: 2u64,
+            roots: take roots,
+        )),
+        take begins,
+    )
 }
 
 // The Store root k's Place opens.
@@ -215,7 +258,12 @@ fn stack_archive_assign(mut r: Rig, rnd: Random, name: String) waits {
 
 // Fleet signs the archive selection the Catalog holds for `name`'s incarnation, which
 // releases the withheld launch. Gives the plan Fleet signed.
-fn stack_archive_select(mut r: Rig, rnd: Random, name: String, conn: u64) -> ArchiveLaunchPlan waits {
+fn stack_archive_select(
+    mut r: Rig,
+    rnd: Random,
+    name: String,
+    conn: u64,
+) -> ArchiveLaunchPlan waits {
     let g = option.unwrap(must(group_row(r.h, name), "group"))
     let Some(plan) = must(archive_plan(r.h, g.incarnation), "archive plan") else {
         fail("\(name) has no archive launch plan")
@@ -223,8 +271,10 @@ fn stack_archive_select(mut r: Rig, rnd: Random, name: String, conn: u64) -> Arc
     if option.is_some(plan.signature) {
         fail("\(name)'s archive launch plan was signed before Fleet signed it")
     }
-    let signature = fleet_signed_by_key(rnd,
-        operator.archive_selection_message(archive_selection(plan), b""))
+    let signature = fleet_signed_by_key(
+        rnd,
+        operator.archive_selection_message(archive_selection(plan), b""),
+    )
     send(mut r, conn, ArchiveSelectionSignedAsk(clone(plan.request), take signature))
     stack_archive_refusal(r, conn, "\(name)'s signed archive selection")
     plan
@@ -232,8 +282,12 @@ fn stack_archive_select(mut r: Rig, rnd: Random, name: String, conn: u64) -> Arc
 
 fn stack_archive_decision(r: Rig, request: Bytes) -> PendingArchiveCut waits {
     let reader = must(st(store.reader(r.h.db)), "reader")
-    let Some(pending) = must(st(store.get(reader, store.snapshot(r.h.db), r.h.t.archive_decisions,
-        request)), "archive decision") else {
+    let Some(
+        pending,
+    ) = must(
+        st(store.get(reader, store.snapshot(r.h.db), r.h.t.archive_decisions, request)),
+        "archive decision",
+    ) else {
         fail("the first open committed no archive decision")
     }
     pending
@@ -249,17 +303,25 @@ fn stack_archive_install(
     conn: u64,
 ) waits {
     let pending = stack_archive_decision(r, request)
-    let signature = fleet_signed_by_key(rnd,
-        store.archive_policy_decision_message(pending.cut.decision))
-    let proof = store.ArchivePolicyDecisionProof(decision: clone(pending.cut.decision),
-        signature: take signature)
+    let signature = fleet_signed_by_key(
+        rnd,
+        store.archive_policy_decision_message(pending.cut.decision),
+    )
+    let proof = store.ArchivePolicyDecisionProof(
+        decision: clone(pending.cut.decision),
+        signature: take signature,
+    )
     send(mut r, conn, ArchivePolicyProofAsk(clone(pending.cut.serving), clone(proof)))
     stack_archive_refusal(r, conn, "the archive policy proof")
-    old_says(mut r, place, PlaceArchivePolicy(Ok(store.ArchivePolicyReceipt(
-        decision: clone(pending.cut.decision),
-        head_revision: 1u64,
-        head_etag: b"etag-1",
-    ))))
+    old_says(
+        mut r,
+        place,
+        PlaceArchivePolicy(Ok(store.ArchivePolicyReceipt(
+            decision: clone(pending.cut.decision),
+            head_revision: 1u64,
+            head_etag: b"etag-1",
+        ))),
+    )
 }
 
 // The launcher admits and assembles image `assembly` for the deploy on `conn`.
@@ -272,8 +334,10 @@ fn stack_archive_assemble(mut r: Rig, name: String, conn: u64, assembly: Bytes) 
     }
     r.a = a
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, Admitted(a, clone(assembly), summary_of(1u64, 1u64, launcher.no_grants()),
-        ""))
+    list.push(
+        mut events,
+        Admitted(a, clone(assembly), summary_of(1u64, 1u64, launcher.no_grants()), ""),
+    )
     list.push(mut events, Assembled(a, clone(assembly), clone(assembly), 5u64, 6u64))
     feed(mut r, take events)
 }
@@ -299,19 +363,37 @@ fn stack_archive_prepare(
     let old = last(r, name)
     stack_archive_assemble(mut r, name, conn, image_three())
     let a = r.a
-    helper_answers(mut r, helper_child(old, DescribeMode(a)),
-        result.unwrap(runner.encode_describe(describe_of(image_two()))))
+    helper_answers(
+        mut r,
+        helper_child(old, DescribeMode(a)),
+        result.unwrap(runner.encode_describe(describe_of(image_two()))),
+    )
     old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(image_three(), release_three()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_three(), release_three()),
+    )
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
-        plan_bytes(operator.no_triggers()))
-    apply(mut r, Got(Placed(clone(old), PlaceImported(image_three(), runner.ImportedMigration(
-        digest: digest_of(list.new()),
-        changes: list.new(),
-        plan_digest: image_three(),
-    )))))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    apply(
+        mut r,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                image_three(),
+                runner.ImportedMigration(
+                    digest: digest_of(list.new()),
+                    changes: list.new(),
+                    plan_digest: image_three(),
+                ),
+            ),
+        )),
+    )
 }
 
 // The archive intent of each root, in root order.
@@ -348,41 +430,82 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
     let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
     let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
     let (network, take port) = provide.net(bytes 65536u64)
-    let sim = task.spawn(tasks, bytes 4194304u64,
-        InspectionNetwork(port: take port, network, clock, tasks), serve_inspection_network)
+    let sim = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        InspectionNetwork(port: take port, network, clock, tasks),
+        serve_inspection_network,
+    )
     let (take listener, _) = result.unwrap(host.listen(network, net.localhost(443), 4))
     let peer = task.spawn(tasks, bytes 1048576u64, (take listener, clock), stack_archive_provider)
     let mut cfg = settings(Some(4u64), Some(1000u64))
     cfg.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("sealed:law-seat")))
-    let db = result.unwrap(store.memory(clock, rnd,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
-    let mut fx = rig_on(take db, rnd, launcher.fake(), cfg,
-        Now(wall_ms: 1369353600000u64, mono_ns: host.mono_ns(clock)))
-    let coordinates = operator.BucketCoordinates(endpoint: "https://s3.us-east-1.amazonaws.com",
-        aws_region: "us-east-1", name: "enrolled-bucket", prefix: "fleet/")
-    let inspection_scope = operator.ArchiveInspectionScope(attachment: b"0123456789abcdef",
-        coordinates: clone(coordinates), expected_owner: INSPECTION_TEST_OWNER)
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let mut fx = rig_on(
+        take db,
+        rnd,
+        launcher.fake(),
+        cfg,
+        Now(wall_ms: 1369353600000u64, mono_ns: host.mono_ns(clock)),
+    )
+    let coordinates = operator.BucketCoordinates(
+        endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1",
+        name: "enrolled-bucket",
+        prefix: "fleet/",
+    )
+    let inspection_scope = operator.ArchiveInspectionScope(
+        attachment: b"0123456789abcdef",
+        coordinates: clone(coordinates),
+        expected_owner: INSPECTION_TEST_OWNER,
+    )
     let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
-    let rights = operator.ArchiveCatalogRights(scope: clone(inspection_scope),
-        roles: Some(operator.ArchiveRoles(read: clone(grant), write: clone(grant),
-            expire: clone(grant))))
+    let rights = operator.ArchiveCatalogRights(
+        scope: clone(inspection_scope),
+        roles: Some(operator.ArchiveRoles(
+            read: clone(grant),
+            write: clone(grant),
+            expire: clone(grant),
+        )),
+    )
     attach_archive_inspector(mut fx.h, clock, network, credential, take rights)
-    let enrollment = operator.Seed(controller: b"\x01", fleet_key: fleet_key(),
-        bucket: Some(clone(coordinates)))
+    let enrollment = operator.Seed(
+        controller: b"\x01",
+        fleet_key: fleet_key(),
+        bucket: Some(clone(coordinates)),
+    )
     must(enroll(mut fx.h, 1u64, take enrollment), "enroll founder")
     let table = store.copy_env(fx.h.t.bucket_attachment)
-    let committed = store.run(mut fx.h.db, None, (take table,
-        store.copy_env(inspection_scope.attachment)), fn(mut tx, e) -> Result[(), Refused] {
-        st(store.put(mut tx, e.0, 0u64, e.1))
-    })
+    let committed = store.run(
+        mut fx.h.db,
+        None,
+        (take table, store.copy_env(inspection_scope.attachment)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0, 0u64, e.1))
+        },
+    )
     must(decided(mut fx.h, take committed), "fixture Catalog attachment")
     must(synced(mut fx.h), "sync fixture attachment")
     let own = store.identity(fx.h.db)
-    let authority = operator.ArchiveAuthority(control: operator.CatalogStore(hi: 55, lo: 66),
-        catalog: operator.CatalogStore(hi: own.hi, lo: own.lo), epoch: 1u64,
-        scope: clone(inspection_scope))
-    send(mut fx, 400, ArchiveAuthorityAsk(clone(authority),
-        fleet_signed_by_key(rnd, operator.archive_authority_message(authority))))
+    let authority = operator.ArchiveAuthority(
+        control: operator.CatalogStore(hi: 55, lo: 66),
+        catalog: operator.CatalogStore(hi: own.hi, lo: own.lo),
+        epoch: 1u64,
+        scope: clone(inspection_scope),
+    )
+    send(
+        mut fx,
+        400,
+        ArchiveAuthorityAsk(
+            clone(authority),
+            fleet_signed_by_key(rnd, operator.archive_authority_message(authority)),
+        ),
+    )
     let (take to, _inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
     attach_placement(mut fx.h, take to)
 
@@ -396,16 +519,38 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         spec.pitr_days = Some(30u32)
         spec.desired = stack_archive_desired(name, Some(30u32))
         let id = request_id(600u64 + i)
-        let ask: operator.Ask = RegisterAsk(clone(id), take spec, AttestedInput(image_two()), list.new(),
-            list.new(), must(subject_of(fx.h, name), "absence"), false)
+        let ask: operator.Ask = RegisterAsk(
+            clone(id),
+            take spec,
+            AttestedInput(image_two()),
+            list.new(),
+            list.new(),
+            must(subject_of(fx.h, name), "absence"),
+            false,
+        )
         let frame = operator.ask_bytes(ask)
-        list.push(mut roots, operator.StackRoot(begin: clone(frame), intent_digest: digest_of(frame),
-            dependencies: list.new(), job: false))
+        list.push(
+            mut roots,
+            operator.StackRoot(
+                begin: clone(frame),
+                intent_digest: digest_of(frame),
+                dependencies: list.new(),
+                job: false,
+            ),
+        )
         list.push(mut asks, take ask)
         list.push(mut ids, take id)
     }
-    send(mut fx, 410, StackSaveAsk(operator.StackPlan(name: "pitr", previous: None, parallel: 2u64,
-        roots: take roots)))
+    send(
+        mut fx,
+        410,
+        StackSaveAsk(operator.StackPlan(
+            name: "pitr",
+            previous: None,
+            parallel: 2u64,
+            roots: take roots,
+        )),
+    )
     stack_archive_refusal(fx, 410, "StackSave")
     let StackSavedAnswer(_) = got_on(fx, 410)[0u64] else {
         fail("StackSave did not save the PITR Stack")
@@ -419,8 +564,10 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
             fail("Stack root \(k) did not hold its creation for review")
         }
         let reader = must(st(store.reader(fx.h.db)), "reader")
-        let proposal = must(st(store.get(reader, store.snapshot(fx.h.db), fx.h.t.archive_proposals,
-            ids[k])), "proposal")
+        let proposal = must(
+            st(store.get(reader, store.snapshot(fx.h.db), fx.h.t.archive_proposals, ids[k])),
+            "proposal",
+        )
         assert(option.is_some(proposal))
     }
     for k in 0u64 .. 2u64 {
@@ -441,8 +588,17 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         stack_archive_assign(mut fx, rnd, name)
         let plan = stack_archive_select(mut fx, rnd, name, 460u64 + k)
         let place = last(fx, name)
-        old_says(mut fx, place, stack_archive_opened(image_two(), stack_archive_store(k), 1u64,
-            plan.opening.binding, list.new()))
+        old_says(
+            mut fx,
+            place,
+            stack_archive_opened(
+                image_two(),
+                stack_archive_store(k),
+                1u64,
+                plan.opening.binding,
+                list.new(),
+            ),
+        )
         stack_archive_install(mut fx, rnd, plan.request, place, 470u64 + k)
         if registering(fx.h, name) {
             fail("\(name)'s creation did not complete after its archive receipt")
@@ -461,8 +617,10 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         }
         list.push(mut seen, intent.opening.binding.id)
         let reader = must(st(store.reader(fx.h.db)), "reader")
-        let proposal = must(st(store.get(reader, store.snapshot(fx.h.db), fx.h.t.archive_proposals,
-            ids[k])), "proposal")
+        let proposal = must(
+            st(store.get(reader, store.snapshot(fx.h.db), fx.h.t.archive_proposals, ids[k])),
+            "proposal",
+        )
         assert(option.is_none(proposal))
         let decision = stack_archive_decision(fx, intent.request)
         if option.is_none(decision.receipt) {
@@ -498,8 +656,17 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         if plan.serving.serving_generation != serving_gen(candidate) {
             fail("\(name)'s archive selection named another generation than the candidate")
         }
-        old_says(mut fx, candidate, stack_archive_opened(image_three(), stack_archive_store(k), 2u64,
-            plan.opening.binding, image_three()))
+        old_says(
+            mut fx,
+            candidate,
+            stack_archive_opened(
+                image_three(),
+                stack_archive_store(k),
+                2u64,
+                plan.opening.binding,
+                image_three(),
+            ),
+        )
         answer(mut fx, old, CutInstalled(2u64, true))
         if run_gen(fx.h, name) != Some(serving_gen(candidate))
             || option.is_some(cut_of(fx.h, name)) {

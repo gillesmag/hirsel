@@ -37,7 +37,11 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
 
 // The group's installed policy. Its retention is what the incarnation's archive intent
 // records, or none without one.
-fn installed_policy(h: Host, name: String, g: GroupRow) -> Result[operator.Registration, Refused] waits {
+fn installed_policy(
+    h: Host,
+    name: String,
+    g: GroupRow,
+) -> Result[operator.Registration, Refused] waits {
     let pitr_days = match archive_intent(h, g.incarnation)? {
         Some(intent) => intent.opening.policy.pitr_days,
         None => None,

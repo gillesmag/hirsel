@@ -39,8 +39,13 @@ fn archive_opened(
     // checked against the incarnation's installed decision, not the plan.
     if plan.serving.serving_generation != gen && run_gen(h, c.group.name) == Some(gen) {
         let reader = st(store.reader(h.db))?
-        let decision = st(store.get(reader, store.snapshot(h.db), h.t.archive_decisions,
-            plan.request))? ?=> |_| Denied("archive activation differs from the serving selection")
+        let decision = st(store.get(
+            reader,
+            store.snapshot(h.db),
+            h.t.archive_decisions,
+            plan.request,
+        ))?
+            ?=> |_| Denied("archive activation differs from the serving selection")
         if option.is_none(decision.receipt)
             || g.incarnation != plan.opening.binding.group_incarnation
             || activation.store_id != decision.cut.decision.store_id
@@ -102,10 +107,14 @@ fn archive_opened(
                 // never commits or proves one of its own.
                 if env.3 {
                     let Some(prior) = view found else {
-                        return Error(Denied("a cutover candidate needs the installed archive decision"))
+                        return Error(Denied(
+                            "a cutover candidate needs the installed archive decision",
+                        ))
                     }
                     if option.is_none(prior.receipt) {
-                        return Error(Denied("a cutover candidate needs the installed archive decision"))
+                        return Error(Denied(
+                            "a cutover candidate needs the installed archive decision",
+                        ))
                     }
                 }
                 if let Some(take decision) = take found {
@@ -168,9 +177,15 @@ fn archive_live(h: Host, name: String, gen: u64) -> bool {
 }
 
 // The cutover OLD receives once the candidate's archive selection is signed.
-fn candidate_cutover(h: Host, name: String, g: GroupRow, cut: Cut) -> Option[launcher.Request] waits {
-    let Ok(Some(d)) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys,
-        name) else {
+fn candidate_cutover(
+    h: Host,
+    name: String,
+    g: GroupRow,
+    cut: Cut,
+) -> Option[launcher.Request] waits {
+    let Ok(
+        Some(d),
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) else {
         return None
     }
     if d.old != cut.old || d.candidate != cut.candidate {
@@ -199,8 +214,9 @@ fn candidate_waits_for_selection(h: Host, name: String, candidate: u64) -> bool 
 // to cut over only after it.
 fn candidate_selection_pending(h: Host, g: GroupRow, candidate: u64) -> bool waits {
     match archive_plan(h, g.incarnation) {
-        Ok(Some(plan)) => plan.serving.serving_generation == candidate
-            && option.is_none(plan.signature),
+        Ok(
+            Some(plan),
+        ) => plan.serving.serving_generation == candidate && option.is_none(plan.signature),
         _ => false,
     }
 }
@@ -227,10 +243,13 @@ fn start_candidate(
         Ok(None) => (),
         Error(_) => {
             if fail_deploy(mut h, name, "the candidate's archive selection failed") {
-                list.push(mut out, Command(
-                    deploy_owner(name, g.incarnation, cut.old, false),
-                    abort_command(cut.attempt, None),
-                ))
+                list.push(
+                    mut out,
+                    Command(
+                        deploy_owner(name, g.incarnation, cut.old, false),
+                        abort_command(cut.attempt, None),
+                    ),
+                )
                 set_cut(mut h, name, None)
             }
         },
@@ -401,16 +420,16 @@ fn edit_policy_refusal(
             None => "keep the group without pitr_days",
         }
         return Some((
-            ArchiveCutoverClass,
-            "changing a group's pitr_days needs a policy cutover, which this host does not run: \(remedy), or retire the group and register it again",
+            ArchiveCutoverClass, "changing a group's pitr_days needs a policy cutover, which this host does not run: \(remedy), or retire the group and register it again",
         ))
     }
     let Some(intent) = recorded else {
         return None
     }
     let settled = match store.reader(h.db) {
-        Ok(reader) => match store.get(reader, store.snapshot(h.db), h.t.archive_decisions,
-            intent.request) {
+        Ok(
+            reader,
+        ) => match store.get(reader, store.snapshot(h.db), h.t.archive_decisions, intent.request) {
             Ok(Some(found)) => option.is_some(found.receipt),
             _ => false,
         },
@@ -424,8 +443,12 @@ fn edit_policy_refusal(
     }
     let scope = match committed_archive_scope(h) {
         Ok(Some(take found)) => take found,
-        Ok(None) => return Some((LifecycleUnknownClass, "the archive inspection rights are not attached")),
-        Error(_) => return Some((
+        Ok(
+            None,
+        ) => return Some((LifecycleUnknownClass, "the archive inspection rights are not attached")),
+        Error(
+            _,
+        ) => return Some((
             ArchiveCutoverClass,
             "the committed Fleet bucket attachment differs from the group's archive",
         )),
@@ -433,7 +456,9 @@ fn edit_policy_refusal(
     let Ok(reader) = store.reader(h.db) else {
         return Some((StoreClass, "the catalog could not be read"))
     }
-    let Ok(Some(active)) = store.cell_get(reader, store.snapshot(h.db), h.t.archive_authority) else {
+    let Ok(
+        Some(active),
+    ) = store.cell_get(reader, store.snapshot(h.db), h.t.archive_authority) else {
         return Some((LifecycleUnknownClass, "the archive attachment is not selected"))
     }
     if active.scope != scope || active.epoch != intent.opening.binding.attachment_epoch {
@@ -733,6 +758,16 @@ fn archive_selection_signed(
     }
     let _ = verify_archive_open(h, intent.opening.policy.pitr_days, g, clone(selected.opening))
         ?=> |_| Denied("the selected archive sink could not be verified")
+    // A cutover candidate's Start and OLD's cutover are released together or not at all.
+    let mut cutover: Option[launcher.Request] = None
+    if let Some(cut) = cut_of(h, row.group.name) {
+        if !cut.control && cut.candidate == selected.serving.serving_generation {
+            cutover = candidate_cutover(h, row.group.name, observed, cut)
+            if option.is_none(cutover) {
+                return Error(Denied("the candidate's cutover no longer matches its deploy"))
+            }
+        }
+    }
     let mut plan = selected
     plan.signature = Some(clone(signature))
     let made = store.run(
@@ -745,12 +780,8 @@ fn archive_selection_signed(
     )
     decided(mut h, take made)?
     list.push(mut out, Start(clone(plan.launch)))
-    if let Some(cut) = cut_of(h, row.group.name) {
-        if !cut.control && cut.candidate == plan.serving.serving_generation {
-            if let Some(take cutover) = candidate_cutover(h, row.group.name, observed, cut) {
-                list.push(mut out, take cutover)
-            }
-        }
+    if let Some(take told) = take cutover {
+        list.push(mut out, take told)
     }
     Ok(ArchiveSelectionDelivered)
 }

@@ -8,7 +8,9 @@ fn finish_ended_cut(
 ) waits {
     if cut.control && cut.old_ended && !cut.held {
         undecided(mut h, name, take cut, mut out)
-    } else if !cut.control && cut.old_ended && option.is_none(cut.candidate_end)
+    } else if !cut.control
+        && cut.old_ended
+        && option.is_none(cut.candidate_end)
         && candidate_waits_for_selection(h, name, cut.candidate) {
         // OLD ended before Fleet signed the candidate's archive selection: OLD was never
         // told to cut over, so the cutover aborts and OLD's end restarts it.
@@ -16,7 +18,15 @@ fn finish_ended_cut(
             set_cut(mut h, name, Some(take cut))
             return
         }
-        abort_cut(mut h, name, g, take cut, "OLD ended before the candidate's archive selection", now, mut out)
+        abort_cut(
+            mut h,
+            name,
+            g,
+            take cut,
+            "OLD ended before the candidate's archive selection",
+            now,
+            mut out,
+        )
     } else if !cut.held && cut.old_ended && cut.opened {
         commit_cut(mut h, name, take cut, now, mut out)
     } else if !cut.held && cut.old_ended && option.is_some(cut.candidate_end) {
@@ -82,6 +92,7 @@ fn commit_cut(
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
     let mut withheld = false
+    let mut unselected = false
     if cut.control {
         let Ok(cfg) = host_config(h) else {
             return
@@ -101,18 +112,22 @@ fn commit_cut(
         // and stays Requested until Fleet signs it.
         match archive_start(mut h, name, candidate, installed, take launch) {
             Ok(Some(take started)) => list.push(mut out, take started),
-            Ok(None) => { withheld = true }
-            // The group stays Started without a child; its next wake selects again.
-            Error(_) => (),
+            Ok(None) => {
+                withheld = true
+            }
+            // No child starts: the group keeps no run, so its next wake selects again.
+            Error(_) => {
+                unselected = true
+            }
         }
     }
-    let routable = due_template_held(h, name) && option.is_none(installed.retiring)
+    let routable = !unselected && due_template_held(h, name) && option.is_none(installed.retiring)
     if routable {
         if hub_cut && cut.opened {
             list.push(mut out, Command(clone(installed_child), HostStoreAccepted))
         }
         list.push(mut out, SelectServing(clone(installed_child), candidate))
-    } else {
+    } else if !unselected {
         list.push(mut out, SuspendServing(clone(installed_child)))
     }
     list.push(mut out, cutover_ack(name, cut))
@@ -142,6 +157,12 @@ fn commit_cut(
             None,
             ReadyLifecycle,
         )
+    }
+    if unselected {
+        v.run = None
+        v.cause = Some(string.from("the first serving start's archive selection failed"))
+        vol_put(mut h, name, take v)
+        return
     }
     v
         .run = Some(Run(

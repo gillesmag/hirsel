@@ -1783,7 +1783,7 @@ generation commits, proves or installs a decision. When the plan already names
 a later start, an open replayed by the running generation, for example after a
 Catalog restart, is checked against the incarnation's receipted decision
 instead of the plan. Any other generation's selection, signature or open is
-refused as stale, and a stale open kills that child.
+refused as stale. A stale open installs nothing and the child is not routed.
 
 ### A release keeps its archive across the cutover
 
@@ -1801,7 +1801,9 @@ the cutover (RUNNER-SPEC §14.3):
 - The cutover's records (deploy row, candidate generation) are written first.
   The Catalog sends OLD the cutover only after Fleet's signature on the
   candidate's selection releases the candidate's launch. Until then OLD serves
-  unpaused.
+  unpaused. A drift retry is the exception: OLD keeps the write pause of the
+  first cutover (RUNNER-SPEC §14.3 "Abort"), so the retry's candidate waits for
+  its signature inside that pause.
 - If the selection is refused or lost, OLD keeps serving and the request stays
   pending. A retry of the same Begin, in any non-terminal phase, asks Fleet
   again. If OLD ends before the signature, the cutover aborts and OLD's end
@@ -1822,7 +1824,9 @@ the cutover (RUNNER-SPEC §14.3):
 
 A control cut, for a cold group, has no serving generation during the cut.
 After `commit_cut` its first serving start is the candidate generation. That
-start stays Requested and takes the selection like a wake.
+start stays Requested and takes the selection like a wake. If the selection
+cannot be made, no child starts and the group keeps no run, so its next wake
+selects again.
 
 A release is refused `Busy` while the creation's decision has no receipt. A
 release that adds, changes or drops `pitr_days`, or follows a change of
