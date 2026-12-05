@@ -157,6 +157,25 @@ pub fn layout_placing() -> LayoutPlacing {
     LayoutPlacing(pack: 0, slot: 0, offset: 72)
 }
 
+// One layout quantum in an allocation scope. The persistent location table
+// copies the paths it touches from `known`, so a refusal refuses the cut and
+// leaves `known` as it was.
+pub fn place_layout_units(
+    known: PageLocations,
+    layout: PackRun,
+    at: LayoutPlacing,
+    units: u64,
+) -> Result[(PageLocations, LayoutPlacing, bool), types.Failure] {
+    disk_allocation(
+        scoped fn() -> Result[(PageLocations, LayoutPlacing, bool), types.Failure] {
+            let mut placed = share_page_locations(known)
+            let mut next = LayoutPlacing(pack: at.pack, slot: at.slot, offset: at.offset)
+            let done = apply_pack_layout_units(mut placed, layout, mut next, units)?
+            Ok((take placed, take next, done))
+        },
+    )
+}
+
 // Places at most `units` frames of `layout` in `known`, and at least one
 // (TEND-4); a pack's record is put after its last frame. Returns whether every
 // frame is placed.
