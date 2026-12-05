@@ -60,6 +60,59 @@ def associate_elf_section(path, name, section_type, size, owner_suffixes):
     path.write_bytes(data)
 
 
+# S_MOD_INIT_FUNC_POINTERS, S_MOD_TERM_FUNC_POINTERS,
+# S_THREAD_LOCAL_INIT_FUNCTION_POINTERS and S_INIT_FUNC_OFFSETS.
+MACHO_INITIALIZERS = {0x09, 0x0a, 0x15, 0x16}
+
+
+def archive_members(data):
+    """Yield (name, bytes) for each member of a GNU or BSD archive."""
+    if data[:8] != b"!<arch>\n":
+        raise ValueError("not an archive")
+    at = 8
+    while at < len(data):
+        name = data[at:at + 16].rstrip(b" ").decode()
+        size = int(data[at + 48:at + 58])
+        body = data[at + 60:at + 60 + size]
+        if name.startswith("#1/"):
+            length = int(name[3:])
+            name, body = body[:length].rstrip(b"\0").decode(), body[length:]
+        yield name, body
+        at += 60 + size + size % 2
+
+
+def macho_initializers(data):
+    """The initializer sections of a 64-bit Mach-O object, as SEGMENT,SECTION."""
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        return []
+    count, = struct.unpack_from("<I", data, 16)
+    found = []
+    at = 32
+    for _ in range(count):
+        command, size = struct.unpack_from("<II", data, at)
+        if command == 0x19:  # LC_SEGMENT_64
+            sections, = struct.unpack_from("<I", data, at + 64)
+            for index in range(sections):
+                section = at + 72 + 80 * index
+                length, = struct.unpack_from("<Q", data, section + 40)
+                flags, = struct.unpack_from("<I", data, section + 64)
+                if length and flags & 0xff in MACHO_INITIALIZERS:
+                    names = data[section:section + 32]
+                    found.append(names[16:].rstrip(b"\0").decode() + "," + names[:16].rstrip(b"\0").decode())
+        at += size
+    return found
+
+
+def refuse_macho_initializers(archive):
+    # A Hirsel Mach-O image carries no initializers (docs/spec/foreign.md);
+    # a runtime member that brings one fails every Darwin link that keeps it.
+    found = [f"{name}: {section}"
+             for name, body in archive_members(Path(archive).read_bytes())
+             for section in macho_initializers(body)]
+    if found:
+        raise SystemExit(f"{archive}: Mach-O initializers in runtime members: {found}")
+
+
 def gate_aws_lc_lifecycle(tool, archive, environment, scratch):
     # The fat-LTO Rust object refers to AWS-LC even when none of those calls
     # survive GC. LLD follows SHF_LINK_ORDER from live state to its init and
@@ -120,6 +173,7 @@ def main():
                         "--remove-section=.data.rel.ro.*8wasmtime7runtime2vm8libcalls3raw*9I_AM_USED",
                         source, args.stripped],
                        check=True, env=environment)
+        refuse_macho_initializers(args.stripped)
         gate_aws_lc_lifecycle(tool, args.stripped, environment, Path(scratch))
     if args.builtins:
         members = subprocess.check_output([tool("llvm-ar"), "t", args.stripped], text=True, env=environment).split()

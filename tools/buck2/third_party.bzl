@@ -22,12 +22,16 @@ def third_party_http_archive(name, sha256, size_bytes, **kwargs):
     if name == "aws-lc-sys-0.47.0.crate":
         native.genrule(
             name = "aws-lc-sys-0.47.0-cleanse",
-            srcs = {"hpke-cleanse.py": "fixups/aws-lc-sys/hpke-cleanse.py"},
+            srcs = {
+                "apple-lifecycle.py": "fixups/aws-lc-sys/apple-lifecycle.py",
+                "hpke-cleanse.py": "fixups/aws-lc-sys/hpke-cleanse.py",
+            },
             out = "aws-lc-sys-0.47.0",
             cmd = " && ".join([
                 'mkdir -p "$OUT"',
                 'cp -R "$(location :aws-lc-sys-0.47.0.crate)/." "$OUT"',
                 'python3 "$SRCDIR/hpke-cleanse.py" "$OUT"',
+                'python3 "$SRCDIR/apple-lifecycle.py" "$OUT"',
             ]),
         )
 
@@ -74,7 +78,7 @@ def third_party_buildscript_run(name, package_name, **kwargs):
     if package_name == "aws-lc-sys":
         version = kwargs["version"]
         if version != "0.47.0":
-            fail("Recheck AWS-LC HPKE key-schedule cleanup on upgrade to " + version)
+            fail("Recheck AWS-LC HPKE key-schedule cleanup and Apple initializers on upgrade to " + version)
         kwargs["manifest_dir"] = ":aws-lc-sys-0.47.0-cleanse"
         # The store-retain link kit uses the distribution libc even in checked builds.
         # Pass the matching headers through the build script's relocatable CC shim.
