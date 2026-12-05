@@ -242,7 +242,7 @@ fn budget_task(n: u64) -> u64 {
 // header. The link's reader and writer each hold two frames, and the group keeps
 // its refusal pool, shared-readiness relay task, compact per-seat FrontGroup rows
 // (connections, sessions, boxed FrontRow, writers and local inbox), its opening
-// window scratch and dial credentials, its end of the link (a 64-byte record, a
+// window scratch and dial credentials, its Place-link backlog, its end of the link (a 64-byte record, a
 // Bytes and one frame with a 16-byte length prefix) and a 64-byte start answer.
 // The served Net holds 128 KiB, one frame and one row with its 1,052-byte record
 // per opening exchange, charged once as its task and once as its Unit, beside a
@@ -261,6 +261,10 @@ fn budget_front_bytes() -> u64 {
         + option.unwrap(charge.map(bytes[u64], bytes[FrontConnWriter], 4u64))
         + option.unwrap(charge.map(bytes[u64], bytes[Inbox[Bytes]], 4u64))
         + 2u64 * (option.unwrap(charge.boxed(bytes[FrontRow])) + std.wsock.local_session_bytes())
+    // The Place-link backlog: 4 reports per connection plus twice the 64-exchange opening
+    // window is 136 entries, a 256-entry ring and the 128-entry ring it grows from.
+    let outbound = option.unwrap(charge.seq(bytes[FrontIn], 256u64))
+        + option.unwrap(charge.seq(bytes[FrontIn], 128u64))
     let group = 262144u64
         + refusal
         + 6u64 * frame
@@ -269,6 +273,7 @@ fn budget_front_bytes() -> u64 {
         + budget_task(writer + 2u64 * frame)
         + budget_task(65536u64)
         + idle
+        + outbound
         + 2u64 * (8192u64 + 2076u64 + bytes[std.wsock.Dial])
         + 4u64 * 4096u64
         + link
