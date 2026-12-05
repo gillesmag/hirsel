@@ -144,6 +144,11 @@ def build_kit(name, inputs, kit, work):
         data = store_kit(name, kit, work, identity, llvm)
     elif name == "checkbox":
         data = checkbox_kit(kit, work, source, identity, cargo, inputs)
+    elif name == "frames":
+        from pair_frames import prepare
+
+        prepare(source, identity, rustc, kit)
+        return
     else:
         from perf_suites import prepare
 

@@ -4,17 +4,13 @@ import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
-import shutil
 import socket
 import sys
-from types import SimpleNamespace
 
-import arena
 import awfy_measure
 import build
 from bench_cpus import sibling_cpus
-from perf_language import (PINS, cases_for, evidence, record_runtime_suite, runtime_id, runtime_metrics,
-                           source_check)
+from perf_language import PINS, cases_for, evidence, runtime_id, runtime_metrics
 import receipt
 
 sys.path.insert(0, str(build.ROOT / "tools"))
@@ -22,38 +18,6 @@ from perf_board import wire
 from perf_board.nightly import METRICS, PAIR_SCHEMA, i9_host
 from perf_board_guest import calibrate
 from perf_producer import digest
-
-
-def prepare(suite, artifacts, fixture, clang, kit):
-    """Prepare only the Hirsel arm with already staged release build inputs."""
-    source_check(fixture, PINS[suite])
-    release = receipt.read(artifacts)
-    tools = receipt.release_tools(release)
-    kit.mkdir()
-    env = build.capped_env(kit)
-    if suite == "awfy":
-        out = kit / "awfy"
-        out.mkdir()
-        upstream = kit / "upstream"
-        for name in ("rebench.conf", "benchmarks/JavaScript/json.js"):
-            target = upstream / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(fixture / name, target)
-        args = SimpleNamespace(artifacts=artifacts, out=out, upstream=upstream, env=env,
-                               hirsel_entries=("harness", "pools", "pool_index"))
-        build.hirsel(args, matched=True, clang=clang)
-        identities = {name: record_runtime_suite(name, out, upstream, tools) for name in ("awfy", "pool")}
-    else:
-        out = kit / "arena"
-        out.mkdir()
-        config = out / "run.js"
-        shutil.copyfile(fixture / "run.js", config)
-        arena.build_hirsel(out, release, receipt.read(config), env, directory_grant=".", clang=clang)
-        identities = {"arena": record_runtime_suite("arena", out, None, tools, config=config)}
-    shutil.rmtree(out / "store")
-    files = {path.relative_to(kit).as_posix(): build.sha256(path) for path in kit.rglob("*") if path.is_file()}
-    evidence(kit / "kit.json", {"suite": suite, "peers": {suite: PINS[suite]}, "release": tools,
-                               "files": files, "identities": identities})
 
 
 def inputs(root, arm):
@@ -182,10 +146,6 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    kit = commands.add_parser("prepare")
-    kit.add_argument("suite", choices=("awfy", "langarena"))
-    for name in ("artifacts", "fixture", "clang", "kit"):
-        kit.add_argument(name, type=lambda value: Path(value).resolve())
     pair = commands.add_parser("pair")
     pair.add_argument("plan", type=Path)
     pair.add_argument("destination", type=Path)
@@ -193,10 +153,7 @@ if __name__ == "__main__":
     pair.add_argument("--lease-start")
     pair.add_argument("--plan-sha256")
     args = parser.parse_args()
-    if args.command == "prepare":
-        prepare(args.suite, args.artifacts, args.fixture, args.clang, args.kit)
-    else:
-        result = acquire(args.plan, args.destination, preflight=args.preflight, started_at=args.lease_start,
-                         expected_plan=args.plan_sha256)
-        if args.preflight:
-            print(wire.canonical(result).decode())
+    result = acquire(args.plan, args.destination, preflight=args.preflight, started_at=args.lease_start,
+                     expected_plan=args.plan_sha256)
+    if args.preflight:
+        print(wire.canonical(result).decode())

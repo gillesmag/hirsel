@@ -169,6 +169,7 @@ def perf_board_kits():
         "awfy": rustc | {"goose": ":board-goose", "awfy": ":awfy-peer", "resid": ":board-resid", "strip": ":board-strip", "cmake": ":board-cmake"},
         "langarena": rust | {"goose": ":board-goose", "goose-source": ":board-goose-source", "langarena": ":arena-peer", "cmake": ":board-cmake"},
         "structures": rustc,
+        "frames": rustc,
         "compile-main": rust | {
             "langarena": ":arena-peer",
             "probe-bundle": ":inputs-dev",

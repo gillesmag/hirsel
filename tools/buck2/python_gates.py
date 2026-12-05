@@ -92,8 +92,9 @@ def python_gates(out, reads, root):
                                     "core/tools/*.py", "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
                                     "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
                                     "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
-                                    "core/programs/runner/hirsel.hcfg", "core/vendor/**", "crates/hirsel-sdk/client/**",
-                                    "tools/perf_board/*.py",
+                                    "core/programs/runner/hirsel.hcfg", "core/programs/runner/fixtures/**",
+                                    "core/programs/runner/tests/**", "core/vendor/**", "crates/hirsel-client/src/**",
+                                    "crates/hirsel-sdk/client/**", "tools/perf_board/*.py",
                                 ],
                                 excludes=["crates/hirsel-sdk/client/node_modules/**"],
                                 extras=[
