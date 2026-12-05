@@ -15,6 +15,15 @@ via `python3 proofs/fleet/check_proofs.py`.
   in flight. **`FleetMoveNegative.cfg`** keeps the old ORIGIN epoch on a successful CAS.
   TLC checks the full negative state graph and must find only `OriginEpochMatchesHead`
   violated.
+- **`FleetControl.tla` + `FleetControl.cfg`**: Bounded TLA+ model of shared controller
+  election (FLT-3): the observer window and its reset rule, the progress-conditioned Adopt
+  CAS, beats racing the Adopt, lost replies and deposed writers. TLC checks that at most one
+  controller acts per progress epoch, that a deposed controller's write never lands after its
+  successor's, and that every Adopt replaces exactly the head its window watched.
+  **`FleetControlWitness.cfg`** must reach a successful Adopt. **`FleetControlNegative.cfg`**
+  checks the pair alone (`expect_progress = None`) and must violate only
+  `AdoptReplacesWatchedHead`. The law `fleet_control_election_laws.hirsel` drives the
+  same election loop against the S3 simulator.
 - **`TraceFleetMove.tla` + `TraceFleetMove.cfg`**: TLC NDJSON trace-validation wrapper checking
   SM1 traces (e.g., `sample_trace.ndjson` or traces exported from `std.sim.trace`) against
   `FleetMove`.

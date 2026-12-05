@@ -85,15 +85,44 @@ fn control_client(
     )
 }
 
-fn control_window(cfg: SharedControl, r: Random) -> u64 {
-    let mut draw: Bytes = list.with_capacity(8)
-    host.random(r, mut draw)
-    cfg.window_ms + list.word_le(draw, 0) % (cfg.jitter_ms + 1)
+// The election's timing and the Store it claims. A controller reads them from
+// SharedControl; a law states its own.
+type Election {
+    expected: store.StoreId,
+    beat_ms: u64,
+    window_ms: u64,
+    jitter_ms: u64
 }
 
-// The first observation starts suspicion. Any committed progress or unhealthy
-// observer interval starts a new window. The final Store CAS checks the same
-// two witnesses as the probes, including a beat committed after the last GET.
+fn election(cfg: SharedControl) -> Election {
+    Election(
+        expected: cfg.expected,
+        beat_ms: cfg.beat_ms,
+        window_ms: cfg.window_ms,
+        jitter_ms: cfg.jitter_ms,
+    )
+}
+
+fn election_lanes() -> s3.LaneConfig {
+    s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+}
+
+fn shared_client(
+    cfg: SharedControl,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[s3.Client, store.Error] waits {
+    control_client(cfg, n, tasks, c, r, election_lanes())
+}
+
+fn control_window(e: Election, r: Random) -> u64 {
+    let mut draw: Bytes = list.with_capacity(8)
+    host.random(r, mut draw)
+    e.window_ms + list.word_le(draw, 0) % (e.jitter_ms + 1)
+}
+
 fn open_shared_control(
     cfg: SharedControl,
     n: Net,
@@ -101,18 +130,36 @@ fn open_shared_control(
     c: Clock,
     r: Random,
 ) -> Result[(store.Db, Option[s3.Client]), store.Error] waits {
-    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut observer = control_client(cfg, n, tasks, c, r, lanes)?
+    let (db, observer) = elect_controller(cfg, shared_client, election(cfg), n, tasks, c, r)?
+    Ok((take db, Some(take observer)))
+}
+
+// The first observation starts suspicion. Any committed progress or unhealthy
+// observer interval starts a new window. The final Store CAS checks the same
+// two witnesses as the probes, including a beat committed after the last GET.
+// `connect` opens one client to the control prefix: the observer once, and a
+// fresh claimant for each Adopt.
+fn elect_controller[L](
+    link: L,
+    connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
+    e: Election,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(store.Db, s3.Client), store.Error] waits {
+    let lanes = election_lanes()
+    let mut observer = connect(link, n, tasks, c, r)?
     let mut prior: Option[(store.Claim, u64)] = None
     let mut due = 0u64
     let mut next_healthy = 0u64
     loop {
         let start = host.mono_ns(c)
-        let seen = match store.head_view(mut observer, Some(cfg.expected), 5000) {
+        let seen = match store.head_view(mut observer, Some(e.expected), 5000) {
             Ok(take current) => take current,
             Error(Remote(Retriable(_))) => {
                 prior = None
-                std.clock.sleep_ns(c, int.saturating_mul(cfg.beat_ms, 1000000))
+                std.clock.sleep_ns(c, int.saturating_mul(e.beat_ms, 1000000))
                 continue
             },
             Error(take reason) => return Error(take reason),
@@ -120,12 +167,12 @@ fn open_shared_control(
         let now = host.mono_ns(c)
         let reset = prior != Some((clone(seen.claim), seen.progress)) || now > next_healthy
         if reset {
-            due = std.clock.deadline_after_ms(now, control_window(cfg, r))
+            due = std.clock.deadline_after_ms(now, control_window(e, r))
         }
-        next_healthy = std.clock.deadline_after_ms(now, int.saturating_mul(2, cfg.beat_ms))
+        next_healthy = std.clock.deadline_after_ms(now, int.saturating_mul(2, e.beat_ms))
         prior = Some((clone(seen.claim), seen.progress))
         if !reset && now >= due {
-            let client = control_client(cfg, n, tasks, c, r, lanes)?
+            let client = connect(link, n, tasks, c, r)?
             let mut attempt: Bytes = list.with_capacity(16)
             host.random(r, mut attempt)
             let mut opening = store.writer_opening(
@@ -134,7 +181,7 @@ fn open_shared_control(
                 store.default_settings(),
             )
             opening.settings.create = Some(false)
-            opening.expect = Some(cfg.expected)
+            opening.expect = Some(e.expected)
             opening
                 .claim_auth = Some(store.ClaimAuth(
                 expect: Some(clone(seen.claim)),
@@ -149,14 +196,14 @@ fn open_shared_control(
                 r,
                 opening,
             ) {
-                Ok(take owner) => return Ok((take owner, Some(take observer))),
+                Ok(take owner) => return Ok((take owner, take observer)),
                 Error(store.Refusal(error: Superseded(..), ..)) => {
                     prior = None
                 },
                 Error(store.Refusal(error: take reason, ..)) => return Error(take reason),
             }
         }
-        let next = std.clock.deadline_after_ms(start, cfg.beat_ms)
+        let next = std.clock.deadline_after_ms(start, e.beat_ms)
         if next > now {
             std.clock.sleep_ns(c, next - now)
         }

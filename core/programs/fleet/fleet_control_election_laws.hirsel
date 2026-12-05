@@ -1,0 +1,578 @@
+// FLT-3 shared controller election (docs/spec/fleet.md, proofs/fleet/FleetControl.tla)
+// against the S3 simulator. The incumbent reaches the Bucket through the primary
+// address, which a wire cut can sever; the standby runs the real `elect_controller`
+// loop through the spare address. Each law reads the Bucket's own record of applied
+// requests: at most one controller writes per claim epoch, the winning Adopt replaces
+// the incumbent's last applied head and lands at least a full window after it, and no
+// PUT from the deposed incumbent applies after the Adopt.
+const ELECT_PREFIX: String = "fleet/control/"
+
+const ELECT_HEAD: String = "fleet/control/head"
+
+const ELECT_BEAT_MS: u64 = 200
+
+const ELECT_WINDOW_MS: u64 = 1500
+
+const ELECT_JITTER_MS: u64 = 50
+
+// Beats the incumbent commits before it stops, after the standby starts observing.
+const ELECT_BEATS: u64 = 3
+
+type SimLink: send {
+    endpoint: s3.sim.Endpoint,
+    host: String,
+    seed: u64
+}
+
+fn spare_address() -> Addr {
+    Addr(ip: V4(127, 0, 0, 2), port: 8080)
+}
+
+fn sim_client(
+    link: SimLink,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[s3.Client, store.Error] waits {
+    let _ = n
+    let secret_key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take secret_key, "")
+    let root = s3.Bucket(
+        endpoint: "http://\(link.host):8080",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: ELECT_PREFIX,
+        style: Virtual,
+    )
+    Ok(
+        s3.start_simulated(
+            link.endpoint,
+            tasks,
+            take root,
+            take credentials,
+            c,
+            r,
+            election_lanes(),
+            std.clock.deadline_after_ms(host.mono_ns(c), 5000),
+        )
+            ?=> |problem| Remote(take problem),
+    )
+}
+
+fn elect_spec(take holds: List[s3.sim.Hold]) -> s3.bucket.Spec {
+    let mut spec = s3.bucket.spec(9341)
+    spec
+        .plan = std.sim.world.plan_from(
+        std.sim.world.Script(tail_seed: 9341, streams: list.new()),
+        3,
+    )
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: spare_address()))
+    spec.holds = take holds
+    take spec
+}
+
+type Incumbent {
+    db: store.Db,
+    observer: Option[s3.Client],
+    beat: store.Cell[u64],
+    pinned: live.MaintenanceClaim,
+    time: Clock
+}
+
+// The incumbent founds the control Store, declares its schema, commits its
+// incarnation and pins the claim its maintenance fence checks.
+fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
+    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 11)
+    let client = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(11)))
+    let mut opening = store.writer_opening(
+        Bucket(election_lanes()),
+        2147483648u64,
+        store.default_settings(),
+    )
+    opening.settings.create = Some(true)
+    let mut db = result
+        .unwrap(store.open_authority(
+        tasks,
+        store.object_authority(take client, "bucket", 5000),
+        bucket.time,
+        provide.random(12),
+        opening,
+    ))
+    let Ok((_, take tables, take sent, _, epoch, beat)) = controller_schema(mut db, Migrate) else {
+        fail("the incumbent could not declare the controller schema")
+    }
+    let _ = (take tables, take sent)
+    let incarnation = option.unwrap(next_incarnation(mut db, epoch))
+    let observer = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(13)))
+    let pinned = live.MaintenanceClaim(
+        control: store.identity(db),
+        node: 1,
+        incarnation,
+        writer: Some(result.unwrap(store.claim_of(db))),
+    )
+    Incumbent(db: take db, observer: Some(take observer), beat, pinned, time: bucket.time)
+}
+
+fn beat_once(mut i: Incumbent) -> bool waits {
+    next_incarnation(mut i.db, i.beat) != None
+}
+
+fn beat_for(mut i: Incumbent, count: u64) waits {
+    for _ in 0u64 .. count {
+        assert(beat_once(mut i))
+        std.clock.sleep_ns(i.time, ELECT_BEAT_MS * 1000000)
+    }
+}
+
+type Standby: send {
+    endpoint: s3.sim.Endpoint,
+    network: Net,
+    time: Clock,
+    tasks: Tasks,
+    expected: store.StoreId
+}
+
+type Won: send {
+    incarnation: u64,
+    claim: store.Claim
+}
+
+// The standby runs the controller's own election, then opens its schema and
+// commits the next incarnation, as `run_controller` does after a takeover.
+fn stand_by(take s: Standby) -> Won waits {
+    let link = SimLink(endpoint: s.endpoint, host: "spare.test", seed: 21)
+    let e = Election(
+        expected: s.expected,
+        beat_ms: ELECT_BEAT_MS,
+        window_ms: ELECT_WINDOW_MS,
+        jitter_ms: ELECT_JITTER_MS,
+    )
+    let (
+        take owner,
+        take observer,
+    ) = result
+        .unwrap(elect_controller(
+        link,
+        sim_client,
+        e,
+        s.network,
+        s.tasks,
+        s.time,
+        provide.random(22),
+    ))
+    let mut db = take owner
+    let _ = take observer
+    let Ok((_, take tables, take sent, _, epoch, _)) = controller_schema(mut db, Migrate) else {
+        fail("the new controller could not declare the controller schema")
+    }
+    let _ = (take tables, take sent)
+    let incarnation = option.unwrap(next_incarnation(mut db, epoch))
+    let claim = result.unwrap(store.claim_of(db))
+    result.unwrap(store.close(take db))
+    Won(incarnation, claim)
+}
+
+fn start_standby(bucket: s3.bucket.Bucket, tasks: Tasks, i: Incumbent) -> Task[Won] {
+    let s = Standby(
+        endpoint: bucket.endpoint,
+        network: bucket.network,
+        time: bucket.time,
+        tasks,
+        expected: i.pinned.control,
+    )
+    task.spawn(tasks, bytes 67108864, take s, stand_by)
+}
+
+// The successor holds the next claim epoch under a fresh holder, and the
+// incarnation after the deposed one, so the deposed controller's receipts
+// (stamped with its own incarnation) answer StaleController.
+fn check_successor(i: Incumbent, won: Won) {
+    let old = option.unwrap(clone(i.pinned.writer))
+    assert(won.claim.epoch == old.epoch + 1 && won.claim.holder != old.holder)
+    assert(won.incarnation == i.pinned.incarnation + 1)
+}
+
+fn deposed_fence(mut i: Incumbent) waits {
+    let answer = current_archive_owner(mut i.observer, i.pinned)
+    let MaintenanceFenced = answer else {
+        fail("a deposed controller's maintenance fence did not answer MaintenanceFenced")
+    }
+}
+
+fn from_spare(report: s3.sim.Report, request: u64) -> bool {
+    option.unwrap(map.get(report.admitted_peers, request)) == spare_address()
+}
+
+fn head_write(report: s3.sim.Report, request: u64) -> s3.sim_history.HeadWrite {
+    for w in report.head_writes {
+        if w.request == request && w.key == ELECT_HEAD {
+            return clone(w)
+        }
+    }
+    fail("an applied head PUT left no head write")
+}
+
+type Takeover {
+    // Positions in the Bucket's application order.
+    adopt: u64,
+    last_beat: u64,
+    // The first PUT of any key from the deposed incumbent that the Bucket applied
+    // after the Adopt, and how many deposed PUTs followed its first refused head PUT.
+    deposed_applied: Option[String],
+    after_refusal: u64
+}
+
+// No head PUT from the deposed incumbent applies after the Adopt, the Adopt
+// lands a full window after the last applied beat, and it replaces exactly
+// that beat's head.
+fn audit(report: s3.sim.Report) -> Takeover {
+    let mut adopt: Option[u64] = None
+    let mut last_beat: Option[u64] = None
+    let mut deposed_applied: Option[String] = None
+    let mut refused = false
+    let mut after_refusal = 0u64
+    for i in 0u64 .. list.len(report.requests) {
+        let r = report.requests[i]
+        if r.method != "PUT" {
+            continue
+        }
+        let spare = from_spare(report, r.request)
+        if adopt == None {
+            if r.key == ELECT_HEAD && r.applied {
+                if spare {
+                    adopt = Some(i)
+                } else {
+                    last_beat = Some(i)
+                }
+            }
+        } else if !spare {
+            assert(!(r.key == ELECT_HEAD && r.applied))
+            if refused {
+                after_refusal += 1
+            }
+            if r.key == ELECT_HEAD {
+                refused = true
+            }
+            if r.applied && deposed_applied == None {
+                deposed_applied = Some(clone(r.key))
+            }
+        }
+    }
+    let a = option.unwrap(adopt)
+    let b = option.unwrap(last_beat)
+    let adopted = report.requests[a]
+    let beaten = report.requests[b]
+    assert(adopted.at_ns >= beaten.at_ns + ELECT_WINDOW_MS * 1000000)
+    let replaced = head_write(report, beaten.request)
+    let written = head_write(report, adopted.request)
+    assert(written.if_match == Some(clone(replaced.etag)))
+    Takeover(adopt: a, last_beat: b, deposed_applied: take deposed_applied, after_refusal)
+}
+
+// Head PUTs the founding incumbent sends before the standby starts.
+fn founding_puts(c: Clock, tasks: Tasks) -> u64 waits {
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let inc = found_incumbent(bucket, tasks)
+    let Incumbent(db: take db, observer: take observer, ..) = take inc
+    result.unwrap(store.close(take db))
+    let _ = take observer
+    let report = s3.bucket.finish(take bucket)
+    let mut puts = 0u64
+    for r in report.requests {
+        if r.method == "PUT" && r.key == ELECT_HEAD {
+            puts += 1
+        }
+    }
+    puts
+}
+
+fn race_holds(adopt: u64, adopt_first: bool) -> List[s3.sim.Hold] {
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    let hold = if adopt_first {
+        // The Adopt waits for the incumbent's racing beat to arrive and lands first.
+        s3.sim.Hold(
+            method: "PUT",
+            key: ELECT_HEAD,
+            from: adopt,
+            count: 1,
+            until: Requested("PUT", ELECT_HEAD, adopt + 1),
+            then: Apply,
+        )
+    } else {
+        // The Adopt waits until the incumbent's racing beat has landed.
+        s3.sim.Hold(
+            method: "PUT",
+            key: ELECT_HEAD,
+            from: adopt,
+            count: 1,
+            until: Applied("PUT", ELECT_HEAD, adopt + 1),
+            then: Apply,
+        )
+    }
+    list.push(mut holds, take hold)
+    if adopt_first {
+        list.push(
+            mut holds,
+            s3.sim.Hold(
+                method: "PUT",
+                key: ELECT_HEAD,
+                from: adopt + 1,
+                count: 1,
+                until: Applied("PUT", ELECT_HEAD, adopt),
+                then: Apply,
+            ),
+        )
+    }
+    take holds
+}
+
+// The incumbent stops after ELECT_BEATS beats. Once the standby's Adopt PUT
+// arrives, the incumbent commits one more beat that races it.
+fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
+    let adopt = base + ELECT_BEATS + 1
+    let bucket = s3.bucket.start(tasks, c, elect_spec(race_holds(adopt, adopt_first)))
+    let mut inc = found_incumbent(bucket, tasks)
+    let standby = start_standby(bucket, tasks, inc)
+    beat_for(mut inc, ELECT_BEATS)
+    result.unwrap(s3.sim.requested(bucket.endpoint, "PUT", ELECT_HEAD, adopt))
+    let raced = beat_once(mut inc)
+    assert(raced != adopt_first)
+    if !adopt_first {
+        // The refused Adopt only restarts the standby's window: it stays a
+        // standby while the incumbent keeps beating.
+        beat_for(mut inc, 2 * (ELECT_WINDOW_MS + ELECT_JITTER_MS) / ELECT_BEAT_MS)
+    }
+    let won = result.unwrap(task.join(take standby))
+    check_successor(inc, won)
+    assert(!beat_once(mut inc))
+    deposed_fence(mut inc)
+    let Incumbent(db: take db, ..) = take inc
+    let _ = store.close(take db)
+    let report = s3.bucket.finish(take bucket)
+    let t = audit(report)
+    // Head PUTs refused around the takeover; refusals after the first deposed
+    // one are the deposed incumbent's later beats.
+    let mut refused = 0u64
+    for i in 0u64 .. list.len(report.requests) {
+        let r = report.requests[i]
+        if r.method != "PUT" || r.key != ELECT_HEAD || r.applied {
+            continue
+        }
+        assert(r.status == 412)
+        if i < t.adopt {
+            // The refused Adopt was decided right after the racing beat.
+            assert(!adopt_first && from_spare(report, r.request))
+            let prior = report.requests[i - 1]
+            assert(prior.method == "PUT" && prior.key == ELECT_HEAD && prior.applied)
+            assert(!from_spare(report, prior.request))
+            refused += 1
+        } else if refused == 0 || !adopt_first {
+            assert(!from_spare(report, r.request))
+            if adopt_first {
+                // The racing beat is refused right after the Adopt lands.
+                assert(i == t.adopt + 1)
+                refused += 1
+            }
+        }
+    }
+    assert(refused == 1)
+}
+
+/// FLT-3: the incumbent's beat races the standby's Adopt CAS. When the Adopt
+/// lands first the beat is refused and the incumbent is deposed; when the beat
+/// lands first the Adopt is refused, the standby keeps waiting a full window
+/// while the beats continue, and adopts only after they stop.
+@test
+fn control_election_beat_races_adopt(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let base = founding_puts(c, tasks)
+    race(c, tasks, base, true)
+    race(c, tasks, base, false)
+    Ok(())
+}
+
+/// FLT-3: an incumbent that stalls for less than the window and resumes keeps
+/// its claim. One that stalls past the window while still running is deposed:
+/// its next beat is refused and its maintenance fence answers MaintenanceFenced.
+@test
+fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let mut inc = found_incumbent(bucket, tasks)
+    let standby = start_standby(bucket, tasks, inc)
+    beat_for(mut inc, ELECT_BEATS)
+    std.clock.sleep_ns(bucket.time, (ELECT_WINDOW_MS - 2 * ELECT_BEAT_MS) * 1000000)
+    beat_for(mut inc, ELECT_BEATS)
+    let won = result.unwrap(task.join(take standby))
+    check_successor(inc, won)
+    assert(!beat_once(mut inc))
+    deposed_fence(mut inc)
+    let Incumbent(db: take db, ..) = take inc
+    let _ = store.close(take db)
+    let report = s3.bucket.finish(take bucket)
+    let t = audit(report)
+    // The standby sent no head PUT before the Adopt that won.
+    for i in 0u64 .. t.adopt {
+        let r = report.requests[i]
+        assert(!(r.method == "PUT" && r.key == ELECT_HEAD && from_spare(report, r.request)))
+    }
+    Ok(())
+}
+
+/// FLT-3 under asymmetric isolation: the incumbent's last beat reaches the
+/// Bucket, but its reply and every later request are lost. The standby measures
+/// its window from that applied beat, and its Adopt replaces exactly that head.
+@test
+fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let base = founding_puts(c, tasks)
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    let cut = base + ELECT_BEATS + 1
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: ELECT_HEAD,
+            from: cut,
+            count: 1,
+            until: At(0),
+            then: CutWire(true),
+        ),
+    )
+    let bucket = s3.bucket.start(tasks, c, elect_spec(take holds))
+    let mut inc = found_incumbent(bucket, tasks)
+    let standby = start_standby(bucket, tasks, inc)
+    beat_for(mut inc, ELECT_BEATS)
+    assert(!beat_once(mut inc))
+    let won = result.unwrap(task.join(take standby))
+    check_successor(inc, won)
+    deposed_fence(mut inc)
+    let Incumbent(db: take db, ..) = take inc
+    let _ = store.close(take db)
+    let report = s3.bucket.finish(take bucket)
+    let t = audit(report)
+    // The last applied beat is the one whose reply was lost.
+    let mut puts = 0u64
+    for i in 0u64 .. list.len(report.requests) {
+        let r = report.requests[i]
+        if r.method == "PUT" && r.key == ELECT_HEAD && !from_spare(report, r.request) && r.applied {
+            puts += 1
+            if puts == cut {
+                assert(i == t.last_beat)
+            }
+        }
+    }
+    assert(puts == cut)
+    Ok(())
+}
+
+fn read_cell(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
+    let Ok(
+        Committed(done),
+    ) = store.run(
+        mut db,
+        None,
+        store.copy_env(cell),
+        fn(mut tx, input) -> Result[Option[u64], store.Error] {
+            store.cell_fetch(tx, input)
+        },
+    ) else {
+        fail("a fresh controller could not read its cells")
+    }
+    done.value
+}
+
+// A fresh controller adopts the Store through the spare address and loads it
+// from the head: (beat, incarnation).
+fn adopt_and_read(
+    bucket: s3.bucket.Bucket,
+    tasks: Tasks,
+    expected: store.StoreId,
+) -> (Option[u64], Option[u64]) waits {
+    let link = SimLink(endpoint: bucket.endpoint, host: "spare.test", seed: 31)
+    let mut observer = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(31)))
+    let seen = result.unwrap(store.head_view(mut observer, Some(expected), 5000))
+    let client = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(32)))
+    let mut opening = store.writer_opening(
+        Bucket(election_lanes()),
+        2147483648u64,
+        store.default_settings(),
+    )
+    opening.settings.create = Some(false)
+    opening.expect = Some(expected)
+    opening
+        .claim_auth = Some(store.ClaimAuth(
+        expect: Some(clone(seen.claim)),
+        expect_progress: Some(seen.progress),
+        attempt: b"election-law-031",
+        class: Adopt,
+    ))
+    let mut db = result
+        .unwrap(store.open_authority(
+        tasks,
+        store.object_authority(take client, "bucket", 5000),
+        bucket.time,
+        provide.random(33),
+        opening,
+    ))
+    let Ok((_, take tables, take sent, _, epoch, beat)) = controller_schema(mut db, Migrate) else {
+        fail("a fresh controller could not declare the controller schema")
+    }
+    let _ = (take tables, take sent, take observer)
+    let state = (read_cell(mut db, beat), read_cell(mut db, epoch))
+    result.unwrap(store.close(take db))
+    state
+}
+
+/// FLT-3: a deposed controller that is still running issues receipts after its
+/// successor's Adopt. Its first commit ends Superseded or Fenced and latches:
+/// later receipts send nothing. The Store a fresh controller loads holds the
+/// successor's state, and the Bucket applies none of the deposed PUTs.
+@test
+fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let mut inc = found_incumbent(bucket, tasks)
+    let standby = start_standby(bucket, tasks, inc)
+    beat_for(mut inc, ELECT_BEATS)
+    let won = result.unwrap(task.join(take standby))
+    check_successor(inc, won)
+    for _ in 0u64 .. 3u64 {
+        let refused = match store.run(
+            mut inc.db,
+            None,
+            store.copy_env(inc.beat),
+            fn(mut tx, cell) -> Result[u64, store.Error] {
+                store.cell_set(mut tx, cell, 999)?
+                Ok(999)
+            },
+        ) {
+            Error(take e) => take e,
+            Ok(Committed(take done)) => match store.durable(mut inc.db, done.ticket) {
+                Error(take e) => take e,
+                Ok(()) => fail("a deposed controller committed a receipt"),
+            },
+            Ok(_) => fail("a deposed controller's receipt neither committed nor failed"),
+        }
+        match refused {
+            Superseded(..) => (),
+            Fenced(_) => (),
+            _ => fail("a deposed controller's receipt failed other than Superseded or Fenced"),
+        }
+    }
+    deposed_fence(mut inc)
+    let expected = inc.pinned.control
+    let Incumbent(db: take db, ..) = take inc
+    let _ = store.close(take db)
+    // The incumbent committed ELECT_BEATS beats; the successor committed incarnation 2.
+    let (beat, incarnation) = adopt_and_read(bucket, tasks, expected)
+    assert(beat == Some(ELECT_BEATS) && incarnation == Some(won.incarnation))
+    let report = s3.bucket.finish(take bucket)
+    let t = audit(report)
+    assert(t.after_refusal == 0)
+    if let Some(key) = t.deposed_applied {
+        fail("the Bucket applied a deposed controller's PUT after the Adopt: \(key)")
+    }
+    Ok(())
+}

@@ -213,6 +213,7 @@ pkg_v1.Package(
             ("join_laws.hirsel", "laws"),
             ("removal_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
+            ("fleet_control_election_laws.hirsel", "fleet_control"),
             ("steering_laws.hirsel", "laws"),
             ("scale_sim_laws.hirsel", "laws"),
         ],
@@ -256,6 +257,22 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/move_claim_applied_before_reconciliation",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/control_election_beat_races_adopt",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/control_election_stalled_incumbent",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/control_election_isolated_incumbent",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/control_election_deposed_receipts",
                 TestRun(root_limit: Some(536870912)),
             ),
             (
