@@ -642,8 +642,14 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
     assert_eq!(fs::read(cached_path(&store, target)).unwrap(), target_c);
     assert_eq!(fs::read(cached_path(&store, child)).unwrap(), child_c);
     let lock = fs::read_to_string(project.join("hirsel.lock")).unwrap();
-    assert!(lock.contains("source = \"registry:https://alpha.test\""));
-    assert!(lock.contains(&format!("source = \"via:{TARGET}@1\"")));
+    assert!(
+        lock.contains("source: Registry(\"https://alpha.test\")"),
+        "{lock}"
+    );
+    assert!(
+        lock.contains(&format!("source: Via(\"{TARGET}@1\")")),
+        "{lock}"
+    );
     fs::remove_file(cached_path(&store, child)).unwrap();
     let (status, _, error) = run(&["fetch", "app", "--locked"], &store);
     assert_eq!(status, Some(0), "{error}");
