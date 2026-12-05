@@ -66,7 +66,8 @@ fn packed_body_edits_keep_the_worker_bounded() {
             "--output",
             image
         ]);
-        writeln!(channel.get_mut(), "{}", json!([args, active])).unwrap();
+        // The worker's `RequestKind::Build` names the resident image.
+        writeln!(channel.get_mut(), "{}", json!([args, { "Build": active }])).unwrap();
         let mut reply = String::new();
         channel.read_line(&mut reply).unwrap();
         let log_tail = || {

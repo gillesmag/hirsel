@@ -179,7 +179,8 @@ fn run(sources: bool) {
         let expected = std::fs::read(expected_path).unwrap();
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
         let output = work.join("dev.mod");
-        let request = (args(None, &output), Value::Null);
+        // The worker's `RequestKind::Build` with no resident image.
+        let request = (args(None, &output), serde_json::json!({ "Build": null }));
         let position = diagnostics.seek(SeekFrom::End(0)).unwrap();
         let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         serde_json::to_writer(client.get_mut(), &request).unwrap();
@@ -213,7 +214,8 @@ fn run(sources: bool) {
             if sources {
                 "source checked: explicit library source"
             } else {
-                "image used: installed std product"
+                // L57: an installed toolchain reads the package images it shipped.
+                "image used: package images"
             }
         );
         assert!(
