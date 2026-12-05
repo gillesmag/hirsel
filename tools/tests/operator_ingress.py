@@ -70,7 +70,7 @@ def tape_capture(name, duration_ms, incarnation=None):
 
 def registration_for(name, store, listen=b"127.0.0.1:0"):
     return (field(name) + field(b"tenant") + field(b"/app") + b"\x01"
-            + field(listen) + field(store) + u32(0) * 6 + field(b""))
+            + field(listen) + field(store) + u32(0) * 6 + field(b"") + u32(0) * 2)
 
 
 def tape_refusals(state, offered, pin):
