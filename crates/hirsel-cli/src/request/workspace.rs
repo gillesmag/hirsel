@@ -170,6 +170,20 @@ fn run_manifest(
         BTreeMap::new()
     };
     let skip_testless = test_mode && exact.is_empty() && !has_ad_hoc_test_root_limit(&invocation);
+    let filter = invocation.options.iter().find_map(|option| match option {
+        Opt::Filter(text) if test_mode => Some(text.as_str()),
+        _ => None,
+    });
+    // A filter that matches no test anywhere selects nothing to run or list.
+    let unmatched = || {
+        Err::<Outcome, Box<dyn std::error::Error>>(
+            format!(
+                "--filter {:?} matches no test in the workspace",
+                filter.unwrap()
+            )
+            .into(),
+        )
+    };
     let members: Vec<_> = package
         .as_ref()
         .map(|_| ".".to_owned())
@@ -189,6 +203,9 @@ fn run_manifest(
     if !exact.is_empty() && members.iter().filter(|(_, skip)| skip.is_none()).count() != exact.len()
     {
         return Err("workspace membership changed while selecting tests".into());
+    }
+    if filter.is_some() && members.iter().all(|(_, skip)| skip.is_some()) {
+        return unmatched();
     }
     if members.is_empty() && !list && !json {
         return conclude(Outcome::Exit(0));
@@ -244,6 +261,9 @@ fn run_manifest(
                 // A test session stays on the thread that built it.
                 let _turn = turn.wait(k);
                 print_member_output(printed, list || json, Some(member))?;
+                if let (MemberResult::Skipped(reason), false) = (&result, list || json) {
+                    println!("skipped: {}", reason.message());
+                }
                 let result = if let Some(session) = session {
                     match conclude_member(*session, json) {
                         Ok(result) => result,
@@ -285,6 +305,13 @@ fn run_manifest(
             },
         )
     })?;
+    if filter.is_some()
+        && results
+            .iter()
+            .all(|result| matches!(result, MemberResult::Skipped(_)))
+    {
+        return unmatched();
+    }
     let failed: Vec<_> = members
         .iter()
         .zip(&results)
@@ -483,6 +510,9 @@ fn run_member(
                 Ok(Outcome::Test(session)) => (MemberResult::Exit(0), Some(session)),
                 Ok(Outcome::Launch(_)) => {
                     unreachable!("a workspace member request launches nothing")
+                }
+                Err(error) if error.is::<super::test_command::Unmatched>() => {
+                    (MemberResult::Skipped(Skip::NoMatchingTests), None)
                 }
                 Err(error) => (
                     MemberResult::Exit(report_request_error(error.as_ref())),

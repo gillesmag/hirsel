@@ -85,6 +85,12 @@ fn workspace_selectors_run_the_requested_bodies() {
                     format!("{path}\n")
                 );
             }
+            if multi && options == ["--filter", "selected_two"] {
+                assert!(
+                    out.contains("== right\nskipped: no matching test instances\n"),
+                    "{out}"
+                );
+            }
             if expected.contains(&C) {
                 assert!(
                     out.find("== .").unwrap() < out.find("== right").unwrap(),
@@ -120,12 +126,15 @@ fn workspace_selectors_run_the_requested_bodies() {
             }
             let filtered = if multi { &[A, B, C][..] } else { &[A, B][..] };
             run(locked, &["--filter", "/checks/selected_"], filtered, 0, "");
+            // A member the filter misses is skipped; only a filter that misses
+            // every member is a refusal.
+            run(locked, &["--filter", "selected_two"], &[B], 0, "");
             run(
                 locked,
                 &["--filter", "absent"],
                 &[],
                 2,
-                "members that failed",
+                "--filter \"absent\" matches no test in the workspace",
             );
             if multi {
                 run(
@@ -266,14 +275,6 @@ fn workspace_selectors_report_plans_and_verdicts() {
             ],
         ),
         (
-            &["--filter", "absent"][..],
-            vec![
-                skip(".", "no_matching_tests"),
-                browser,
-                skip("child", "no_matching_tests"),
-            ],
-        ),
-        (
             &["--exact", root, "--exact", root][..],
             vec![
                 row(".", root, None),
@@ -288,6 +289,52 @@ fn workspace_selectors_report_plans_and_verdicts() {
             assert_eq!(report, json!({"mode": "list", "members": expected}));
         }
     }
+    let unmatched = "--filter \"absent\" matches no test in the workspace";
+    for (args, shown) in [
+        (
+            &[
+                "test",
+                "work",
+                "--workspace",
+                "--list",
+                "--json",
+                "--filter",
+                "absent",
+            ][..],
+            "",
+        ),
+        (
+            &[
+                "test",
+                "work",
+                "--workspace",
+                "--backend",
+                "eval",
+                "--filter",
+                "absent",
+            ],
+            "== .\nskipped: no matching test instances\n== child\nskipped: no matching test instances\n",
+        ),
+    ] {
+        let (status, out, err) = law.run(&[args, &["--locked"]].concat());
+        assert_eq!(status, Some(2), "{args:?}\n{out}{err}");
+        assert_eq!(out, shown, "{args:?}");
+        assert!(err.contains(unmatched), "{args:?}\n{err}");
+    }
+    let (status, out, err) = law.run(&[
+        "test",
+        "work/child",
+        "--locked",
+        "--backend",
+        "eval",
+        "--filter",
+        "absent",
+    ]);
+    assert_eq!(status, Some(2), "{out}{err}");
+    assert!(
+        err.contains("--filter \"absent\" matches no test of local/child@1"),
+        "{err}"
+    );
     let not_a_test =
         "--exact \"local/child@1/checks/helper\": that definition exists but is not a test";
     for args in [
@@ -336,6 +383,7 @@ fn workspace_selectors_report_plans_and_verdicts() {
                 [Some(root), None, Some(child)],
             ),
             (&["--filter", "_test"][..], [Some(root), None, Some(child)]),
+            (&["--filter", "child_test"][..], [None, None, Some(child)]),
         ] {
             let mut options = vec!["--backend", "eval", "--rerun"];
             options.extend_from_slice(selection);
@@ -362,8 +410,10 @@ fn workspace_selectors_report_plans_and_verdicts() {
                 } else {
                     let reason = if selection.first() == Some(&"--exact") {
                         "not_selected"
-                    } else {
+                    } else if name == "browser" {
                         "no_test_suite"
+                    } else {
+                        "no_matching_tests"
                     };
                     assert_eq!(*row, skip(name, reason));
                 }

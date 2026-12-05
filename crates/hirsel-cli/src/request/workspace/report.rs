@@ -11,7 +11,7 @@ pub(super) enum Skip {
 }
 
 impl Skip {
-    fn message(self) -> &'static str {
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::NotSelected => "no --exact selector names this member",
             Self::NoTestSuite => "no test suite",

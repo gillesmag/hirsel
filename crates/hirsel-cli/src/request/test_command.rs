@@ -11,6 +11,26 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A `--filter` that selects no test of the package. A workspace skips such a
+/// member and refuses only when no member matches.
+#[derive(Debug)]
+pub(crate) struct Unmatched {
+    pub filter: String,
+    owner: Option<PackageId>,
+}
+
+impl std::fmt::Display for Unmatched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "--filter {:?} matches no test", self.filter)?;
+        if let Some(owner) = &self.owner {
+            write!(f, " of {}@{}", owner.name, owner.version)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Unmatched {}
+
 pub(super) struct Request<'a> {
     pub product: Arc<CheckProduct>,
     pub refusals: Vec<serde_json::Value>,
@@ -141,6 +161,12 @@ impl Request<'_> {
         } else {
             let tests =
                 test_run::select_tests(&product, &runs, owner.as_ref(), filter.as_deref(), &exact)?;
+            if let Some(filter) = filter.as_deref().filter(|_| tests.is_empty()) {
+                return Err(Box::new(Unmatched {
+                    filter: filter.to_owned(),
+                    owner: owner.clone(),
+                }));
+            }
             if remote.is_some() {
                 super::remote_test::admit_plan(tests.len(), rounds)?;
             }

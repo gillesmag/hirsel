@@ -814,7 +814,10 @@ and definitions outside the workspace. With or without `--workspace`, an `--exac
 definition that exists but is not a test of its package is refused with status 2, naming
 the selector; `--exact` never selects zero tests. `--locked` checks the same workspace lock as a
 package-directory invocation. `--filter` applies to each member and cannot be combined
-with `--exact`. To select one package, pass its directory to `hirsel test`.
+with `--exact`. A member the filter matches no test in is skipped and shown as
+`skipped: no matching test instances`; the status reflects only the members that ran. A
+filter that matches no test in any member, or in the one package of a direct invocation,
+is refused with status 2 naming the filter. To select one package, pass its directory to `hirsel test`.
 
 The command prints each member's standard output after a line `== MEMBER`,
 and its standard error, in member order. `test` runs each member's tests
