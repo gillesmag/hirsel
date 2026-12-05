@@ -137,6 +137,7 @@ fn rejected() -> Result[(), ()] { Error(()) }
              fail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n  \
              repro: {repro}\n\
              test result: {counts}\n  \
+             failure group local/app@1/main/rejected (cranelift): error: () (1 run)\n  \
              {repro}\n"
         )
     };
@@ -179,8 +180,8 @@ fn rejected() -> Result[(), ()] { Error(()) }
             "passed": false,
             "summary": {"passed": 0, "failed": 1, "timed_out": 0, "cached": 1, "not_run": 0},
             "tests": [
-                {"definition":"local/app@1/main/good","passed":true,"source":"cached","status":0,"stdout":"","timed_out":false,"wall_ms":null},
-                {"definition":"local/app@1/main/rejected","passed":false,"source":"executed","status":1,"stdout":"","timed_out":false,
+                {"definition":"local/app@1/main/good","engine":"cranelift","passed":true,"source":"cached","status":0,"stdout":"","timed_out":false,"wall_ms":null},
+                {"definition":"local/app@1/main/rejected","engine":"cranelift","passed":false,"source":"executed","status":1,"stdout":"","timed_out":false,
                  "failure":{"kind":"error","site":null,"detail":"()"},"repro":repro("")}
             ]
         })
@@ -192,10 +193,8 @@ fn rejected() -> Result[(), ()] { Error(()) }
         "test result: 0 passed, 0 failed, 0 timed out, 1 cached, 0 not run\n",
     );
     assert_eq!(run(&good, 0), cached_good);
-    assert_eq!(
-        run(&["--filter", "/absent"], 2),
-        "test result: 0 passed, 0 failed, 0 timed out, 0 cached, 0 not run\n"
-    );
+    // A filter that matches no test is refused (status 2) before any summary.
+    assert_eq!(run(&["--filter", "/absent"], 2), "");
     let with_grant = ["--filter", "/good", "--grant", "Stdout"];
     assert_eq!(run(&with_grant, 0), cached_good);
     let missing = dir.path().join("absent-dir");

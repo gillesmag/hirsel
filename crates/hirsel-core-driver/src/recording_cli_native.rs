@@ -201,8 +201,11 @@ pub fn main() -> Result[(), Exit] { Ok(()) }
             "--source-core".into(),
         ];
         invocation.extend(args.iter().map(|s| (*s).to_owned()));
+        // The test launcher exports LD_LIBRARY_PATH for LLVM; the pass planner
+        // reads any LD_ variable as an ambient runtime override and runs live.
         let output = hirsel_native_fixtures::process::tape_request_command(&invocation, dir.path())
             .env("XDG_CACHE_HOME", dir.path().join("cache"))
+            .env_remove("LD_LIBRARY_PATH")
             .output()
             .unwrap();
         let out = String::from_utf8(output.stdout).unwrap();

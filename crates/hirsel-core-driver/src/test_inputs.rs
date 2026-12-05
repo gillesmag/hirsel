@@ -136,12 +136,22 @@ pub fn retained_test_closure(
             if let Some(reason) = &facts.outside {
                 outside.get_or_insert_with(|| reason.clone());
             }
+            // PROG-4: an edit outside the retained closure keeps the pass key.
+            // A site's digest covers its whole file, so the key takes each
+            // site's path, line and column without it.
+            let mut annex = facts.sites.annex(&positions);
+            for function in annex.0.iter_mut().flatten() {
+                let sites = function.instructions.iter_mut();
+                for site in sites.chain(&mut function.terminators).flatten() {
+                    site.digest = ContentHash::default();
+                }
+            }
             TestLeaf {
                 identity: identity.clone(),
                 body,
                 annex: Some(ContentHash::of_parts(
                     "hirsel.test-annex.v1",
-                    [facts.sites.annex(&positions).encode().as_slice()],
+                    [annex.encode().as_slice()],
                 )),
                 values: values.to_vec(),
                 edges: slots.to_vec(),
