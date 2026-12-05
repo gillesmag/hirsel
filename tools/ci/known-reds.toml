@@ -54,6 +54,7 @@
 "//:core-qns-" = "Runtime"
 "//:core-edge-" = "Runtime"
 "//:core-h2spec" = "Runtime"
+"//:core-h3spec" = "S&R"
 "//:core-wire-" = "Runtime"
 "//:fleet-" = "Runtime"
 "//:hirsel-core-rt-" = "Runtime"
@@ -67,6 +68,8 @@
 "gate:build" = "Compiler"
 "gate:http1" = "Runtime"
 "gate:h2spec" = "Runtime"
+"gate:h3spec" = "S&R"
+"gate:qns-quinn" = "S&R"
 "gate:runner-front" = "S&R"
 "gate:autobahn" = "Runtime"
 "gate:deploy-front" = "Runtime"
@@ -86,6 +89,7 @@
 "job:cargo" = "Compiler"
 "job:proofs" = "Verification"
 "job:core" = "Verification"
+"job:qns-quinn" = "S&R"
 "job:plan" = "Verification"
 "law:board:" = "Verification"
 "law:runner@1" = "S&R"
@@ -180,6 +184,26 @@ first_red = "1b42855da54f"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "225e14729784"
+
+[reds."//:core-h3spec-authority"]
+ticket = "NW-H3: h3 message.hirsel request() accepts an https request without :authority and the Front answers 400 instead of resetting the stream H3_MESSAGE_ERROR; RFC 9114 §4.3.1"
+owner = "S&R"
+first_red = "64a77d4a"
+
+[reds."//:core-h3spec-keyupdate-handshake"]
+ticket = "NW-H3: quic ignores a TLS KeyUpdate at the Handshake level instead of closing with unexpected_message (0x010a); RFC 9001 §6"
+owner = "S&R"
+first_red = "64a77d4a"
+
+[reds."//:core-h3spec-max-push-id"]
+ticket = "NW-H3: h3 control.hirsel keeps no prior MAX_PUSH_ID, so a smaller one is accepted instead of H3_ID_ERROR; RFC 9114 §7.2.7"
+owner = "S&R"
+first_red = "64a77d4a"
+
+[reds."//:core-h3spec-zero-rtt-close"]
+ticket = "NW-H3: racy, about 1 run in 3: quic endpoint_tx sends CONNECTION_CLOSE only at the highest keyed level, so a close for CRYPTO in 0-RTT raised before the ServerHello flush goes only in a Handshake packet the client cannot read; RFC 9000 §10.2.3, RFC 9001 §8.3"
+owner = "S&R"
+first_red = "64a77d4a"
 
 [reds."//:core-library-modes"]
 ticket = "SENTINEL-REDS Compiler owner row"

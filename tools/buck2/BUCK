@@ -79,6 +79,18 @@ http_archive(
     visibility = ["PUBLIC"],
 )
 
+# h3spec 0.1.15 (kazu-yamamoto/h3spec, tag v0.1.15 = 03533f5e95454b21cf88b58d7914ed068eac160d),
+# the oracle of //:core-h3spec. The Linux x86_64 release binary links libgmp, libz and libc only.
+http_file(
+    name = "h3spec",
+    urls = ["https://github.com/kazu-yamamoto/h3spec/releases/download/v0.1.15/h3spec-linux-x86_64"],
+    out = "h3spec",
+    sha256 = "c3c5f497153f4ba81f82023791ba7f9a4bc46d4141211e614196f141c5996830",
+    size_bytes = 26221376,
+    executable = True,
+    visibility = ["PUBLIC"],
+)
+
 # The workspace's H3 and QUIC revisions and their shared Bitpack dependency.
 http_archive(
     name = "qns-h3-src",

@@ -18,7 +18,13 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
   `peer=both`, `peer=quiche`, or `peer=quinn` for changes to QUIC or HTTP/3.
   The `qns-http3` artifact records each selected cell's QNS result, negotiated
   ALPN and transfer digests. The Linux CI Edge QNS preparation gate still
-  runs its own self-interop cases.
+  runs its own self-interop cases. Linux CI's `qns-quinn` job runs one quinn
+  cell, `--cases goaway`, on pull requests and runs that change the Edge
+  HTTP/3 path: quinn fetches 1 MiB from a server that starts its GOAWAY drain
+  once it accepts the request, and the trace must show GOAWAY IDs that never
+  increase and end one stream past the request (RFC 9114 §5.2). Linux CI's
+  `h3spec` step runs h3spec 0.1.15 (`//:core-h3spec`) on the same paths; each
+  real red is its own `//:core-h3spec-<slug>` leaf with a known-reds entry.
 
 `store-apfs.yml` accepts an explicit public-repository dispatch. The default runs one cycle. The deep mode runs three 180-minute shards from an exact release ref or through the macOS release call, with all checkouts pinned to the planned source SHA.
 

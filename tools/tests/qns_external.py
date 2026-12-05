@@ -21,7 +21,11 @@ PEER_IMAGES = {
 }
 PEER_URLS = {'quiche': 'https://github.com/cloudflare/quiche', 'quinn': 'https://github.com/quinn-rs/quinn'}
 ALPN_FIELD = 'tls.handshake.extensions_alpn_str'
-FILE_SIZES = [5 * 1024, 10 * 1024, 500 * 1024]
+# Each cell runs the runner's `http3` case; `goaway` serves one 1 MiB file from a server that
+# starts its GOAWAY drain when it accepts the request (run_endpoint.sh's SERVER_PARAMS=goaway).
+FILE_SIZES = {'http3': [5 * 1024, 10 * 1024, 500 * 1024], 'goaway': [1024 * 1024]}
+RUNNER_CASE = 'http3'
+H3_GOAWAY = 0x07
 
 
 def write_json(path, data):
@@ -53,7 +57,7 @@ def cell_verdict(peer, case, raw, evidence):
     rows = raw.get('results')
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list):
         return 'incomplete', None, 'missing or invalid QNS result row'
-    cells = [cell for cell in rows[0] if isinstance(cell, dict) and cell.get('name') == case]
+    cells = [cell for cell in rows[0] if isinstance(cell, dict) and cell.get('name') == RUNNER_CASE]
     if len(cells) != 1:
         return 'incomplete', None, 'missing or duplicate QNS case'
     result = cells[0].get('result')
@@ -66,10 +70,28 @@ def cell_verdict(peer, case, raw, evidence):
     if evidence['alpn'] != ['h3']:
         return 'failed', result, f'unexpected server ALPN {evidence["alpn"]!r}'
     transfers = evidence['transfers']
-    if sorted(file['sent']['bytes'] for file in transfers) != FILE_SIZES:
+    if sorted(file['sent']['bytes'] for file in transfers) != FILE_SIZES[case]:
         return 'incomplete', result, 'missing QNS transfer receipts'
     if any(file['sent'] != file['received'] for file in transfers):
         return 'failed', result, 'download size or SHA-256 differs from the fixture'
+    if case == 'goaway':
+        return goaway_verdict(result, evidence['goaway'], evidence['requests'])
+    return 'succeeded', result, None
+
+
+def goaway_verdict(result, goaways, requests):
+    """RFC 9114 §5.2: the server's GOAWAY IDs never increase, and the last one is the first
+    request stream it did not accept: the one after every request the client sent, since the
+    drain starts only once a request is accepted and every file arrived."""
+    if not requests:
+        return 'incomplete', result, 'no client request stream in the trace'
+    if not goaways:
+        return 'failed', result, 'the server sent no GOAWAY'
+    if any(later > earlier for earlier, later in zip(goaways, goaways[1:])):
+        return 'failed', result, f'GOAWAY IDs increased: {goaways}'
+    expected = max(requests) + 4
+    if goaways[-1] != expected:
+        return 'failed', result, f'last GOAWAY({goaways[-1]}), expected GOAWAY({expected}) after requests {requests}'
     return 'succeeded', result, None
 
 
@@ -139,7 +161,7 @@ def run_cell(cell, tag, runner, scratch):
     }
     try:
         run = subprocess.run(
-            [sys.executable, Path(__file__).resolve(), peer, tag, cell_dir],
+            [sys.executable, Path(__file__).resolve(), peer, tag, cell_dir, cell['case']],
             cwd=runner, env=env, timeout=300,
         )
         cell['runner_exit'] = run.returncode
@@ -166,7 +188,74 @@ def file_receipt(path):
         return {'bytes': path.stat().st_size, 'sha256': hashlib.file_digest(file, 'sha256').hexdigest()}
 
 
-def run_pinned_case(peer, server_image, out):
+def number(text):
+    """An integer tshark printed in decimal or as 0x-prefixed hex."""
+    return int(text, 16) if text.startswith('0x') else int(text)
+
+
+def varint(data):
+    """A QUIC variable-length integer (RFC 9000 §16) at the start of `data`."""
+    value = data[0] & 0x3F
+    for byte in data[1:1 << (data[0] >> 6)]:
+        value = (value << 8) | byte
+    return value
+
+
+def field_values(node, name):
+    """Every value of tshark JSON field `name` under `node`, in document order."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == name:
+                yield from value if isinstance(value, list) else [value]
+            else:
+                yield from field_values(value, name)
+    elif isinstance(node, list):
+        for value in node:
+            yield from field_values(value, name)
+
+
+def h3_frames(node):
+    """Each HTTP/3 frame (type, payload bytes) under `node`, in document order."""
+    if isinstance(node, dict):
+        if 'http3.frame_type' in node:
+            payload = node.get('http3.frame_payload', '')
+            yield number(node['http3.frame_type']), bytes.fromhex(payload.replace(':', ''))
+        for value in node.values():
+            yield from h3_frames(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from h3_frames(value)
+
+
+def decoded_packets(pcap, keylog, display_filter):
+    """The decrypted packets of `pcap` matching `display_filter`, HTTP/3 dissection on."""
+    cmd = ['tshark', '-n', '-r', pcap]
+    if keylog:
+        cmd += ['-o', f'tls.keylog_file:{keylog}']
+    cmd += ['-d', 'udp.port==443,quic', '-Y', display_filter, '-T', 'json']
+    return json.loads(subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout or '[]')
+
+
+def goaway_evidence(pcap, keylog):
+    """The server's GOAWAY IDs and the client's request stream IDs, from the client-side trace."""
+    server = 'ip.src==193.167.100.100 || ipv6.src==fd00:cafe:cafe:100::100'
+    goaways = [
+        varint(payload)
+        for packet in decoded_packets(pcap, keylog, f'({server}) && http3.frame_type == {H3_GOAWAY}')
+        for frame_type, payload in h3_frames(packet)
+        if frame_type == H3_GOAWAY
+    ]
+    client = 'ip.src==193.167.0.100 || ipv6.src==fd00:cafe:cafe:0::100'
+    requests = sorted({
+        number(stream)
+        for packet in decoded_packets(pcap, keylog, f'({client}) && quic.stream.stream_id')
+        for stream in field_values(packet, 'quic.stream.stream_id')
+        if number(stream) % 4 == 0
+    })
+    return goaways, requests
+
+
+def run_pinned_case(peer, server_image, out, case):
     # This subprocess runs from the exact exported QNS tree.
     sys.path.insert(0, os.getcwd())
     from interop import InteropRunner
@@ -174,13 +263,28 @@ def run_pinned_case(peer, server_image, out):
     from trace import Direction
 
     class RecordedHTTP3(TestCaseHTTP3):
+        def get_paths_raw(self):
+            if case == 'http3':
+                return super().get_paths_raw()
+            self._files = [self._generate_random_file(FILE_SIZES[case][0])]
+            return self._files
+
+        @staticmethod
+        def additional_envs():
+            return ['SERVER_PARAMS=goaway'] if case == 'goaway' else []
+
         def check(self):
             result = super().check()
-            frames = self._client_trace().get_fields(
+            trace = self._client_trace()
+            frames = trace.get_fields(
                 fields=[ALPN_FIELD], direction=Direction.FROM_SERVER,
                 display_filter=f'tls.handshake.type == 8 && {ALPN_FIELD}',
             )
+            goaways, requests = (goaway_evidence(trace._filename, self._keylog_file())
+                                 if case == 'goaway' else (None, None))
             write_json(out / 'evidence.json', {
+                'goaway': goaways,
+                'requests': requests,
                 'alpn': sorted({value for frame in frames for value in frame.get_all(ALPN_FIELD)}),
                 'transfers': [
                     {
@@ -209,4 +313,4 @@ def run_pinned_case(peer, server_image, out):
 
 
 if __name__ == '__main__':
-    raise SystemExit(run_pinned_case(sys.argv[1], sys.argv[2], Path(sys.argv[3])))
+    raise SystemExit(run_pinned_case(sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4]))

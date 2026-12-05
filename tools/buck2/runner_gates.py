@@ -265,6 +265,19 @@ def runner_gates(out):
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                                        "HIRSEL_H2SPEC": "//tools/buck2:h2spec[h2spec]"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/h2spec_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
+    # The Edge Front's HTTP/3 path under h3spec 0.1.15 (//tools/buck2:h3spec): every case but the
+    # real reds executes, all pass except the exact upstream h3spec bugs. Each real red is its own
+    # //:core-h3spec-<slug> target, run alone, with a tools/ci/known-reds.toml entry.
+    h3spec_data = Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["tools/tests/h3spec_gate.py", "tools/tests/qns_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "//tools/toolchain-dist:hcfg.py"]')
+    for name, red in [("core-h3spec", None)] + [("core-h3spec-" + slug, slug) for slug in
+                                                ("authority", "max-push-id", "keyupdate-handshake", "zero-rtt-close")]:
+        out.append("\n" + call("hirsel_script_test", name=name, script="tools/tests/h3spec_gate.py",
+                                host=True,
+                                args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel"] + (["--red", red] if red else []),
+                                bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                                files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                           "HIRSEL_H3SPEC": "//tools/buck2:h3spec"},
+                                data=h3spec_data))
     # deploy/front: its package laws, the control-socket E2E and the driver's real-SIGHUP law.
     out.append("\n" + call("hirsel_script_test", name="core-deploy-front", script="tools/tests/front_gate.py",
                             host=True,

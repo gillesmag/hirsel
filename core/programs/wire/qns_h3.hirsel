@@ -3,15 +3,59 @@
 //
 // Usage:
 //   qns-h3 server CHAIN_COUNT        (binds 0.0.0.0:443 for qns container)
+//   qns-h3 server-goaway CHAIN_COUNT (as server, and starts the Stop(D) GOAWAY drain once the
+//                                     first request is accepted; tools/tests/qns_external.py)
 //   qns-h3 server-local CHAIN_COUNT  (binds 127.0.0.1:0, prints `listening <port>`)
+//   qns-h3 server-h3spec CHAIN_COUNT (as server-local, sized for h3spec; tools/tests/h3spec_gate.py)
 //
 // Directory grants, in order: /www, /hq (holds cert-0.der .. cert-<n-1>.der and key.der).
+// `kek` is the granted fleet KEK (`Secret:kek=file:... wrap`) that wraps the leaf and ticket keys.
 fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
     let mut l = take line
     string.push(mut l, "\n")
     match stdout.write(out, l) {
         Ok(()) => Ok(()),
         Error(_) => Error(()),
+    }
+}
+
+// `server-goaway` drains on the first accepted request: the handler pings a loopback watcher,
+// which starts the Front's Stop(D) two-phase GOAWAY drain (RFC 9114 §5.2) with a deadline far
+// past a 1 MiB transfer, so the drain ends on quiescence.
+// Hirsel gap: router handler state must be shareable, and a Sender is a resource with no
+// shareable one-shot signal, so the handler signals the watcher with a loopback datagram.
+const GOAWAY_WATCH_PORT: u16 = 4433u16
+
+const GOAWAY_PING_PORT: u16 = 4434u16
+
+const GOAWAY_STOP_NS: u64 = 30000000000u64
+
+type Files: shareable + send {
+    www: Dir,
+    goaway: Option[Net],
+}
+
+fn goaway_ping(n: Net) waits {
+    let opts = UdpOptions(slots: 1u32, slot_bytes: 1536u32, recv_bytes: 0u32, send_bytes: 0u32)
+    let Ok((take sock, _)) = host.udp_bind(n, std.net.localhost(GOAWAY_PING_PORT), opts) else {
+        return
+    }
+    let mut s = take sock
+    let data: Bytes = [1u8]
+    let to = std.net.localhost(GOAWAY_WATCH_PORT)
+    let tx: List[UdpTx] = [UdpTx(to, at: 0u64, len: 1u64, ecn: 0u8, dscp: 0u8)]
+    let _ = host.udp_send(mut s, data, tx, Never)
+}
+
+fn goaway_watch(take job: (UdpSocket, Sender[u64], Clock)) waits {
+    let (take sock, take stop, clock) = take job
+    let mut s = take sock
+    let mut buf: Bytes = list.with_capacity(1536u64)
+    let mut packets: List[UdpPacket] = list.with_capacity(1u64)
+    if let Ok(n) = host.udp_recv(mut s, mut buf, mut packets, Never) {
+        if n > 0u64 {
+            let _ = channel.try_send(stop, int.saturating_add(host.mono_ns(clock), GOAWAY_STOP_NS))
+        }
     }
 }
 
@@ -26,8 +70,12 @@ fn serve_file(
     req: std.http.Request,
     _scratch: Region,
     mut _out: std.http.Responder,
-    www: Dir,
+    files: Files,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    if let Some(n) = files.goaway {
+        goaway_ping(n)
+    }
+    let www = files.www
     let segs = std.http.segments(req)
     if list.len(segs) != 1u64 {
         let reply = std.http.response(404, b"", false)?
@@ -55,7 +103,14 @@ fn serve_file(
     }
 }
 
-fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.Edge] waits {
+fn edge_from_der(
+    r: Random,
+    clock: Clock,
+    hq: Dir,
+    count: u64,
+    kek: Secret,
+    directory: runner.FrontDirectory,
+) -> Option[runner.Edge] waits {
     let mut chain: Bytes = list.new()
     for i in 0u64 .. count {
         let mut cert_name = string.from("cert-")
@@ -74,11 +129,6 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
         return None
     }
     let Ok(take leaf_key) = secret.seal(take key_der, "tls_serve sign(p256)") else {
-        return None
-    }
-    let mut raw: Bytes = list.with_capacity(32u64)
-    host.random(r, mut raw)
-    let Ok(take kek) = secret.seal(take raw, "wrap") else {
         return None
     }
     let mut wrapped: Bytes = list.with_capacity(512u64)
@@ -127,6 +177,33 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     if !runner.publish_edge_routes(e, routes) {
         return None
     }
+    // A fleet ticket key lets peers resume and send 0-RTT (h3spec's TLS 8.3 case needs it).
+    let Ok(ticket_key) = secret.ticket_key(r) else {
+        return None
+    }
+    let mut ticket_wrap: Bytes = list.with_capacity(256u64)
+    if let Error(_) = secret.wrap(kek, ticket_key, mut ticket_wrap) {
+        return None
+    }
+    let mut proven = runner.edge_proven()
+    runner.apply_edge_rows(
+        e,
+        directory,
+        mut proven,
+        runner.EdgeSnapshot(
+            certificates: list.new(),
+            challenges: list.new(),
+            tickets: [
+                runner.EdgeTicket(
+                    key_wrap: take ticket_wrap,
+                    kek_gen: 1u32,
+                    issued_at: host.wall_ms(clock),
+                ),
+            ],
+        ),
+        clock,
+        r,
+    )
     Some(take e)
 }
 
@@ -137,11 +214,11 @@ fn run_place(
         Tasks,
         Stderr,
         std.http.Config,
-        std.router.Router[Dir],
-        Dir,
+        std.router.Router[Files],
+        Files,
     ),
 ) -> Result[(), std.http.ServeError] waits {
-    let (take front, clock, tasks, err, take cfg, take routes, www) = take job
+    let (take front, clock, tasks, err, take cfg, take routes, files) = take job
     std.http.serve(
         runner.http_front.ingress(take front),
         clock,
@@ -149,7 +226,7 @@ fn run_place(
         err,
         take cfg,
         take routes,
-        www,
+        files,
     )
 }
 
@@ -159,13 +236,14 @@ fn run_h3(
         runner.Edge,
         runner.FrontDirectory,
         runner.EdgeH3Limits,
+        Option[Receiver[u64]],
         Random,
         Clock,
         Tasks,
     ),
 ) waits {
-    let (take sock, take e, take directory, limits, r, clock, tasks) = take job
-    runner.serve_edge_h3(take sock, e, directory, limits, None, r, clock, tasks)
+    let (take sock, take e, take directory, limits, take stop, r, clock, tasks) = take job
+    runner.serve_edge_h3(take sock, e, directory, limits, take stop, r, clock, tasks)
 }
 
 pub fn serve(
@@ -178,6 +256,7 @@ pub fn serve(
     err: Stderr,
     www: Dir,
     hq: Dir,
+    kek: Secret,
 ) -> Result[(), ()] waits {
     let Some(role) = argument(a, 0u64) else {
         return Error(())
@@ -189,11 +268,13 @@ pub fn serve(
     let Ok(count) = parsed_count else {
         return Error(())
     }
-    let local = role == "server-local"
-    let Some(take e) = edge_from_der(r, clock, hq, count) else {
+    let conformance = role == "server-h3spec"
+    let local = conformance || role == "server-local"
+    let goaway = role == "server-goaway"
+    let Ok((take directory, _dir_task)) = runner.front_directory(tasks, None) else {
         return Error(())
     }
-    let Ok((take directory, _dir_task)) = runner.front_directory(tasks, None) else {
+    let Some(take e) = edge_from_der(r, clock, hq, count, kek, directory) else {
         return Error(())
     }
     let mut cfg = std.http.defaults()
@@ -215,7 +296,7 @@ pub fn serve(
     ) = runner.local_edge_front_routed(tasks, clock, cfg, funding, take routing) else {
         return Error(())
     }
-    let mut built: std.router.Builder[Dir] = std.router.builder()
+    let mut built: std.router.Builder[Files] = std.router.builder()
     if let Error(_) = std.router.add(mut built, "GET", "/{path...}", std.router.raw(serve_file)) {
         return Error(())
     }
@@ -225,10 +306,36 @@ pub fn serve(
     let Ok(take routes) = std.router.build(take built) else {
         return Error(())
     }
+    // The watcher is bound before any request can reach the handler.
+    let mut stop: Option[Receiver[u64]] = None
+    let mut watcher: Option[Task[()]] = None
+    if goaway {
+        let opts = UdpOptions(slots: 1u32, slot_bytes: 1536u32, recv_bytes: 0u32, send_bytes: 0u32)
+        let watch_addr = std.net.localhost(GOAWAY_WATCH_PORT)
+        let Ok((take watch_sock, _)) = host.udp_bind(n, watch_addr, opts) else {
+            return Error(())
+        }
+        let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+        stop = Some(take stop_rx)
+        watcher = Some(task.spawn(
+            tasks,
+            bytes 1048576u64,
+            (take watch_sock, take stop_tx, clock),
+            goaway_watch,
+        ))
+    }
+    let files = Files(
+        www,
+        goaway: if goaway {
+            Some(n)
+        } else {
+            None
+        },
+    )
     let place = task.spawn(
         tasks,
         bytes 67108864u64,
-        (take front, clock, tasks, err, clone(cfg), take routes, www),
+        (take front, clock, tasks, err, clone(cfg), take routes, files),
         run_place,
     )
     let addr = if local {
@@ -246,19 +353,39 @@ pub fn serve(
         return Error(())
     }
     let mut h3_limits = runner.edge_h3_limits()
-    h3_limits.connections_max = 32u32
-    h3_limits.unvalidated_max = 32u32
-    h3_limits.max_streams_bidi = 100u64
-    h3_limits.initial_max_data = 4194304u64
-    h3_limits.initial_max_stream_data = 1048576u64
-    h3_limits.send_bytes = 4194304u64
+    if conformance {
+        // h3spec opens a connection per case, back to back, and each one its QUIC cases fail in
+        // the handshake holds its slot through the closing period (3 PTO, RFC 9000 §10.2), which
+        // fills a 32-slot cap. Small windows buy 96 slots inside the 512 MiB root limit.
+        h3_limits.connections_max = 96u32
+        h3_limits.unvalidated_max = 96u32
+        h3_limits.max_streams_bidi = 100u64
+        h3_limits.initial_max_data = 1048576u64
+        h3_limits.send_bytes = 1048576u64
+    } else {
+        h3_limits.connections_max = 32u32
+        h3_limits.unvalidated_max = 32u32
+        h3_limits.max_streams_bidi = 100u64
+        h3_limits.initial_max_data = 4194304u64
+        h3_limits.initial_max_stream_data = 1048576u64
+        h3_limits.send_bytes = 4194304u64
+    }
     let Some(h3_bytes) = runner.edge_h3_task_bytes(h3_limits) else {
         return Error(())
     }
     let serving = task.spawn(
         tasks,
         bytes h3_bytes,
-        (take sock, take e, runner.share_directory(directory), h3_limits, r, clock, tasks),
+        (
+            take sock,
+            take e,
+            runner.share_directory(directory),
+            h3_limits,
+            take stop,
+            r,
+            clock,
+            tasks,
+        ),
         run_h3,
     )
     // Allow serve_edge_h3 to sync certs & routes before advertising readiness.
@@ -267,6 +394,9 @@ pub fn serve(
     string.push_u64(mut ready, int.widen(local_addr.port))
     log(out, take ready)?
     let _ = task.join(take serving)
+    if let Some(take w) = take watcher {
+        let _ = task.join(take w)
+    }
     let _ = task.join(take place)
     Ok(())
 }

@@ -38,10 +38,19 @@ for i in $(seq 1 "$count"); do
   openssl x509 -in "/hq/c$i.pem" -outform DER -out "/hq/cert-$((i - 1)).der"
 done
 openssl pkcs8 -topk8 -nocrypt -in /certs/priv.key -outform DER -out /hq/key.der
+# The fleet KEK the Edge wraps its leaf and ticket keys under (endpoint-h3's Secret grant),
+# outside the granted /hq directory.
+mkdir -p /kek
+head -c 32 /dev/urandom > /kek/kek.bin
 
 status=0
 if [ "$TESTCASE" = "http3" ]; then
-  /endpoint-h3 server "$count" > /logs/server.log 2>&1 || status=$?
+  role=server
+  # tools/tests/qns_external.py's goaway cell: drain with GOAWAY once the first request is accepted.
+  if [ "${SERVER_PARAMS:-}" = goaway ]; then
+    role=server-goaway
+  fi
+  /endpoint-h3 "$role" "$count" > /logs/server.log 2>&1 || status=$?
 else
   /endpoint-hq server "$TESTCASE" "$count" > /logs/server.log 2>&1 || status=$?
 fi

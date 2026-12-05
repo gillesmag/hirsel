@@ -46,6 +46,7 @@ H3_GRANTS = [
     '--grant', 'Tasks',
     '--grant', 'Net=UdpBind 0.0.0.0/0 1-65535;UdpSend 0.0.0.0/0 1-65535',
     '--dir', '/www', '--dir', '/hq',
+    '--grant', 'Secret:kek=file:/kek/kek.bin wrap',
 ]
 
 
@@ -200,8 +201,12 @@ def verify_case_dispatch() -> None:
 
 
 def _generate_der_cert_and_key(hq_dir: Path) -> str:
-    """Create a self-signed P-256 DER cert + PKCS#8 DER key in hq_dir; return leaf SHA-256 hex."""
+    """Create a self-signed P-256 DER cert + PKCS#8 DER key in hq_dir; return leaf SHA-256 hex.
+
+    The fleet KEK goes beside hq_dir: a Secret source file may not sit inside a granted Dir.
+    """
     hq_dir.mkdir(parents=True, exist_ok=True)
+    (hq_dir.parent / 'kek.bin').write_bytes(os.urandom(32))
     priv_pem = hq_dir / 'priv.pem'
     cert_pem = hq_dir / 'cert.pem'
     cert_der = hq_dir / 'cert-0.der'
@@ -267,6 +272,7 @@ def run_loopback_qualification(
         '--grant', 'Tasks',
         '--grant', 'Net=UdpBind 127.0.0.0/8 0-65535;UdpSend 127.0.0.0/8 0-65535',
         '--dir', str(www), '--dir', str(hq),
+        '--grant', f'Secret:kek=file:{out_dir / "kek.bin"} wrap',
     ]
     ep_hq = _build_hq_binary(
         compiler, runtime, cc, h3_dir, quic_dir, bitpack_dir, out_dir,
@@ -407,7 +413,7 @@ def main() -> int:
     parser.add_argument('--image-tag', default='hirsel-qns-h3:local')
     parser.add_argument('--qns-runner', type=Path)
     parser.add_argument('--peers', default='quiche,quinn')
-    parser.add_argument('--cases', choices=['http3'], default='http3')
+    parser.add_argument('--cases', choices=['http3', 'goaway'], default='http3')
     parser.add_argument('--json-out', type=Path)
     args = parser.parse_args()
 
