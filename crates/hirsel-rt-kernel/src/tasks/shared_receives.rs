@@ -9,6 +9,12 @@ pub trait SharedReceives {
     /// Whether a note is still to come from outside the run.
     fn waits(&self) -> bool;
 
+    /// Whether `publish` would publish a note now, with nothing more from
+    /// outside the run: a task queued a member itself, as a credit raise does.
+    /// # Safety
+    /// No task runs; the run pins its files and each receive's channel.
+    unsafe fn due(&self) -> bool;
+
     /// Publish the note of every shared receive that has something to take.
     /// True when a note was published.
     /// # Safety
@@ -24,6 +30,15 @@ pub struct Slot(pub Option<Box<dyn SharedReceives>>);
 impl Slot {
     pub fn waits(&self) -> bool {
         self.0.as_ref().is_some_and(|receives| receives.waits())
+    }
+
+    /// # Safety
+    /// As `SharedReceives::due`.
+    pub unsafe fn due(&self) -> bool {
+        // SAFETY: by the contract.
+        self.0
+            .as_ref()
+            .is_some_and(|receives| unsafe { receives.due() })
     }
 
     /// # Safety

@@ -702,10 +702,18 @@ impl RunPtr {
                         if wait_for_net {
                             trim_run_heap(root);
                         }
+                        // A note a task made due itself, as a credit raise does by
+                        // queueing its member, is published after this poll: the poll
+                        // must not wait for an edge or a timer first.
+                        let poll = if wait_for_net && run.shared.due() {
+                            Some(0)
+                        } else {
+                            HostDeadline::poll_timeout(run.timers.deadline())
+                        };
                         let (timeout, release) = if wait_for_net && untied {
-                            (HostDeadline::poll_timeout(run.timers.deadline()), None)
+                            (poll, None)
                         } else if wait_for_net {
-                            run.net_idle_wait(HostDeadline::poll_timeout(run.timers.deadline()))
+                            run.net_idle_wait(poll)
                         } else {
                             (Some(0), None)
                         };

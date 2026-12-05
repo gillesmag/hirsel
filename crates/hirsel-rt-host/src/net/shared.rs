@@ -104,6 +104,19 @@ struct Set {
     local: local::Local,
 }
 
+impl Set {
+    /// Armed, with something a take would find.
+    /// # Safety
+    /// The run pins the set's files.
+    unsafe fn takes_something(&self) -> bool {
+        // SAFETY: by the contract.
+        self.armed
+            && (unsafe { (*self.files).sockets.shared_pending(self.reactor) }
+                || self.served.pending()
+                || self.local.pending())
+    }
+}
+
 /// Only live sets have entries. The creation ordinal also guards the carrier
 /// against reuse of the reactor slot, and keeps tape identities stable.
 #[derive(Default)]
@@ -151,6 +164,13 @@ impl SharedReceives for Sets {
         })
     }
 
+    unsafe fn due(&self) -> bool {
+        // SAFETY: the run pins its files; each set's sender pins its channel.
+        self.live.values().any(|set| unsafe {
+            set.takes_something() && hirsel_rt_kernel::channel::note_room(set.channel)
+        })
+    }
+
     unsafe fn publish(&mut self, #[cfg(feature = "record")] group: Option<Group>) -> bool {
         let mut published = false;
         #[cfg(feature = "record")]
@@ -178,10 +198,7 @@ impl SharedReceives for Sets {
             set.settle_served();
             // SAFETY: the run pins its files; the set's sender pins the channel.
             unsafe {
-                if set.armed
-                    && ((*set.files).sockets.shared_pending(set.reactor)
-                        || set.served.pending()
-                        || set.local.pending())
+                if set.takes_something()
                     && hirsel_rt_kernel::channel::deliver_note(set.channel, set.note)
                 {
                     set.armed = false;

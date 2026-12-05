@@ -46,6 +46,64 @@ fn stream_law_handler(
     Ok(Stream(take stream))
 }
 
+// Uploads `size` pattern bytes to /transfer and requires the handler's 200 stream of
+// `size` bytes. Block k of either direction carries its 256-byte ordinal mod 251,
+// counted from the start upstream and from the end downstream.
+fn stream_law_round_trip(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    size: u64,
+    take framing: std.http_client.RequestBody,
+) waits {
+    let req = std.http_client.Request(
+        method: "POST",
+        target: "/transfer",
+        headers: list.new(),
+        body: take framing,
+    )
+    let mut client = result
+        .unwrap(std.http_client.dial(
+        n,
+        addr,
+        "a",
+        c,
+        req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64),
+    ))
+    let mut block: Bytes = list.with_capacity(256u64)
+    let mut sent = 0u64
+    while sent < size {
+        let count = order.min(size - sent, 256u64)
+        list.clear(mut block)
+        list.fill(mut block, count, int.narrow((sent / 256u64) % 251u64))
+        result.unwrap(std.http_client.write(mut client, block))
+        sent += count
+    }
+    result.unwrap(std.http_client.finish_request(mut client, STREAM_LAW_TOTAL))
+    if std.http_client.status(std.http_client.head(client)) != 200u16 {
+        fail("stream route refused a body within its limit")
+    }
+    let mut received = 0u64
+    loop {
+        list.clear(mut block)
+        if result.unwrap(std.http_client.read(mut client, mut block)) == 0u64 {
+            break
+        }
+        for byte in block {
+            if received >= size
+                || byte != int.narrow((size / 256u64 - received / 256u64) % 251u64) {
+                fail("stream route returned an incorrect byte")
+            }
+            received += 1u64
+        }
+    }
+    if received != size {
+        fail("stream route truncated the response")
+    }
+    std.http_client.close(take client)
+}
+
 @test
 fn http_stream_route_round_trip(
     c: Clock,
@@ -76,49 +134,11 @@ fn http_stream_route_round_trip(
     let served = result
         .unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app, trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
-    let req = std.http_client.Request(
-        method: "POST",
-        target: "/transfer",
-        headers: list.new(),
-        body: Chunked,
-    )
-    let mut client = result
-        .unwrap(std.http_client.dial(
-        n,
-        addr,
-        "a",
-        c,
-        req,
-        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64),
-    ))
-    let mut block: Bytes = list.with_capacity(256u64)
-    for i in 0u64 .. STREAM_LAW_TOTAL / 256u64 {
-        list.clear(mut block)
-        list.fill(mut block, 256u64, int.narrow(i % 251u64))
-        result.unwrap(std.http_client.write(mut client, block))
+    // A body past the Front's first read reaches the handler through read credit.
+    for size in [8192u64, STREAM_LAW_TOTAL - 1u64, STREAM_LAW_TOTAL] {
+        stream_law_round_trip(n, c, addr, size, Fixed(size))
     }
-    result.unwrap(std.http_client.finish_request(mut client, STREAM_LAW_TOTAL))
-    if std.http_client.status(std.http_client.head(client)) != 200u16 {
-        fail("stream route refused its exact chunked body limit")
-    }
-    let mut received = 0u64
-    loop {
-        list.clear(mut block)
-        if result.unwrap(std.http_client.read(mut client, mut block)) == 0u64 {
-            break
-        }
-        for byte in block {
-            if received >= STREAM_LAW_TOTAL
-                || byte != int.narrow(((STREAM_LAW_TOTAL - received + 255u64) / 256u64) % 251u64) {
-                fail("stream route returned an incorrect byte")
-            }
-            received += 1u64
-        }
-    }
-    if received != STREAM_LAW_TOTAL {
-        fail("stream route truncated the response")
-    }
-    std.http_client.close(take client)
+    stream_law_round_trip(n, c, addr, STREAM_LAW_TOTAL, Chunked)
     let over = http_law_exchange(
         n,
         c,

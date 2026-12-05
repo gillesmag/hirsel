@@ -140,6 +140,17 @@ pub unsafe fn open(channel: *mut Channel) -> bool {
     // SAFETY: as stated.
     unsafe { (*channel).receiver == Receiver::Open }
 }
+/// Whether `deliver_note` would publish on this channel now.
+/// # Safety
+/// A sender pins this `u64` channel, and no task runs.
+pub unsafe fn note_room(channel: *mut Channel) -> bool {
+    // SAFETY: the scheduler owns the queue between tasks.
+    unsafe {
+        (*channel).receiver == Receiver::Open
+            && (*channel).len != (*channel).capacity
+            && (*channel).item.bytes == 8
+    }
+}
 /// NET-20: the scheduler's publication of a shared receive's note, between
 /// tasks. It is an input of the event order, not a task's event. False when
 /// the channel is full or its receiver is gone; nothing is published then.
@@ -148,10 +159,7 @@ pub unsafe fn open(channel: *mut Channel) -> bool {
 pub unsafe fn deliver_note(channel: *mut Channel, note: u64) -> bool {
     // SAFETY: the scheduler owns the queue between tasks.
     unsafe {
-        if (*channel).receiver != Receiver::Open
-            || (*channel).len == (*channel).capacity
-            || (*channel).item.bytes != 8
-        {
+        if !note_room(channel) {
             return false;
         }
         let mut note = note;
