@@ -10,7 +10,10 @@ marker, or the key's x or y (base64url or raw).
 import base64
 import json
 import os
+from pathlib import Path
+import re
 import subprocess
+import tempfile
 import time
 
 from case_progress import run_case
@@ -187,6 +190,75 @@ R1_CRASH_LAWS = {
     'l61-events': 'release_after_durable_sigkill_events',
     'l61-sessions': 'release_after_durable_sigkill_sessions',
 }
+# The Runner Front's laws (NW-FR3): every `@test` in runner-front-<name>-law.hirsel, run by
+# `hirsel test core/programs/runner` so each keeps its package grants, root limit and Secret.
+# `--part front-<name>` runs one file. FRONT_GROUPS (file, group, engine) sets laws apart on one
+# engine: `--part front-<name>-<group>` runs the group, and `--part front-<name>` leaves it out on
+# that engine, so an evaluator known red names one cause and a slow law gets its own leaf.
+FRONT_FILES = ('h2', 'h3', 'route', 'edge', 'fairness', 'row', 'h3-early')
+FRONT_ENGINES = ('evaluator', 'cranelift')
+# entry: the evaluator hosts only tests whose parameters are Clock and Tasks (hirsel-core-driver
+# test_eval.rs MODEL_GRANTS); these take Net or Random and stop before they run.
+# guard: the evaluator's Front does not re-probe a blocked write within 100 ms.
+# idle: one law that takes about 225 s on Cranelift, alone so its file's leaf stays under 5 min.
+FRONT_GROUPS = {
+    ('h2', 'entry', 'evaluator'): (
+        'front_h2_edge_matches_http1_for_asset_call_and_error',
+        'front_h2_edge_stop_drains_at_goaway_boundary',
+    ),
+    ('h3', 'entry', 'evaluator'): (
+        'front_h3_edge_cold_stream_wave',
+        'front_h3_edge_routes_sni_and_rejects_connect',
+        'front_h3_alt_svc_iff_active',
+        'front_h3_a4_credit_follows_work_under_reset_adversary',
+        'front_h3_priority_update_and_early_preservation',
+        'front_h3_edge_stop_drains_at_goaway_boundary',
+        'front_h3_sni_parity_with_tcp_tls',
+    ),
+    ('route', 'entry', 'evaluator'): (
+        'front_routed_full_returns_empty_503',
+        'front_reaches_two_places_by_key_through_one_origin',
+        'outside_reader_address_reaches_registered_reader',
+        'test_reader_hold_uses_live_front_registration',
+        'front_reader_write_leg_preserves_credential',
+        'front_route_events_serve_refuse_or_close_by_name',
+        'front_place_route_asks_the_host_for_a_key_with_no_live_place',
+        'wire_route_reaches_a_keyed_place_through_the_front',
+        'front_dynamic_gzip_round_trip',
+        'front_dynamic_gzip_preserves_identity',
+        'front_upgrade_keeps_the_client_and_read_ahead',
+        'front_listener_full_returns_empty_503',
+    ),
+    ('edge', 'entry', 'evaluator'): (
+        'edge_plain_routes_by_host',
+        'edge_h2_serves_10000_idle_connections',
+        'edge_slim_idle_connections_and_cap',
+        'edge_stop_drain_https_and_http',
+        'front_h2_ingress_edge_default_route',
+        'edge_tls_handoff_waits_for_room',
+        'edge_tls_full_returns_empty_503',
+        'edge_supervised_http01_responds_before_rows_ready',
+        'edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready',
+        'sizing_ingress_uses_planned_listener_grants',
+        'edge_tls_alpn01_accepts_acme_among_multiple_offers',
+        'edge_acme_challenge_lookup_respects_deadline',
+    ),
+    ('fairness', 'entry', 'evaluator'): (
+        'front_hot_session_starves_neither_a_cold_one_nor_a_deadline',
+    ),
+    ('row', 'entry', 'evaluator'): (
+        'front_backlog_overflow_closes_its_session_alone',
+        'front_scratch_exhaustion_closes_the_session_that_needs_it',
+        'front_close_preserves_frame_boundary',
+        'front_h1_shared_credit_pauses_and_resumes_in_order',
+        'front_watermark_gate_orders_and_discards',
+    ),
+    ('h3-early', 'entry', 'evaluator'): (
+        'front_h3_edge_accepts_safe_early_data',
+    ),
+    ('row', 'guard', 'evaluator'): ('front_guard_checks_blocked_writes_and_unanswered_probes',),
+    ('edge', 'idle', 'cranelift'): ('edge_h2_serves_10000_idle_connections',),
+}
 EVAL_ONLY_PARTS = frozenset({
     'r0-eval', 'r0-eval-session', 'r0-eval-laws', 'r0-eval-l12', 'r0-eval-l10',
     'r1-admission', *ADMISSION_PART_GROUPS, 'r1-subs', *SUBS_PART_NAMES,
@@ -204,6 +276,7 @@ ALL_PARTS = (
     'r1-admission', *ADMISSION_PART_GROUPS, 'r1-subs', *SUBS_PART_NAMES,
     'r1-calls-eval', *EVAL_CALL_PARTS,
     'r1-calls-persistent', 'r1-calls-counts', 'r1-calls-placement', 'r1-calls-native', 'r1-crash',
+    'front', *(f'front-{name}' for name in FRONT_FILES), *(f'front-{n}-{g}' for n, g, _ in FRONT_GROUPS),
 )
 
 
@@ -269,3 +342,67 @@ def build_partitions(session_laws, laws, subs, calls, persistent_calls, counts, 
         'rc1-jwt': tuple((eng, 'no_jwt_at_rest') for eng in NATIVE_ENGINES),
     }
     return r0_partition, r1_partition
+
+
+FRONT_TEST = re.compile(r'^@test\n(?:pub )?fn ([a-z_0-9]+)\(', re.M)
+
+
+def front_laws(root, name):
+    """The `@test` laws of runner-front-<name>-law.hirsel, in source order."""
+    return tuple(FRONT_TEST.findall((root / f'core/programs/runner/runner-front-{name}-law.hirsel').read_text()))
+
+
+def front_selection(root, part, cases, engine):
+    """(file, law) pairs `--part` runs on `engine`, narrowed to `cases` when given. A FRONT_GROUPS
+    group runs as its own part; `front-<name>` leaves out the file's groups for `engine`."""
+    groups = {f'front-{name}-{group}': (name, laws) for (name, group, _), laws in FRONT_GROUPS.items()}
+    if part in groups:
+        name, laws = groups[part]
+        selected = [(name, law) for law in laws]
+    else:
+        files = FRONT_FILES if part == 'front' else (part.removeprefix('front-'),)
+        apart = set()
+        if part != 'front':
+            apart = {law for (name, _, eng), laws in FRONT_GROUPS.items() if name in files and eng == engine for law in laws}
+        selected = [(name, law) for name in files for law in front_laws(root, name) if law not in apart]
+    if cases:
+        if unknown := sorted(set(cases) - {law for _, law in selected}):
+            raise ValueError(f'--case {", ".join(unknown)} names no law of --part {part} on {engine}')
+        selected = [(name, law) for name, law in selected if law in cases]
+    return selected
+
+
+def front_part(args, part):
+    """Run the selected Front laws once per engine; each must execute and pass."""
+    root = args.root.resolve()
+    engines = args.backend or FRONT_ENGINES
+    rows = []
+    with tempfile.TemporaryDirectory(prefix='hirsel-runner-front-', dir=os.environ.get('HIRSEL_OPERATOR_TEST_ROOT')) as tmp:
+        for engine in engines:
+            selected = front_selection(root, part, args.case, engine)
+            command = [str(args.compiler.resolve()), 'test', str(root / 'core/programs/runner'),
+                       '--libraries', str(root / 'core'), '--source-core', '--source-std',
+                       '--backend', 'eval' if engine == 'evaluator' else engine,
+                       '--store', str(Path(tmp) / engine), '--runtime', str(args.runtime.resolve()),
+                       '--json', '-j', '2']
+            if engine != 'evaluator':
+                command += ['--test-timeout', '300']
+            for _, law in selected:
+                command += ['--exact', f'runner@1/runner/{law}']
+            result = run_case(f'front {part}', engine, command, capture_output=True, text=True)
+            try:
+                tests = {t['definition']: t for t in json.loads(result.stdout).get('tests', [])}
+            except ValueError:
+                tests = {}
+            for name, law in selected:
+                test = tests.get(f'runner@1/runner/{law}')
+                passed = test is not None and test.get('source') == 'executed' and test.get('passed') is True
+                rows.append(dict(engine=engine, file=name, law=law, passed=passed,
+                                 result=test or (result.stdout[-2000:] + result.stderr[-2000:])))
+                print(f'{engine} {name} {law}: {"PASS" if passed else "FAIL"}', flush=True)
+    if args.report:
+        args.report.write_text(json.dumps(rows, indent=2) + '\n')
+    for r in rows:
+        if not r['passed']:
+            print('FAIL', json.dumps(r)[:4000])
+    return int(not rows or any(not r['passed'] for r in rows))

@@ -210,6 +210,23 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(len(covered), len(set(covered)), "duplicate R1 coverage across Buck targets")
         self.assertEqual(set(covered), set(expected), "Buck R1 targets miss or add laws")
 
+    def test_front_buck_targets_run_every_front_law_once_per_engine(self):
+        # A new @test in a Front law file joins its file's leaves; no leaf is empty, and a
+        # FRONT_GROUPS group runs only in its own leaf on its engine.
+        from runner_rest import FRONT_ENGINES, FRONT_FILES, FRONT_GROUPS, front_laws, front_selection
+        self.assertEqual(runner_gates.FRONT_FILES, FRONT_FILES)
+        self.assertEqual(set(runner_gates.FRONT_GROUP_LEAVES), set(FRONT_GROUPS))
+        covered = []
+        for name, part, backends, host, _comp, _ev, _env, extra in runner_gates.RUNNER_FRONT_SPLITS:
+            self.assertIn(part, runner_tests.ALL_PARTS, name)
+            self.assertTrue(host and not extra and len(backends) == 1 and backends[0] in FRONT_ENGINES, name)
+            laws = front_selection(ROOT, part, None, backends[0])
+            self.assertTrue(laws, f"{name} runs no law")
+            covered.extend((backends[0], law) for _, law in laws)
+        self.assertEqual(len(covered), len(set(covered)), "a Front law runs in two leaves")
+        self.assertEqual(set(covered), {(eng, law) for eng in FRONT_ENGINES for name in FRONT_FILES
+                                        for law in front_laws(ROOT, name)})
+
     def test_observe_drive_children_preserve_every_original_group_and_mix(self):
         groups = starlark_emit.OBSERVE_DRIVE_GROUPS
         self.assertEqual(len(groups), 24)

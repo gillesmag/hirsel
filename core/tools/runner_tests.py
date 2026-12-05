@@ -30,7 +30,7 @@ from runner_host import runner_idle_stop
 from runner_host_laws import HOST_LAWS, host_law, install_child_law
 from runner_rest import (
     ADMISSION_PART_GROUPS, ALL_PARTS, CALLS, EVAL_CALL_PARTS, EVAL_ONLY_PARTS, NATIVE_ENGINES, R1_CRASH_LAWS,
-    build_partitions, case_refusal, crash_part, no_jwt_at_rest, no_secret_at_rest, split_subs,
+    build_partitions, case_refusal, crash_part, front_part, no_jwt_at_rest, no_secret_at_rest, split_subs,
 )
 from std_native import ROOT, simulation_support
 from store_crash_tests import checked, run_crashes
@@ -488,7 +488,6 @@ def frame_vectors(args, root, work, engines, row):
         row(engine='evaluator', law='frame_vectors', vectors=count, passed=value == 1, result=report)
 
 
-
 def children_joined(report):
     events = report.get('events', [])
     children = [e[2] for e in events if e[0] == 0 and e[1] == 0]
@@ -703,6 +702,8 @@ def main():
     p.add_argument('--part', choices=ALL_PARTS)
     args = p.parse_args()
     part = args.part
+    if (part or '').startswith('front'):
+        return front_part(args, part) if args.compiler and args.runtime else p.error('front requires --compiler and --runtime')
     if part == 'host':
         if not args.host_law or not args.compiler or len(args.backend or []) != 1 or args.backend == ['evaluator']:
             p.error('host requires an installed --compiler, one native --backend, and --host-law')

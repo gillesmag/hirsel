@@ -256,7 +256,9 @@ def python_gates(out, reads, root):
           "//tools/buck2:runner_gates.py", "//tools/buck2:starlark_emit.py",
           "//tools/buck2:host_test_timing.py",
           "//tools/buck2:action_sizes_from_log.py", "//tools/buck2:cargo_units.py",
-          "//tools/buck2:test_inputs.py", "//tools/buck2:rust_environment.py"] + std_inputs),
+          "//tools/buck2:test_inputs.py", "//tools/buck2:rust_environment.py"] + std_inputs
+         + [f"core/programs/runner/runner-front-{name}-law.hirsel"
+            for name in ("h2", "h3", "route", "edge", "fairness", "row", "h3-early")]),
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
