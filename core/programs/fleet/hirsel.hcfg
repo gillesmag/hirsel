@@ -55,10 +55,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/quic",
                 major: 1,
-                root: "sha256:f6d4ebc124e07ad7ac8b3288e72cd31931df805d4d42a9c62ed78ddada87fce2",
+                root: "sha256:a23ef90eb5329b5d8a6534859a033a70554f2571c7ddf1db12803f2581d2a703",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/quic",
-                    rev: "4684f693c1bca912832b595e29d7b8280d22ee51",
+                    rev: "da68c07292c5f44a24932c3ba6e43f6b6e56d5e7",
                     reference: None,
                     dir: None,
                 ),
@@ -74,10 +74,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:72d1fcfc0dc0056d9cac5d1286db09e2ace9ae6eefbc1fbdd80332167b4d9642",
+                root: "sha256:5f7a3fad856ea06acacc5b8808944c1f4d0c6e5938c85488be64a3594dfe9054",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "e804f931f52f194b2edf83c89ec320661eafff49",
+                    rev: "d89f168af400fc86a4e491cffbf8fd527e4f4f04",
                     reference: None,
                     dir: Some("certs"),
                 ),
@@ -118,7 +118,7 @@ pkg_v1.Package(
                 root: "sha256:6f947cd7c4f4e49a0b9f95b6d1e28661504b811aeba488e0856b6ef7dd24a241",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "e804f931f52f194b2edf83c89ec320661eafff49",
+                    rev: "d89f168af400fc86a4e491cffbf8fd527e4f4f04",
                     reference: None,
                     dir: Some("dns_route53"),
                 ),
