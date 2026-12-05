@@ -26,7 +26,13 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                     || entry.module == "compiler"
                         && matches!(
                             entry.name,
-                            "admit" | "check" | "compile" | "run_guest" | "read_archive"
+                            "admit"
+                                | "check"
+                                | "compile"
+                                | "run_guest"
+                                | "read_archive"
+                                | "open_library_input"
+                                | "check_input"
                         )
                     || entry.module == "places"
                         && matches!(entry.name, "call" | "narrow" | "seed_read")

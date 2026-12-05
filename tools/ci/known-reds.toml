@@ -467,11 +467,6 @@ ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:hirsel-core-front-unittest"]
-ticket = "linux-ci run 47473359485 (B0)"
-owner = "Compiler"
-first_red = "41e2cba6"
-
 [reds."//:hirsel-core-net-unittest-shard-1"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
