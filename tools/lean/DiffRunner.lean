@@ -13,7 +13,7 @@
 
   usage: diffrunner <reference.txt> [<own-output.txt>]
 -/
-import Generated.Triggers
+import TriggersCancel
 
 open Hirsel
 open runner.triggers
@@ -105,6 +105,7 @@ def showTerminal : Terminal → String
   | .Gone => "Gone"
   | .Cancelled => "Cancelled"
   | .Cap => "Cap"
+  | .ReplyMax a b => s!"ReplyMax {a} {b}"
 
 def showError : Error → String
   | .Store _ => "Store"
@@ -203,7 +204,7 @@ def trace (seed : UInt64) (steps : Nat) (envs : List Env) : Except String String
   let mut entries : Entries := { listed := [] }
   let mut ids : Array Id := #[0, 1, 2].map fun j => { store_hi := 0, store_lo := 0, branch := 0, version := 0, index := j }
   let mut numbers : Array UInt64 := #[0, 0, 0]
-  let mut data : Tables.Data := { rows := Map.empty, outcomes := Map.empty }
+  let mut data : Tables.Data := { rows := Map.empty, outcomes := Map.empty, ready := Map.empty }
   let mut envs := envs
   let opening := seed % 3
   out := out ++ s!"allow {opening}"

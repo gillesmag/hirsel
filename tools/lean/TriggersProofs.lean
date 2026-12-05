@@ -5,7 +5,7 @@
   space). Store assumptions S1..S5 are in Store.lean; S5 is the explicit
   hypothesis `Op.named_below`.
 -/
-import Generated.Triggers
+import TriggersCancel
 
 set_option linter.unusedSimpArgs false
 namespace runner.triggers
@@ -132,7 +132,7 @@ def CreatesFresh (tx tx' : T) : Prop :=
     ∀ j, tx'.data.rows.get j ≠ tx.data.rows.get j → j.version = tx.info.id.version
 
 macro "run_simp" : tactic => `(tactic| simp only [Op.body, write, start, hold, release,
-  request_cancel, finish, finish_cancel, finish_transact, consume, current, read, stored,
+  request_cancel, mark_cancel, finish, finish_cancel, finish_transact, consume, current, read, stored,
   copy_bytes, Tables.handle, run_bind, run_info, run_fetch, run_put, run_delete, run_pure,
   run_throw, run_map, run_ite, run_tryMap, run_get, run_modify, andThen_ok, andThen_error,
   andThen_cause, andThen_ite] at *)
@@ -249,7 +249,7 @@ theorem settled_of_fresh {tx tx' : T} (hinv : Settled tx.data tx.info.id.version
 theorem consume_settles {tx : T} {k : Id} {term : Terminal} {row : SubRow}
     (hrow : tx.data.rows.get k = some row) (hk : k.version < tx.info.id.version)
     (hinv : Settled tx.data tx.info.id.version) :
-    Settled ⟨tx.data.rows.erase k, tx.data.outcomes.insert k term⟩ tx.info.id.version ∧
+    Settled ⟨tx.data.rows.erase k, tx.data.outcomes.insert k term, tx.data.ready⟩ tx.info.id.version ∧
       ∀ id t, tx.data.outcomes.get id = some t →
         (tx.data.outcomes.insert k term).get id = some t := by
   refine ⟨fun id t ho => ?_, fun id t ho => ?_⟩
@@ -338,7 +338,7 @@ inductive History : Tables.Data → UInt64 → Tables.Data → UInt64 → Prop
   | refl (d : Tables.Data) (v : UInt64) : History d v d v
   | step {d v d1 v1 d2 v2} : History d v d1 v1 → Commit d1 v1 d2 v2 → History d v d2 v2
 
-def Tables.Data.empty : Tables.Data := ⟨Map.empty, Map.empty⟩
+def Tables.Data.empty : Tables.Data := ⟨Map.empty, Map.empty, Map.empty⟩
 
 theorem steps_preserve {tx tx' : T} (hs : Steps tx tx')
     (hinv : Settled tx.data tx.info.id.version) :

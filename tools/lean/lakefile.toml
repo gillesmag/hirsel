@@ -1,5 +1,5 @@
 name = "hirsel-proofs"
-defaultTargets = ["Hirsel", "Store", "Generated", "TriggersProofs", "OMapProofs", "RegisterProofs", "Statements", "diffrunner", "diffprojections"]
+defaultTargets = ["Hirsel", "Store", "Generated", "TriggersCancel", "TriggersProofs", "OMapProofs", "RegisterProofs", "Statements", "diffrunner", "diffprojections"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
@@ -13,6 +13,9 @@ name = "Generated"
 globs = ["Generated.+"]
 # Extracted bodies keep every source parameter, used or not.
 leanOptions = { linter.unusedVariables = false }
+
+[[lean_lib]]
+name = "TriggersCancel"
 
 [[lean_lib]]
 name = "TriggersProofs"

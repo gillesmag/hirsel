@@ -2,7 +2,10 @@
 
 `hirsel lean extract MODULE --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...`
 checks a CorpusManifest and emits Lean for the listed functions and their explicitly
-listed, same-file dependencies. The extractor joins syntax spans with checked CoreIR.
+listed, same-file dependencies, with the types they name from any file of the module.
+Constructors resolve only to the extracted file's types. `noalloc` is accepted and
+ignored: it is an allocation property, and the model does not track allocation.
+The extractor joins syntax spans with checked CoreIR.
 Unsupported instructions, finalizers, indirect calls and unmodelled host operations
 refuse extraction before it replaces the output.
 
@@ -32,7 +35,10 @@ extractor and its prelude against Hirsel:
 - **Triggers.** Five theorems cover stale attempts, the next issued attempt, and
   stability of terminal outcomes over arbitrarily long committed histories. They
   cover the trigger operations exercised by `check_trigger_model`. `Store.lean` names
-  the transaction and codec assumptions. The simulator, scheduler, and host effects
+  the transaction and codec assumptions. `request_cancel` is `read`, the client queue's
+  `withdraw` and the extracted `mark_cancel` (`TriggersCancel.lean`). `withdraw` scans the
+  ready table in key order, which the store model lacks, so it stays outside; assumption
+  Q1 is that it writes only that table. The simulator, scheduler, and host effects
   stay outside the proof.
 - **Ordered maps.** The extracted read-only operations preserve the projected root
   across any number of snapshots. The model retains the tree contents and root

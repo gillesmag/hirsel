@@ -33,6 +33,12 @@ structure CallInfo where
   seed : UInt64
   deriving DecidableEq, Repr, Inhabited
 
+/-- `store.Caller`: who holds a queue lease. -/
+structure Caller where
+  issuer : UInt8
+  subject : Hirsel.Bytes
+  deriving DecidableEq, Repr, Inhabited
+
 inductive Limit
   | Key | Value | Transaction | Name | Ids | Manifest | Triggers
   deriving DecidableEq, Repr, Inhabited

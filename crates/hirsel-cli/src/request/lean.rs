@@ -315,11 +315,21 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
         ctors: BTreeMap::new(),
         tables: None,
     };
-    for (i, item) in file.syntax.items().enumerate() {
-        let src = Src { item };
-        if src.kind(item.root) == K::TypeDecl {
-            let t = type_info(src, item.root, i)?;
-            m.types.insert(t.name.clone(), t);
+    // Types come from every file of the module, the extracted file's first; a module
+    // names each type once.
+    let module_files = std::iter::once(file).chain(
+        product
+            .files
+            .iter()
+            .filter(|f| f.module == file.module && f.file != file.file),
+    );
+    for (rank, f) in module_files.enumerate() {
+        for (i, item) in f.syntax.items().enumerate() {
+            let src = Src { item };
+            if src.kind(item.root) == K::TypeDecl {
+                let t = type_info(src, item.root, (rank, i))?;
+                m.types.insert(t.name.clone(), t);
+            }
         }
     }
     for (name, path, item) in &items {
@@ -336,9 +346,10 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
         let f = fn_info(src, item.root, path.clone(), order)?;
         m.fns.insert(name.clone(), f);
     }
-    // Constructors: the module's own, then the prelude's; a name may name one constructor.
+    // Constructors: the extracted file's own, then the prelude's; a name may name one
+    // constructor. Types from the module's other files only lend their names to types.
     let mut ctors: BTreeMap<String, Vec<(String, Option<usize>, String)>> = BTreeMap::new();
-    for t in m.types.values() {
+    for t in m.types.values().filter(|t| t.order.0 == 0) {
         match &t.body {
             TypeBody::Record(_) => ctors.entry(t.name.clone()).or_default().push((
                 t.name.clone(),

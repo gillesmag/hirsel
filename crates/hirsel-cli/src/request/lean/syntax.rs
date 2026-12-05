@@ -64,7 +64,8 @@ pub(super) struct TypeInfo<'a> {
     pub(super) root: NodeId,
     pub(super) generics: Vec<String>,
     pub(super) body: TypeBody,
-    pub(super) order: usize,
+    /// (file rank in the module, the extracted file 0; item index).
+    pub(super) order: (usize, usize),
 }
 
 pub(super) enum TypeBody {
@@ -120,7 +121,7 @@ pub(super) struct ModuleInfo<'a> {
     pub(super) tables: Option<String>,
 }
 
-pub(super) fn type_info<'a>(src: Src<'a>, root: NodeId, order: usize) -> R<TypeInfo<'a>> {
+pub(super) fn type_info<'a>(src: Src<'a>, root: NodeId, order: (usize, usize)) -> R<TypeInfo<'a>> {
     let name = src.tok(root).to_owned();
     let mut generics = Vec::new();
     let mut body = None;
@@ -202,7 +203,7 @@ pub(super) fn fn_info<'a>(
                 }
             }
             K::ResultType => result = Some(src.kid(c, 0)?),
-            K::Public | K::PackageVisibility | K::Block => {}
+            K::Public | K::PackageVisibility | K::Noalloc | K::Block => {}
             other => refusals.push(format!("{name}: unsupported function part {other:?}")),
         }
     }
@@ -255,6 +256,7 @@ impl<'a> ModuleInfo<'a> {
                     "Bytes" => "Hirsel.Bytes".into(),
                     "store.Error" => "Hirsel.store.Error".into(),
                     "store.CallInfo" => "Hirsel.store.CallInfo".into(),
+                    "store.Caller" => "Hirsel.store.Caller".into(),
                     _ if generics.iter().any(|g| g == t) => t.to_owned(),
                     _ if self.types.contains_key(t) => t.to_owned(),
                     _ => bail!("no Lean type for `{t}`"),

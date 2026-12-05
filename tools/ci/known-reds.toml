@@ -320,13 +320,6 @@ ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-# Triggers refuses `withdraw`, `Lease` and `Slot` (d523bd6d); OMap refuses every `noalloc`
-# function (d6e63df2, 2026-12-02). Register extracts. check.py stops at the first refusal.
-[reds."gate:proofs-lean-extract"]
-ticket = "orchestrators/compiler/briefs/lean-extract-red.md"
-owner = "Compiler"
-first_red = "d523bd6d"
-
 [reds."//:hirsel-test-runner-unittest-shard-1"]
 # --explain --since reports [body], expects [body, annex] (pass_native.rs:781): the annex cut.
 ticket = "orchestrators/compiler/briefs/leaf-edit-slices-3-6.md"

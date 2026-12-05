@@ -178,6 +178,12 @@ fn diff_push_terminal(mut s: String, t: Terminal) {
         Gone => string.push(mut s, "Gone"),
         Cancelled => string.push(mut s, "Cancelled"),
         Cap => string.push(mut s, "Cap"),
+        ReplyMax(a, b) => {
+            string.push(mut s, "ReplyMax ")
+            string.push_u64(mut s, a)
+            string.push(mut s, " ")
+            string.push_u64(mut s, b)
+        },
     }
 }
 

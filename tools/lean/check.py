@@ -22,7 +22,7 @@ TARGETS = {
         'runner@1/triggers', 'core/programs/runner/triggers.hirsel',
         ('stored', 'copy_bytes', 'allow', 'listed', 'allocate_id', 'write_at', 'write',
          'revision_mismatch', 'read', 'parked', 'running', 'current_attempt', 'current',
-         'fence', 'start', 'hold', 'release', 'request_cancel', 'consume', 'finish',
+         'fence', 'start', 'hold', 'release', 'mark_cancel', 'consume', 'finish',
          'finish_cancel', 'alarm_owner', 'finish_transact'),
         'int.checked_add(row.attempt, 1u64)', 'int.checked_add(row.attempt, 2u64)',
         'TriggersProofs',

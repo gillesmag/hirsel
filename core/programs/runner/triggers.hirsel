@@ -789,10 +789,16 @@ pub fn release(mut tx: store.Tx, t: Tables, id: Id, revision: Option[Bytes]) -> 
 }
 
 pub fn request_cancel(mut tx: store.Tx, t: Tables, id: Id) -> Result[(), Error] {
-    let mut row = read(mut tx, t, id)?
+    let row = read(mut tx, t, id)?
     withdraw(mut tx, t, id, row)?
-    row.cancel = true
-    stored(store.put(mut tx, t.rows, id, row))
+    mark_cancel(mut tx, t, id, take row)
+}
+
+// request_cancel's write to the rows table. withdraw writes only the ready table.
+fn mark_cancel(mut tx: store.Tx, t: Tables, id: Id, take row: SubRow) -> Result[(), Error] {
+    let mut marked = take row
+    marked.cancel = true
+    stored(store.put(mut tx, t.rows, id, marked))
 }
 
 fn consume(mut tx: store.Tx, t: Tables, id: Id, terminal: Terminal) -> Result[(), Error] {
