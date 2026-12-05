@@ -12,7 +12,9 @@ pub(in crate::tape) struct LocalDir {
 pub(in crate::tape) struct DirBinding {
     pub ordinal: usize,
     /// The run word replay hands a returning Dir; a Dir its Unit derived
-    /// has none until replay mints one where it first returns.
+    /// has none until replay mints one where it first returns. That word is a
+    /// second designation of the object beside the host's own, as the host
+    /// word is not seen where the Dir is derived.
     pub word: Option<u64>,
 }
 
