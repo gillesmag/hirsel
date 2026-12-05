@@ -2,12 +2,13 @@
 // `Inline` array plain only when its element is. An `Inline` of pairs holding a `String`
 // is none of them, so it is refused at the type, naming the `String` that makes it
 // non-plain; the same array of plain pairs is a manifest constant. A tuple, a record
-// field and an `Option` payload are refused the same way.
-// expect: refuse LANG-20 at 17:15
-// expect: message LANG-20 at 17:15 | a constant type must be plain, String or FrozenBytes: it holds `String`, which is not plain
-// expect: refuse LANG-20 at 21:13
-// expect: refuse LANG-20 at 23:14
-// expect: refuse LANG-20 at 25:14
+// field and an `Option` payload are refused the same way. A read of a refused constant
+// is poisoned quietly: its refusal is the one diagnostic, with no gap at the read.
+// expect: refuse LANG-20 at 18:15
+// expect: message LANG-20 at 18:15 | a constant type must be plain, String or FrozenBytes: it holds `String`, which is not plain
+// expect: refuse LANG-20 at 22:13
+// expect: refuse LANG-20 at 24:14
+// expect: refuse LANG-20 at 26:14
 // expect: run pair_byte(1) = 5
 type Named {
     label: String,
@@ -29,3 +30,24 @@ fn pair_byte(i: u64) -> u64 {
     int.widen(v)
 }
 
+
+fn label_len() -> u64 {
+    let (_, label) = LABELS[0]
+    string.byte_len(label)
+}
+
+fn pair_len() -> u64 {
+    let (label, _) = PAIR
+    string.byte_len(label)
+}
+
+fn named_len() -> u64 {
+    string.byte_len(NAMED.label)
+}
+
+fn maybe_len() -> u64 {
+    match MAYBE {
+        Some(label) => string.byte_len(label)
+        None => 0
+    }
+}

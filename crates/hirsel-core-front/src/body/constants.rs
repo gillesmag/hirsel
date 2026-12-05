@@ -68,7 +68,7 @@ impl Cx<'_, '_, '_> {
         let c = &p.constants[constant as usize];
         let mut ty = c.ty;
         if ty == ERROR {
-            self.halt();
+            self.refused_constant();
             return (ERROR, None);
         }
         let mut value = self.computed_slot(constant, n);
@@ -228,6 +228,13 @@ impl Cx<'_, '_, '_> {
 /// every arm; a targeted selection names the arm each target takes, and retention
 /// (`hirsel_core_ir::select_target`) keeps only that arm.
 impl Cx<'_, '_, '_> {
+    /// A read of a constant with no type or value: the constant's own refusal is
+    /// the diagnostic (PROG-8), so the read halts quietly, as a call of a refused
+    /// signature does.
+    fn refused_constant(&mut self) {
+        self.inherited_refusal = true;
+        self.halt();
+    }
     /// A path naming published constant `constant`, through its projections.
     pub(super) fn constant_path(
         &mut self,
@@ -245,7 +252,7 @@ impl Cx<'_, '_, '_> {
             (Some(values), _) => values,
             (None, Some(value)) => [value; BuildTarget::ALL.len()],
             (None, None) => {
-                self.halt();
+                self.refused_constant();
                 return (ERROR, None);
             }
         };
