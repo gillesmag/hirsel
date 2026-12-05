@@ -435,21 +435,33 @@ pub(crate) fn bind_control(path: &Path) -> io::Result<UnixListener> {
 
 // Exercise the same managed clone3(CLONE_PIDFD | CLONE_INTO_CGROUP), exec and
 // reap path as a workload, with the service UID and AppArmor policy in effect.
-fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
-    let directory = std::fs::File::open(root)?;
-    let command = std::process::Command::new("/usr/bin/true");
-    let child = super::spawn::start(&command, state, Vec::<(_, super::spawn::layout::Stdio)>::new(), Some(&directory), false)
-        .map_err(|error| {
-            let path = root.display();
-            let message = format!(
-                "managed clone3/exec in {path}: {error}; enable cgroup v2 delegation and permit clone3 in the service AppArmor and seccomp profiles"
-            );
-            io::Error::new(error.kind(), message)
-        })?;
-    if !super::wait_pid(child.pid())?.success() {
-        return Err(io::Error::other("managed clone3 probe child failed"));
+// Like a workload, the probe runs in a leaf: the root may enable controllers in
+// its subtree_control, and cgroup v2 then refuses processes in the root itself.
+pub(super) fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
+    let leaf = root.join("preflight");
+    match std::fs::create_dir(&leaf) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
     }
-    Ok(())
+    let probe = (|| {
+        let directory = std::fs::File::open(&leaf)?;
+        let command = std::process::Command::new("/usr/bin/true");
+        let child = super::spawn::start(&command, state, Vec::<(_, super::spawn::layout::Stdio)>::new(), Some(&directory), false)
+            .map_err(|error| {
+                let path = leaf.display();
+                let message = format!(
+                    "managed clone3/exec in {path}: {error}; enable cgroup v2 delegation and permit clone3 in the service AppArmor and seccomp profiles"
+                );
+                io::Error::new(error.kind(), message)
+            })?;
+        if !super::wait_pid(child.pid())?.success() {
+            return Err(io::Error::other("managed clone3 probe child failed"));
+        }
+        Ok(())
+    })();
+    let removed = std::fs::remove_dir(&leaf);
+    probe?;
+    removed
 }
 
 #[cfg(test)]

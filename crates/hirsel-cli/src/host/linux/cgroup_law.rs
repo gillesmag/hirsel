@@ -228,6 +228,16 @@ fn workload_exit_counters_survive_group_removal() {
     let root = super::cgroup::delegated(&state).unwrap();
     assert_eq!(membership.file_name().unwrap(), "hirsel-launcher");
     assert_eq!(root.parent(), membership.parent());
+    // With memory enabled in the root's subtree_control, cgroup v2 refuses a
+    // process in the root itself (EBUSY); the service preflight must use a leaf.
+    assert!(
+        fs::read_to_string(root.join("cgroup.subtree_control"))
+            .unwrap()
+            .split_whitespace()
+            .any(|controller| controller == "memory")
+    );
+    super::cli::preflight_child(&state, &root).unwrap();
+    assert!(!root.join("preflight").exists());
     let mut rig = Rig { dir, launcher };
     rig.bind();
     let work = rig.work();
