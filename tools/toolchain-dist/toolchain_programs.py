@@ -183,7 +183,7 @@ def built(name, digest='0' * 64):
     return [f'.hirsel-debug/{digest}.debug', name]
 
 
-def installed(product):
+def installed(product, digest='0' * 64):
     """Every path the helpers put under an ELF installation's libexec/hirsel. The
     embedded helper goes into `hirsel`; store_retain is linked, not built."""
     paths = []
@@ -191,7 +191,7 @@ def installed(product):
         if name == 'store_retain':
             paths.append(name)
         elif not helper.get('embedded'):
-            paths += built(name)
+            paths += built(name, digest)
     return paths
 
 

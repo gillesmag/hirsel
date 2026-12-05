@@ -201,6 +201,13 @@ class Notices(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'libexec/hirsel/tool: classified twice'):
                 check()
 
+    def test_bundle_without_the_darwin_foreign_kit_refuses(self):
+        # v0.4.4-pre's Linux archives shipped no libexec/hirsel/darwin-foreign.
+        product = dict(helpers={'tool': {}}, host_payload={'serving-pack': []})
+        shipped = {'libexec/hirsel/tool': '', 'libexec/hirsel/.hirsel-debug/' + 'ab' * 32 + '.debug': ''}
+        with self.assertRaisesRegex(ValueError, r"does not ship: \['libexec/hirsel/darwin-foreign/darwin-cc'"):
+            notices.check_shipped(shipped, product)
+
     def test_native_file_ships_its_pinned_source_texts_and_refuses_other_bytes(self):
         source = self.root / 'llvm.tar.xz'
         with tarfile.open(source, 'w:xz') as output:
@@ -592,8 +599,9 @@ class Repository(unittest.TestCase):
                 self.assertEqual(notices.render(written), text)
                 if target == notices.host_target():
                     tree = os.environ.get('HIRSEL_DISTRIBUTION_LLVM')
-                    notices.check_bundle(Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']), sources, written,
-                                         bootstrap_tree=Path(tree) if tree else None)
+                    shipped = notices.check_bundle(Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']), sources, written,
+                                                   bootstrap_tree=Path(tree) if tree else None)
+                    notices.check_shipped(shipped)
 
     def test_adapted_sources_cite_files_in_this_tree(self):
         for source, paths in notices.citations((ROOT / notices.ADAPTED).read_text()):

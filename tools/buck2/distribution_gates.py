@@ -305,7 +305,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 runtimes={flag: archive + scope for flag, archive in runtimes.items()},
                                 exec_helpers="//:hirsel-exec-helpers" + scope,
                                 std_release={target: std_release[target] for target in choices},
-                                **({} if is_dist else {"compute_kit": compute_kit})))
+                                **({"foreign_kit": "//:darwin-foreign-kit"} if is_dist else {"compute_kit": compute_kit})))
     for name in ("hirsel-toolchain", "hirsel-toolchain-dist", "hirsel-toolchain-linux-dist"):
         helpers = "toolchain-helpers" if name == "hirsel-toolchain" else f"{name}-helpers"
         out.append("\n" + call("hirsel_toolchain_helpers", name=helpers, base=f"//:{name}-base",

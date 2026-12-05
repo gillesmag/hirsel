@@ -488,19 +488,20 @@ def classify(path, sources):
     return classes[0]
 
 
-def declared_files(product):
+def declared_files(product, digest='0' * 64):
     """The libexec/hirsel paths of a Linux installation, from the declarations that put
     them there, without building it: the helpers product.hcfg names
-    (toolchain_programs.installed) and the Darwin foreign kit (darwin_foreign.installed)."""
+    (toolchain_programs.installed) and the Darwin foreign kit (darwin_foreign.installed).
+    `digest` stands for each helper's build ID in its detached debug file's name."""
     import darwin_foreign
     import importlib.util
     import toolchain_programs
     spec = importlib.util.spec_from_file_location('link_kit', ROOT / 'tools/buck2/native-toolchain/link_kit.py')
     link_kit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(link_kit)
-    libraries = [f'{library}.tbd' for library in link_kit.DARWIN_LIBRARIES]
+    libraries = [f'{library}.tbd' for library in link_kit.APPLE_RUNTIME_LIBRARIES]
     return [*product['host_payload']['serving-pack'],
-            *('libexec/hirsel/' + path for path in toolchain_programs.installed(product)),
+            *('libexec/hirsel/' + path for path in toolchain_programs.installed(product, digest)),
             *('libexec/hirsel/darwin-foreign/' + path for path in darwin_foreign.installed(libraries))]
 
 
@@ -514,6 +515,16 @@ def check_declared(product=None, hosts=None):
         for path in files:
             classify(path, sources)
     return files
+
+
+def check_shipped(files, product=None):
+    """Each declared file of a Linux installation is among the shipped `files`: a bundle
+    rule that leaves one out (v0.4.4-pre shipped no Darwin foreign kit) refuses here."""
+    from product import load
+    declared = declared_files(product or load(), '[0-9a-f]' * 64)
+    missing = sorted({path for path in declared if not any(fnmatch.fnmatchcase(file, path) for file in files)})
+    if missing:
+        raise ValueError(f'declared files the bundle does not ship: {missing}')
 
 
 def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=None):
@@ -677,6 +688,7 @@ def collect(bundle, mode, target=None):
     bootstrap = ROOT / 'tools/buck2/toolchains/llvm-files'
     if target is not None and target != host_target():
         bootstrap = bootstrap.with_name(f'llvm-files-{target}')
+    check_shipped(file_inventory(bundle))
     return generate(bundle, *facts(mode, target), sources=notice_sources(target)[0], bootstrap_tree=bootstrap)
 
 
