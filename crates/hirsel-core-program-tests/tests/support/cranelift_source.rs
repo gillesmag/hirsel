@@ -354,14 +354,13 @@ fn run_float_simd(
         program.verified_cranelift_object(NATIVE, support),
     )
     .unwrap();
-    let binary = link_program(&scratch, caller);
     let mut command = match NATIVE.arch() {
-        hirsel_core_layout::Arch::X86_64 => {
-            let mut command = Command::new(input_path("HIRSEL_QEMU_X86_64"));
-            command.args(["-cpu", "Nehalem"]).arg(binary);
-            command
-        }
-        hirsel_core_layout::Arch::Aarch64 => native_command(&binary, false),
+        hirsel_core_layout::Arch::X86_64 => float_simd::x86_64_floor::run(&link_program_with(
+            &scratch,
+            caller,
+            float_simd::x86_64_floor::compiler(),
+        )),
+        hirsel_core_layout::Arch::Aarch64 => native_command(&link_program(&scratch, caller), false),
     };
     command.output().unwrap()
 }

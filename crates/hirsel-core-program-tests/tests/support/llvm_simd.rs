@@ -236,16 +236,18 @@ int main(int argc, char **argv) {
         std::fs::write(&source, caller).unwrap();
     }
     let mut compiler = c_linker(target, false);
+    if x86 {
+        compiler.arg(format!(
+            "--sysroot={}",
+            float_simd::x86_64_floor::sysroot().display()
+        ));
+    }
     compiler
         .args(["-D_GNU_SOURCE", "-o"])
         .arg(&binary)
         .arg(source)
         .arg(native);
-    let nehalem = || {
-        let mut command = Command::new(std::env::var_os("HIRSEL_QEMU_X86_64").unwrap());
-        command.args(["-cpu", "Nehalem"]).arg(&binary);
-        command
-    };
+    let nehalem = || float_simd::x86_64_floor::run(&binary);
     if x86 {
         let fallback = std::env::var_os("HIRSEL_BASELINE_FMA").expect("baseline FMA test input");
         compiler.arg(

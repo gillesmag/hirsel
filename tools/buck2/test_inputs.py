@@ -101,9 +101,11 @@ TEST_FILES_ENV = {
     },
     "hirsel-core-program-tests-test-llvm_source": {
         "HIRSEL_BASELINE_FMA": "toolchains//:baseline-fma",
+        "HIRSEL_X86_64_FLOOR_SYSROOT": "//tools/buck2/native-toolchain:dist-sysroot-amd64",
     },
     "hirsel-core-program-tests-test-cranelift_source": {
         "HIRSEL_BASELINE_FMA": "toolchains//:baseline-fma",
+        "HIRSEL_X86_64_FLOOR_SYSROOT": "//tools/buck2/native-toolchain:dist-sysroot-amd64",
     },
     "hirsel-core-program-tests-test-cranelift_source_aarch64": {
         "HIRSEL_CONTAINED_DRIVER_TESTS": "//:hirsel-core-driver-unittest-harness",

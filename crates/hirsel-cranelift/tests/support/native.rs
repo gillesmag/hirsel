@@ -631,6 +631,10 @@ fn link_program(scratch: &NativeArtifacts, source: &str) -> PathBuf {
     link_program_checked(scratch, source, false)
 }
 fn link_program_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool) -> PathBuf {
+    link_program_with(scratch, source, host_compiler(memcheck))
+}
+/// Links `source` with `compiler`: the C compiler and the flags that choose its C runtime.
+fn link_program_with(scratch: &NativeArtifacts, source: &str, mut compiler: Command) -> PathBuf {
     use cranelift_object::object::Object as _;
     fs::write(scratch.path().join("caller.c"), source).unwrap();
     let archive = PathBuf::from(
@@ -670,18 +674,6 @@ fn link_program_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool)
         ),
     ] {
         fs::write(scratch.path().join(name), text).unwrap();
-    }
-    let mut compiler = Command::new(c_compiler());
-    if memcheck && MEMCHECK_SUPPORTED {
-        // The declared Memcheck tree carries its matching loader symbols.
-        let runtime = PathBuf::from(
-            std::env::var_os("HIRSEL_VALGRIND_RUNTIME").expect("declared Memcheck runtime"),
-        );
-        compiler
-            .args(["-Xlinker", "--dynamic-linker", "-Xlinker"])
-            .arg(runtime.join("ld-linux-x86-64.so.2"))
-            .args(["-Xlinker", "-rpath", "-Xlinker"])
-            .arg(&runtime);
     }
     let libraries: &[&str] = match NATIVE.object_format() {
         hirsel_core_layout::ObjectFormat::Elf => &["-lm", "-ldl", "-lpthread", "-lrt", "-lutil"],

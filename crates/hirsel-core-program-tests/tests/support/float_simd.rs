@@ -83,6 +83,54 @@ struct Case {
 
 pub(super) use fp_controls::verify as verify_fp_controls;
 
+/// The x86-64 baseline (PROG-6 targets): an image links against the glibc floor
+/// sysroot and runs as a v2 CPU on that sysroot's loader and libraries, so the
+/// test machine's C runtime never decides which instructions run at startup.
+pub(super) mod x86_64_floor {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    fn input(variable: &str) -> PathBuf {
+        let path = PathBuf::from(
+            std::env::var_os(variable)
+                .unwrap_or_else(|| panic!("{variable} is explicit test data")),
+        );
+        std::fs::canonicalize(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(path),
+        )
+        .unwrap()
+    }
+
+    pub(crate) fn sysroot() -> PathBuf {
+        input("HIRSEL_X86_64_FLOOR_SYSROOT")
+    }
+
+    /// The pinned clang and lld, linking against the floor sysroot.
+    pub(crate) fn compiler() -> Command {
+        let llvm = input("LLVM_SYS_231_PREFIX");
+        let mut command = Command::new(llvm.join("bin/clang"));
+        command
+            .arg(format!("--ld-path={}", llvm.join("bin/ld.lld").display()))
+            .arg(format!("--sysroot={}", sysroot().display()));
+        command
+    }
+
+    /// Runs `binary` under qemu as a Nehalem (x86-64-v2) CPU. qemu's `-L` maps the
+    /// loader into the sysroot, and the library path keeps the loader from taking the
+    /// host's libraries through the host's `ld.so.cache`.
+    pub(crate) fn run(binary: &Path) -> Command {
+        let mut command = Command::new(input("HIRSEL_QEMU_X86_64"));
+        command
+            .args(["-cpu", "Nehalem", "-L"])
+            .arg(sysroot())
+            .args(["-E", "LD_LIBRARY_PATH=/lib/x86_64-linux-gnu"])
+            .arg(binary);
+        command
+    }
+}
+
 pub(super) fn replay<Mode: Copy + std::fmt::Debug>(
     target: &str,
     mut run: impl FnMut(&SourceProgram, &[FuncId], &str) -> Vec<(Mode, Output)>,

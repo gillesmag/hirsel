@@ -242,16 +242,6 @@ ticket = "ci-b2-5341/NEW-REDS-5350.md: Limit(Cpu) laws need a delegated cgroup v
 owner = "Verification"
 first_red = "681e0fd97262"
 
-[reds."//:hirsel-core-program-tests-test-cranelift_source-shard-4"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: SIGILL under pinned qemu -cpu Nehalem on the hosted runner CPU"
-owner = "Compiler"
-first_red = "681e0fd97262"
-
-[reds."//:hirsel-core-program-tests-test-llvm_source-shard-3"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: SIGILL under pinned qemu -cpu Nehalem on the hosted runner CPU"
-owner = "Compiler"
-first_red = "681e0fd97262"
-
 [reds."//:hirsel-core-rt-test-compiler_input-user-scope-1"]
 ticket = "ci-b2-5341/NEW-REDS-5350.md: hosted runner has no systemd user manager for systemd-run --user"
 owner = "Verification"

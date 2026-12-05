@@ -19,8 +19,28 @@ const MEMCHECK_SUPPORTED: bool = match NATIVE {
 };
 fn c_compiler() -> PathBuf {
     if EMULATED {
-        std::env::var_os("HIRSEL_AARCH64_CC").map(PathBuf::from).unwrap_or_else(|| input_path("HIRSEL_TOOLCHAIN_ARM").join("bin/aarch64-none-linux-gnu-gcc"))
+        std::env::var_os("HIRSEL_AARCH64_CC")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                input_path("HIRSEL_TOOLCHAIN_ARM").join("bin/aarch64-none-linux-gnu-gcc")
+            })
     } else {
         PathBuf::from(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
     }
+}
+/// The host C compiler; with `memcheck`, it links the declared Memcheck tree's
+/// loader, which carries its matching symbols.
+fn host_compiler(memcheck: bool) -> Command {
+    let mut compiler = Command::new(c_compiler());
+    if memcheck && MEMCHECK_SUPPORTED {
+        let runtime = PathBuf::from(
+            std::env::var_os("HIRSEL_VALGRIND_RUNTIME").expect("declared Memcheck runtime"),
+        );
+        compiler
+            .args(["-Xlinker", "--dynamic-linker", "-Xlinker"])
+            .arg(runtime.join("ld-linux-x86-64.so.2"))
+            .args(["-Xlinker", "-rpath", "-Xlinker"])
+            .arg(&runtime);
+    }
+    compiler
 }
