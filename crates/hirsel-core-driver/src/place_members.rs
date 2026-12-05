@@ -129,8 +129,9 @@ pub struct PlaceLink {
 pub(super) struct ProjectionSources {
     target: hirsel_core_layout::Target,
     bound: BTreeMap<Identity, Arc<binding::Bound>>,
-    /// The table's files, in row order.
+    /// The table's files, in row order, and each one's digest.
     files: Vec<String>,
+    digests: Vec<ContentHash>,
     /// Which site definitions the native objects can resolve in this table.
     names: Option<std::collections::HashSet<Vec<u8>>>,
     /// Absolute site words in the program's complete coordinate table.
@@ -143,28 +144,26 @@ impl ProjectionSources {
         previous: Option<Self>,
         target: hirsel_core_layout::Target,
         bound: BTreeMap<Identity, Arc<binding::Bound>>,
+        files: &[wire::SourceRow],
         names: Option<std::collections::HashSet<Vec<u8>>>,
         reads: &Reads,
     ) -> Result<Self, NativeStop> {
         if let Some(mut previous) = previous
             && previous.target == target
             && previous.names == names
-            && let Some(digests) = previous.redigested(&bound)
+            && let Some(digests) = previous.redigested(&bound, files)
         {
-            for (path, digest) in digests {
-                let file = previous
-                    .files
-                    .binary_search_by(|file| file.as_str().cmp(path))
-                    .expect("a bound point names a file of the table");
+            for (file, digest) in digests {
                 hirsel_core_layout::source_positions::replace_source_digest(
                     &mut previous.encoded,
                     file,
                     digest.0,
                 );
+                previous.digests[file] = digest;
             }
             return Ok(Self { bound, ..previous });
         }
-        let map = binding::projected_sources(&bound, |item| {
+        let map = binding::projected_sources(&bound, files, |item| {
             names.as_ref().is_none_or(|names| {
                 names.contains(hirsel_core_ir::source::site_symbol(item).as_bytes())
             })
@@ -178,50 +177,38 @@ impl ProjectionSources {
             target,
             bound,
             names,
+            digests: map.files.iter().map(|file| file.digest).collect(),
             files: map.files.into_iter().map(|file| file.path).collect(),
             table,
             encoded,
         })
     }
 
-    /// The new contents of each changed file when `bound` has the members,
-    /// sites and anchors of this table and its members agree on every changed
-    /// file. `None` sends any other difference, and a disagreement the full
-    /// projection refuses, to that projection.
-    fn redigested<'a>(
+    /// Each file of this table whose digest in `files` (the recipe's source
+    /// rows) changed, by row, with its new digest, when `bound` has the
+    /// members, sites and anchors of this table. `None` sends any other
+    /// difference, and a file with no row, to the full projection.
+    fn redigested(
         &self,
-        bound: &'a BTreeMap<Identity, Arc<binding::Bound>>,
-    ) -> Option<BTreeMap<&'a str, ContentHash>> {
+        bound: &BTreeMap<Identity, Arc<binding::Bound>>,
+        files: &[wire::SourceRow],
+    ) -> Option<Vec<(usize, ContentHash)>> {
         if self.bound.len() != bound.len() {
             return None;
         }
-        let mut digests = BTreeMap::new();
         for ((old_id, old), (id, new)) in self.bound.iter().zip(bound) {
-            if old_id != id {
+            if old_id != id || !(Arc::ptr_eq(old, new) || old == new) {
                 return None;
-            }
-            if Arc::ptr_eq(old, new) {
-                continue;
-            }
-            if old.anchored != new.anchored || old.points.len() != new.points.len() {
-                return None;
-            }
-            for (was, now) in old.points.iter().zip(&new.points) {
-                if (&was.0, was.1, was.2) != (&now.0, now.1, now.2) {
-                    return None;
-                }
-                if was.3 != now.3 {
-                    digests.insert(now.0.as_str(), now.3);
-                }
             }
         }
-        let agree = digests.is_empty()
-            || bound.values().flat_map(|sites| &sites.points).all(|point| {
-                digests
-                    .get(point.0.as_str())
-                    .is_none_or(|digest| *digest == point.3)
-            });
-        agree.then_some(digests)
+        let mut digests = Vec::new();
+        for (row, (path, digest)) in self.files.iter().zip(&self.digests).enumerate() {
+            let now = crate::source_delta::file_digest(files, path)?;
+            if now != *digest {
+                digests.push((row, now));
+            }
+        }
+        Some(digests)
     }
 }
 

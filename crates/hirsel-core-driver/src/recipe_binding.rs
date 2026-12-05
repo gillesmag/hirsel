@@ -7,6 +7,7 @@ use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{
     Identity, ItemId,
     normal::{Annex, Site},
+    release_recipe::SourceRow,
     source::SourceMap,
 };
 use std::borrow::Borrow;
@@ -18,23 +19,53 @@ fn site_item(site: &Site) -> DefPath {
 }
 
 /// The digest of a recipe's source bindings: the std's points, which are all
-/// it gives the source map ([`bind_annexes`]), and each body's and annex's
-/// hash. Not the std's key, which names the libLLVM file that lowered it: that
-/// file differs by host, and this digest reaches the executable's source note
+/// it gives the source map ([`bind_annexes`]), each body's and annex's hash,
+/// and the recipe's source rows, which give its files' digests. Not the std's
+/// key, which names the libLLVM file that lowered it: that file differs by
+/// host, and this digest reaches the executable's source note
 /// (docs/building.md, "Compiler identity").
 pub(super) fn source_bindings<'a>(
     std: Option<&super::super::std_release::StdSide>,
     bodies: impl Iterator<Item = &'a [u8]>,
+    files: &[SourceRow],
 ) -> Result<ContentHash, NativeStop> {
     let points = std
         .map(|std| key("hirsel.recipe-std-points.v1", &std.points))
         .transpose()?;
+    let rows = key(
+        "hirsel.recipe-source-rows.v1",
+        &files
+            .iter()
+            .map(|row| (&*row.path, row.digest))
+            .collect::<Vec<_>>(),
+    )?;
     let mut parts: Vec<&[u8]> = points.iter().map(|p| &p.0[..]).collect();
+    parts.push(&rows.0);
     parts.extend(bodies.map(|body| &body[..]));
     Ok(ContentHash::of_parts(
-        "hirsel.recipe-source-bindings.v2",
+        "hirsel.recipe-source-bindings.v3",
         parts,
     ))
+}
+
+/// The source rows of `map`'s files, in path order.
+pub(in crate::native) fn source_rows(map: &SourceMap) -> Result<Vec<SourceRow>, NativeStop> {
+    let mut rows: Vec<SourceRow> = map
+        .files
+        .iter()
+        .map(|file| SourceRow {
+            path: Arc::from(file.path.as_str()),
+            digest: file.digest,
+        })
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    if rows.windows(2).any(|pair| pair[0].path == pair[1].path) {
+        return Err(NativeStop::Entry(
+            "conflicting contents for a source file".into(),
+        ));
+    }
+    Ok(rows)
 }
 
 /// The anchor of `site` in a unit whose source items are `items`, adding its
@@ -68,8 +99,8 @@ fn anchor<'a>(
 
 /// Bind each unit's annex sites to source items, and the source map of every
 /// site the units, `memos` and `extra` (a separately lowered std's sites)
-/// name, with each relocated unit's and memo's own items bound as their
-/// sites. Also each relocated unit's binding as its memo keeps it ([`Memo`]).
+/// name, with each file's digest its row in `files` (the recipe's), and with
+/// each relocated unit's and memo's own items bound as their sites. Also each relocated unit's binding as its memo keeps it ([`Memo`]).
 /// A memo's sites and items enter the map as its unit's binding gave them;
 /// its module is bound only if it is decoded ([`Publication::memo_module`]).
 /// With `remember` (the key of `extra`'s std, if any) a relocated map is
@@ -78,6 +109,7 @@ pub(in crate::native) fn bind_annexes(
     units: &mut BTreeMap<Identity, Unit>,
     memos: &Hits,
     extra: &FilePoints,
+    files: &[SourceRow],
     relocate: bool,
     remember: Option<Option<ContentHash>>,
 ) -> Result<Bindings, NativeStop> {
@@ -117,7 +149,11 @@ pub(in crate::native) fn bind_annexes(
                 .iter()
                 .map(|(identity, (_, memo))| (identity, memo.body.0, memo.annex.0))
                 .collect();
-            key("hirsel.recipe-source-map.v1", &(std, prepared, remembered))
+            let rows: Vec<_> = files.iter().map(|row| (&*row.path, row.digest)).collect();
+            key(
+                "hirsel.recipe-source-map.v2",
+                &(std, prepared, remembered, rows),
+            )
         })
         .transpose()?;
     let prepare = || {
@@ -125,7 +161,8 @@ pub(in crate::native) fn bind_annexes(
             units
                 .values()
                 .flat_map(|unit| unit.annex.sites())
-                .map(|s| (s.file.as_ref(), s.line, s.column, s.digest)),
+                .map(|s| (s.file.as_ref(), s.line, s.column)),
+            files,
             &bound,
             memos,
             extra,
@@ -148,10 +185,14 @@ pub(in crate::native) fn bind_annexes(
                 },
             )
             .collect();
-        let (sources, made) =
-            crate::source_delta::map(key, remember.flatten(), extra, &contributions, || {
-                Ok::<_, NativeStop>(prepare()?.finish(|_| true))
-            })?;
+        let (sources, made) = crate::source_delta::map(
+            key,
+            remember.flatten(),
+            extra,
+            files,
+            &contributions,
+            || Ok::<_, NativeStop>(prepare()?.finish(|_| true)),
+        )?;
         (Sources::Ready(sources), made)
     } else {
         (
@@ -167,13 +208,18 @@ pub(in crate::native) fn bind_annexes(
     })
 }
 
-/// Source bindings of the unrelocated std, in unit order.
-pub(in crate::native) fn std_sources(annexes: &[Arc<Annex>]) -> Result<SourceMap, NativeStop> {
+/// Source bindings of the unrelocated std, in unit order, whose files'
+/// digests are `files`.
+pub(in crate::native) fn std_sources(
+    annexes: &[Arc<Annex>],
+    files: &[SourceRow],
+) -> Result<SourceMap, NativeStop> {
     Ok(source_plan(
         annexes
             .iter()
             .flat_map(|annex| annex.sites())
-            .map(|site| (site.file.as_ref(), site.line, site.column, site.digest)),
+            .map(|site| (site.file.as_ref(), site.line, site.column)),
+        files,
         &BTreeMap::<Identity, Bound>::new(),
         &BTreeMap::new(),
         &FilePoints::new(),
@@ -181,16 +227,39 @@ pub(in crate::native) fn std_sources(annexes: &[Arc<Annex>]) -> Result<SourceMap
     .finish(|_| true))
 }
 
-/// Assemble the source map after emitting and releasing the projected bodies.
+/// Assemble the source map after emitting and releasing the projected bodies,
+/// whose files' digests are `files`.
 pub(super) fn projected_sources(
     bound: &BTreeMap<Identity, Arc<Bound>>,
+    files: &[SourceRow],
     keep: impl Fn(&DefPath) -> bool,
 ) -> Result<SourceMap, NativeStop> {
     let points = bound
         .values()
         .flat_map(|row| row.points.iter())
-        .map(|(file, line, column, digest)| (file.as_str(), *line, *column, *digest));
-    Ok(source_plan(points, bound, &BTreeMap::new(), &BTreeMap::new())?.finish(keep))
+        .map(|(file, line, column)| (file.as_str(), *line, *column));
+    Ok(source_plan(points, files, bound, &BTreeMap::new(), &BTreeMap::new())?.finish(keep))
+}
+
+/// The map of `bound`'s sites, for their positions only: an annex resolved
+/// through it names each site's file, line and column, never a digest, so
+/// its files carry none.
+pub(super) fn projected_positions(
+    bound: &BTreeMap<Identity, Arc<Bound>>,
+) -> Result<SourceMap, NativeStop> {
+    let files: BTreeSet<&str> = bound
+        .values()
+        .flat_map(|row| row.points.iter())
+        .map(|(file, ..)| file.as_str())
+        .collect();
+    let rows: Vec<_> = files
+        .into_iter()
+        .map(|file| SourceRow {
+            path: Arc::from(file),
+            digest: ContentHash::default(),
+        })
+        .collect();
+    projected_sources(bound, &rows, |_| true)
 }
 
 /// A program's bound source map, and its key when it is remembered
@@ -219,9 +288,11 @@ impl Sources {
 
 /// The source map of every site `units`, `memos` and `extra` name, with the
 /// items of each unit's binding in `bound` and of each memo bound as their
-/// sites.
+/// sites. A file's digest is its row in `files`, or `extra`'s; a site whose
+/// file has neither is refused.
 fn source_plan<'a>(
-    sites: impl Iterator<Item = (&'a str, u32, u32, ContentHash)>,
+    sites: impl Iterator<Item = (&'a str, u32, u32)>,
+    files: &[SourceRow],
     bound: &BTreeMap<Identity, impl Borrow<Bound>>,
     memos: &Hits,
     extra: &FilePoints,
@@ -233,28 +304,33 @@ fn source_plan<'a>(
             (*digest, at.iter().copied().collect::<BTreeSet<_>>()),
         );
     }
-    let mut add = |file: &str, at: (u32, u32), digest| {
+    for (file, (digest, _)) in &points {
+        if crate::source_delta::file_digest(files, file).is_some_and(|row| row != *digest) {
+            return Err(NativeStop::Entry(format!(
+                "conflicting contents for source {file}"
+            )));
+        }
+    }
+    let mut add = |file: &str, at: (u32, u32)| {
         match points.get_mut(file) {
-            Some((prior, points)) if *prior == digest => {
+            Some((_, points)) => {
                 points.insert(at);
             }
-            Some(_) => {
-                return Err(NativeStop::Entry(format!(
-                    "conflicting contents for source {file}"
-                )));
-            }
             None => {
+                let digest = crate::source_delta::file_digest(files, file).ok_or_else(|| {
+                    NativeStop::Entry(format!("no source row for an annex site's file {file}"))
+                })?;
                 points.insert(file.to_owned(), (digest, BTreeSet::from([at])));
             }
         }
-        Ok(())
+        Ok::<_, NativeStop>(())
     };
-    for (file, line, column, digest) in sites {
-        add(file, (line, column), digest)?;
+    for (file, line, column) in sites {
+        add(file, (line, column))?;
     }
     for (_, memo) in memos.values() {
-        for (file, line, column, digest) in &memo.points {
-            add(file, (*line, *column), *digest)?;
+        for (file, line, column) in &memo.points {
+            add(file, (*line, *column))?;
         }
     }
     let bindings = bound
@@ -390,7 +466,7 @@ impl Bound {
             index
                 .entry((site.file.as_ref(), site.line, site.column))
                 .or_insert_with(|| {
-                    points.push((site.file.to_string(), site.line, site.column, site.digest));
+                    points.push((site.file.to_string(), site.line, site.column));
                     points.len() as u32 - 1
                 });
         }

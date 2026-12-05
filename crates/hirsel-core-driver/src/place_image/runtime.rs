@@ -147,6 +147,7 @@ impl crate::code_admission::RuntimeRelease {
         assemble_place_closure(
             self.root(),
             &self.recipe().toolchain,
+            &self.recipe().sources,
             placement,
             &place.recipe,
             (&main.identity, &helpers),

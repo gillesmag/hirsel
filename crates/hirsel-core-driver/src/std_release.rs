@@ -45,7 +45,7 @@ use crate::native::{NativeOptions, NativeStop, ObjectProduct};
 use crate::native_object::{self, Adjacency};
 use crate::store::remote::{self, Remote};
 use hirsel_core_ir::step_contexts::Summary;
-use hirsel_core_ir::{FuncId, Identity, source::NativeObject};
+use hirsel_core_ir::{FuncId, Identity, release_recipe::SourceRow, source::NativeObject};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 #[path = "std_release/deferred.rs"]
@@ -60,10 +60,11 @@ mod select;
 #[path = "std_release/stored.rs"]
 mod stored;
 use stored::{
-    code_name, load_record, part_name, read_prebuilt_object, whole, write_prebuilt_object,
+    code_name, load_record, named_rows, part_name, read_prebuilt_object, record_files, whole,
+    write_prebuilt_object,
 };
 
-const STD_SCHEMA: u32 = 14;
+const STD_SCHEMA: u32 = 15;
 
 /// The largest body, in LLVM instructions after the std's optimiser, the std
 /// lends a program's inliner. LLVM's inline cost decides each call site; this
@@ -138,6 +139,8 @@ pub(crate) struct StdSide {
 struct SideUnits {
     roots: Vec<Identity>,
     units: BTreeMap<Identity, Unit>,
+    /// The source rows of the files the units' sites name.
+    files: Vec<SourceRow>,
 }
 
 #[derive(Clone, Default)]
@@ -162,12 +165,14 @@ fn namespace(module: usize) -> Cow<'static, str> {
 /// prebuilt for this generator when each unit it holds that the program also
 /// holds is the program's own (equal owner); else the selected plain library
 /// roots with every unit they reach, lowered once into the shared parts
-/// cache. A program that selects no roots takes the empty side.
+/// cache. A program that selects no roots takes the empty side. `rows` are
+/// the source rows of the files the units' sites name.
 pub(crate) fn std_side(
     units: &BTreeMap<Identity, Unit>,
     entry: &Identity,
     library: Option<&Path>,
     options: &NativeOptions,
+    rows: &[SourceRow],
 ) -> Result<StdSide, NativeStop> {
     let generator = Generator::of(options);
     let kin = generator.kin(crate::tool_inputs::llvm_library()?)?;
@@ -189,9 +194,9 @@ pub(crate) fn std_side(
             .any(|i| self::library(&i.definition) && scope.contains(&i.definition.0.package))
     });
     if covered {
-        return Ok(empty(side_key(kin, false, &[], &[])?));
+        return Ok(empty(side_key(kin, false, &[], &[], &[])?));
     }
-    if let Some(side) = prebuilt_side(units, library, kin)? {
+    if let Some(side) = prebuilt_side(units, library, kin, rows)? {
         return Ok(side);
     }
     let (roots, reached) = if options.output_kind == hirsel_core_layout::OutputKind::Module {
@@ -200,17 +205,19 @@ pub(crate) fn std_side(
         select::program_side(units, entry)
     };
     if roots.is_empty() {
-        return Ok(empty(side_key(kin, false, &[], &[])?));
+        return Ok(empty(side_key(kin, false, &[], &[], &[])?));
     }
+    let units: BTreeMap<_, _> = reached
+        .into_iter()
+        .map(|identity| {
+            let unit = units[&identity].clone();
+            (identity, unit)
+        })
+        .collect();
     let side_units = SideUnits {
         roots,
-        units: reached
-            .into_iter()
-            .map(|identity| {
-                let unit = units[&identity].clone();
-                (identity, unit)
-            })
-            .collect(),
+        files: named_rows(units.values(), rows)?,
+        units,
     };
     let (shared, remote) = (Store::cas(&options.cas)?, remote::for_build(options));
     let (store, key, record, lowered) =
@@ -219,11 +226,13 @@ pub(crate) fn std_side(
 }
 
 /// The side `library`'s store holds prebuilt for `kin`, when each unit it
-/// holds that `units` also holds has the same owner.
+/// holds that `units` also holds has the same owner, and each file it binds
+/// that `rows` also name has the same digest.
 fn prebuilt_side(
     units: &BTreeMap<Identity, Unit>,
     library: Option<&Path>,
     kin: ContentHash,
+    rows: &[SourceRow],
 ) -> Result<Option<StdSide>, NativeStop> {
     let Some(path) = library
         .map(|root| root.join(PREBUILT))
@@ -245,6 +254,11 @@ fn prebuilt_side(
         if let Some(unit) = units.get(identity)
             && unit.owner()? != *owner
         {
+            return Ok(None);
+        }
+    }
+    for (file, digest) in record_files(&record) {
+        if crate::source_delta::file_digest(rows, file).is_some_and(|row| row != digest) {
             return Ok(None);
         }
     }
@@ -326,8 +340,9 @@ impl CheckProduct {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        let sources = self.native_sources(&items)?;
-        let sources = sources.positions();
+        let map = self.native_sources(&items)?;
+        let rows = super::recipe_build::source_rows(&map)?;
+        let sources = map.positions();
         let mut units = BTreeMap::new();
         for identity in reached {
             let instance = materialized.get(&identity);
@@ -379,7 +394,15 @@ impl CheckProduct {
         for module in &mut modules {
             module.roots.sort();
         }
-        Ok((SideUnits { roots, units }, modules))
+        let files = named_rows(units.values(), &rows)?;
+        Ok((
+            SideUnits {
+                roots,
+                units,
+                files,
+            },
+            modules,
+        ))
     }
 
     /// The prebuilt release std of this product's library image for release
@@ -462,13 +485,15 @@ fn lower(
     let SideUnits {
         roots: requested,
         units,
+        files,
     } = side;
     let prebuilt = !modules.is_empty();
     let owners = units
         .iter()
         .map(|(identity, unit)| Ok((identity.clone(), unit.owner()?)))
         .collect::<io::Result<Vec<_>>>()?;
-    let key = side_key(kin, prebuilt, &requested, &owners)?;
+    let named: Vec<_> = files.iter().map(|row| (&*row.path, row.digest)).collect();
+    let key = side_key(kin, prebuilt, &requested, &owners, &named)?;
     let store = if prebuilt {
         cache.clone()
     } else {
@@ -514,6 +539,7 @@ fn lower(
                 options,
                 module.roots,
                 units,
+                &files,
                 &store,
                 key,
                 &mut record,
@@ -524,6 +550,7 @@ fn lower(
             options,
             record.requested.clone(),
             units,
+            &files,
             &store,
             key,
             &mut record,
@@ -554,6 +581,7 @@ fn lower_module(
     options: &Generator<'_>,
     roots: Vec<Identity>,
     units: BTreeMap<Identity, Unit>,
+    files: &[SourceRow],
     store: &Store,
     key: ContentHash,
     record: &mut StdRecord,
@@ -573,7 +601,7 @@ fn lower_module(
         annexes.push(annex);
     }
     drop(rows);
-    let sources = super::recipe_build::std_sources(&annexes)?;
+    let sources = super::recipe_build::std_sources(&annexes, files)?;
     drop(annexes);
     // Export roots only so the program can optimize the other instances for its arguments.
     let mut owners = owners.into_iter();

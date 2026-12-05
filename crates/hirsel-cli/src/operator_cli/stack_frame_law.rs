@@ -88,6 +88,7 @@ impl MockHost {
             inline_groups: vec![],
             packs: vec![],
             bodies: vec![],
+            sources: Vec::new(),
             values: vec![],
             foreign_modules: vec![],
             foreign_archives: vec![],

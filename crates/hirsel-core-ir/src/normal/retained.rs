@@ -333,14 +333,8 @@ pub(super) fn resolve_site(
     anchor: Option<Anchor>,
 ) -> Option<Site> {
     let anchor = anchor?;
-    let (file, line, column, digest) =
-        sources.annex_position(&items[anchor.item.index()], anchor.start)?;
-    Some(Site {
-        file,
-        line,
-        column,
-        digest,
-    })
+    let (file, line, column) = sources.annex_position(&items[anchor.item.index()], anchor.start)?;
+    Some(Site { file, line, column })
 }
 
 /// `annex` with a decision only where its terminator's site resolved. A

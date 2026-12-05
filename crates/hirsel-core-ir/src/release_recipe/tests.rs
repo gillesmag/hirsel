@@ -41,6 +41,10 @@ fn release_recipe_canonical_frame() {
                 pack: None,
             },
         ],
+        sources: vec![SourceRow {
+            path: "app/main.hirsel".into(),
+            digest: ContentHash([13; 32]),
+        }],
         values: vec![ObjectRef {
             hash: ContentHash([9; 32]),
             len: 13,
@@ -114,7 +118,7 @@ fn release_recipe_canonical_frame() {
         },
     };
     // Independent frame, including two-byte ULEB for the group's length.
-    let mut bytes = b"HIRRECIP\0\x0b\0".to_vec();
+    let mut bytes = b"HIRRECIP\0\x0c\0".to_vec();
     let normal_form = bytes.len();
     bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
     bytes.extend_from_slice(b"\x01\x04main\0");
@@ -133,6 +137,8 @@ fn release_recipe_canonical_frame() {
         bytes.push(annex_size);
         bytes.push(0);
     }
+    bytes.extend_from_slice(b"\x01\x0fapp/main.hirsel");
+    bytes.extend_from_slice(&[13; 32]);
     bytes.push(1);
     bytes.extend_from_slice(&[9; 32]);
     bytes.push(13);
@@ -220,7 +226,7 @@ fn release_recipe_canonical_frame() {
     wasm[at] = 2;
     assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
 
-    for obsolete in [4, 5, 6, 7, 8, 9] {
+    for obsolete in [4, 5, 6, 7, 8, 9, 10, 11] {
         let mut retired = bytes.clone();
         retired[9] = obsolete;
         assert_eq!(

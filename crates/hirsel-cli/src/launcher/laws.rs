@@ -341,6 +341,7 @@ int main(int argc, char **argv) {
         foreign_archives: vec![],
         toolchain: vec![],
         prepared: vec![],
+        sources: Vec::new(),
         values: vec![],
         launch: release_recipe::Launch {
             backend: release_recipe::Backend::Cranelift,

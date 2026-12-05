@@ -663,9 +663,12 @@ malformed. Each terminator's entry also says whether it is a source decision (a 
 entry's annex in a recipe also carries the entry's checked parameter types and their names for
 startup diagnostics, and,
 when its error type is not `Exit`, the description of that type its PROG-3 line is written from;
-no other annex carries either. A Place factory’s declaration records its checked PACK-15 signature, waits effect and parameter capabilities. The 32-bit capability mask includes Loader. The annex
-starts with `HIRANNEX`, a zero byte and its version 8 as a 16-bit little-endian number, is
-hashed under `hirsel.code-annex.v8` and never enters an address.
+no other annex carries either. A Place factory’s declaration records its checked PACK-15 signature, waits effect and parameter capabilities. The 32-bit capability mask includes Loader. A site in an annex names its file, line and column, never its
+file's digest: the recipe holds one source row per file with that digest
+([launch](launch.md#release-recipe-and-host-assembly)), so an edit that keeps every position
+keeps every annex. The annex starts with `HIRANNEX`, a zero byte and its version 9 as a 16-bit
+little-endian number, is hashed under `hirsel.code-annex.v9` and never enters an address. A
+reader refuses any other version.
 
 **Groups.** Addresses are computed for each build from the whole reach of its program, after
 the reach walk, from each instance's body hash and the ordered identities of its slots. They are
@@ -775,7 +778,7 @@ The current code domains are:
 
 | input | domain |
 |---|---|
-| annex | `hirsel.code-annex.v8` |
+| annex | `hirsel.code-annex.v9` |
 | body | `hirsel.code-body.v6` |
 | group | `hirsel.code-group.v2` |
 | address | `hirsel.code-address.v1` |

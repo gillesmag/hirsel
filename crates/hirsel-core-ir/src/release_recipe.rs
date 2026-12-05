@@ -9,9 +9,17 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, ForeignThread, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x0b\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x0c\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v11";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v12";
+
+/// A source file an annex of the closure names, by its path, and the digest
+/// of its text. An annex site names only its file; the digest is the row's.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct SourceRow {
+    pub path: std::sync::Arc<str>,
+    pub digest: ContentHash,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -349,6 +357,9 @@ pub struct Recipe {
     pub packs: Vec<ObjectRef>,
     /// In strictly increasing body hash order.
     pub bodies: Vec<BodyRef>,
+    /// Every file an annex of the closure names, in strictly increasing path
+    /// order.
+    pub sources: Vec<SourceRow>,
     /// The value objects of the computed constants the closure's constant
     /// slots bind (PROG-10), in strictly increasing object hash order.
     pub values: Vec<ObjectRef>,
@@ -600,6 +611,7 @@ impl Recipe {
             Some(b"HIRRECIP\0\x08\x00") => "hirsel.release-recipe.v8",
             Some(b"HIRRECIP\0\x09\x00") => "hirsel.release-recipe.v9",
             Some(b"HIRRECIP\0\x0a\x00") => "hirsel.release-recipe.v10",
+            Some(b"HIRRECIP\0\x0b\x00") => "hirsel.release-recipe.v11",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -650,6 +662,11 @@ impl Recipe {
             row.body.encode(&mut bytes);
             row.annex.encode(&mut bytes);
             uleb(&mut bytes, row.pack.map_or(0, |index| u64::from(index) + 1));
+        }
+        uleb(&mut bytes, self.sources.len() as u64);
+        for row in &self.sources {
+            text(&mut bytes, &row.path);
+            bytes.extend_from_slice(&row.digest.0);
         }
         uleb(&mut bytes, self.values.len() as u64);
         for value in &self.values {
@@ -799,6 +816,19 @@ impl Recipe {
             };
             Ok(BodyRef { body, annex, pack })
         })?;
+        let mut prev: Option<std::sync::Arc<str>> = None;
+        let count = input.count()?;
+        let sources = input.read_vec(count, |input| {
+            let path: std::sync::Arc<str> = String::read(input)?.into();
+            if path.is_empty() || prev.as_deref().is_some_and(|prior| prior >= &*path) {
+                return Err(invalid("unordered source rows"));
+            }
+            prev = Some(path.clone());
+            Ok(SourceRow {
+                path,
+                digest: Wire::read(input)?,
+            })
+        })?;
         let mut prev = None;
         let count = input.count()?;
         let values = input.read_vec(count, |input| {
@@ -923,6 +953,7 @@ impl Recipe {
             inline_groups,
             packs,
             bodies,
+            sources,
             values,
             foreign_modules,
             foreign_archives,

@@ -724,6 +724,7 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
         inline_groups: vec![],
         packs: vec![],
         bodies: vec![],
+        sources: Vec::new(),
         values: vec![],
         foreign_modules: vec![],
         foreign_archives: vec![],

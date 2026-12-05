@@ -674,11 +674,8 @@ mod tests {
             ),
             ("c.hirsel".into(), (digest, BTreeSet::from([(5, 1)]))),
         ]);
-        let original = [("a.hirsel".into(), 1, 1, digest)];
-        let relocated = [
-            ("b.hirsel".into(), 4, 1, digest),
-            ("b.hirsel".into(), 3, 1, digest),
-        ];
+        let original = [("a.hirsel".into(), 1, 1)];
+        let relocated = [("b.hirsel".into(), 4, 1), ("b.hirsel".into(), 3, 1)];
         let make_plan = || {
             prepare(
                 points.clone(),

@@ -62,6 +62,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
         inline_groups: vec![],
         packs: vec![],
         bodies: vec![],
+        sources: Vec::new(),
         values: vec![ObjectRef {
             hash: tmpl_body_hash,
             len: tmpl_body_bytes.len() as u64,
@@ -99,6 +100,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
         inline_groups: vec![],
         packs: vec![],
         bodies: vec![],
+        sources: Vec::new(),
         values: vec![ObjectRef {
             hash: hub_body_hash,
             len: hub_body_bytes.len() as u64,

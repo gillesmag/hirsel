@@ -33,7 +33,7 @@ pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal};
 #[path = "recipe_binding.rs"]
 mod binding;
 use binding::{Bindings, bind_module, source_bindings};
-pub(super) use binding::{Sources, bind_annexes, std_sources};
+pub(super) use binding::{Sources, bind_annexes, source_rows, std_sources};
 #[path = "recipe_unit.rs"]
 mod unit;
 pub(super) use unit::prepare_std_unit;
@@ -211,7 +211,7 @@ struct UnitIndex {
     schema: u32,
     units: BTreeMap<ContentHash, ContentHash>,
 }
-const UNIT_INDEX_SCHEMA: u32 = 6;
+const UNIT_INDEX_SCHEMA: u32 = 7;
 
 /// Where a publication's unit memos come from and go: its index's key, the
 /// index as read, and the code store its bodies are in.
@@ -334,6 +334,7 @@ impl CheckProduct {
             inline_groups,
             mut raw_bodies,
             addresses,
+            files,
         } = self.release_units(
             &entry,
             reached,
@@ -373,6 +374,10 @@ impl CheckProduct {
             .cloned()
             .collect();
         let mut foreign_functions = reached.materialized.foreign.clone();
+        let mut files: BTreeMap<_, _> = files
+            .into_iter()
+            .map(|row| (row.path, row.digest))
+            .collect();
         let mut values = BTreeMap::new();
         store_values(
             store,
@@ -439,6 +444,13 @@ impl CheckProduct {
                         .filter(|package| self.index.supplied_by_toolchain(package))
                         .cloned(),
                 );
+                for row in std::mem::take(&mut released.files) {
+                    if *files.entry(row.path).or_insert(row.digest) != row.digest {
+                        return Err(NativeStop::Entry(
+                            "conflicting contents for a source file".into(),
+                        ));
+                    }
+                }
                 groups.extend(released.groups.into_iter().map(|row| (row.hash, row)));
                 inline_groups.extend(
                     released
@@ -570,6 +582,10 @@ impl CheckProduct {
             inline_groups: inline_groups.into_values().collect(),
             packs,
             bodies: bodies.into_values().collect(),
+            sources: files
+                .into_iter()
+                .map(|(path, digest)| wire::SourceRow { path, digest })
+                .collect(),
             values,
             foreign_modules: foreign.modules,
             foreign_archives: foreign.archives,
@@ -640,6 +656,7 @@ impl CheckProduct {
         let map = self.native_sources(&items)?;
         drop(items);
         let sources = map.positions();
+        let rows = source_rows(&map)?;
         let files = index.map(|_| file_digests(&map)).transpose()?;
         drop(phase);
         let local = index.filter(|_| store.is_cache() && crate::working_sets::retaining());
@@ -847,6 +864,7 @@ impl CheckProduct {
             inline_groups,
             raw_bodies,
             addresses,
+            files: rows,
         })
     }
 }
@@ -952,4 +970,6 @@ pub(super) struct Released {
     inline_groups: Vec<wire::InlineGroup>,
     raw_bodies: BTreeMap<ContentHash, (Arc<[u8]>, Vec<u8>)>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
+    /// The source rows of the files the units' sites are in.
+    pub(super) files: Vec<wire::SourceRow>,
 }

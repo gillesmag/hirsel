@@ -50,6 +50,7 @@ fn prepare_publication_call(
         &mut publication.units,
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &publication.recipe.sources,
         true,
         None,
     )?

@@ -103,6 +103,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
         foreign_archives: vec![],
         toolchain: vec![],
         prepared: vec![],
+        sources: Vec::new(),
         values: vec![],
         launch: Launch {
             backend: Backend::Cranelift,

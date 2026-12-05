@@ -137,15 +137,9 @@ pub fn retained_test_closure(
                 outside.get_or_insert_with(|| reason.clone());
             }
             // PROG-4: an edit outside the retained closure keeps the pass key.
-            // A site's digest covers its whole file, so the key takes each
-            // site's path, line and column without it.
-            let mut annex = facts.sites.annex(&positions);
-            for function in annex.0.iter_mut().flatten() {
-                let sites = function.instructions.iter_mut();
-                for site in sites.chain(&mut function.terminators).flatten() {
-                    site.digest = ContentHash::default();
-                }
-            }
+            // An annex site names its path, line and column, not its file's
+            // digest, which covers the whole file.
+            let annex = facts.sites.annex(&positions);
             TestLeaf {
                 identity: identity.clone(),
                 body,

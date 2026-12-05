@@ -416,6 +416,9 @@ version and these parts:
   of hash;
 - every body in that closure, as its hash and byte length with its annex's hash and byte
   length, in strictly ascending order of body hash;
+- the **source rows**: each file an annex of the closure names, as its path and the 32-byte
+  digest of its text, in strictly ascending order of path. A file's digest is here and in no
+  annex. Binding a recipe's sites refuses a site whose file has no row;
 - every **value** a body of that closure binds to a computed constant (PROG-10), as its value
   hash and byte length, in strictly ascending order of hash. A value object holds the value
   hash and the value itself, so a host binds the constant without running the program;
@@ -497,8 +500,8 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v11", recipe)`. The header is `HIRRECIP`, a zero
-byte, the 16-bit little-endian version 11 and the 16-bit normal-form version. The export
+Its root is `R = H("hirsel.release-recipe.v12", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 12 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
 length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the role data, the
 member's PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve

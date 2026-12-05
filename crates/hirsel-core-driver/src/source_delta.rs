@@ -16,12 +16,23 @@
 //! debug positions remembered for the previous map carry over to this one.
 
 use hirsel_core_ids::{ContentHash, DefPath, ItemPath, PackageId};
+use hirsel_core_ir::release_recipe::SourceRow;
 use hirsel_core_ir::source::{ItemSource, SourceFile, SourceMap};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-pub(crate) type Point = (String, u32, u32, ContentHash);
+/// A site: its file, line and column. Its file's digest is the recipe's
+/// source row for that file, not the site's.
+pub(crate) type Point = (String, u32, u32);
 pub(crate) type FilePoints = BTreeMap<String, (ContentHash, Vec<(u32, u32)>)>;
+
+/// The digest of `file`'s source row in `files`, which are in path order.
+pub(crate) fn file_digest(files: &[SourceRow], file: &str) -> Option<ContentHash> {
+    files
+        .binary_search_by(|row| (*row.path).cmp(file))
+        .ok()
+        .map(|index| files[index].digest)
+}
 
 /// Add a lowered std partition's file bindings to the side product.
 pub(crate) fn extend_file_points(output: &mut FilePoints, map: SourceMap) -> Result<(), String> {
@@ -119,7 +130,7 @@ pub(crate) fn prepare<'a>(
         let owner = plan.owners.len();
         plan.owners.push(symbol);
         for &(index, point) in anchored {
-            let (file, line, column, _) = &sites[point as usize];
+            let (file, line, column) = &sites[point as usize];
             let (file, points) = files[file.as_str()];
             let file_offset = points
                 .binary_search(&(*line, *column))
@@ -270,21 +281,19 @@ struct Held {
     points: Vec<Point>,
     anchored: Vec<(u32, u32)>,
     /// `points` by file, each file's sorted.
-    files: FilePoints,
+    files: BTreeMap<String, Vec<(u32, u32)>>,
 }
 
 impl Held {
     fn of(contribution: &Contribution<'_>) -> Self {
-        let mut files = FilePoints::new();
-        for (file, line, column, digest) in contribution.points {
-            match files.get_mut(file) {
-                Some((_, points)) => points.push((*line, *column)),
-                None => {
-                    files.insert(file.clone(), (*digest, vec![(*line, *column)]));
-                }
-            }
+        let mut files = BTreeMap::<String, Vec<(u32, u32)>>::new();
+        for (file, line, column) in contribution.points {
+            files
+                .entry(file.clone())
+                .or_default()
+                .push((*line, *column));
         }
-        for (_, points) in files.values_mut() {
+        for points in files.values_mut() {
             points.sort_unstable();
             points.dedup();
         }
@@ -358,13 +367,15 @@ impl State {
         &self.map
     }
 
-    /// Rebase this state's map onto `contributions`, the map keyed `key`.
-    /// None, with this state unchanged, when the files would change (a file
-    /// comes or goes, and every later file's index with it) or two
-    /// contributions name the same unit.
+    /// Rebase this state's map onto `contributions`, the map keyed `key`,
+    /// whose files' digests are `files` (and the std's). None, with this
+    /// state unchanged, when the files would change (a file comes or goes,
+    /// and every later file's index with it), a file has no digest or two,
+    /// or two contributions name the same unit.
     pub(crate) fn rebase(
         &mut self,
         key: ContentHash,
+        files: &[SourceRow],
         contributions: &[Contribution<'_>],
     ) -> Option<()> {
         let mut now = HashMap::with_capacity(contributions.len());
@@ -421,21 +432,13 @@ impl State {
                     contributors.remove(symbol);
                 }
             }
-            let mut digest = None;
             let mut points = BTreeSet::new();
-            let mut extend = |&(hash, ref sites): &(ContentHash, Vec<(u32, u32)>)| {
-                if digest.replace(hash).is_some_and(|prior| prior != hash) {
-                    return None;
-                }
-                points.extend(sites.iter().copied());
-                Some(())
-            };
-            if let Some(extra) = self.extra.get(file) {
-                extend(extra)?;
+            if let Some((_, extra)) = self.extra.get(file) {
+                points.extend(extra.iter().copied());
             }
             for symbol in &contributors {
                 let held = fresh.get(symbol).or_else(|| self.held.get(symbol))?;
-                extend(held.files.get(file)?)?;
+                points.extend(held.files.get(file)?.iter().copied());
             }
             if points.is_empty() {
                 return None;
@@ -444,7 +447,18 @@ impl State {
             if points.len() > u32::MAX as usize {
                 return None;
             }
-            renumbered.push((file.clone(), digest?, points, contributors));
+            renumbered.push((file.clone(), points, contributors));
+        }
+        // Each file's digest is its source row's, or the std's.
+        let mut digests = Vec::with_capacity(self.map.files.len());
+        for file in &self.map.files {
+            let row = file_digest(files, &file.path);
+            let std = self.extra.get(&file.path).map(|(digest, _)| *digest);
+            digests.push(match (row, std) {
+                (Some(row), Some(std)) if row != std => return None,
+                (Some(digest), _) | (None, Some(digest)) => digest,
+                (None, None) => return None,
+            });
         }
         // Nothing below refuses: the state changes as a whole.
         let index: HashMap<String, u32> = self
@@ -463,8 +477,10 @@ impl State {
                 bound.push(item);
             }
         };
-        for (file, digest, points, _) in &renumbered {
-            map.files[index[file] as usize].digest = *digest;
+        for (file, digest) in map.files.iter_mut().zip(digests) {
+            file.digest = digest;
+        }
+        for (file, points, _) in &renumbered {
             let old = std::mem::replace(
                 map.points.get_mut(file).expect("a touched file is mapped"),
                 points.clone(),
@@ -484,7 +500,7 @@ impl State {
                 bind(map, site_item(file, line, column), at);
             }
         }
-        let site = |map: &SourceMap, (file, line, column, _): &Point| ItemSource {
+        let site = |map: &SourceMap, (file, line, column): &Point| ItemSource {
             file: index[file],
             file_offset: map.points[file]
                 .binary_search(&(*line, *column))
@@ -510,7 +526,7 @@ impl State {
         }
         // An unchanged contributor's items in a renumbered file move with
         // their sites' ranks.
-        for (file, _, _, contributors) in &renumbered {
+        for (file, _, contributors) in &renumbered {
             for symbol in contributors.iter().filter(|s| !changed.contains(*s)) {
                 let held = &self.held[symbol];
                 for &(item, point) in &held.anchored {
@@ -523,7 +539,7 @@ impl State {
             }
         }
         let mut touched_index = vec![false; map.files.len()];
-        for (file, _, _, contributors) in renumbered {
+        for (file, _, contributors) in renumbered {
             touched_index[index[&file] as usize] = true;
             self.by_file.insert(file, contributors);
         }
@@ -558,12 +574,13 @@ pub(crate) enum Made {
 }
 
 /// The map keyed `key` of `contributions` over the std keyed `std`, whose
-/// points are `extra`: a resident compiler's last map, or that map rebased,
-/// or else `full`'s.
+/// points are `extra`, and the source rows `files`: a resident compiler's
+/// last map, or that map rebased, or else `full`'s.
 pub(crate) fn map<E>(
     key: Option<ContentHash>,
     std: Option<ContentHash>,
     extra: &FilePoints,
+    files: &[SourceRow],
     contributions: &[Contribution<'_>],
     full: impl FnOnce() -> Result<SourceMap, E>,
 ) -> Result<(Arc<SourceMap>, Made), E> {
@@ -576,7 +593,7 @@ pub(crate) fn map<E>(
         if state.key == key {
             return Ok((Arc::clone(state.map()), Made::Remembered));
         }
-        if state.rebase(key, contributions).is_some() {
+        if state.rebase(key, files, contributions).is_some() {
             return Ok((Arc::clone(state.map()), Made::Rebased));
         }
     }

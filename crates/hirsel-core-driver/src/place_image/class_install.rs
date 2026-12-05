@@ -276,10 +276,8 @@ fn project_member(
         .collect();
     let added = bind_module(&mut module, &unit.annex, Some(&private_id.symbol()));
     let bound = binding::Bound::of(&unit.annex, Some(added));
-    let map = binding::projected_sources(
-        &BTreeMap::from([(private_id.clone(), Arc::new(bound))]),
-        |_| true,
-    )?;
+    let map =
+        binding::projected_positions(&BTreeMap::from([(private_id.clone(), Arc::new(bound))]))?;
     // Capture revisions before specializing: the program observes the revision
     // of the checked source item through a StaticFn.
     let revisions = (0..ids.len())

@@ -204,23 +204,23 @@ impl CheckProduct {
         reached.require_native(self, entry, options)?;
         let root = Identity::plain(entry.clone());
         let code = crate::code_store::CodeStore::cache(&options.cas)?;
-        let mut units = self
-            .release_units(
-                &root,
-                &reached,
-                &code,
-                None,
-                None,
-                recipe_build::UnitPreparation::Eager,
-                options.coverage.as_ref(),
-            )?
-            .units;
+        let released = self.release_units(
+            &root,
+            &reached,
+            &code,
+            None,
+            None,
+            recipe_build::UnitPreparation::Eager,
+            options.coverage.as_ref(),
+        )?;
+        let (mut units, files) = (released.units, released.files);
         drop(reached);
         let generator = (inputs.toolchain.runtime, None, &[][..]);
         let library = self.image.as_ref().map(|image| image.store_root());
-        let std = std_release::std_side(&units, &root, library.as_deref(), options)?;
+        let std = std_release::std_side(&units, &root, library.as_deref(), options, &files)?;
         units.retain(|identity, _| identity == &root || !std.roots.contains(identity));
-        recipe_build::bind_annexes(&mut units, &BTreeMap::new(), &std.points, true, None)?;
+        let none = BTreeMap::new();
+        recipe_build::bind_annexes(&mut units, &none, &std.points, &files, true, None)?;
         let store = Store::cas(&options.cas)?;
         Ok(release::release_objects(units, &root, std, options, generator, &store, false)?.objects)
     }

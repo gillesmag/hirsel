@@ -35,8 +35,8 @@ pub(crate) fn closure_hash(rows: &[ClosureRow]) -> ContentHash {
 
 pub const VERSION: u16 = 6;
 pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v6";
-pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v8";
-const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x08\x00";
+pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v9";
+const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x09\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
 mod plan;

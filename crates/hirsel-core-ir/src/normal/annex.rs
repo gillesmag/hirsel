@@ -49,13 +49,13 @@ impl EntryParameter {
     }
 }
 
-/// A source position resolved against the current checked sources.
+/// A source position resolved against the current checked sources. The
+/// file's digest is not the site's: a recipe carries one row per file.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Site {
     pub file: std::sync::Arc<str>,
     pub line: u32,
     pub column: u32,
-    pub digest: ContentHash,
 }
 
 /// A body's source positions and hints, indexed by canonical function number.
@@ -101,13 +101,12 @@ impl Annex {
         out.bytes.extend_from_slice(ANNEX_MAGIC);
         let files = self
             .sites()
-            .map(|site| (site.file.clone(), site.digest))
+            .map(|site| site.file.clone())
             .collect::<std::collections::BTreeSet<_>>();
         out.count(files.len());
-        for (index, (file, digest)) in files.into_iter().enumerate() {
+        for (index, file) in files.into_iter().enumerate() {
             file.write(&mut out);
-            digest.write(&mut out);
-            out.site_files.insert((file, digest), index);
+            out.site_files.insert(file, index);
         }
         out.count(self.0.len());
         for function in &self.0 {
@@ -204,8 +203,7 @@ impl Annex {
     pub fn read_frame(bytes: &[u8], functions: usize, budget: &Debit<'_>) -> DecodeResult<Self> {
         let mut input = Read::new(bytes, ANNEX_MAGIC, budget)?;
         let files = input.count()?;
-        input.site_files =
-            input.read_vec(files, |input| Ok((Wire::read(input)?, Wire::read(input)?)))?;
+        input.site_files = input.read_vec(files, Wire::read)?;
         let len = input.count()?;
         if len != functions {
             return Err(DecodeError::Malformed("annex does not match body"));

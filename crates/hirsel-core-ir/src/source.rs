@@ -118,14 +118,9 @@ impl SourcePositions<'_> {
         &self,
         item: &DefPath,
         start: u32,
-    ) -> Option<(Arc<str>, u32, u32, ContentHash)> {
+    ) -> Option<(Arc<str>, u32, u32)> {
         let (index, line, column) = self.item_position(item, start)?;
-        Some((
-            Arc::clone(&self.files[index].0),
-            line,
-            column,
-            self.map.files[index].digest,
-        ))
+        Some((Arc::clone(&self.files[index].0), line, column))
     }
 
     fn item_position(&self, item: &DefPath, start: u32) -> Option<(usize, u32, u32)> {

@@ -102,7 +102,13 @@ pub(super) fn load_record(
             .parts
             .iter()
             .all(|part| part.module < record.exports.len())
-        && side_key(kin, record.prebuilt, &record.requested, &record.units)? == key;
+        && side_key(
+            kin,
+            record.prebuilt,
+            &record.requested,
+            &record.units,
+            &record_files(&record),
+        )? == key;
     Ok(sound.then_some(record))
 }
 
@@ -204,14 +210,27 @@ pub(super) fn prebuilt_name(kin: ContentHash) -> io::Result<ContentHash> {
     crate::native::key("hirsel.core-std-prebuilt.v1", &kin)
 }
 
-/// A side's key: its kin's, its roots', and its own units' content.
+/// A side's key: its kin's, its roots', its own units' content, and the
+/// digest of each file its units' sites name, which their annexes do not
+/// hold.
 pub(super) fn side_key(
     kin: ContentHash,
     prebuilt: bool,
     roots: &[Identity],
     units: &[(Identity, ContentHash)],
+    files: &[(&str, ContentHash)],
 ) -> io::Result<ContentHash> {
-    crate::native::key("hirsel.core-std-side.v3", &(kin, prebuilt, roots, units))
+    crate::native::key(
+        "hirsel.core-std-side.v4",
+        &(kin, prebuilt, roots, units, files),
+    )
+}
+
+/// The files a side's record binds, with their digests, in path order.
+pub(super) fn record_files(record: &StdRecord) -> Vec<(&str, ContentHash)> {
+    (record.points.iter())
+        .map(|(file, (digest, _))| (file.as_str(), *digest))
+        .collect()
 }
 
 impl StdSide {
@@ -234,4 +253,28 @@ impl StdSide {
             .ok_or_else(|| NativeStop::Entry("the release std's lent bodies are missing".into()))?;
         Ok(decompress(&frame)?)
     }
+}
+
+/// The rows of `rows` that name a file a site of `units` is in.
+pub(super) fn named_rows<'a>(
+    units: impl Iterator<Item = &'a Unit>,
+    rows: &[SourceRow],
+) -> Result<Vec<SourceRow>, NativeStop> {
+    let mut files = BTreeSet::new();
+    for unit in units {
+        for site in unit.annex().sites() {
+            if !files.contains(&*site.file) {
+                files.insert(std::sync::Arc::clone(&site.file));
+            }
+        }
+    }
+    files
+        .into_iter()
+        .map(|path| {
+            let digest = crate::source_delta::file_digest(rows, &path).ok_or_else(|| {
+                NativeStop::Entry(format!("no source row for an annex site's file {path}"))
+            })?;
+            Ok(SourceRow { path, digest })
+        })
+        .collect()
 }

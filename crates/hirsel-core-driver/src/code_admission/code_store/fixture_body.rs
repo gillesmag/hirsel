@@ -276,6 +276,27 @@ fn assert_retired_frames(harness: &Harness) {
         AdmissionError::Unsupported("code frame version")
     ));
 
+    // An annex of version 8, whose sites held their file's digest: the
+    // recipe's source rows hold it now, so the old annex is refused.
+    let mut annexed = Fixture::new("entry");
+    let entry = annexed.body("entry", "()", "", "return");
+    let mut old = annexed
+        .objects
+        .remove(&ObjectKey {
+            kind: ObjectKind::Annex,
+            hash: entry.annex.hash,
+        })
+        .unwrap();
+    old[..11].copy_from_slice(b"HIRANNEX\0\x08\0");
+    annexed.recipe.bodies.clear();
+    let entry = BodyRef::loose(entry.body, annexed.object(ObjectKind::Annex, old));
+    annexed.recipe.bodies.push(entry);
+    annexed.recipe.exports[0].address = annexed.group(&[(entry, vec![])], 0);
+    assert!(matches!(
+        failure(harness.admit(&annexed)),
+        AdmissionError::Unsupported("code frame version")
+    ));
+
     let mut prior = fixture.recipe.encode();
     prior[11..13].copy_from_slice(&2u16.to_le_bytes());
     let error = failure(harness.run(limits(), &NativeSemantics, |peer| {
@@ -298,6 +319,7 @@ fn assert_retired_frames(harness: &Harness) {
         (8, "hirsel.release-recipe.v8"),
         (9, "hirsel.release-recipe.v9"),
         (10, "hirsel.release-recipe.v10"),
+        (11, "hirsel.release-recipe.v11"),
     ] {
         let retired = [b"HIRRECIP\0".as_slice(), &[version, 0, 5, 0]].concat();
         let root = ContentHash::of_parts(domain, [&retired[..]]);

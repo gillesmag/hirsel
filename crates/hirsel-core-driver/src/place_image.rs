@@ -287,11 +287,13 @@ impl VerifiedRelease {
         drop(phase);
         let root = self.root();
         let toolchain = self.recipe().toolchain.clone();
+        let files = self.recipe().sources.clone();
         let body_source = published.map(|_| self.source());
         drop(self);
         assemble_place_closure(
             root,
             &toolchain,
+            &files,
             &placement,
             &serving_recipe,
             (&main, &helpers),
@@ -311,6 +313,7 @@ impl VerifiedRelease {
 fn assemble_place_closure(
     root: ContentHash,
     toolchain: &[hirsel_core_ids::PackageId],
+    files: &[wire::SourceRow],
     placement: &wire::Placement,
     serving_recipe: &hirsel_mod::ServingRecipe,
     (main, [install, prepare, preflight]): (&Identity, &[Identity; 3]),
@@ -540,7 +543,7 @@ fn assemble_place_closure(
             source.clear_pack_cache();
         }
         drop(body_source);
-        let std = std_side(&units, entry, library, &options)?;
+        let std = std_side(&units, entry, library, &options, files)?;
         counters.std_lowered = std.lowered;
         entered.sort();
         entered.dedup();
@@ -556,6 +559,7 @@ fn assemble_place_closure(
             &mut units,
             &BTreeMap::new(),
             &std.points,
+            files,
             true,
             Some(Some(std.key)),
         )?;
@@ -694,6 +698,7 @@ fn assemble_place_closure(
             retained.as_deref_mut().and_then(|link| link.sources.take()),
             target,
             bound,
+            files,
             names,
             &members.reads,
         )?;

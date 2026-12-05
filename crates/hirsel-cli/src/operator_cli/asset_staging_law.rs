@@ -81,6 +81,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         inline_groups: vec![],
         packs: vec![],
         bodies: vec![],
+        sources: Vec::new(),
         values: vec![],
         foreign_modules: vec![],
         foreign_archives: vec![],

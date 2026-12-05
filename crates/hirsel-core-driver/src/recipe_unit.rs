@@ -94,6 +94,11 @@ impl Unit {
         (*module, self.annex)
     }
 
+    /// The unit's annex.
+    pub(in crate::native) fn annex(&self) -> &Annex {
+        &self.annex
+    }
+
     /// The owner of the unit's private callable variants, including the values
     /// bound to its body's computed constant slots.
     pub(in crate::native) fn owner(&self) -> io::Result<ContentHash> {
@@ -250,19 +255,15 @@ impl Publication {
 }
 
 /// Each source file's digest: its path, its text and its annex points, all
-/// a site resolved in it reads.
+/// a site resolved in it reads. Not the file's own digest, which only the
+/// recipe's source row holds.
 pub(super) fn file_digests(map: &SourceMap) -> io::Result<Vec<ContentHash>> {
     map.files
         .iter()
         .map(|file| {
             key(
-                "hirsel.recipe-unit-file.v1",
-                &(
-                    &file.path,
-                    file.digest,
-                    &file.text,
-                    map.points.get(&file.path),
-                ),
+                "hirsel.recipe-unit-file.v2",
+                &(&file.path, &file.text, map.points.get(&file.path)),
             )
         })
         .collect()

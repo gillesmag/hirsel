@@ -141,6 +141,7 @@ impl ReleaseFixture {
             foreign_archives: vec![],
             toolchain: vec![],
             prepared: vec![],
+            sources: Vec::new(),
             values: vec![],
             launch: Launch {
                 backend: Backend::Cranelift,

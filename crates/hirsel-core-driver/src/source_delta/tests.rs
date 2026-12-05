@@ -20,7 +20,7 @@ fn owned(units: &[Unit]) -> Vec<Owned> {
         .map(|unit| {
             let mut points = Vec::new();
             for &(file, line, column) in &unit.sites {
-                let site = (file.to_owned(), line, column, ContentHash([0; 32]));
+                let site = (file.to_owned(), line, column);
                 if !points.contains(&site) {
                     points.push(site);
                 }
@@ -48,16 +48,16 @@ fn contributions(owned: &[Owned]) -> Vec<Contribution<'_>> {
 }
 
 /// The full build's map: the oracle a rebase must equal.
-fn full(owned: &[Owned], extra: &FilePoints) -> SourceMap {
+fn full(owned: &[Owned], extra: &FilePoints, files: &[SourceRow]) -> SourceMap {
     let mut points = BTreeMap::<String, (ContentHash, BTreeSet<(u32, u32)>)>::new();
     for (file, (digest, at)) in extra {
         points.insert(file.clone(), (*digest, at.iter().copied().collect()));
     }
     for unit in owned {
-        for (file, line, column, digest) in &unit.points {
+        for (file, line, column) in &unit.points {
             points
                 .entry(file.clone())
-                .or_insert_with(|| (*digest, BTreeSet::new()))
+                .or_insert_with(|| (file_digest(files, file).unwrap(), BTreeSet::new()))
                 .1
                 .insert((*line, *column));
         }
@@ -155,7 +155,27 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             })
             .collect(),
     };
-    let steps: Vec<(&str, Vec<Unit>, bool)> = vec![
+    // The source rows, with a.hirsel's text numbered `a`.
+    let rows = |a: u8| {
+        vec![
+            SourceRow {
+                path: "a.hirsel".into(),
+                digest: ContentHash([a; 32]),
+            },
+            SourceRow {
+                path: "b.hirsel".into(),
+                digest: ContentHash([7; 32]),
+            },
+        ]
+    };
+    let steps: Vec<(&str, Vec<Unit>, u8, bool)> = vec![
+        // An edit that keeps every position changes only a.hirsel's digest.
+        (
+            "text edited, positions kept",
+            step(&main, &tail, Some(&helper)),
+            2,
+            true,
+        ),
         // A line inserted at the top of a.hirsel moves every unit in it;
         // b.hirsel's sites stay, though main has sites there too.
         (
@@ -165,6 +185,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
                 &shift(&tail, "a.hirsel", 0, 1),
                 Some(&helper),
             ),
+            2,
             true,
         ),
         // A line inserted between main and tail moves only tail.
@@ -175,6 +196,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
                 &shift(&tail, "a.hirsel", 0, 2),
                 Some(&helper),
             ),
+            2,
             true,
         ),
         // A new site ahead of tail's renumbers tail's unchanged items.
@@ -188,6 +210,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
                 &shift(&tail, "a.hirsel", 0, 2),
                 Some(&helper),
             ),
+            2,
             true,
         ),
         // A site on a std line only the std had, and a unit that goes.
@@ -201,6 +224,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
                 &shift(&tail, "a.hirsel", 0, 2),
                 None,
             ),
+            2,
             true,
         ),
         // Lines deleted at the end of b.hirsel, and helper comes back.
@@ -214,6 +238,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
                 &shift(&tail, "a.hirsel", 0, 2),
                 Some(&shift(&helper, "b.hirsel", 9, -3)),
             ),
+            2,
             true,
         ),
         // The last site in b.hirsel goes with helper's: the files change.
@@ -227,6 +252,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
                 &shift(&tail, "a.hirsel", 0, 2),
                 None,
             ),
+            2,
             false,
         ),
     ];
@@ -236,14 +262,15 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
         None,
         &extra,
         &contributions(&first),
-        Arc::new(full(&first, &extra)),
+        Arc::new(full(&first, &extra, &rows(1))),
     )
     .unwrap();
-    for (n, (name, units, rebases)) in steps.into_iter().enumerate() {
+    for (n, (name, units, a, rebases)) in steps.into_iter().enumerate() {
         let owned = owned(&units);
+        let files = rows(a);
         let key = ContentHash::of_bytes(&[n as u8 + 1]);
         let old = Arc::clone(state.map());
-        let rebased = state.rebase(key, &contributions(&owned)).is_some();
+        let rebased = state.rebase(key, &files, &contributions(&owned)).is_some();
         assert_eq!(rebased, rebases, "{name}");
         if !rebased {
             assert_eq!(
@@ -253,7 +280,7 @@ fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
             );
             continue;
         }
-        assert_eq!(**state.map(), full(&owned, &extra), "{name}");
+        assert_eq!(**state.map(), full(&owned, &extra, &files), "{name}");
         let transition = state.transition.clone().unwrap();
         assert_eq!((transition.from, transition.to), (old_key(n), key));
         check_transition(&old, state.map(), &transition);
