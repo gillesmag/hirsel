@@ -23,7 +23,10 @@
 //! connection that is not sending never holds a slot. A refused registration (a memory-lock limit) leaves the slot
 //! unregistered, and its sends name its bytes directly. When such a send
 //! is refused because the kernel cannot pin its pages (`-ENOMEM`, the user's
-//! memory-lock limit), it takes no bytes and is sent again by copying.
+//! memory-lock limit), it takes no bytes and is sent again by copying. A
+//! refused send that is not sent again (cancelled before its answer, or its
+//! socket released) answers `-ECANCELED`: the limit costs speed, never a
+//! send's outcome.
 use super::{Backend, Poller, TxState, Uring};
 use std::{
     collections::HashMap,
@@ -94,6 +97,8 @@ pub(super) struct Table {
     /// Notifications whose data the kernel copied after all.
     pub(super) copied: u64,
     pub(super) notified: u64,
+    /// Zero-copy sends the kernel refused to pin (`-ENOMEM`).
+    pub(super) refused: u64,
 }
 
 impl Drop for Table {
@@ -509,16 +514,24 @@ impl Uring {
             // No notification follows a send that failed before taking data.
             entry.notifs -= 1;
         }
-        if zero_copy
-            && result == -libc::ENOMEM
-            && !entry.cancel_queued
+        // The kernel refused to account the pages it would pin (a memory-lock
+        // limit shared by the user's processes), so it took none of the
+        // bytes: a send that took some answers its partial count.
+        let refused = zero_copy && result == -libc::ENOMEM;
+        let result = if refused {
+            table.refused += 1;
+            -libc::ECANCELED
+        } else {
+            result
+        };
+        if refused
+            && !table.entries[index as usize].cancel_queued
             && let Some(socket) = fd.upgrade()
         {
-            // The kernel refused to account the pages it would pin (a
-            // memory-lock limit shared by the user's processes), so it took
-            // none of the bytes. Send them by copying instead. The socket's
-            // writer starts its next send only after this one's result, so the
-            // resend cannot overtake later bytes on the stream.
+            // Send them by copying instead. The socket's writer starts its
+            // next send only after this one's result, so the resend cannot
+            // overtake later bytes on the stream. A cancel queued before this
+            // answer found nothing left to end, so the send ends here.
             let send_id = table.next_send + 1;
             if send_id < SEND_ID_LIMIT {
                 table.next_send = send_id;
@@ -700,6 +713,79 @@ mod tests {
                 assert_eq!(next.take_result(), None);
                 assert_eq!(next.bytes(), &[0xaa; 8]);
             }
+        }
+    }
+
+    /// A zero-copy send the kernel refuses to pin is sent again by copying
+    /// exactly once, whether or not the refusal owes a notification and in
+    /// either order of that notification and the copy's answer. The slot is
+    /// released only at the last of them. Cancelled before the refusal
+    /// arrives, it is not sent again and answers `-ECANCELED`.
+    #[test]
+    fn a_refused_zero_copy_send_is_copied_once_and_released_last() {
+        const MORE: u32 = 2;
+        const NOTIF: u32 = 8;
+        let poller = Poller::from_uring(Uring::open().unwrap());
+        let Backend::Uring(ring) = &poller.backend else {
+            unreachable!()
+        };
+        assert!(ring.zc);
+        let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let tag = 7;
+        poller.add(&Arc::new(socket.into()), tag, true).unwrap();
+        // (a notification follows the refusal, it precedes the copy's answer,
+        // the send was cancelled first)
+        for (notif, early, cancel) in [
+            (true, true, false),
+            (true, false, false),
+            (false, false, false),
+            (true, false, true),
+            (false, false, true),
+        ] {
+            let case = format!("{notif} {early} {cancel}");
+            let mut slot = poller.allocate_tx(8, true).unwrap();
+            slot.bytes().copy_from_slice(b"abcdefgh");
+            slot.queue(tag, 0..8, true).unwrap();
+            let index = slot.index as usize;
+            let id = ring.tx().entries[index].send_id;
+            // Stand in for the kernel consuming the zero-copy send.
+            assert!(ring.completion.withdraw(id));
+            if cancel {
+                slot.cancel();
+            }
+            let refused = ring.tx().refused;
+            let flags = if notif { MORE } else { 0 };
+            let answer = ring.tx_complete(id, -libc::ENOMEM, flags);
+            assert_eq!(ring.tx().refused, refused + 1, "{case}");
+            if cancel {
+                assert_eq!(answer, Some(tag), "{case}");
+                assert_eq!(slot.take_result(), Some(-libc::ECANCELED), "{case}");
+                assert_eq!(ring.tx().entries[index].send_id, id, "{case}");
+            } else {
+                assert_eq!(answer, None, "{case}");
+                let copy = ring.tx().entries[index].send_id;
+                assert_ne!(copy, id, "{case}");
+                // The copy is queued once, for the kernel to consume.
+                assert!(ring.completion.withdraw(copy), "{case}");
+                assert!(!ring.completion.withdraw(copy), "{case}");
+                assert_eq!(slot.state(), TxState::Sending, "{case}");
+                if notif && early {
+                    assert_eq!(ring.tx_complete(id, 0, NOTIF), Some(tag));
+                    assert_eq!(slot.state(), TxState::Sending, "{case}");
+                }
+                assert_eq!(ring.tx_complete(copy, 8, 0), Some(tag), "{case}");
+                if notif && !early {
+                    assert!(!slot.released(), "{case}");
+                    assert_eq!(ring.tx_complete(id, 0, NOTIF), Some(tag));
+                }
+                assert_eq!(slot.take_result(), Some(8), "{case}");
+            }
+            if cancel && notif {
+                assert!(!slot.released(), "{case}");
+                ring.tx_complete(id, 0, NOTIF);
+            }
+            assert!(slot.released(), "{case}");
+            assert!(ring.tx().sends.is_empty(), "{case}");
         }
     }
 

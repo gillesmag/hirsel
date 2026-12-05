@@ -1530,7 +1530,9 @@ or a retirement, and a UDP socket adds one readiness watch to its ring and nothi
   by copying instead, the way `HIRSEL_NET_SEND_ZC` already lets a send copy
   ([HTTP](http.md)). So does one the kernel refuses with `-ENOMEM` because the user's
   memory-lock limit cannot account its pages. That refusal takes no bytes, and the socket's
-  writer has no later send in flight, so the copy keeps the stream in order. File operations are submitted when queued, at most one per unit. A
+  writer has no later send in flight, so the copy keeps the stream in order. A refused send
+  that is not sent again, because it was cancelled before the refusal arrived or its socket
+  was released, answers `-ECANCELED`, so the limit never decides a send's outcome. File operations are submitted when queued, at most one per unit. A
   CLOSE retains ownership of its descriptor through submission and completion.
 
 The poller treats the overflow list as part of the queue. Every turn it reaps what is

@@ -525,6 +525,7 @@ mod tests {
             }
         }
 
+        let _pinning = crate::reactor::tests::zero_copy_tests::pinning();
         let Ok(ring) = FileRing::new(32) else {
             return;
         };
@@ -535,7 +536,14 @@ mod tests {
         )));
         let mut pair = FileBuffers::new(4096).unwrap();
         pair.buffer(0).fill(0x3c);
-        ring.register_buffers(&pair).unwrap();
+        // Registration pins the buffers, so a memory-lock limit can refuse
+        // it; the writes then name the bytes directly.
+        let registered = ring.register_buffers(&pair).is_ok();
+        let code = if registered {
+            opcode::WriteFixed::CODE
+        } else {
+            opcode::Write::CODE
+        };
 
         for iter in 0..4_000 {
             let file = std::fs::OpenOptions::new()
@@ -552,7 +560,7 @@ mod tests {
                 "LOCK_EX failed at iter {iter}"
             );
             let write = ring.write_entry(fd, pair.buffer(0), 0);
-            assert_eq!(write.get_opcode(), u32::from(opcode::WriteFixed::CODE));
+            assert_eq!(write.get_opcode(), u32::from(code));
             assert_eq!(run_one(&ring, write).unwrap(), 4096);
             // Close via libc::close without entering the FileRing again: under
             // COOP_TASKRUN, any deferred io-wq fput runs on syscall returns
