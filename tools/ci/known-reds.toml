@@ -33,6 +33,7 @@
 "//:hirsel-core-syntax-" = "Compiler"
 "//:core-m1-" = "Compiler"
 "job:differential-campaign" = "Compiler"
+"job:own-shapes-campaign" = "Compiler"
 "//:core-sdk-" = "Compiler"
 "//:hirsel-sdk-" = "Compiler"
 "//:core-event-order" = "S&R"
