@@ -521,7 +521,12 @@ sys.exit(2)
                     (fake_repo / "core/tools/sim_campaign.py").write_text(
                         "from pathlib import Path\n"
                         "import sys\n"
-                        f"assert Path(sys.argv[sys.argv.index('--compiler') + 1]) == Path({str(compiler)!r})\n"
+                        # The night reads a staged copy of the toolchain, never buck-out,
+                        # whose stale sweep can delete it during a long preparation.
+                        "compiler = Path(sys.argv[sys.argv.index('--compiler') + 1])\n"
+                        "assert compiler.is_file(), compiler\n"
+                        f"assert compiler.parts[-3:] == ('hirsel-toolchain', {toolchain.name!r}, 'hirsel'), compiler\n"
+                        f"assert Path({str(toolchain)!r}) not in compiler.parents, compiler\n"
                         "if '--list' not in sys.argv:\n"
                         "    work = Path(sys.argv[sys.argv.index('--work') + 1])\n"
                         "    work.mkdir()\n"
