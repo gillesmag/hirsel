@@ -346,6 +346,7 @@ fn open_reserved(
         placement: None,
         routes_sent: None,
         listeners: map.new(),
+        binding: map.new(),
         journal: journal_idle(),
     )
     let (take node, take seed, take attached) = decided(mut h, take made)?

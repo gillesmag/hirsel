@@ -4294,7 +4294,9 @@ legs, each from the process that owns the data:
 
 **Routes.** After every `Inventory`, and after every catalog commit that changes the
 routing table, the catalog host sends the launcher the whole table at its committed
-catalog position. For each group with a `front` it carries the group identity, each
+catalog position. The first `Inventory` of a host process sends the host's Binds, and its
+table waits until the launcher has answered each of them, so one table carries every
+resolved listener and a Bound or BindFailed does not each resend it. For each group with a `front` it carries the group identity, each
 name with its resolved challenge, and one of `Http(key, policies)`, `Stream(listen, idle_ns)` or
 `Turn(listen, lifetime_s)`. The launcher keeps the latest table and a serial that it
 raises for each one, and orders `Routes(4, serial, table)` on the control stream: to a

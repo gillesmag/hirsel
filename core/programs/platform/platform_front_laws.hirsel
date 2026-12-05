@@ -351,6 +351,109 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
+// The launcher's answer to a restart's Bind as the real one gives it for a `:0` listen:
+// the resolved port from `ports`, or BindFailed for `failing`.
+fn resolved_bind(e: launcher.Event, ports: Map[String, u16], failing: String) -> launcher.Event {
+    let Bound(g, _) = e else {
+        return clone(e)
+    }
+    if g.name == failing {
+        return BindFailed(clone(g), "in use")
+    }
+    let Some(port) = map.get(ports, g.name) else {
+        return clone(e)
+    }
+    let mut address = string.from("127.0.0.1:")
+    string.push_u64(mut address, int.widen(port))
+    Bound(clone(g), take address)
+}
+
+// `pump`, with each Bound answered as `resolved_bind` answers it.
+fn pump_resolving(
+    mut r: Rig,
+    take reqs: List[launcher.Request],
+    ports: Map[String, u16],
+    failing: String,
+) waits {
+    let mut queue = take reqs
+    let mut i = 0u64
+    while i < list.len(queue) {
+        let req: launcher.Request = clone(queue[i])
+        i += 1u64
+        list.push(mut r.asked, clone(req))
+        for e in launcher.handle(mut r.f, take req) {
+            let more = apply_from_launcher(mut r, Got(resolved_bind(e, ports, failing)))
+            for m in more {
+                list.push(mut queue, clone(m))
+            }
+        }
+    }
+}
+
+// launch.md "The edge feed" (A8a): a host restart whose launcher resolves each `:0`
+// listen sends the routes table once, after the last bind answer, and that table routes
+// every bound Stream group to its resolved port. Oracle: the request count (one table, not
+// one per Bound: O(N) traffic, not O(N^2)) and the decoded rows. A BindFailed answers its
+// bind too: the table does not wait on it.
+@test
+fn restart_binds_send_routes_once(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let n = 16u64
+    let mut r = rig(c, rnd, 4u64)
+    let mut ports: Map[String, u16] = map.new()
+    for i in 0u64 .. n {
+        let mut name = string.from("s")
+        string.push_u64(mut name, 10u64 + i)
+        let mut sni = string.from(name)
+        string.push(mut sni, ".example")
+        let spec = group_with_front(name, "127.0.0.1:0", front_with(sni, Stream))
+        let reqs = must(add_group(mut r.h, spec), "A8a: a :0 Stream group was refused")
+        pump(mut r, take reqs)
+        map.insert(mut ports, take name, int.narrow(20000u64 + i))
+    }
+    let failing = "s25"
+    let Rig(h: take h, f: take f, now: now, ..) = take r
+    let random = h.random
+    let config = settings(Some(4u64), Some(1000u64))
+    let (opened, hello) = must(open(close(take h), random, config), "open")
+    let mut back = Rig(
+        h: take opened,
+        f: take f,
+        now: now,
+        starts: list.new(),
+        sent: list.new(),
+        asked: list.new(),
+        d: None,
+        a: launcher.Attempt(hi: 0u64, lo: 0u64),
+        req: list.new(),
+        conn: 0u64,
+        conns: 0u64,
+        got: list.new(),
+    )
+    pump_resolving(mut back, take hello, ports, failing)
+    let sent = edge_routes_in(back.asked, 0u64)
+    let times = list.len(sent)
+    expect(times == 1u64, "A8a: a restart sent the routes table \(times) times for \(n) binds")
+    let Some(routes) = runner.decode_edge_routes(sent[0u64]) else {
+        fail("A8a: the restart's routes table did not decode")
+    }
+    expect(list.len(routes) == n - 1u64, "A8a: the table did not route each bound group")
+    for route in routes {
+        let mut group = clone(route.names[0u64])
+        string.truncate(mut group, string.byte_len(group) - 8u64)
+        let Some(port) = map.get(ports, group) else {
+            fail("A8a: the table routed a name no group holds")
+        }
+        let EdgeStream(addr, _) = route.forward else {
+            fail("A8a: a Stream front was not routed as a stream")
+        }
+        expect(
+            group != failing && addr == std.net.localhost(port),
+            "A8a: a group was not routed to its resolved port",
+        )
+    }
+    Ok(())
+}
+
 type EdgeLawClient: send {
     n: Net,
     address: Addr,

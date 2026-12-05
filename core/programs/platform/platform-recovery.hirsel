@@ -1192,8 +1192,11 @@ fn reconcile(
 ) waits {
     if !h.binds_sent {
         hold_certs(mut h)
-        binds(h, mut out)
+        binds(mut h, mut out)
         h.binds_sent = true
+    } else {
+        // A reconnect sends no binds: nothing is left to wait for.
+        h.binding = map.new()
     }
     sync_edge_routes(mut h, true, mut out)
     h.collecting = Unfenced

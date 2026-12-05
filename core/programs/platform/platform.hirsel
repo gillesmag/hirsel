@@ -343,6 +343,9 @@ pub opaque type Host {
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
     listeners: Map[String, (u64, String)],
+    // The groups whose restart Bind the launcher has not answered. The edge routing table
+    // waits for them, so a restart's binds send it once and not once per resolved listen.
+    binding: Map[String, ()],
     journal: JournalState,
 }
 
@@ -1230,7 +1233,7 @@ fn dirty_names(h: Host) -> List[String] waits {
     names
 }
 
-fn binds(h: Host, mut out: List[launcher.Request]) waits {
+fn binds(mut h: Host, mut out: List[launcher.Request]) waits {
     let read_handle = result.unwrap(store.reader(h.db))
     let Ok(
         take scanned,
@@ -1240,6 +1243,7 @@ fn binds(h: Host, mut out: List[launcher.Request]) waits {
     let mut rows = take scanned
     while let Ok(Some((name, g))) = store.next(read_handle, mut rows) {
         list.push(mut out, bind_request(name, g))
+        map.insert(mut h.binding, string.from(name), ())
     }
 }
 
@@ -1267,7 +1271,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         },
         Arrived(g) => arrived(mut h, g, now, mut out),
         Bound(g, address) => bound_listener(mut h, g, address, mut out),
-        BindFailed(g, why) => bind_failed(mut h, g, why),
+        BindFailed(g, why) => {
+            bind_failed(mut h, g, why)
+            bind_answered(mut h, g.name, false, mut out)
+        },
         Closed(g) => closed_listener(mut h, g),
         Retired(g) => finish_retire(mut h, g, now, mut out),
         SeatStoreDeleted(place, generation, raw) => {

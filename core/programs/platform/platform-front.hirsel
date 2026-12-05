@@ -228,9 +228,10 @@ fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Reques
 }
 
 // Send the whole edge routing table to the launcher after every `Inventory` (`force: true`)
-// and after any catalog commit that changes `routing_table`.
+// and after any catalog commit that changes `routing_table`. While the restart's binds are
+// unanswered the send waits: the last answer sends the table (`bind_answered`).
 fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) waits {
-    if !force && !h.binds_sent {
+    if (!force && !h.binds_sent) || map.len(h.binding) != 0u64 {
         return
     }
     let Some(take table) = edge_routes_bytes(h) else {
@@ -293,19 +294,30 @@ fn bound_listener(
     address: String,
     mut out: List[launcher.Request],
 ) waits {
+    let mut changed = false
     if let Ok(Some(row)) = group_row(h, g.name) {
         if row.incarnation == g.incarnation {
             // The table routes to this endpoint (see `routes_at`); a Bound that leaves it
-            // unchanged leaves the table unchanged, so a restart's binds do not each rebuild it.
-            let unchanged = match map.get(h.listeners, g.name) {
-                Some((inc, prior)) if inc == g.incarnation => prior == address,
-                _ => row.listen == address,
+            // unchanged leaves the table unchanged.
+            changed = match map.get(h.listeners, g.name) {
+                Some((inc, prior)) if inc == g.incarnation => prior != address,
+                _ => row.listen != address,
             }
             map.insert(mut h.listeners, string.from(g.name), (g.incarnation, string.from(address)))
-            if !unchanged {
-                sync_edge_routes(mut h, false, mut out)
-            }
         }
+    }
+    bind_answered(mut h, g.name, changed, mut out)
+}
+
+// The launcher answered `group`'s Bind. The last answer to the restart's binds sends the
+// table the `Inventory` held back; any other answer sends it only when the endpoint changed.
+fn bind_answered(mut h: Host, group: String, changed: bool, mut out: List[launcher.Request]) waits {
+    let held = map.len(h.binding) != 0u64
+    let _ = map.remove(mut h.binding, group)
+    if held && map.len(h.binding) == 0u64 {
+        sync_edge_routes(mut h, true, mut out)
+    } else if changed {
+        sync_edge_routes(mut h, false, mut out)
     }
 }
 
