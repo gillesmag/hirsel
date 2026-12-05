@@ -70,14 +70,18 @@ fn charged_task(n: u64) -> u64 {
 }
 
 // What the head spends beyond its Registry, publisher and mints: its wake helpers (the
-// park and sync relays at 64 KiB each, and the inbox of 65 inputs operate makes for it),
-// its pause and wall alarms (4 KiB each), its state, and the largest entry it runs with
-// that entry's call reserve (store.call_reserves: n and one block charge). An attempt
-// watcher can run alongside that entry. An operated head drains through operate's inbox,
-// so head_wakes spawns no forwarder for it, and the claim timer is the claims term's
-// (claim_recovery_bytes).
-fn head_own_bytes(rooms: RoomPlan, attempting: bool) -> Result[u64, Capacity] {
-    let relays = 2u64 * charged_task(65536u64)
+// sync relay at 64 KiB, the park relay at 64 KiB when `park`, and the inbox of 65 inputs
+// operate makes for it), its pause and wall alarms (4 KiB each), its state, and the largest
+// entry it runs with that entry's call reserve (store.call_reserves: n and one block
+// charge). An attempt watcher can run alongside that entry. An operated head drains through
+// operate's inbox, so head_wakes spawns no forwarder for it, and the claim timer is the
+// claims term's (claim_recovery_bytes).
+fn head_own_bytes(rooms: RoomPlan, attempting: bool, park: bool) -> Result[u64, Capacity] {
+    let relays = if park {
+        2u64 * charged_task(65536u64)
+    } else {
+        charged_task(65536u64)
+    }
     let inbox = option.unwrap(charge.channel(bytes[HeadInput], 65u64))
     let wakes = add_place_bytes(relays, inbox)?
     let timers = 2u64 * charged_task(4096u64)
@@ -102,6 +106,7 @@ fn head_bytes[G: send, H: shareable + inert + send, S: send](
     grants: Option[Grants[G, H, S]],
     rooms: RoomPlan,
     supplied: Option[Wire[G]],
+    park: bool,
 ) -> Result[u64, Capacity] {
     let attempting = match grants {
         Some(g) => option.is_some(g.attempt),
@@ -109,7 +114,35 @@ fn head_bytes[G: send, H: shareable + inert + send, S: send](
     }
     // The grant term: the mint tasks, and a watched wire's bind reader.
     let grant_term = add_place_bytes(place_grant_bytes(grants)?, bind_reader_bytes(supplied)?)?
-    place_head_bytes(n_publisher, grant_term, head_own_bytes(rooms, attempting)?)
+    place_head_bytes(n_publisher, grant_term, head_own_bytes(rooms, attempting, park)?)
+}
+
+// The head runs its park relay only when its Store starts a tiered pager, and only a Store
+// plan that funds the Tiered plan can (store.planned_pager). A persistent Store opened
+// without limits binds its plan only once it reads MANIFEST, so the plan priced here is not
+// the one it opens with, and its head reserves the relay. So does a Store with no plan.
+fn store_park(unbound: bool, plan: store.PlacePlan) -> bool {
+    unbound || store.planned_pager(plan)
+}
+
+fn unbound_opening(backing: Backing, sizes: store.Settings) -> bool {
+    persistent_backing(backing) && option.is_none(sizes.limits)
+}
+
+// The Store plan at the share operate funds: the pinned share, or the least one.
+fn floor_park(backing: Backing, sizes: store.Settings) -> bool {
+    let kind = backing_kind(backing)
+    let share = match backing.share {
+        Some(share) => Ok(share),
+        None => store.place_need(kind, sizes),
+    }
+    let Ok(n) = share else {
+        return true
+    }
+    match store.planned(kind, n, sizes) {
+        Ok(plan) => store_park(unbound_opening(backing, sizes), plan),
+        Error(_) => true,
+    }
 }
 
 fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](
@@ -117,8 +150,9 @@ fn hosted_head_bytes[G: send, H: shareable + inert + send, S: send](
     grants: Option[Grants[G, H, S]],
     rooms: RoomPlan,
     supplied: Option[Wire[G]],
+    park: bool,
 ) -> Result[u64, StartError] {
-    Ok(head_bytes(n_publisher, grants, rooms, supplied) ?=> hosting_shortage)
+    Ok(head_bytes(n_publisher, grants, rooms, supplied, park) ?=> hosting_shortage)
 }
 
 // Price the parked payload and the optional box for calls still in flight.
@@ -431,6 +465,7 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](
             rooms,
             wire_config,
             n_publisher,
+            floor_park(p.backing, p.sizes),
         )
             ?=> hosting_shortage,
     )
@@ -496,8 +531,9 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](
     rooms: RoomPlan,
     wire_config: WireConfig,
     n_publisher: u64,
+    park: bool,
 ) -> Result[u64, Capacity] {
-    let head = head_bytes(n_publisher, grants, rooms, supplied)?
+    let head = head_bytes(n_publisher, grants, rooms, supplied, park)?
     let funded_head = add_place_bytes(head, claims)?
     let serving = place_wire_serving_bytes(wire_config, sessions, rooms, supplied, sockets)?
     let tasks = add_place_bytes(funded_head, serving)?
@@ -672,7 +708,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
     StartError,
 ] waits {
     let hosted = match p.startup {
@@ -719,7 +755,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
     StartError,
 ] waits {
     let (n_publisher, app_bytes) = place_app_reservation(settings, publisher_bytes, http)?
@@ -728,21 +764,6 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, max_sessions)?
     let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage
-    let operating = operate_reservation(
-        grants,
-        supplied,
-        app_bytes,
-        max_sessions,
-        sockets,
-        hosted,
-        n_place,
-        transfer_bytes,
-        claims,
-        rooms,
-        wire_config,
-        n_publisher,
-    )
-        ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
     let archive_transport = if option.is_some(backing.archive) {
         let lanes = option.unwrap(s3.lane_reservation(managed_seat_defaults().lanes))
@@ -750,6 +771,62 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     } else {
         0u64
     }
+    // The head's park relay follows the Store plan (store_park), and the plan follows the
+    // share the head leaves. Plan without the relay; when that plan starts a pager, reserve
+    // the relay and plan again at the share that remains.
+    let mut park = false
+    loop {
+        let operating = operate_reservation(
+            grants,
+            supplied,
+            app_bytes,
+            max_sessions,
+            sockets,
+            hosted,
+            n_place,
+            transfer_bytes,
+            claims,
+            rooms,
+            wire_config,
+            n_publisher,
+            park,
+        )
+            ?=> hosting_shortage
+        let (
+            take options,
+            share,
+            funded_store,
+            take follower,
+            starts,
+        ) = fund_place_store(
+            operating,
+            front,
+            archive_transport,
+            held,
+            backing,
+            clock,
+            sizes,
+            opening,
+            report,
+        )?
+        if park || !starts {
+            return Ok((take options, share, funded_store, take follower, (claims, rooms, park)))
+        }
+        park = true
+    }
+}
+
+fn fund_place_store(
+    operating: u64,
+    front: u64,
+    archive_transport: u64,
+    held: u64,
+    backing: Backing,
+    clock: Clock,
+    sizes: store.Settings,
+    opening: bool,
+    report: scoped fn(store.Shortage, Capacity) -> () waits,
+) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan], bool), StartError] waits {
     let overhead = add_place_bytes(
         add_place_bytes(operating, front) ?=> hosting_shortage,
         archive_transport,
@@ -791,6 +868,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
         share,
         total,
         take follower,
+        park,
     ) = reserve_store(
         backing,
         clock,
@@ -802,7 +880,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
         report,
     )?
     let funded_store = add_place_bytes(total, archive_transport) ?=> hosting_shortage
-    Ok((take options, share, funded_store, take follower, (claims, rooms)))
+    Ok((take options, share, funded_store, take follower, park))
 }
 
 type StoreReservation {
@@ -823,7 +901,7 @@ fn reserve_store(
     exact: bool,
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
-) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan]), StartError] waits {
+) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan], bool), StartError] waits {
     let StoreReservation(kind, weak_room, limit, required, overhead, free) = budget
     let mut share = selected_share
     if opening {
@@ -875,8 +953,9 @@ fn reserve_store(
                 minimum: selected_share,
             )))
         }
-        if persistent_backing(backing) && option.is_none(sizes.limits) {
-            return Ok((take request, store_share, total, None))
+        if unbound_opening(backing, sizes) {
+            // No plan until the opener reads MANIFEST: the head reserves its park relay.
+            return Ok((take request, store_share, total, None, true))
         }
         share = store_share
     }
@@ -909,7 +988,13 @@ fn reserve_store(
     } else {
         store.planned_bytes(plan)
     }
-    Ok((store.planned_opening(plan), share, head_store, store.planned_capture(plan)))
+    Ok((
+        store.planned_opening(plan),
+        share,
+        head_store,
+        store.planned_capture(plan),
+        store.planned_pager(plan),
+    ))
 }
 
 fn report_store_shortage(report: Option[Stderr], short: store.Shortage, cap: Capacity) waits {

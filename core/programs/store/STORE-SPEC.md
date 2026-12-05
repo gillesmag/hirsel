@@ -57,6 +57,7 @@ pub opaque type PlacePlan: send
 pub fn planned(kind: Kind, share: u64, o: Settings) -> Result[PlacePlan, Shortage]
 pub fn planned_bytes(p: PlacePlan) -> u64
 pub fn planned_capture(p: PlacePlan) -> Option[FollowerPlan]
+pub fn planned_pager(p: PlacePlan) -> bool
 pub opaque type WriterPlan: send
 pub fn writer_bytes(p: WriterPlan) -> u64
 
@@ -95,6 +96,7 @@ Runner supplies the Store share as specified in RUNNER-SPEC §12.1. The planner 
 - **The place plan.** `planned(kind, share, settings)` funds the writer and the capture provision X within the same share.
   - X = 0 for `Memory` and `Directory`. For `Bucket`, X = `service_bytes([])` + `follower_starter_bytes()`, and `planned_capture` is the `FollowerPlan` of that writer.
   - `planned_bytes`, which is T + X. X provides the capture service and startup room.
+  - `planned_pager` is true when the plan funds the Tiered plan below. Only such a plan opens a store that can start a tiered pager, so a caller that runs a task for the pager's park notices (§13.3a) reserves it only then.
   - **How the share is solved.** Store solves for T + X ≤ `share`, so X comes out of the share inside Store, never in a caller.
   - **Shortage.** A `Shortage` itemizes X's two parts beside T's parts.
   - **What a caller does.** A caller multiplies `planned_bytes` by the number of stores it holds at once and adds its own terms, and does nothing else with a Store figure (MEM-33 "Who computes what").

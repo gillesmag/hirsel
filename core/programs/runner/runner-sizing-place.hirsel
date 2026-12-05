@@ -23,6 +23,11 @@ pub opaque type SizePlaceBinding {
     n_place: u64,
     rooms: RoomPlan,
     fixed: u64,
+    // The head's park relay. The Store row charges it when its quote's plan starts a tiered
+    // pager (store_park), so it follows the share the root funds; persistent says whether that
+    // Store is persistent.
+    park_bytes: u64,
+    persistent: bool,
     wire: WireConfig,
     service_width: u64,
     parked_width: u64,
@@ -70,7 +75,10 @@ pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
     let Some(claims) = claim_recovery_bytes(keys) else {
         return Error(SizeOverflow(path: "place.claims", operation: "recovery charge"))
     }
-    let fixed_head = head_bytes(0u64, config.grants, rooms, config.wire) ?=> size_place_capacity
+    let fixed_head = head_bytes(0u64, config.grants, rooms, config.wire, false)
+        ?=> size_place_capacity
+    let parked_head = head_bytes(0u64, config.grants, rooms, config.wire, true)
+        ?=> size_place_capacity
     let transfer = host_transfer_bytes(config.backing, config.sizes) ?=> size_place_capacity
     let control = host_control_bytes(n_place, option.is_some(config.startup), transfer)
         ?=> size_place_capacity
@@ -127,6 +135,8 @@ pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
         n_place,
         rooms,
         fixed,
+        park_bytes: parked_head - fixed_head,
+        persistent: persistent_backing(config.backing),
         wire: take sized_wire,
         service_width: bytes[Service[WireSession[G]]],
         parked_width,
@@ -326,7 +336,16 @@ fn size_place_store_charge(
         None => 0u64,
     }
     let nominal = size_sum("store.share", store.share, weak)?
-    Ok(order.max(nominal, store.head_bytes))
+    let charge = order.max(nominal, store.head_bytes)
+    if size_store_parks(binding, store)? {
+        return size_sum("store.share", charge, binding.park_bytes)
+    }
+    Ok(charge)
+}
+
+fn size_store_parks(binding: SizePlaceBinding, store: SizeStoreQuote) -> Result[bool, SizeError] {
+    let settings = store_size_settings(binding.store)?
+    Ok(store_park(binding.persistent && option.is_none(settings.limits), store.plan))
 }
 
 fn add_size_owner_row(mut rows: List[SizeDebit], parent: u64, path: String, own_bytes: u64) {
@@ -434,6 +453,17 @@ fn size_place_growth(
     }
     let grant = size_sum("store.share", pool.grant, quota)?
     let store = size_store_share(binding.store, base.settings, grant)?
+    // Growth into the Tiered plan starts a pager, so the quota also funds the head's park relay.
+    if size_store_parks(binding, store)?
+        && !size_store_parks(binding, base.store)?
+        && quota > binding.park_bytes {
+        let fitted = grant - binding.park_bytes
+        let paged = size_store_share(binding.store, base.settings, fitted)?
+        return Ok(SizePoolGrowth(
+            grant: fitted,
+            own_bytes: size_place_store_charge(binding, paged)?,
+        ))
+    }
     Ok(SizePoolGrowth(grant, own_bytes: size_place_store_charge(binding, store)?))
 }
 
@@ -490,6 +520,7 @@ pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](
         || before.sockets != binding.sockets
         || before.site != binding.site
         || before.fixed != binding.fixed
+        || before.park_bytes != binding.park_bytes
         || before.bind_bytes != binding.bind_bytes
         || before.service_width != binding.service_width
         || before.parked_width != binding.parked_width {

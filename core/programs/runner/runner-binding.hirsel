@@ -694,7 +694,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
         _,
         store_bytes,
         take follower_plan,
-        (claims, rooms),
+        reserved,
     ) = reserve_place_store(
         shape,
         settings,
@@ -729,8 +729,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
         take options,
         store_bytes,
         take follower_plan,
-        claims,
-        rooms,
+        reserved,
         None,
         scoped fn(frame_limit: u64) {
             embed_on_ready(launch, frame_limit)

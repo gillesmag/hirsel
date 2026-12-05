@@ -174,7 +174,7 @@ fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
     StartError,
 ] waits {
     reserve_store_for_place(
@@ -202,7 +202,7 @@ fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](
 fn place_store[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
     StartError,
 ] waits {
     let n_place = launch_n_place(p.n_place)
@@ -232,7 +232,8 @@ fn budget_task(n: u64) -> u64 {
 
 // The fixture's charge, term by term (RUNNER-SPEC §12.1 "Store sizes"), from its declared
 // limits and the tasks and channels each part makes.
-// Head: the publisher's 1 MiB staging, then its own bytes: three 64 KiB relays, the 4 KiB claim timer, the 65-slot inbox, the
+// Head: the publisher's 1 MiB staging, then its own bytes: the 64 KiB sync relay, the 64 KiB park
+// relay when its Store starts a tiered pager, the 4 KiB claim timer, the 65-slot inbox, the
 // pause and wall alarms, 256 KiB of state and the call reserve's cause cell (no entries).
 // Serving uses the Wire reservation for the fixture's policy and seat count. Operate
 // holds 256 KiB and keeps 64 KiB plus its own 256 KiB activation registration.
@@ -287,8 +288,13 @@ fn budget_front_bytes() -> u64 {
 /// its Front's rows, scratch and link out of memory the grant never held.
 /// oracle: RUNNER-SPEC §12 "WebSocket serving memory": admission funds the Front's
 /// transport rows, scratch and link.
-fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), (), ()]) -> u64 {
-    let head_own = 2u64 * budget_task(65536u64)
+fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), (), ()], park: bool) -> u64 {
+    let relays = if park {
+        2u64
+    } else {
+        1u64
+    }
+    let head_own = relays * budget_task(65536u64)
         + option.unwrap(charge.channel(bytes[HeadInput], 65u64))
         + 2u64 * budget_task(4096u64)
         + 262144u64
@@ -321,7 +327,7 @@ fn exercise_bucket_budget(
 ) -> Result[(), String] waits {
     let config = bucket_budget_config(c, r, tasks, n, trace_sink)
     let store_bytes = bucket_budget_store(config)
-    let root = keyed_budget_runner_bytes(config) + store_bytes
+    let root = keyed_budget_runner_bytes(config, false) + store_bytes
     let exact = task.spawn(tasks, bytes root, take config, bucket_budget_at_limit)
     if let Ok(Ok((share, total))) = task.join(take exact) {
         if share != store_bytes || total != store_bytes {
@@ -442,7 +448,8 @@ fn exercise_bucket_capture(
     let id = seed_budget_bucket(capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink))?
     let mut stale = capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink)
     stale.selection = Current(2u64)
-    let root = keyed_budget_runner_bytes(stale) + bucket_budget_store(stale)
+    // A Bucket opened without limits has no plan before MANIFEST, so its head keeps the relay.
+    let root = keyed_budget_runner_bytes(stale, true) + bucket_budget_store(stale)
     let refused = task.spawn(tasks, bytes root, take stale, refused_bucket_place)
     let response = task.join(take refused)
     let _ = task.cancel_join(take server)
@@ -485,7 +492,7 @@ fn exercise_local_budgets(
         return Error("L60: executable limit")
     }
     let memory = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
-    let expected_share = runtime.root_limit() - keyed_budget_runner_bytes(memory)
+    let expected_share = runtime.root_limit() - keyed_budget_runner_bytes(memory, false)
     let (_, share, memory_total, _, _) = place_store(memory) ?=> |problem| start_text(problem)
     if share != expected_share || memory_total != expected_share {
         return Error(
@@ -493,6 +500,22 @@ fn exercise_local_budgets(
         )
     }
     open_sized_place(take memory, 0u64)?
+    // bug: a head whose Store starts a tiered pager dropped the relay that drains its park
+    // notices. oracle: the hand-summed charge with both relays; a 512 MiB resident funds the
+    // Tiered plan (STORE-SPEC "The place plan", planned_pager).
+    let mut tiered = budget_config(temp_backing(d), c, r, tasks, n, trace_sink)
+    tiered.sizes.resident_limit = Some(536870912u64)
+    let floor = result.unwrap(store.place_need(backing_kind(tiered.backing), tiered.sizes))
+    let floor_plan = result.unwrap(store.planned(backing_kind(tiered.backing), floor, tiered.sizes))
+    if !store.planned_pager(floor_plan) {
+        return Error("L60: a 512 MiB resident must fund the Tiered plan")
+    }
+    let tiered_operate = operate_bytes(tiered) ?=> |problem| start_text(problem)
+    let tiered_keep = budget_front_bytes() + 65536u64 + 262144u64
+    let tiered_expected = keyed_budget_runner_bytes(tiered, true) - tiered_keep
+    if tiered_operate != tiered_expected {
+        return Error("L60: Tiered operate \(tiered_operate), expected \(tiered_expected)")
+    }
     let disk = budget_config(temp_backing(d), c, r, tasks, n, trace_sink)
     let (
         disk_sizes,
@@ -663,7 +686,7 @@ fn operate_derived_budgets(
     // Two MiB fund the resident and keep. The two 45,352-byte head grants
     // and the 8,192-byte walk belong to the writer.
     let minimum = 2 * 1048576u64 + 2 * 45352u64 + 8192u64
-    let short_root = keyed_budget_runner_bytes(low) + minimum - 1
+    let short_root = keyed_budget_runner_bytes(low, false) + minimum - 1
     let child = task.spawn(tasks, bytes short_root, (take low, short_root), refused_budget)
     match task.join(take child) {
         Ok(Error(Full(cap))) if cap.requested == minimum && cap.available == minimum - 1 => Ok(()),
@@ -1070,7 +1093,7 @@ fn startup_binding_grant(
     let mut child_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     child_cfg.session.n_pool = 33554432
     let minimum = 2 * 1048576u64 + 2 * 45352u64 + 8192u64
-    let need = keyed_budget_runner_bytes(child_cfg) + minimum
+    let need = keyed_budget_runner_bytes(child_cfg, false) + minimum
     let child = task.spawn(tasks, bytes 16777216, take child_cfg, insufficient_operate)
     let problem = result.unwrap(task.join(take child))
     let Full(short) = view problem else {
@@ -1085,7 +1108,7 @@ fn startup_binding_grant(
     }
     let mut root_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     root_cfg.session = wire_defaults(65536, std.http_origin.native_origin())
-    let root_need = keyed_budget_runner_bytes(root_cfg) + minimum
+    let root_need = keyed_budget_runner_bytes(root_cfg, false) + minimum
     let root_failure = insufficient_operate(take root_cfg)
     let Full(root) = view root_failure else {
         return Error(start_text(root_failure))

@@ -483,7 +483,7 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
         _,
         store_bytes,
         take follower_plan,
-        (claims, rooms),
+        reserved,
     ) = reserve_place_store(
         made,
         settings,
@@ -510,8 +510,7 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
         take options,
         store_bytes,
         take follower_plan,
-        claims,
-        rooms,
+        reserved,
         flight,
         scoped fn(_frame_limit: u64) {},
     )

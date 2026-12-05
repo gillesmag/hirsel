@@ -584,6 +584,12 @@ pub fn planned_capture(p: PlacePlan) -> Option[FollowerPlan] {
     clone(p.capture)
 }
 
+// Only a plan that funds the Tiered plan opens a store that can start a tiered pager:
+// every pager start checks this same floor (§13.8).
+pub fn planned_pager(p: PlacePlan) -> bool {
+    tiered_open_funded(p.options)
+}
+
 fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
     let mut configured = default_settings()
     configured.resident_limit = Some(o.resident_limit)
