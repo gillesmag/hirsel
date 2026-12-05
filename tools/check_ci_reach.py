@@ -374,6 +374,11 @@ def invocations(run):
             continue
         if re.fullmatch(r'python3?(?:\.\d+)?', words[0]) and len(words) > 1:
             words = words[1:]
+        # tools/ci/user_tree.sh runs its command in the runner's user manager tree.
+        if words[0].endswith('tools/ci/user_tree.sh') and words[1:2] == ['run']:
+            words = words[2:]
+        if not words:
+            continue
         head = words[0]
         if head.endswith('buck2') and 'test' in words[1:2]:
             rest = words[2:]

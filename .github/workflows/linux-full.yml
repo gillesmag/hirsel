@@ -51,6 +51,8 @@ jobs:
           [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]]
           # The profiler laws sample their own children, as on the host sentinel; the image's 4 refuses it.
           sudo sysctl -w kernel.perf_event_paranoid=-1
+          # Delegated-cgroup and user-scope laws run in the user manager's tree, as on the host.
+          tools/ci/user_tree.sh provision
       - name: Cache Cargo downloads
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -76,7 +78,7 @@ jobs:
       - name: Run the shard's universe leaves
         run: |
           mkdir -p "$RUNNER_TEMP/verdicts"
-          tools/toolchain-dist/full-tests --fresh -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
+          tools/ci/user_tree.sh run tools/toolchain-dist/full-tests --fresh -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
             --verdict-report "$RUNNER_TEMP/verdicts/verdicts.json"
       - name: Keep the shard's verdicts
         if: ${{ !cancelled() }}

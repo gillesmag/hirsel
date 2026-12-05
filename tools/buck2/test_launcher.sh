@@ -114,37 +114,33 @@ trap cleanup_scratch 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Scratch lives outside the project: Buck2 watches the project tree and stops
+# at a file name that is not UTF-8, which native launch tests create on purpose.
+# One directory per checkout, linked in atomically, since launchers that share a
+# checkout run concurrently: host tests here, and pool-labelled tests too under
+# `prepare.py --local` (hosted CI), where every action shares one checkout.
+# Leases retain the target until the last launcher exits. Replace a pre-link
+# directory by rename before removing it.
 if [ -n "${HIRSEL_TEST_POOL:-}" ]; then
-  # A pool action's work directory is a bind mount of a subdirectory. The
-  # action's private /dev tmpfs is mounted at its root: scratch directories
-  # and TMPDIR live there.
+  # A pool action's private /dev tmpfs is mounted at its root.
   action_root=/dev/shm
-  scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-test- "$$" '')"
-  mkdir -p "$scratch/target-tmpdir" "$(dirname "$HIRSEL_TEST_TMPDIR")"
-  rm -rf "$HIRSEL_TEST_TMPDIR"
-  ln -s "$scratch/target-tmpdir" "$HIRSEL_TEST_TMPDIR"
 else
-  # On this host, scratch lives outside the project: Buck2 watches the project
-  # tree and stops at a file name that is not UTF-8, which native launch tests
-  # create on purpose. One directory per checkout, linked in atomically, since
-  # host tests run concurrently. Leases retain the target until the last
-  # launcher exits. Replace a pre-link directory by rename before removing it.
   action_root="$native_inputs_tmp"
   # The file-ring law checks O_DIRECT on its temporary journal segment.
   if [ -n "${HIRSEL_TEST_REQUIRE_FILE_RING:-}" ]; then
     action_root="$cache_root"
   fi
-  scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-test- "$$" '' "$(printf %s "$root" | cksum | cut -d' ' -f1)")"
-  mkdir -p "$scratch" "$(dirname "$HIRSEL_TEST_TMPDIR")"
-  until [ "$(readlink "$HIRSEL_TEST_TMPDIR" || true)" = "$scratch" ]; do
-    if [ -d "$HIRSEL_TEST_TMPDIR" ] && [ ! -L "$HIRSEL_TEST_TMPDIR" ] &&
-      mv -T "$HIRSEL_TEST_TMPDIR" "$HIRSEL_TEST_TMPDIR.stale.$$" 2>/dev/null; then
-      rm -rf "$HIRSEL_TEST_TMPDIR.stale.$$"
-    fi
-    ln -sfn "$scratch" "$HIRSEL_TEST_TMPDIR.$$"
-    mv -T "$HIRSEL_TEST_TMPDIR.$$" "$HIRSEL_TEST_TMPDIR" 2>/dev/null || rm -f "$HIRSEL_TEST_TMPDIR.$$"
-  done
 fi
+scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-test- "$$" '' "$(printf %s "$root" | cksum | cut -d' ' -f1)")"
+mkdir -p "$scratch" "$(dirname "$HIRSEL_TEST_TMPDIR")"
+until [ "$(readlink "$HIRSEL_TEST_TMPDIR" || true)" = "$scratch" ]; do
+  if [ -d "$HIRSEL_TEST_TMPDIR" ] && [ ! -L "$HIRSEL_TEST_TMPDIR" ] &&
+    mv -T "$HIRSEL_TEST_TMPDIR" "$HIRSEL_TEST_TMPDIR.stale.$$" 2>/dev/null; then
+    rm -rf "$HIRSEL_TEST_TMPDIR.stale.$$"
+  fi
+  ln -sfn "$scratch" "$HIRSEL_TEST_TMPDIR.$$"
+  mv -T "$HIRSEL_TEST_TMPDIR.$$" "$HIRSEL_TEST_TMPDIR" 2>/dev/null || rm -f "$HIRSEL_TEST_TMPDIR.$$"
+done
 # Put even anonymous tempfile directories under an owned action directory.
 # The shared checkout symlink above only serves compile-time CARGO_TARGET_TMPDIR.
 action_scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-action- "$$" '')"

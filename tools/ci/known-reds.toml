@@ -157,11 +157,6 @@ ticket = "ci-b2-5341/NEW-REDS-5350.md: diff-embed and m11-real-capacity abort (-
 owner = "Compiler"
 first_red = "681e0fd97262"
 
-[reds."//:core-evaluator-cgroup"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: hosted runner has no delegated cgroup v2 memory+pids subtree"
-owner = "Verification"
-first_red = "681e0fd97262"
-
 [reds."//:core-library-modes"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
@@ -236,16 +231,6 @@ first_red = "41e2cba6"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
-
-[reds."//:hirsel-compiler-unittest"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: Limit(Cpu) laws need a delegated cgroup v2 subtree the hosted runner lacks"
-owner = "Verification"
-first_red = "681e0fd97262"
-
-[reds."//:hirsel-core-rt-test-compiler_input-user-scope-1"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: hosted runner has no systemd user manager for systemd-run --user"
-owner = "Verification"
-first_red = "681e0fd97262"
 
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "SENTINEL-REDS Compiler owner row"

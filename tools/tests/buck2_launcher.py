@@ -706,24 +706,29 @@ class LauncherSelection(LauncherFixture):
         self.assertEqual(result['cases'], ['host::smoke'])
         self.assertIsNone(result['llvm'])
 
-    def test_host_scratch_lives_outside_the_project_and_survives_concurrent_links(self):
-        # Buck2 stops at a non-UTF-8 name in the project tree; native tests make one.
-        scratch = self.root / 'host-tmp'
-        self.env['TMPDIR'] = str(scratch)
-        (self.root / 'tmp').mkdir()
-        (self.root / 'tmp/stale').write_text('from a run before the link')
-        runs = [subprocess.Popen(['sh', str(LAUNCHER), 'harness', '--list'], cwd=self.root,
-                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                for _ in range(8)]
-        for run in runs:
-            _, stderr = run.communicate()
-            self.assertEqual(run.returncode, 0, stderr)
-        link = self.root / 'tmp'
-        self.assertTrue(link.is_symlink())
-        target = Path(os.readlink(link))
-        self.assertEqual(target.parent, scratch)
-        self.assertTrue(target.name.startswith('hirsel-test-'))
-        self.assertFalse(target.exists(), 'the last concurrent launcher removes shared scratch')
+    def test_scratch_lives_outside_the_project_and_survives_concurrent_links(self):
+        # Buck2 stops at a non-UTF-8 name in the project tree; native tests make one. Under
+        # `prepare.py --local` pool-labelled launchers share the checkout too (run 47501757532:
+        # `ln` failed with "File exists" in //:core-observe-model-store-2).
+        for pool, parent in ((False, self.root / 'host-tmp'), (True, Path('/dev/shm'))):
+            with self.subTest(pool=pool):
+                env = self.env | ({'HIRSEL_TEST_POOL': '1', 'HIRSEL_TEST_CPUS': '1'} if pool
+                                  else {'TMPDIR': str(parent)})
+                link = self.root / 'tmp'
+                link.unlink(missing_ok=True)
+                link.mkdir()
+                (link / 'stale').write_text('from a run before the link')
+                runs = [subprocess.Popen(['sh', str(LAUNCHER), 'harness', '--list'], cwd=self.root,
+                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        for _ in range(8)]
+                for run in runs:
+                    _, stderr = run.communicate()
+                    self.assertEqual(run.returncode, 0, stderr)
+                self.assertTrue(link.is_symlink())
+                target = Path(os.readlink(link))
+                self.assertEqual(target.parent, parent)
+                self.assertTrue(target.name.startswith('hirsel-test-'))
+                self.assertFalse(target.exists(), 'the last concurrent launcher removes shared scratch')
 
     def test_two_cpu_reservation_bounds_threads_and_workers(self):
         self.env.update(HIRSEL_TEST_CPUS='2', RUST_TEST_THREADS='8', HIRSEL_JOBS='8')

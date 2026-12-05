@@ -116,6 +116,8 @@ jobs:
             sudo install -m 0755 -- "$RUNNER_TEMP/hirsel-cat" /bin/cat
           fi
           [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]]
+          # Delegated-cgroup and user-scope laws run in the user manager's tree, as on the host.
+          tools/ci/user_tree.sh provision
       - name: Cache Cargo downloads
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -148,7 +150,7 @@ jobs:
           fi
           args=()
           for leaf in "${leaves[@]}"; do args+=(--target "$leaf"); done
-          tools/toolchain-dist/full-tests --fresh -j 4 --keep-going \
+          tools/ci/user_tree.sh run tools/toolchain-dist/full-tests --fresh -j 4 --keep-going \
             --verdict-report "$RUNNER_TEMP/verdicts/$SHARD/verdicts.json" "${args[@]}"
       - name: Keep the shard's verdicts
         if: ${{ !cancelled() }}
