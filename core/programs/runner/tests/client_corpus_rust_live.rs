@@ -304,15 +304,15 @@ pub fn frames(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit, hz: u
         }
     }
     spent.sort();
-    let at = |q: f64| spent[((spent.len() - 1) as f64 * q) as usize].as_micros();
+    let at = |q: f64| spent[((spent.len() - 1) as f64 * q) as usize].as_nanos();
     let over = spent.iter().filter(|took| **took > period).count();
     println!(
-        "frames hz={hz} frames={} calls_settled={settled} pages={pages} frame_work_us p50={} p99={} max={} budget_us={} over_budget={over}",
+        "frames hz={hz} frames={} calls_settled={settled} pages={pages} frame_work_ns p50={} p99={} max={} budget_ns={} over_budget={over}",
         spent.len(),
         at(0.5),
         at(0.99),
         at(1.0),
-        period.as_micros(),
+        period.as_nanos(),
     );
     submit(&mut session, HostCommand::Close)
 }
