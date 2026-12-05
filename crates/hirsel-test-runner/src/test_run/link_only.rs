@@ -1,4 +1,5 @@
 //! Build the selected test executables without launching them.
+use super::StagedBatch;
 use super::{Runner, StagedBuild, TestLaunch, TestProduct, selection::configure};
 use hirsel_core_driver::{Backend, CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
@@ -15,16 +16,42 @@ enum Artifact {
     Llvm(Box<StagedBuild>),
 }
 
+/// Stage each of `tests` while `product` is held, in order. Several LLVM tests
+/// share one batch: development builds share the bodies they reach and each
+/// release recipe waits by its stored root, so the staged set grows with the
+/// reached code, not the test count (release-memory.md, "Many-test requests").
 pub fn stage(
     product: &CheckProduct,
     options: &NativeOptions,
     runs: &TestRuns,
+    tests: &[DefPath],
+) -> Vec<Result<Staged, NativeStop>> {
+    let mut shared = StagedBatch::default();
+    let batch = tests.len() > 1;
+    let mut staged = Vec::with_capacity(tests.len());
+    for test in tests {
+        staged.push(stage_one(
+            product,
+            options,
+            runs,
+            test,
+            batch.then_some(&mut shared),
+        ));
+    }
+    staged
+}
+
+fn stage_one(
+    product: &CheckProduct,
+    options: &NativeOptions,
+    runs: &TestRuns,
     test: &DefPath,
+    batch: Option<&mut StagedBatch>,
 ) -> Result<Staged, NativeStop> {
     let options = configure(product, runs, options, test, false, false, false)?;
     if matches!(options.backend, Backend::Llvm) {
         return TestProduct(product)
-            .stage_link_only_llvm(test, &options)
+            .stage_link_only_llvm(test, &options, batch)
             .map(|build| Staged(Artifact::Llvm(Box::new(build))));
     }
     let TestLaunch::Run(_, executable, _, _) = TestProduct(product).test_launch(

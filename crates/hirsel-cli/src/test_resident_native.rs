@@ -635,6 +635,53 @@ fn overlapping_tests(functions: usize, tests: usize, prefix: &str) -> PackageLaw
     law
 }
 
+/// Bug law: `test --link-only --backend llvm` stages every selected test before
+/// it drops the checked product, and the staged set must not grow memory with
+/// the test count. The oracle is the same request selecting one test: the
+/// whole package's peak stays within the one test's peak plus a quarter
+/// (allocator noise). Red where each staged development build keeps its
+/// emission rows, source map and revisions resident until the links (store's
+/// 781 tests passed the 4 GiB limit on the Darwin corpus job).
+#[test]
+fn link_only_llvm_peak_over_many_tests_is_one_tests() {
+    const TESTS: usize = 128;
+    const FUNCTIONS: usize = 1024;
+    let law = overlapping_tests(FUNCTIONS, TESTS, &"stage_".repeat(48));
+    let Link::Driver(cc) = hirsel_core_driver::test_fixtures::test_link() else {
+        unreachable!()
+    };
+    let measure = |exact: bool| {
+        let mut args = vec!["test", "app", "--link-only", "--backend", "llvm", "--json"];
+        args.extend(["--cc", cc.to_str().unwrap()]);
+        if exact {
+            args.extend(["--exact", "local/app@1/main/law_000"]);
+        }
+        let report = law.path("linked.json");
+        let mut command = law.command(&args, "packages");
+        command.stdout(std::fs::File::create(&report).unwrap());
+        let (status, stderr, peak) = peak_rss(command);
+        assert_eq!(status, Some(0), "{stderr}");
+        let report = std::fs::read_to_string(report).unwrap();
+        let report: serde_json::Value = serde_json::from_str(
+            report
+                .rsplit(hirsel_native_fixtures::process::CHILD_MARK)
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        let tests = report["tests"].as_array().unwrap();
+        assert_eq!(tests.len(), if exact { 1 } else { TESTS }, "{report}");
+        assert!(tests.iter().all(|row| row["linked"] == true), "{report}");
+        peak
+    };
+    let one = measure(true);
+    let all = measure(false);
+    assert!(
+        all <= one + one / 4,
+        "peak RSS in KiB: one test {one}, {TESTS} tests {all}"
+    );
+}
+
 /// Eight independent cold builds used to start a full instance pool each. They
 /// must build and execute under the same compiler grant on a wide host.
 #[test]

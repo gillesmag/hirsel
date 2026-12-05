@@ -315,35 +315,37 @@ pub(crate) struct InstanceBody {
     /// The values its constant slots bind, for each decoding of `code`.
     pub values: Bindings,
 }
-/// The part of a completed, records-free walk consumed by LLVM object emission.
-/// Its bodies already own their compact IR and source anchors.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct EmissionRows {
-    rows: BTreeMap<Identity, usize>,
-    bodies: Vec<InstanceBody>,
-    imports: BTreeMap<Identity, hirsel_core_ir::extent::ViewImports>,
-}
-
 impl InstanceSet {
-    pub(crate) fn into_emission_rows(self) -> EmissionRows {
+    /// The row of `key`, if it is materialised here.
+    pub(crate) fn row(&self, key: &Identity) -> Option<usize> {
+        self.rows.get(key).copied()
+    }
+    /// Move each body of `staged`, a completed records-free walk's set whose
+    /// bodies own their compact IR and source anchors, that this set lacks into
+    /// it, with its view imports. The identities of the new rows, in row order.
+    pub(crate) fn absorb(&mut self, staged: InstanceSet) -> Vec<Identity> {
         debug_assert!(
-            self.bodies
+            staged
+                .bodies
                 .iter()
                 .all(|body| body.product.is_none() && body.module.is_some())
         );
-        EmissionRows {
-            rows: self.rows,
-            bodies: self.bodies,
-            imports: self.view_imports,
+        let mut bodies: Vec<Option<InstanceBody>> = staged.bodies.into_iter().map(Some).collect();
+        let mut fresh = Vec::new();
+        for (identity, row) in staged.rows {
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                self.rows.entry(identity.clone())
+            {
+                entry.insert(self.bodies.len());
+                self.bodies
+                    .push(bodies[row].take().expect("each row names its own body"));
+                fresh.push(identity);
+            }
         }
-    }
-    pub(crate) fn from_emission_rows(saved: EmissionRows) -> Self {
-        Self {
-            rows: saved.rows,
-            bodies: saved.bodies,
-            view_imports: saved.imports,
-            ..Self::default()
+        for (identity, imports) in staged.view_imports {
+            self.view_imports.entry(identity).or_insert(imports);
         }
+        fresh
     }
 }
 impl InstanceBody {

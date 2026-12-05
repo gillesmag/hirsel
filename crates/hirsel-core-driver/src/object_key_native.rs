@@ -575,7 +575,9 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
     );
 
     // Staged LLVM dev build must release CheckProduct completely before assembly/linking.
-    let staged = product.stage_objects(&entry, reached, &llvm_dev).unwrap();
+    let staged = product
+        .stage_objects(&entry, reached, &llvm_dev, &Default::default())
+        .unwrap();
     let weak = std::sync::Arc::downgrade(&product);
     drop(product);
     assert!(
@@ -596,7 +598,9 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
         )
         .unwrap();
     let reached2 = product2.reachable_objects(&entry, &llvm_dev).unwrap();
-    let staged2 = product2.stage_objects(&entry, reached2, &llvm_dev).unwrap();
+    let staged2 = product2
+        .stage_objects(&entry, reached2, &llvm_dev, &Default::default())
+        .unwrap();
     let weak2 = std::sync::Arc::downgrade(&product2);
     drop(product2);
     assert!(weak2.upgrade().is_none());

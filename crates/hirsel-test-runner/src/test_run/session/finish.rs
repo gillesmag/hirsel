@@ -41,7 +41,7 @@ pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool 
     let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
     let mut all_staged = true;
     let batch = units.len() > 1;
-    let mut recipes = None;
+    let mut staged = crate::test_run::StagedBatch::default();
     for unit in units {
         let options = match std::mem::replace(&mut unit.phase, Phase::Done) {
             Phase::Start(Ok(options)) => options,
@@ -61,7 +61,7 @@ pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool 
             prepare.laws,
             prepare.timeout,
             true,
-            batch.then_some(&mut recipes),
+            batch.then_some(&mut staged),
         ) {
             Ok(crate::test_run::PreparedTestLaunch::Cached(outcome)) => {
                 unit.phase = Phase::Cached(outcome);

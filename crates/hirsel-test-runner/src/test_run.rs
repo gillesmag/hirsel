@@ -313,6 +313,15 @@ enum Published {
     Stored(hirsel_core_ids::ContentHash, CodeStore),
 }
 
+/// What the launches one request stages share: its release recipes publish
+/// to one test batch store, and its development object builds share one set
+/// of bodies.
+#[derive(Default)]
+pub(crate) struct StagedBatch {
+    recipes: Option<CodeStore>,
+    objects: hirsel_core_driver::native::StagedObjects,
+}
+
 struct ReleaseLaunch {
     publication: Published,
     options: NativeOptions,
@@ -621,7 +630,7 @@ impl<'product> TestProduct<'product> {
         laws: bool,
         timeout: Option<Duration>,
         schedule: bool,
-        batch: Option<&mut Option<CodeStore>>,
+        batch: Option<&mut StagedBatch>,
     ) -> Result<PreparedTestLaunch, NativeStop> {
         let mut checked = self.checked_test_launch(test, options, recorded, false)?;
         // An attempt reserves its entire executable volume before the compiler
@@ -680,48 +689,25 @@ impl<'product> TestProduct<'product> {
             .then(|| laws::Sites::for_test(self.0, test, options.instance_limit))
             .transpose()?;
         let collection = cache.as_ref().and_then(|cache| cache.collection.clone());
-        if options.coverage.is_none() {
-            if recipe {
-                let release = self.publish_reached(test, reached, options, batch)?;
-                return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
-                    test: test.clone(),
-                    build: StagedBuild::Release(release),
-                    slots,
-                    plan,
-                    execution,
-                    isa,
-                    key,
-                    sites,
-                    foreign,
-                    seed,
-                    schedule,
-                    collection,
-                    timeout,
-                })));
-            }
-            if matches!(options.backend, hirsel_core_driver::Backend::Llvm) {
-                let objects = self.0.stage_objects(test, reached, options)?;
-                let objects = if batch.is_some() {
-                    objects.defer()?
-                } else {
-                    objects
-                };
-                return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
-                    test: test.clone(),
-                    build: StagedBuild::Objects(objects),
-                    slots,
-                    plan,
-                    execution,
-                    isa,
-                    key,
-                    sites,
-                    foreign,
-                    seed,
-                    schedule,
-                    collection,
-                    timeout,
-                })));
-            }
+        if options.coverage.is_none()
+            && (recipe || matches!(options.backend, hirsel_core_driver::Backend::Llvm))
+        {
+            let build = self.stage_llvm(test, reached, options, recipe, batch)?;
+            return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
+                test: test.clone(),
+                build,
+                slots,
+                plan,
+                execution,
+                isa,
+                key,
+                sites,
+                foreign,
+                seed,
+                schedule,
+                collection,
+                timeout,
+            })));
         }
         let built = if recipe {
             self.publish_reached(test, reached, options, None)?
@@ -860,17 +846,43 @@ impl<'product> TestProduct<'product> {
         &self,
         test: &DefPath,
         options: &NativeOptions,
+        batch: Option<&mut StagedBatch>,
     ) -> Result<StagedBuild, NativeStop> {
         let mut checked = self.checked_test_launch(test, options, None, false)?;
         let recipe = checked.recipe();
         drop(InheritedSlots::take(&mut checked.options));
-        if recipe {
-            self.publish_reached(test, checked.reached, &checked.options, None)
-                .map(StagedBuild::Release)
-        } else {
-            self.0
-                .stage_objects(test, checked.reached, &checked.options)
-                .map(StagedBuild::Objects)
+        self.stage_llvm(test, checked.reached, &checked.options, recipe, batch)
+    }
+
+    /// `reached` staged for assembly after the checked product is dropped: its
+    /// published release recipe, or its LLVM development object build. In a
+    /// `batch` the recipe is kept by its stored root and the object build
+    /// shares the batch's bodies, so staging many tests holds each reached
+    /// body once (release-memory.md, "Many-test requests").
+    fn stage_llvm(
+        &self,
+        test: &DefPath,
+        reached: hirsel_core_driver::Reachable<'_>,
+        options: &NativeOptions,
+        recipe: bool,
+        batch: Option<&mut StagedBatch>,
+    ) -> Result<StagedBuild, NativeStop> {
+        match batch {
+            Some(batch) if recipe => self
+                .publish_reached(test, reached, options, Some(&mut batch.recipes))
+                .map(StagedBuild::Release),
+            None if recipe => self
+                .publish_reached(test, reached, options, None)
+                .map(StagedBuild::Release),
+            batch => self
+                .0
+                .stage_objects(
+                    test,
+                    reached,
+                    options,
+                    &batch.map(|batch| batch.objects.clone()).unwrap_or_default(),
+                )
+                .map(StagedBuild::Objects),
         }
     }
 

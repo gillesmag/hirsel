@@ -60,10 +60,7 @@ pub(crate) fn link_only(
     tests: &[DefPath],
     json: bool,
 ) -> i32 {
-    let staged = tests
-        .iter()
-        .map(|test| stage(&product, options, runs, test))
-        .collect::<Vec<_>>();
+    let staged = stage(&product, options, runs, tests);
     drop(product);
     hirsel_core_driver::working_sets::release_unused_pages();
     let mut rows = Vec::new();

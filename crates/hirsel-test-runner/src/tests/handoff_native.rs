@@ -241,8 +241,10 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
         &product,
         &llvm_opts,
         &hirsel_pkg::package_dir::TestRuns::given(1 << 20, Default::default()),
-        &test,
+        std::slice::from_ref(&test),
     )
+    .pop()
+    .unwrap()
     .unwrap();
     drop(product);
     assert!(

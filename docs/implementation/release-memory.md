@@ -48,11 +48,17 @@ limit only when the checker's own peak fits and assembly's live peak fits inside
 checker returned. Calling `mi_collect(true)` after the hand-off does not change this: the pages
 are already returned, and the counted mapping stays.
 
-A request that builds several tests in one process (`test --link-only`) publishes them all
-before the hand-off. *R* is then the sum of their publications. Each publication shares the
-encoded bodies it reached, so *R* grows with the reached code, not with the test count times the
-package. A test session that runs tests as it builds them keeps its checked product for later
-tests and so does not get the hand-off yet (next slices).
+**Many-test requests.** A request that builds several tests in one process (`test --link-only`,
+or a test session) stages them all before the hand-off, through one batch. Release recipes
+publish to the batch's store and wait by their roots; each publication shares the encoded bodies
+it reached, so *R* grows with the reached code, not with the test count times the package.
+Development object builds share one set of instance bodies and source files: a body or file
+staged by an earlier test is not staged again, and each staged build keeps only its rows into
+that set, its own revisions and its source map's items. A package's tests reach mostly the same
+instances (store's tests reach 5,000 to 7,000 each, and thirty of them reach 9,152 together), so
+the staged set grows with their union. Before, each staged build kept its own copy of every body
+it reached, about 50 MB per store test, and the store package's 781 tests passed the 4 GiB limit
+on the Darwin corpus job; spilling each copy to scratch moved the same 40 GB to disk.
 
 ## What other compilers do
 
@@ -101,3 +107,12 @@ decoded and joined (`join_modules`) before the first partition is lowered.
    the committed memory at the end of check fell from 1.18 GB to 0.33 GB, and at hand-off from
    1.77 GB to 0.85 GB. The whole link-only run now passes under the data limit: peak 1.51 GiB
    committed, 1.25 GiB resident.
+6. **Share staged development objects** (landed). A many-test request stages its development
+   object builds into one shared set of bodies and source files (see *Many-test requests*).
+   Before, the Darwin corpus job (`m1.py --backend llvm`, cross-linking on Linux) was refused at
+   the 4 GiB limit for platform, runner and store within three minutes, while each was still
+   staging. With the shared set, store's 781 tests all stage and reach the Mach-O check at a
+   peak of 2.08 GB resident, platform's 149 at 2.21 GB and runner's 486 at 3.52 GB (Linux,
+   `HIRSEL_JOBS=4`, checked compiler). `link_only_llvm_peak_over_many_tests_is_one_tests` (hirsel-cli) holds
+   the bound: 128 tests reaching 1,024 shared functions peak at 759 MB with a copy per test and
+   at 222 MB shared, against 246 MB for one test.

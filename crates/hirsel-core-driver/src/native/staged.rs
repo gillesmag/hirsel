@@ -7,37 +7,42 @@ use hirsel_core_ir::extent::ViewImports;
 use hirsel_core_ir::source::SourceMap;
 use std::borrow::Cow;
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct DeferredRows {
-    materialized: crate::instances::EmissionRows,
-    instances: Vec<Identity>,
-    library_instances: Vec<bool>,
-    body_keys: Vec<Option<DefinitionKey>>,
-    revisions: BTreeMap<Identity, ContentHash>,
-    sources: Arc<SourceMap>,
+/// The instance bodies and source files a request's staged object builds
+/// share. A package's tests reach mostly the same instances, so each body and
+/// file is kept once however many tests are staged, and a staged build holds
+/// only its rows into them (release-memory.md, "Many-test requests").
+#[derive(Clone, Default)]
+pub struct StagedObjects(Arc<std::sync::RwLock<SharedRows>>);
+
+#[derive(Default)]
+struct SharedRows {
+    /// Every staged body, materialised once by identity.
+    materialized: crate::instances::InstanceSet,
+    /// By row of `materialized`: its identity, whether the package image
+    /// owns its definition, and its published definition's key.
+    identities: Vec<Identity>,
+    library: Vec<bool>,
+    keys: Vec<Option<DefinitionKey>>,
+    /// Source files by path and digest.
+    files: Vec<hirsel_core_ir::source::SourceFile>,
+    file_rows: BTreeMap<(String, ContentHash), u32>,
 }
 
-enum ObjectRows {
-    Resident(DeferredRows),
-    Stored(crate::store::Scratch),
-}
-
-impl ObjectRows {
-    fn open(self) -> io::Result<DeferredRows> {
-        match self {
-            Self::Resident(rows) => Ok(rows),
-            Self::Stored(scratch) => {
-                let bytes = std::fs::read(scratch.path().join("llvm-inputs"))?;
-                hirsel_core_ids::encoding::read_compact(&bytes)
-            }
-        }
-    }
+/// A staged build's source map, its files by row of [`SharedRows::files`].
+struct StagedSources {
+    files: Vec<u32>,
+    items: BTreeMap<DefPath, hirsel_core_ir::source::ItemSource>,
+    points: BTreeMap<String, Vec<(u32, u32)>>,
 }
 
 /// A development object build staged from its compact reach so the caller can
 /// drop `CheckProduct` before lowering and linking with LLVM.
 pub struct StagedObjectBuild {
-    rows: ObjectRows,
+    shared: StagedObjects,
+    /// The instances to emit, by row of the shared bodies.
+    rows: Vec<u32>,
+    revisions: BTreeMap<Identity, ContentHash>,
+    sources: StagedSources,
     entry: DefPath,
     options: NativeOptions,
     inputs: NativeInputs,
@@ -53,21 +58,6 @@ pub struct StagedObjectBuild {
 }
 
 impl StagedObjectBuild {
-    /// Keep a batch's inactive compact reaches in the request store's locked
-    /// scratch space. Only a scheduled assembly restores its emission inputs.
-    pub fn defer(mut self) -> Result<Self, NativeStop> {
-        use std::io::Write;
-        if let ObjectRows::Resident(rows) = self.rows {
-            let scratch = Store::cas(&self.options.cas)?.scratch()?;
-            let file = std::fs::File::create(scratch.path().join("llvm-inputs"))?;
-            let mut writer = std::io::BufWriter::new(file);
-            hirsel_core_ids::encoding::write_compact(&mut writer, &rows)?;
-            writer.flush()?;
-            self.rows = ObjectRows::Stored(scratch);
-        }
-        Ok(self)
-    }
-
     pub fn build(self) -> Result<BuildProduct, NativeStop> {
         self.build_with_options().map(|(built, _)| built)
     }
@@ -86,27 +76,34 @@ impl StagedObjectBuild {
         }
         let store = Store::cas(&self.options.cas)?;
         let env = environment(&self.options, self.inputs.toolchain.runtime)?;
-        let DeferredRows {
-            materialized,
-            instances,
-            library_instances,
-            body_keys,
-            sources,
-            revisions,
-        } = self.rows.open()?;
-        let materialized = crate::instances::InstanceSet::from_emission_rows(materialized);
+        let shared = self
+            .shared
+            .0
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let instances: Vec<Identity> = self
+            .rows
+            .iter()
+            .map(|&row| shared.identities[row as usize].clone())
+            .collect();
+        let body_keys: Vec<Option<DefinitionKey>> = self
+            .rows
+            .iter()
+            .map(|&row| shared.keys[row as usize].clone())
+            .collect();
+        let materialized = &shared.materialized;
         let names = materialized.symbol_names();
         let empty = ViewImports::new();
         let mut objects = emit_v4_instances(
             &instances,
-            &materialized,
+            materialized,
             &self.inputs,
             &store,
             &env,
             &names,
             &self.options,
             self.reach.as_ref(),
-            |idx, _| library_instances[idx],
+            |idx, _| shared.library[self.rows[idx] as usize],
             Some(&body_keys),
             |instance, _, _| {
                 Ok(Cow::Borrowed(
@@ -114,6 +111,17 @@ impl StagedObjectBuild {
                 ))
             },
         )?;
+        let sources = Arc::new(SourceMap {
+            files: self
+                .sources
+                .files
+                .iter()
+                .map(|&row| shared.files[row as usize].clone())
+                .collect(),
+            items: std::mem::take(&mut self.sources.items),
+            points: std::mem::take(&mut self.sources.points),
+        });
+        drop(shared);
         let cleanup = match self.entry_cleanup.take() {
             Some(module) => {
                 let object = emit_v4_cleanup(&self.entry, &module, &store, &env, &self.options)?;
@@ -123,11 +131,9 @@ impl StagedObjectBuild {
             }
             None => None,
         };
-        // Release compact instance recipes and staging tables before linking
-        // loads verified object bytes from the content store.
-        drop(materialized);
-        drop(library_instances);
+        drop(names);
         drop(body_keys);
+        let revisions = std::mem::take(&mut self.revisions);
         let _ = crate::store::commit_all();
         crate::working_sets::release_unused_pages();
 
@@ -180,12 +186,14 @@ impl StagedObjectBuild {
 impl CheckProduct {
     /// Stage a non-record development object build (LLVM development) from its
     /// compact reach so the caller can drop `CheckProduct` before lowering and
-    /// linking.
+    /// linking. Its bodies and source files join `shared`, which the request's
+    /// other staged builds may share.
     pub fn stage_objects(
         &self,
         entry: &DefPath,
         mut reached: Reachable<'_>,
         options: &NativeOptions,
+        shared: &StagedObjects,
     ) -> Result<StagedObjectBuild, NativeStop> {
         if options.llvm_release() {
             return Err(NativeStop::Entry(
@@ -227,7 +235,7 @@ impl CheckProduct {
         let item_refs: Vec<&DefPath> = item_paths.iter().collect();
         let source_rows = self.link_rows(None, &[], &item_refs, false)?;
         let sources_digest = crate::reach::sources_digest(self, &source_rows)?;
-        let sources = Arc::new(self.source_map(&source_rows)?);
+        let sources = self.source_map(&source_rows)?;
         drop(source_rows);
         drop(item_refs);
         drop(item_paths);
@@ -239,15 +247,25 @@ impl CheckProduct {
             .ok_or_else(|| NativeStop::Entry(format!("unsupported target {}", options.target)))?
             .into();
         let mut materialized = std::mem::take(&mut reached.materialized);
-        let mut library_instances = Vec::with_capacity(instances.len());
-        let mut body_keys = Vec::with_capacity(instances.len());
+        let mut pool = shared
+            .0
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        // The facts of each instance the shared bodies lack. A body staged by
+        // an earlier build is the same body: one product materialised both.
+        let mut fresh = Vec::new();
         for instance in &instances {
-            library_instances.push(
-                !self.definitions.contains_key(&instance.definition)
-                    && !hirsel_core_front::is_glue(&instance.definition),
-            );
+            if pool.materialized.row(instance).is_some() {
+                continue;
+            }
+            let library = !self.definitions.contains_key(&instance.definition)
+                && !hirsel_core_front::is_glue(&instance.definition);
             let instance_body = materialized.get(instance);
-            body_keys.push(instance_body.product.as_ref().map(|p| p.key.clone()));
+            fresh.push((
+                instance.clone(),
+                library,
+                instance_body.product.as_ref().map(|p| p.key.clone()),
+            ));
             if instance_body
                 .product
                 .as_ref()
@@ -269,16 +287,50 @@ impl CheckProduct {
         materialized.drop_products();
         let counters = reached.counters;
         drop(reached);
+        let pool = &mut *pool;
+        pool.identities
+            .extend(pool.materialized.absorb(materialized));
+        pool.library.resize(pool.identities.len(), false);
+        pool.keys.resize(pool.identities.len(), None);
+        for (instance, library, key) in fresh {
+            let row = pool
+                .materialized
+                .row(&instance)
+                .expect("an absorbed instance");
+            pool.library[row] = library;
+            pool.keys[row] = key;
+        }
+        let rows = instances
+            .iter()
+            .map(|instance| {
+                let row = pool.materialized.row(instance).expect("a staged instance");
+                u32::try_from(row).expect("fewer than 2^32 staged instances")
+            })
+            .collect();
+        let files = sources
+            .files
+            .into_iter()
+            .map(|file| {
+                let next = u32::try_from(pool.files.len()).expect("fewer than 2^32 source files");
+                *pool
+                    .file_rows
+                    .entry((file.path.clone(), file.digest))
+                    .or_insert_with(|| {
+                        pool.files.push(file);
+                        next
+                    })
+            })
+            .collect();
 
         Ok(StagedObjectBuild {
-            rows: ObjectRows::Resident(DeferredRows {
-                materialized: materialized.into_emission_rows(),
-                instances,
-                library_instances,
-                body_keys,
-                revisions,
-                sources,
-            }),
+            shared: shared.clone(),
+            rows,
+            revisions,
+            sources: StagedSources {
+                files,
+                items: sources.items,
+                points: sources.points,
+            },
             entry: entry.clone(),
             options,
             inputs,
