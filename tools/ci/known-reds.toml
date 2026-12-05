@@ -146,11 +146,6 @@ ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
 first_red = "1b42855da54f"
 
-[reds."//:core-driver-ios-archive-laws-driver"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "c5bf3828"
-
 [reds."//:core-driver-native-openat2-10"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
@@ -201,11 +196,6 @@ ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "8685c9c52d58"
 
-[reds."//:core-runner-r0-crash-cross-llvm"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "34214e1cc7c5"
-
 [reds."//:core-runner-r0-crash-order-cranelift"]
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
@@ -236,16 +226,6 @@ ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "6170b21788f3"
 
-[reds."//:core-runner-r1-calls-persistent"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "96bfa904e944"
-
-[reds."//:core-runner-r1-l61-events-llvm"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "34214e1cc7c5"
-
 [reds."//:core-runner-r1-l61-sessions-cranelift"]
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
@@ -255,11 +235,6 @@ first_red = "4cfdb01170cc"
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "7a57467ded51"
-
-[reds."//:core-runner-wire"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "4b6eef37a08a"
 
 [reds."//:core-std-tests"]
 ticket = "SENTINEL-REDS Compiler owner row"
@@ -271,20 +246,10 @@ ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "a1f2fcaf8daf"
 
-[reds."//:core-store-s1-eval-1"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "9c6fa987ae96"
-
 [reds."//:core-store-s2-cranelift-b"]
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "96bfa904e944"
-
-[reds."//:core-store-s2-cranelift-c"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "6170b21788f3"
 
 [reds."//:core-store-s2-cranelift-tiered-1"]
 ticket = "SENTINEL-REDS S&R owner row"
@@ -311,20 +276,10 @@ ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "4dbf625c2f2e"
 
-[reds."//:core-store-s2-llvm-release-b"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "96bfa904e944"
-
 [reds."//:core-store-s2-llvm-release-c"]
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "6170b21788f3"
-
-[reds."//:core-store-s2-llvm-release-tiered-2"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "34214e1cc7c5"
 
 [reds."//:core-store-s2-llvm-release-tiered-3"]
 ticket = "SENTINEL-REDS S&R owner row"
@@ -365,11 +320,6 @@ first_red = "4cfdb01170cc"
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "7a57467ded51"
-
-[reds."//:core-store-s3-llvm-release-late-group-failed"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "34214e1cc7c5"
 
 [reds."//:core-store-s3-llvm-release-steps"]
 ticket = "SENTINEL-REDS S&R owner row"
@@ -415,11 +365,6 @@ first_red = "41e2cba6"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
-
-[reds."//:hirsel-core-net-unittest-shard-1"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "b5ea3bf85da5"
 
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "SENTINEL-REDS Compiler owner row"
