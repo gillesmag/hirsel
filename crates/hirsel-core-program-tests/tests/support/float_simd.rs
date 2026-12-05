@@ -107,16 +107,6 @@ pub(super) mod x86_64_floor {
         input("HIRSEL_X86_64_FLOOR_SYSROOT")
     }
 
-    /// The pinned clang and lld, linking against the floor sysroot.
-    pub(crate) fn compiler() -> Command {
-        let llvm = input("LLVM_SYS_231_PREFIX");
-        let mut command = Command::new(llvm.join("bin/clang"));
-        command
-            .arg(format!("--ld-path={}", llvm.join("bin/ld.lld").display()))
-            .arg(format!("--sysroot={}", sysroot().display()));
-        command
-    }
-
     /// Runs `binary` under qemu as a Nehalem (x86-64-v2) CPU. qemu's `-L` maps the
     /// loader into the sysroot, and the library path keeps the loader from taking the
     /// host's libraries through the host's `ld.so.cache`.

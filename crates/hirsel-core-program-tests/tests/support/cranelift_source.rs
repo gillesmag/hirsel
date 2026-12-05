@@ -355,11 +355,18 @@ fn run_float_simd(
     )
     .unwrap();
     let mut command = match NATIVE.arch() {
-        hirsel_core_layout::Arch::X86_64 => float_simd::x86_64_floor::run(&link_program_with(
-            &scratch,
-            caller,
-            float_simd::x86_64_floor::compiler(),
-        )),
+        hirsel_core_layout::Arch::X86_64 => {
+            // The pinned clang and lld, linking against the floor sysroot.
+            let llvm = input_path("LLVM_SYS_231_PREFIX");
+            let mut compiler = Command::new(llvm.join("bin/clang"));
+            compiler
+                .arg(format!("--ld-path={}", llvm.join("bin/ld.lld").display()))
+                .arg(format!(
+                    "--sysroot={}",
+                    float_simd::x86_64_floor::sysroot().display()
+                ));
+            float_simd::x86_64_floor::run(&link_program_with(&scratch, caller, compiler))
+        }
         hirsel_core_layout::Arch::Aarch64 => native_command(&link_program(&scratch, caller), false),
     };
     command.output().unwrap()

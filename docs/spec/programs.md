@@ -909,11 +909,12 @@ itself a claim that Hirsel ships that target: the iOS targets stay in
 [reserved](reserved.md) until their device gate is green.
 
 The CPU baseline of `x86_64-unknown-linux-gnu` is x86-64-v2 of the x86-64 psABI, and its C
-library floor is glibc 2.28 ([release statements](release-statements.md)). Every image
-generated or shipped for the target runs on a CPU that has only the v2 features. That covers
-the program's code, the runtime, the C startup objects and the loader and libraries the image
-starts on. An instruction beyond v2 runs only behind a run-time check that the CPU has it,
-such as a versioned function's stub ([SEM-11](semantics.md#sem-11-vectors)) or a library's own
-feature dispatch. The machine that builds or tests an image never sets its baseline: a test
-of the baseline links the image against the floor's C runtime and runs it as a v2 CPU
-(qemu's `Nehalem` model) on the floor's loader and libraries.
+library floor is glibc 2.28 ([release statements](release-statements.md)). Everything Hirsel
+generates, links into an image or ships for the target runs on a CPU that has only the v2
+features: the program's code, the runtime and the startup objects and libraries it links. An
+instruction beyond v2 runs only behind a run-time check that the CPU has it, such as a
+versioned function's stub ([SEM-11](semantics.md#sem-11-vectors)) or a library's own feature
+dispatch. The loader and system libraries an image starts on belong to the host and are
+outside this rule; a host may build them for a wider level. So a test of the baseline links
+the image against the floor's C runtime and runs it as a v2 CPU (qemu's `Nehalem` model) on
+the floor's loader and libraries, never on those of the machine that runs the test.
