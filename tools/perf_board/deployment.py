@@ -11,8 +11,10 @@ from perf_schedule import BOAT_LAW_POOL, CANONICAL_TARGETS, PROFILE, kiln_route
 
 
 ROOT = Path(__file__).resolve().parents[2]
-LAW_BATCH_SECONDS = 1800
-LAW_SHARD_SECONDS = 120
+# A shard with no timed run is priced like a mid-sized package: a quarter of the job
+# budget, so at most three unknown shards share one VM until the first run prices them.
+LAW_UNSEEN_SECONDS = 1800
+LAW_FLOOR_SECONDS = 60
 LAW_PIN_SECONDS = 600
 LANGUAGE_SOURCE = ("bench/awfy", "bench/perf-canary", "bench/structures",
                    "core/core", "core/std", "core/programs", "core/tools", "core/langarena",
@@ -25,17 +27,28 @@ def _law_batches(entries, capacity):
     return runpy.run_path(str(ROOT / "tools/boat-dispatch"))["batches"](entries, capacity)
 
 
-def pack_law_shards(shards, *, batch_seconds=LAW_BATCH_SECONDS,
-                    shard_seconds=LAW_SHARD_SECONDS, pin_seconds=LAW_PIN_SECONDS):
-    """Pack serial law shards into minimal Boat VM batches via boat-dispatch.batches()."""
-    entries = [
-        SimpleNamespace(
-            lane=shard,
-            seconds=min(batch_seconds, pin_seconds if shard.startswith("pins/") else shard_seconds),
-        )
-        for shard in sorted(shards)
-    ]
-    groups = sorted(_law_batches(entries, batch_seconds), key=lambda group: min(item.lane for item in group))
+def law_capacity(job_seconds):
+    """Summed shard cost one Boat VM may carry: three quarters of the attempt budget."""
+    return job_seconds * 3 // 4
+
+
+def pack_law_shards(shards, observed, capacity):
+    """Pack serial law shards into Boat VM batches priced by their last observed durations.
+
+    A shard costing over half the capacity is heavy and runs alone, so an overrun
+    starves no other subject. The light shards pack together via boat-dispatch.batches()."""
+    def cost(shard):
+        if shard.startswith("pins/"):
+            seconds = LAW_PIN_SECONDS
+        else:
+            seconds = observed.get(shard, LAW_UNSEEN_SECONDS)
+        return min(capacity, max(LAW_FLOOR_SECONDS, seconds))
+
+    entries = [SimpleNamespace(lane=shard, seconds=cost(shard)) for shard in sorted(shards)]
+    heavy = [[entry] for entry in entries if entry.seconds * 2 > capacity]
+    light = [entry for entry in entries if entry.seconds * 2 <= capacity]
+    groups = heavy + (_law_batches(light, capacity) if light else [])
+    groups = sorted(groups, key=lambda group: min(item.lane for item in group))
     packed = []
     for index, group in enumerate(groups, 1):
         ordered = sorted(group, key=lambda item: item.lane)
@@ -44,13 +57,13 @@ def pack_law_shards(shards, *, batch_seconds=LAW_BATCH_SECONDS,
             "law_subjects": [item.lane for item in ordered],
             "law_subject_members": {item.lane: list(shards[item.lane]["subjects"]) for item in ordered},
             "law_subject_seconds": {item.lane: item.seconds for item in ordered},
-            "batch_seconds": batch_seconds,
+            "batch_seconds": capacity,
         }
         packed.append((f"batch-{index}", {"kind": "check", "subjects": subjects}, arguments))
     return packed
 
 
-def check_plan(settings, manifest):
+def check_plan(settings, manifest, law_seconds=None):
     jobs = manifest["jobs"]
     for suite, spec in manifest["catalog"]["suites"].items():
         if suite == "vopr":
@@ -73,8 +86,9 @@ def check_plan(settings, manifest):
         if pool == "boat" or (pool == BOAT_LAW_POOL and suite != "laws"):
             raise ValueError("the board dispatches only nightly Laws to Boat")
         if suite == "laws" and pool == BOAT_LAW_POOL and len(spec["shards"]) > 1:
-            interval, offset, batch_seconds, _ = PROFILE["laws"]
-            for shard, policy, arguments in pack_law_shards(spec["shards"], batch_seconds=batch_seconds):
+            interval, offset, _, _ = PROFILE["laws"]
+            capacity = law_capacity(meta["seconds"])
+            for shard, policy, arguments in pack_law_shards(spec["shards"], law_seconds or {}, capacity):
                 job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
                                    targets=meta["targets"], command=[meta["worker"]], arguments=arguments)
                 if "(opt-in)" in cadence or configured.get("enabled") is False:
@@ -100,7 +114,8 @@ def check_plan(settings, manifest):
             yield suite, shard, spec["owner"], policy, job
 
 
-def compose(settings):
+def compose(settings, law_seconds):
+    """`law_seconds` maps each Laws subject to its observed cost (Store.law_seconds())."""
     hosts = settings["hosts"]
     manifest = json.loads(subprocess.check_output([ROOT / "tools/perf-check-worker", "--manifest"]))
     checks = {}
@@ -111,7 +126,7 @@ def compose(settings):
     manifest["catalog"]["suites"] = checks
     suites, jobs = {}, []
 
-    for suite, shard, owner, policy, job in check_plan(settings, manifest):
+    for suite, shard, owner, policy, job in check_plan(settings, manifest, law_seconds):
         if job:
             host = job["host"]
         else:

@@ -28,8 +28,8 @@ def main():
     briefs = args.briefs.resolve()
     if args.configure:
         settings = json.loads(args.configure.read_text())
-        catalog, jobs = compose(settings)
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        catalog, jobs = compose(settings, Store(state).law_seconds())
         link = state / "vopr"
         destination = briefs / "vopr"
         if not link.is_symlink() and not link.exists():

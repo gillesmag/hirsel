@@ -274,7 +274,7 @@ def _law_slug(subject):
 
 def law_manifest_entries(request, kit, returned, *, evidence="perf-evidence"):
     """Build boat-dispatch --manifest entries for a packed boat-law shard batch."""
-    seconds_map = request.get("law_subject_seconds", {})
+    seconds_map = request["law_subject_seconds"]
     entries = []
     for index, subject in enumerate(request["law_subjects"], 1):
         slug = _law_slug(subject)
@@ -286,7 +286,7 @@ def law_manifest_entries(request, kit, returned, *, evidence="perf-evidence"):
                 f"mkdir -p {EVENTS} {evidence}/{slug} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
                 f"exec python3 perf_board_guest.py perf-request-{index}.json"
             ),
-            "seconds": int(seconds_map.get(subject, 120)),
+            "seconds": int(seconds_map[subject]),
             "fetch": [f"{EVENTS}:{returned}", f"{evidence}/{slug}:{returned}/{evidence}"],
             "controller": str(TOOLS / "perf_board_transport.py"),
         })
@@ -303,7 +303,7 @@ def measure_boat(request, repository, work, deadline, receiver):
     if request.get("law_subjects"):
         manifest_path = work / "laws-manifest.json"
         write_json(manifest_path, law_manifest_entries(request, kit, returned, evidence=evidence))
-        batch_seconds = int(request.get("batch_seconds", 1800))
+        batch_seconds = int(request["batch_seconds"])
         ttl = max(int(request["seconds"]), batch_seconds) + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE
         argv = [TOOLS / "boat-dispatch", "--job-class", "law", "--defer-if-full",
                 "--manifest", str(manifest_path), "--batch-seconds", str(batch_seconds),

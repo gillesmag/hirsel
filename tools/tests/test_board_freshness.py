@@ -480,20 +480,25 @@ class PerfScheduleLaw(unittest.TestCase):
                               "package/runner", "package/store",
                               "package/new_package", "pins/realtime"])
 
-    def test_law_shards_pack_sixty_one_subjects_into_five_boat_batches(self):
+    def test_law_shards_pack_by_observed_cost_within_the_attempt_budget(self):
         sys.path.insert(0, str(TOOLS))
-        from perf_board.deployment import check_plan, pack_law_shards
+        from perf_board.deployment import check_plan, law_capacity, pack_law_shards
         from perf_schedule_worker import law_manifest_entries
 
-        shards = {
-            **{f"package/pkg{i:02d}": {"kind": "check", "subjects": [f"package/pkg{i:02d}"]} for i in range(60)},
-            "pins/realtime": {"kind": "check", "subjects": ["pins/realtime", "pins/realtime/quic"]},
-        }
-        packed = pack_law_shards(shards, batch_seconds=1800)
-        self.assertEqual(len(packed), 5)
-        all_subjects = [subj for _name, policy, _args in packed for subj in policy["subjects"]]
-        expected_subjects = [subj for policy in shards.values() for subj in policy["subjects"]]
-        self.assertCountEqual(all_subjects, expected_subjects)
+        # Hand-derived: the 7,200 s Laws budget gives 5,400 s per VM. runner (4,500 s) and
+        # store (3,000 s) each exceed half of it, so each runs alone. The eight 100 s
+        # subjects and the 600 s pin shard (1,400 s in all) share one VM.
+        light = [f"package/light{i}" for i in range(8)]
+        shards = {name: {"kind": "check", "subjects": [name]}
+                  for name in ["package/runner", "package/store", *light]}
+        shards["pins/realtime"] = {"kind": "check", "subjects": ["pins/realtime", "pins/realtime/quic"]}
+        observed = {"package/runner": 4500, "package/store": 3000} | {name: 100 for name in light}
+        self.assertEqual(law_capacity(7200), 5400)
+        packed = pack_law_shards(shards, observed, 5400)
+        groups = sorted(sorted(arguments["law_subjects"]) for _name, _policy, arguments in packed)
+        self.assertEqual(groups, [sorted([*light, "pins/realtime"]), ["package/runner"], ["package/store"]])
+        self.assertTrue(all(sum(arguments["law_subject_seconds"].values()) <= 5400
+                            for _name, _policy, arguments in packed))
 
         settings = {
             "checks": {},
@@ -505,20 +510,15 @@ class PerfScheduleLaw(unittest.TestCase):
                               "placement": "boat-law", "cadence": "nightly", "worker": "tools/perf-check-worker"}},
             "catalog": {"suites": {"laws": {"owner": "verification", "shards": shards}}},
         }
-        planned = list(check_plan(settings, manifest))
-        self.assertEqual(len(planned), 5)
-        self.assertEqual([shard for _suite, shard, _owner, _policy, _job in planned],
-                         [f"batch-{i}" for i in range(1, 6)])
-        first_job = planned[0][4]
-        req = {
-            "id": "12345678-1234-4123-8123-123456789abc",
-            "law_subjects": first_job["arguments"]["law_subjects"],
-            "law_subject_seconds": first_job["arguments"]["law_subject_seconds"],
-        }
-        entries = law_manifest_entries(req, Path("/tmp/kit"), Path("/tmp/returned"))
-        self.assertEqual(len(entries), len(first_job["arguments"]["law_subjects"]))
-        self.assertLessEqual(sum(entry["seconds"] for entry in entries), 1800)
-        self.assertTrue(all(entry["controller"].endswith("perf_board_transport.py") for entry in entries))
+        planned = list(check_plan(settings, manifest, observed))
+        self.assertCountEqual([subject for _suite, _shard, _owner, policy, _job in planned
+                               for subject in policy["subjects"]],
+                              [subject for policy in shards.values() for subject in policy["subjects"]])
+        for _suite, _shard, _owner, _policy, job in planned:
+            request = {"id": "12345678-1234-4123-8123-123456789abc"} | job["arguments"]
+            entries = law_manifest_entries(request, Path("/tmp/kit"), Path("/tmp/returned"))
+            self.assertLessEqual(sum(entry["seconds"] for entry in entries), job["arguments"]["batch_seconds"])
+            self.assertLess(job["arguments"]["batch_seconds"], job["seconds"])
 
 
 class PerfBoardPageTest(unittest.TestCase):

@@ -186,6 +186,20 @@ class Store:
             yield db
             db.commit()
 
+    def law_seconds(self, window=7):
+        """Longest of each Laws subject's last `window` timed runs, in whole seconds.
+
+        The maximum keeps a fast startup failure from hiding a subject's real cost."""
+        with self.snapshot() as db:
+            rows = db.execute("""
+                SELECT subject, MAX(seconds) FROM (
+                    SELECT subject, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds,
+                           ROW_NUMBER() OVER (PARTITION BY subject ORDER BY started_at DESC) AS recent
+                    FROM check_status
+                    WHERE job='laws' AND started_at IS NOT NULL AND finished_at IS NOT NULL)
+                WHERE recent <= ? GROUP BY subject""", (window,))
+            return {subject: round(seconds) for subject, seconds in rows}
+
     def check_status(self, db=None, *, job=None):
         """Latest check per subject, with independent full-completion freshness."""
         if db is None:
