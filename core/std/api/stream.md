@@ -23,7 +23,7 @@ delimits with a close. HEAD sends just the head. A committed
 `text/event-stream` gets heartbeat comments while the writer and queue
 are idle, and `Cache-Control: no-store` and `X-Accel-Buffering: no` unless
 its fields set them. A producer that fails, or returns an empty or oversized
-event, ends the stream without the terminating chunk. For streams without an
+event, ends the stream without the terminating chunk. For non-relayed streams without an
 explicit length, the lease begins at the first response byte and covers the
 whole stream. An observer joins the producer and returns its cause chain to the transport owner. The group cancels and joins its children on exit.
 
@@ -91,3 +91,9 @@ A mismatch returns `InvalidStream` before promotion. It uses the same upstream
 producer, credits and finite lease as `spec_relay`. The client receives one
 Content-Length field. If upstream ends early or a write fails, the connection
 closes with the declared length unmet.
+
+For both relay constructors, `http.relay_deadline(req)` is the absolute
+listener deadline, measured from request head completion with the stream
+lease. `limit_relay_deadline(mut spec, until)` narrows it to an earlier
+application deadline. Waiting for downstream credit consumes only this total
+lifetime. Each credited upstream read receives its own progress allowance.

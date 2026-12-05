@@ -343,6 +343,7 @@ pub opaque scoped type Request {
     peer: TransportPeer,
     inline_body: Option[View[Bytes]],
     deadline: u64,
+    relay_end: u64,
     stop: Option[DrainSignal],
     state_max: u64,
     out_cap: u64
@@ -587,6 +588,11 @@ pub fn field_at(r: Request, name: Bytes, index: u64) -> Option[View[Bytes]] in r
 
 pub fn handler_deadline(r: Request) -> u64 noalloc {
     clamp_deadline(r.stop, r.deadline)
+}
+
+/// Absolute relay lifetime on the listener clock, measured from the complete head.
+pub fn relay_deadline(r: Request) -> u64 noalloc {
+    clamp_deadline(r.stop, r.relay_end)
 }
 
 pub fn inline_body(r: Request) -> Option[View[Bytes]] in r noalloc {

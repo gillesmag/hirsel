@@ -170,7 +170,8 @@ an absolute-form target loses its scheme and authority, and CONNECT gives `None`
 single segment. `capture_tail` borrows a named final capture as a slice of
 decoded segments. `copy_bytes` makes an owned
 copy charged to the current request. `handler_deadline` gives the absolute
-monotonic deadline used by the dispatcher.
+monotonic deadline used by the dispatcher. `relay_deadline` gives the absolute
+relay lifetime: the stream lease from head completion, capped by a drain stop.
 
 `query_param(request, mut out, name)` looks up a decoded name, appends its
 UTF-8 value to `out` and returns `Ok(true)`. An absent name gives `Ok(false)`.

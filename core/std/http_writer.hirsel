@@ -36,20 +36,59 @@ pub fn stream_data(
     signal: Option[http.DrainSignal],
     check: Option[stream_watch.Guard],
 ) -> Result[(), NetError] waits {
+    write_piece(mut socket, mut scratch, data, chunked, clock, deadline, signal, check, None)
+}
+
+/// Writes one stream item. With `progress_ms`, each delivered byte renews a
+/// progress allowance inside the absolute deadline.
+pkg fn write_piece(
+    mut socket: WriteHalf,
+    mut scratch: Bytes,
+    data: Bytes,
+    chunked: bool,
+    c: Clock,
+    deadline: u64,
+    signal: Option[http.DrainSignal],
+    check: Option[stream_watch.Guard],
+    progress_ms: Option[u64],
+) -> Result[(), NetError] waits {
+    let mut started = false
     if chunked {
         chunk_prefix(mut scratch, list.len(data))
-        write_guarded(mut socket, scratch, data, clock, deadline, signal, check)?
-        write_guarded(
+        write_with_progress(
             mut socket,
-            string.as_bytes("\r\n"),
-            string.as_bytes(""),
-            clock,
+            scratch,
+            data,
+            c,
             deadline,
             signal,
             check,
+            mut started,
+            progress_ms,
+        )?
+        write_with_progress(
+            mut socket,
+            string.as_bytes("\r\n"),
+            string.as_bytes(""),
+            c,
+            deadline,
+            signal,
+            check,
+            mut started,
+            progress_ms,
         )
     } else {
-        write_guarded(mut socket, data, string.as_bytes(""), clock, deadline, signal, check)
+        write_with_progress(
+            mut socket,
+            data,
+            string.as_bytes(""),
+            c,
+            deadline,
+            signal,
+            check,
+            mut started,
+            progress_ms,
+        )
     }
 }
 
@@ -88,6 +127,25 @@ pub fn write_guarded_progress(
     check: Option[stream_watch.Guard],
     mut started: bool,
 ) -> Result[(), NetError] waits {
+    write_with_progress(mut w, prefix, body, c, deadline, signal, check, mut started, None)
+}
+
+pkg fn write_with_progress(
+    mut w: WriteHalf,
+    prefix: Bytes,
+    body: Bytes,
+    c: Clock,
+    deadline: u64,
+    signal: Option[http.DrainSignal],
+    check: Option[stream_watch.Guard],
+    mut started: bool,
+    progress_ms: Option[u64],
+) -> Result[(), NetError] waits {
+    let mut last = if option.is_some(progress_ms) {
+        host.mono_ns(c)
+    } else {
+        0u64
+    }
     let boundary = list.len(prefix)
     let end = boundary + list.len(body)
     let mut committed: u64 = 0
@@ -95,7 +153,11 @@ pub fn write_guarded_progress(
         if stream_watch.revoked(check, c) {
             return Error(Aborted)
         }
-        let end_at = http.clamp_deadline(signal, deadline)
+        let until_progress = match progress_ms {
+            Some(ms) => order.min(deadline, clock.deadline_after_ms(last, ms)),
+            None => deadline,
+        }
+        let end_at = http.clamp_deadline(signal, until_progress)
         let until = stream_watch.probe_deadline(check, c, end_at)
         if host.mono_ns(c) >= until {
             return Error(TimedOut)
@@ -115,6 +177,9 @@ pub fn write_guarded_progress(
             Ok(n) => {
                 started = true
                 committed += n
+                if option.is_some(progress_ms) {
+                    last = host.mono_ns(c)
+                }
             },
             Error(TimedOut) if until < end_at => (),
             Error(e) => return Error(e),

@@ -297,8 +297,8 @@ close. Their numbers also identify the checks used by handlers and bindings.
 
 ### HTTP-5: Absolute deadlines
 
-Phase and output deadlines use the monotonic `Clock`. The handler deadline is fixed at head
-completion. Each granted request-body pull has a fresh progress deadline. Durations below are
+Phase and output deadlines use the monotonic `Clock`. The handler deadline and the relay
+lifetime are fixed at head completion. Each granted request-body pull has a fresh progress deadline. Durations below are
 relative to the stated start.
 
 | Phase | Start | Duration or deadline |
@@ -307,6 +307,7 @@ relative to the stated start.
 | Idle | End of previous response | `idle_ms` until first byte |
 | Later head | Its first byte | `head_ms` |
 | Request-body progress | Granted pull, after Continue | `body_ms`, capped by the handler deadline |
+| Relayed response | Complete request head | Listener stream lease, lowerable by the handler |
 | Handler | Complete head | `handler_ms`, exposed by `http.handler_deadline(req)` |
 | Output unit | Before first send | `write_ms` for the whole response, or one stream event or control item |
 | Drain | Handler returns with unread body | Earliest of handler deadline, return + `body_ms` and return + `drain_ms` |
@@ -408,6 +409,11 @@ early final with unread request bytes. The relay never replays the exchange.
 `spec_relay(req, status, room, fields, upstream, idle_ms)` requires a fresh response head,
 `room.event_max ≥ 8` and a final response status permitting a body. It refuses 204, 304 or a
 status outside 200–599 with `InvalidStream`. Handle an upstream 204 or 304 as a `Response`.
+Each upstream read starts its progress clock after producer credit arrives. Its deadline is
+the earlier of that clock and the absolute relay deadline, `http.relay_deadline(req)`. The
+handler can narrow the absolute deadline with `stream.limit_relay_deadline`. The stream owner
+enforces it while the client withholds credit or a write is blocked. Each successful body
+send renews the writer's independent `write_ms` progress allowance.
 Fields undergo HTTP-4(11). `relay_fields` preserves their order, excluding hop-by-hop and
 `Connection`-nominated fields (RFC 9110 §7.6.1), `Content-Length`, `Date` and fields the
 downstream writer would refuse. Proxy authentication fields apply to the immediate hop
@@ -914,12 +920,12 @@ laws](tls.md#laws) signs the client leaf `alpha.test`, and the pool holds one en
 ## 2. Stream ownership
 
 **Before the head.** A stream starts with HTTP-10's absolute pre-head deadline. It sends no
-heartbeat and consumes no lease time. The first unit of a raw stream or relay is its head. A
+heartbeat. A relay already consumes its head-anchored lifetime. The first unit of a raw stream or relay is its head. A
 subscription waits for B-9's completing initial Batch. A reader end first closes without
 output. A deadline first gives HTTP-5's 503 as one output unit. A publisher `Ended` first
 gives B-7's status. No handover takes a clock reading.
 
-**After the first head byte.** For a stream without `Content-Length`, set `lease_end` from
+**After the first head byte.** For a non-relayed stream without `Content-Length`, set `lease_end` from
 the commit reading plus the configured lease. At every owner event, test the applicable
 pre-head or lease deadline. The timer wakes at start
 + n × `heartbeat_ms` and separately at the pre-head deadline if needed. A full inbox may
@@ -930,7 +936,7 @@ The writer holds the sole write half. It writes one complete output unit per dea
 HTTP-5 and HTTP-9. Incoming bytes are discarded. EOF, a read error or more than
 `pipeline_max` incoming bytes ends the stream.
 
-A fixed-length stream uses `write_ms` to bound the wait for the next item after the head
+A `spec_fixed` stream uses `write_ms` to bound the wait for the next item after the head
 or previous item finishes writing. Each item has its own write deadline. The writer sends
 raw bytes and refuses an item that would exceed the remaining `Content-Length`. A source
 that keeps producing and writing within those deadlines can send its entire body past the
@@ -946,7 +952,7 @@ data unit.
 | Source | Result of one credit |
 |---|---|
 | Raw | Decode P once in `producer_bytes`, release its encoded block, and call `next(mut state)` per item under `event_max` and `producer_steps`. `None` ends normally. A decode failure, error, byte or step exhaustion, or an empty or oversize item ends the source as failed. P's growth is charged to its producer. |
-| Relay | Read at most `event_max` rounded down to a multiple of eight. Each read has a fresh `idle_ms` deadline. Write its decoded bytes as one chunk, without SSE parsing. A clean end completes the body. Read error or timeout fails it. |
+| Relay | Read at most `event_max` rounded down to a multiple of eight. Each credited read has a fresh `idle_ms` progress allowance inside the absolute relay deadline. Write decoded bytes with the selected fixed or chunked framing. A clean end completes the body. Read error or timeout fails it. |
 | Subscription | Join as a session and subscribe on PubIn with the group's retirement mark. The publisher charges held and coalesced content to that session (B-9). |
 
 For a committed `text/event-stream` source other than a relay, an idle tick with nothing

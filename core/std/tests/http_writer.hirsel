@@ -239,6 +239,7 @@ fn query_lookup(raw_target: Bytes, key: String) -> (Result[bool, QueryError], St
         peer: IpPeer(net.LOCALHOST_V4),
         inline_body: None,
         deadline: 0,
+        relay_end: 0,
         stop: None,
         state_max: 0,
         out_cap: 0,

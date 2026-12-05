@@ -195,9 +195,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/http-ingress.hirsel": {
-    "lines": 2460,
-    "raise_revision": 3,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns, and main's ingress growth lands under the same layout"
+    "lines": 2461,
+    "raise_revision": 4,
+    "reason": "lane 30307: the ingress stamps each request's absolute relay lifetime"
   },
   "core/std/json-typed.hirsel": {
     "lines": 2198,
@@ -210,9 +210,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/stream.hirsel": {
-    "lines": 2114,
-    "raise_revision": 3,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns, and main's stream growth lands under the same layout"
+    "lines": 2159,
+    "raise_revision": 4,
+    "reason": "lane 30307: relays carry an absolute lifetime from the complete request head"
   },
   "core/std/string.hirsel": {
     "lines": 2005,

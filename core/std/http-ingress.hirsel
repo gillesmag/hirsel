@@ -676,6 +676,7 @@ fn run_connection[S: send, E: send, P: shareable + send](
                 clock: c,
                 stop: share_signal(signal),
                 body_idle_ms: cfg.body_ms,
+                relay_end: stream.lease_deadline(cfg.lease, completed),
                 handler_deadline: clock.deadline_after_ms(completed, cfg.handler_ms),
                 write_ms: cfg.write_ms,
                 pipeline_max: cfg.pipeline_max,

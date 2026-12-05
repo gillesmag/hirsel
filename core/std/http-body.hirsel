@@ -35,6 +35,7 @@ type WireBody: send {
     clock: Clock,
     stop: Option[DrainSignal],
     body_idle_ms: u64,
+    relay_end: u64,
     handler_deadline: u64,
     write_ms: u64,
     pipeline_max: u64,

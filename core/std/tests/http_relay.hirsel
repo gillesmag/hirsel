@@ -48,7 +48,8 @@ type Relay: shareable + send {
     upstream: Addr,
     head_ms: u64,
     idle_ms: u64,
-    length: Option[u64]
+    length: Option[u64],
+    total_ms: Option[u64]
 }
 
 fn gateway(e: http_client.Error) -> Result[http.Outcome, http.HandlerError] {
@@ -63,7 +64,8 @@ fn relay_route(
     mut out: http.Responder,
     s: Relay,
 ) -> Result[http.Outcome, http.HandlerError] waits {
-    let until = order.min(http.handler_deadline(req), after_ms(host.mono_ns(s.clock), s.head_ms))
+    let start = host.mono_ns(s.clock)
+    let until = order.min(http.handler_deadline(req), after_ms(start, s.head_ms))
     let ask = http_client.Request(method: "GET", target: "/up", headers: list.new(), body: Fixed(0))
     let mut up = match http_client.dial(s.net, s.upstream, "upstream.test", s.clock, ask, until) {
         Ok(take c) => take c,
@@ -93,7 +95,11 @@ fn relay_route(
             Error(e) => Error(e),
         }
     }
-    Ok(Stream(stream.spec_relay(req, status, room, take fields, take up, s.idle_ms)?))
+    let mut offer = stream.spec_relay(req, status, room, take fields, take up, s.idle_ms)?
+    if let Some(ms) = s.total_ms {
+        stream.limit_relay_deadline(mut offer, after_ms(start, ms))?
+    }
+    Ok(Stream(take offer))
 }
 
 type ProxyJob: send {
@@ -312,6 +318,21 @@ fn relay_harness(
     followup: bool,
     length: Option[u64],
 ) -> Harness waits {
+    timed_harness(n, c, tasks, take steps, head_ms, idle_ms, followup, length, None, relay_config())
+}
+
+fn timed_harness(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take steps: List[Step],
+    head_ms: u64,
+    idle_ms: u64,
+    followup: bool,
+    length: Option[u64],
+    total_ms: Option[u64],
+    take cfg: http.Config,
+) -> Harness waits {
     let local = net.localhost(0)
     let (up_listener, up_addr) = result.unwrap(host.listen(n, local, 4))
     let (tx, rx): (Sender[RelayReport], Receiver[RelayReport]) = channel.new(3)
@@ -324,8 +345,17 @@ fn relay_harness(
     )
     let up_task = task.spawn(tasks, bytes 65536, take up_job, upstream)
     let (proxy_listener, proxy_addr) = result.unwrap(host.listen(n, local, 4))
-    let state = Relay(tasks, net: n, clock: c, upstream: up_addr, head_ms, idle_ms, length)
-    let job = ProxyJob(listener: take proxy_listener, clock: c, tasks, cfg: relay_config(), state)
+    let state = Relay(
+        tasks,
+        net: n,
+        clock: c,
+        upstream: up_addr,
+        head_ms,
+        idle_ms,
+        length,
+        total_ms,
+    )
+    let job = ProxyJob(listener: take proxy_listener, clock: c, tasks, cfg: take cfg, state)
     Harness(
         proxy: proxy_addr,
         server: task.spawn(tasks, bytes 1048576, take job, serve_proxy),
@@ -993,6 +1023,7 @@ fn upload_exchange(n: Net, c: Clock, tasks: Tasks, chunks: bool, flow: UploadCas
         head_ms: 100,
         idle_ms: 1000,
         length: None,
+        total_ms: None,
     )
     let job = ProxyJob(listener: take listener, clock: c, tasks, cfg: relay_config(), state)
     let server = task.spawn(tasks, bytes 1048576, take job, serve_proxy)
@@ -1155,4 +1186,118 @@ fn fixed_relay_commits_validated_length_and_settles(n: Net, c: Clock, tasks: Tas
         assert(list.slice(received, head.end, list.len(received)) == payload)
     }
     true
+}
+
+// HTTP-5: the relay lifetime starts at the complete request head, not at the
+// upstream's response head. The upstream answers after 150 ms and sends a second
+// piece at 250 ms, inside every progress allowance but past the 200 ms lease.
+// expect: run response_progress_never_extends_exchange_lifetime(network) = true
+fn response_progress_never_extends_exchange_lifetime(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut steps: List[Step] = list.with_capacity(6)
+    list.push(mut steps, Pause(150))
+    list.push(
+        mut steps,
+        Send(http.copy_bytes(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n")),
+    )
+    list.push(mut steps, Pause(100))
+    list.push(mut steps, Send(http.copy_bytes(b"1\r\nb\r\n")))
+    list.push(mut steps, Pause(450))
+    list.push(mut steps, Send(http.copy_bytes(b"0\r\n\r\n")))
+    list.push(mut steps, AwaitClose(1500, false))
+    let mut cfg = relay_config()
+    cfg.lease = result.unwrap(stream.lease(200))
+    cfg.handler_ms = 1000
+    let h = timed_harness(n, c, tasks, take steps, 1000, 1000, false, None, None, take cfg)
+    let started = host.mono_ns(c)
+    let wire = receive_after_fin(n, c, h.proxy, 2000)
+    let elapsed = host.mono_ns(c) - started
+    let closed = match channel.receive_until(h.report, At(c, after_ms(started, 2000))) {
+        Ok(Closed(value)) => value,
+        _ => false,
+    }
+    finish(take h)
+    let mut head = http1.head()
+    let mut body: Bytes = list.with_capacity(2)
+    closed
+        && http1.response(wire, mut head) == Complete
+        && head.status == 200
+        && !dechunk(wire, head.end, mut body)
+        && body == b"a"
+        && elapsed >= 200000000
+        && elapsed < 300000000
+}
+
+// stream.limit_relay_deadline narrows the relay lifetime to 120 ms after the handler
+// starts. Upstream keeps sending within its progress allowance and the 5 s lease.
+// expect: run narrowed_relay_deadline_expires_the_relay(network) = true
+fn narrowed_relay_deadline_expires_the_relay(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut steps = send_steps(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+    for _ in 0u64 .. 12 {
+        list.push(mut steps, Send(http.copy_bytes(b"1\r\nx\r\n")))
+        list.push(mut steps, Pause(30))
+    }
+    list.push(mut steps, Send(http.copy_bytes(b"0\r\n\r\n")))
+    list.push(mut steps, AwaitClose(1500, false))
+    let h = timed_harness(
+        n,
+        c,
+        tasks,
+        take steps,
+        1000,
+        1000,
+        false,
+        None,
+        Some(120),
+        relay_config(),
+    )
+    let started = host.mono_ns(c)
+    let wire = receive_after_fin(n, c, h.proxy, 2000)
+    let elapsed = host.mono_ns(c) - started
+    let closed = match channel.receive_until(h.report, At(c, after_ms(started, 2000))) {
+        Ok(Closed(value)) => value,
+        _ => false,
+    }
+    finish(take h)
+    let mut head = http1.head()
+    let mut body: Bytes = list.with_capacity(12)
+    closed
+        && http1.response(wire, mut head) == Complete
+        && head.status == 200
+        && !dechunk(wire, head.end, mut body)
+        && list.len(body) < 12
+        && elapsed >= 120000000
+        && elapsed < 300000000
+}
+
+// A 32-byte fixed relay to a client reading one byte per 10 ms takes over 320 ms.
+// Each delivered byte renews the 25 ms write_ms allowance.
+// expect: run credited_response_writes_renew_on_delivered_bytes(network) = true
+fn credited_response_writes_renew_on_delivered_bytes(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let steps = send_steps(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\nabcdefghijklmnopqrstuvwxyz012345",
+    )
+    let mut cfg = relay_config()
+    cfg.write_ms = 25
+    let h = timed_harness(n, c, tasks, take steps, 1000, 100, false, Some(32), None, take cfg)
+    let until = At(c, after_ms(host.mono_ns(c), 2000))
+    let (from, to) = net.split(result.unwrap(host.connect(n, h.proxy, until)))
+    let mut output = take to
+    let mut input = take from
+    send_all(mut output, b"GET /relay HTTP/1.1\r\nHost: local\r\n\r\n", until)
+    let mut raw: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    while http1.response(raw, mut head) == Partial {
+        assert(result.unwrap(host.recv_bounded(mut input, mut raw, 1, until)) == 1)
+    }
+    assert(head.status == 200 && one_value(raw, head, b"Content-Length", b"32"))
+    let start = host.mono_ns(c)
+    loop {
+        host.sleep_until(c, after_ms(host.mono_ns(c), 10))
+        if result.unwrap(host.recv_bounded(mut input, mut raw, 1, until)) == 0 {
+            break
+        }
+    }
+    finish(take h)
+    host.mono_ns(c) - start >= 320000000
+        && list.slice(raw, head.end, list.len(raw)) == b"abcdefghijklmnopqrstuvwxyz012345"
 }
