@@ -1,0 +1,12 @@
+[Unit]
+Description=Plan, measure and record one Hirsel nightly i9 pair night
+OnFailure=hirsel-perf-status.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+# HIRSEL_I9_HOST, HIRSEL_I9_SCHEDULER_ADDRESS and HIRSEL_I9_LOCK, one KEY=value per line.
+EnvironmentFile=%h/.config/hirsel-perf/i9.env
+ExecStart=%h/.local/share/hirsel-perf/controller/tools/perf-nightly run %h/.local/share/hirsel-perf
+TimeoutStartSec=6h

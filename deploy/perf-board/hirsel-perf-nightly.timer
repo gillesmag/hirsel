@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly Hirsel i9 pair measurement
+
+[Timer]
+OnCalendar=*-*-* 18:30:00 UTC
+Persistent=false
+Unit=hirsel-perf-nightly.service
+
+[Install]
+WantedBy=timers.target

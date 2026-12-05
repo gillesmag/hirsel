@@ -229,7 +229,8 @@ def python_gates(out, reads, root):
                                                      "measure", "measurement_artifacts", "scratch_xdg",
                                                      "std_contracts", "std_native", "timing_shield")]
          + ["bench/structures/structures_bench.py", "tools/perf_board/nightly.py", "tools/perf_board/output.py",
-            "tools/perf_board/wire.py",
+            "tools/perf_board/planner.py", "tools/perf_board/wire.py", tools_lib_map["tools/lib/__init__.py"],
+            tools_lib_map["tools/lib/atomic.py"],
             "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_board_guest.py",
             "tools/perf_core_lease.py", "tools/perf-i9-lease"]),
         ("test-decoder-core-projections", "tools/tests/decoder_core_projections.py",

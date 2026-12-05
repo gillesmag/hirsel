@@ -1,115 +1,47 @@
 #!/usr/bin/env python3
-"""Seal or evaluate staged i9 measurements without submitting builds."""
+"""Plan, measure and record nightly i9 pairs, and admit rows from A/A windows, on the controller."""
 
 import argparse
-from datetime import datetime, timezone
-import fcntl
-from hashlib import sha256
 from pathlib import Path
-import subprocess
 import sys
 
 from perf_board import wire
-from perf_board.nightly import OUTCOMES, PAIR_COUNT, admit, eligibility, read_json, seal_pair, summarize
-
-
-def live_night(state, night, base, head, evidence, plans):
-    wire.require(night == datetime.now(timezone.utc).date().isoformat(), "live night must be today's UTC slot")
-    wire.digest(base, "base", (40,))
-    wire.digest(head, "head", (40,))
-    wire.require(base != head, "nightly comparison requires distinct revisions")
-    root = state / "nightly"
-    root.mkdir(exist_ok=True)
-    with (root / "runner.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        wire.require(not (root / "nights" / f"{night}.json").exists(), "night already recorded")
-        history = sorted((root / "nights").glob("*.json"))
-        eligible, _ = eligibility(root, read_json(history[-1], {}) if history else {})
-        wire.require(bool(eligible), "no rows are admitted for a nightly lease")
-        return run_night(state, night, base, head, evidence, plans)
-
-
-def run_night(state, night, base, head, evidence, plans):
-    wire.require(len(plans) == PAIR_COUNT, "a completed night plans five windows")
-    pair = Path(__file__).with_name("perf-i9-lease")
-    pair_input = Path(__file__).resolve().parents[1] / "bench/awfy/perf_pair.py"
-    evidence.mkdir()
-    with (evidence / "preflight.log").open("wb") as log:
-        try:
-            raw_plans = [plan.read_bytes() for plan in plans]
-            requests = [wire.decode(raw) for raw in raw_plans]
-            orders = [request["order"] for request in requests]
-            wire.require(all(order in (["base", "head"], ["head", "base"]) for order in orders)
-                         and all(left != right for left, right in zip(orders, orders[1:])),
-                         "night must alternate AB and BA")
-            identifiers = {wire.uuid(request["lease"], "pair lease") for request in requests}
-            wire.require(len(identifiers) == PAIR_COUNT, "night reuses a lease identity")
-            hashes = [sha256(raw).hexdigest() for raw in raw_plans]
-            qualified = []
-            for index, (plan, plan_hash) in enumerate(zip(plans, hashes), 1):
-                status = subprocess.run([sys.executable, pair_input, "pair", plan, evidence / str(index),
-                                         "--preflight", "--plan-sha256", plan_hash], capture_output=True)
-                log.write(status.stdout)
-                log.write(status.stderr)
-                wire.require(status.returncode == 0, f"plan {index} failed preflight")
-                result = wire.decode(status.stdout)
-                wire.require((result["base"], result["head"]) == (base, head), "plan uses a foreign revision")
-                qualified.append(result)
-            wire.require(all(result == qualified[0] for result in qualified[1:]),
-                         "nightly plans use different inputs or reservations")
-        except (KeyError, OSError, ValueError) as error:
-            log.write((str(error) + "\n").encode())
-            return summarize(state, night, base, head, "invalid-input", [])
-    sealed = []
-    for index, (plan, plan_hash) in enumerate(zip(plans, hashes), 1):
-        window = evidence / str(index)
-        with (evidence / f"lease-{index}.log").open("w") as log:
-            status = subprocess.run([pair, plan, window, "--plan-sha256", plan_hash], stdout=log, stderr=log)
-        if status.returncode:
-            outcome = {75: "deferred-capacity", 124: "timeout"}.get(status.returncode, "infrastructure")
-            return summarize(state, night, base, head, outcome, sealed)
-        file = window / "pair.json"
-        try:
-            seal_pair(window / "acquisition/acquisition.json", window / "restoration.json", file)
-        except (KeyError, OSError, ValueError) as error:
-            (window / "seal-error.txt").write_text(str(error) + "\n")
-            return summarize(state, night, base, head, "infrastructure", sealed)
-        sealed.append(file)
-    return summarize(state, night, base, head, "complete", sealed)
+from perf_board.nightly import QUALIFY_COUNT, admit
+from perf_board.planner import Box, Kiln, Planner, scratch
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    control = sub.add_parser("admit")
+    run = sub.add_parser("run", help="plan, measure and record today's night")
+    run.add_argument("state", type=Path)
+    qualify = sub.add_parser("qualify", help="admit rows from three new A/A windows of origin/main")
+    qualify.add_argument("state", type=Path)
+    qualify.add_argument("--rows", required=True, help="row ID prefix; empty for every row")
+    qualify.add_argument("--windows", type=int, choices=(1, QUALIFY_COUNT), default=QUALIFY_COUNT,
+                         help="1 takes one proof window and admits nothing")
+    control = sub.add_parser("admit", help="admit one row from three sealed A/A windows")
     control.add_argument("state", type=Path)
     control.add_argument("row")
     control.add_argument("--max-error", type=float, action="append", default=[],
                          help="a noise bound of the ladder; repeat for each rung, none for a count row")
     control.add_argument("pairs", type=Path, nargs=3)
-    record = sub.add_parser("record")
-    record.add_argument("state", type=Path)
-    record.add_argument("night")
-    record.add_argument("base")
-    record.add_argument("head")
-    record.add_argument("--outcome", choices=OUTCOMES, required=True)
-    record.add_argument("pairs", type=Path, nargs="*")
-    run = sub.add_parser("run", help="acquire five staged windows on the reserved i9 host")
-    run.add_argument("state", type=Path)
-    run.add_argument("night")
-    run.add_argument("base")
-    run.add_argument("head")
-    run.add_argument("evidence", type=Path)
-    run.add_argument("plans", type=Path, nargs=PAIR_COUNT)
     args = parser.parse_args()
     args.state.mkdir(parents=True, exist_ok=True)
     if args.command == "admit":
         result = admit(args.state, args.row, args.max_error, args.pairs)
-    elif args.command == "record":
-        result = summarize(args.state, args.night, args.base, args.head, args.outcome, args.pairs)
     else:
-        result = live_night(args.state, args.night, args.base, args.head, args.evidence, args.plans)
+        with scratch() as directory:
+            planner = Planner(args.state, kiln=Kiln(args.state, directory), box=Box())
+            try:
+                result = planner.run() if args.command == "run" else planner.qualify(args.rows, args.windows)
+            finally:
+                planner.kiln.kill()
+        if result is None:
+            return
     print(wire.canonical(result).decode())
+    if args.command == "qualify" and result["outcome"] != "complete":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

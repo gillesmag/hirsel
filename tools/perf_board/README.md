@@ -208,37 +208,40 @@ the range unresolved.
 
 ## Nightly i9 pairs
 
-Use `bench/awfy/perf_pair.py prepare` with pinned fixture checkouts and
-already staged release toolchain inputs to construct Hirsel-only kits.
-Prepare them outside the measurement lease. A pair plan names its UUID,
-`base` and `head` commits, `base/head` or `head/base` order, and the
-existing CPU 4 reservation. Each arm pins the two kit locations, source
-commits, action and output tree digests, original executions and kit manifest
-SHA-256s. Set `HIRSEL_I9_HOST` to the operator-approved i9's short hostname
-for plan preflight, acquisition, and receipt validation. Run
-`perf_pair.py pair ... --preflight` before proposing a window.
+The `hirsel-perf-nightly` timer starts `tools/perf-nightly run STATE` on the
+controller at 18:30 UTC. One run plans, measures and records one night.
+`STATE/nightly/` is the ledger; the box holds no state. BASE is the head of
+the last `complete` or `rebased` night and HEAD is `origin/main`. A night
+whose HEAD equals BASE records `unchanged` and builds nothing.
 
-`tools/perf-i9-lease PLAN EVIDENCE` uses the approved operator path on the
-reserved i9 host. Set `HIRSEL_I9_SCHEDULER_ADDRESS` to the operator-configured
-scheduler address and `HIRSEL_I9_LOCK` to the absolute path of the existing
-shared box lock. The wrapper takes that lock, verifies the exact idle executor
-registration, arms restoration and pauses task admission. The timed scope
-follows the existing slice and 2 GiB process limit. The wrapper verifies
-that task admission resumed before publishing the restoration receipt.
-The host owner coordinates live windows.
+The planner builds the `board-awfy`, `board-langarena` and `board-frames`
+kits at release, remote-only, from a worktree of the controller checkout. It
+pins each kit's source commit, Kiln action, original execution, manifest and
+tree digest, then stores the kit read-only under `STATE/nightly/kits/`. A
+HEAD whose kits fail the A/A self-check records `invalid-input`. A stored
+BASE kit that no longer matches its pins records `rebased`: HEAD becomes the
+next BASE and nothing is compared. Five plans alternate AB and BA order and
+use the `kiln-language` CPU 4 reservation from `STATE/deployment.json`.
 
-`tools/perf-nightly seal` joins acquisition and restoration receipts
-from one lease. Three independent same-commit A/A pairs under the same
-method and noise bound qualify a row via `admit`. For a completed night,
-`record` takes five independent windows with alternating AB and BA order.
-A completed night with a failed admitted row advances its failure streak.
-Capacity deferral or an incomplete night preserves that streak. The third
-failed completed night evicts the row until a new A/A qualification.
-`PERF.md` reads the latest nightly receipt. Suspects are retained with
-their paired ratios for independent confirmation.
-Use `tools/perf-nightly run STATE NIGHT BASE HEAD EVIDENCE PLAN1 … PLAN5`
-on the reserved i9 host after the host owner authorizes the windows. The runner
-checks all five plans before the first lease and records a deferral if the
-box is busy. `STATE` is the nightly ledger. If the controller uses a separate
-state directory, publish the verified latest receipt to its `nightly/latest.json`
-atomically. The controller's next tick renders the status line.
+The planner stages the tools and plans on the box over ssh, preflights every
+plan there, and runs `tools/perf-i9-lease windows`. That verb leases one idle
+window per plan: it waits for no running actions and load1 below 1, retries
+a deferred window with the same plan, and stops at the last start time with
+`deferred-capacity`. Each window seals its acquisition and restoration
+receipts. A later window on another boot or environment stops the night as
+`infrastructure`. The planner fetches the sealed pairs and records the
+night. A night that cannot be recorded as measured is still recorded with
+its outcome and reason.
+
+Frames is 12 rows here and nowhere else. A row joins the nightly set only
+through three A/A windows: `tools/perf-nightly qualify STATE --rows PREFIX`
+takes them from `origin/main` and admits each row under its noise bound.
+`--windows 1` takes one proof window and admits nothing. `tools/perf-nightly
+admit STATE ROW PAIR PAIR PAIR` admits one row from three sealed A/A pairs.
+A changed environment or contract makes a row stale until it qualifies
+again; it is never struck. A completed night with a failed admitted row
+advances its failure streak, and the third such night evicts the row.
+
+The service reads `HIRSEL_I9_HOST`, `HIRSEL_I9_SCHEDULER_ADDRESS` and
+`HIRSEL_I9_LOCK` from its environment file. Templates are in
+`deploy/perf-board/`.

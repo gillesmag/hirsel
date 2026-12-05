@@ -28,7 +28,7 @@ import awfy_measure  # noqa: E402
 from perf_board import nightly  # noqa: E402
 from perf_language import PINS, cases_for  # noqa: E402
 import perf_pair  # noqa: E402
-from perf_board import wire  # noqa: E402
+from perf_board import planner, wire  # noqa: E402
 
 loader = SourceFileLoader("perf_i9_lease", str(ROOT / "tools/perf-i9-lease"))
 lease_tool = module_from_spec(spec_from_loader(loader.name, loader))
@@ -181,12 +181,12 @@ def sample(contract, metrics=None, outcome="ok"):
 RATIO = {"wall": 1.0, "cycles": 1000, "peak_rss": 4096}
 
 
-def receipt(index, base_samples, head_samples, environment=E1):
+def receipt(index, base_samples, head_samples, environment=E1, boot=BOOT):
     """A sealed A/B receipt of window `index` of NIGHT, 10 minutes after the previous window."""
     start = datetime(2026, 12, 8, 20, tzinfo=timezone.utc) + timedelta(minutes=10 * index)
     stamp = lambda moment: moment.isoformat().replace("+00:00", "Z")  # noqa: E731
     return {"schema": nightly.PAIR_SCHEMA, "lease": str(uuid4()), "base": BASE, "head": HEAD, "mode": "ab",
-            "host": HOST, "boot": BOOT, "environment": environment, "started_at": stamp(start),
+            "host": HOST, "boot": boot, "environment": environment, "started_at": stamp(start),
             "restored_at": stamp(start + timedelta(minutes=4)),
             "order": ["base", "head"] if index % 2 == 0 else ["head", "base"], "released": True,
             "arms": {"base": {"kit_sha256": "7" * 64, "release_platform": PLATFORM, "samples": base_samples},
@@ -377,6 +377,131 @@ class BoxLoopTest(unittest.TestCase):
         result, written = box.run()
         self.assertEqual((written["outcome"], written["reason"], written["sealed"], len(box.leased)),
                          ("infrastructure", "controller session lost", [1], 1))
+
+
+C3, D4, E5 = "c3" * 20, "d4" * 20, "e5" * 20
+RESERVATION = {"cpus": {"measure": [4]}, "hostname": HOST, "slice": "hirsel_perf.slice", "physical": True}
+
+
+class Clock:
+    def __init__(self, now):
+        self.moment = now
+
+    def now(self):
+        return self.moment
+
+    def sleep(self, seconds):
+        self.moment += timedelta(seconds=seconds)
+
+
+class Kiln:
+    """Kiln for one HEAD: `build` makes the fixture kits for a commit, or ends the night as Kiln would."""
+
+    def __init__(self, test, head, alter=None, failure=None):
+        temporary = tempfile.TemporaryDirectory()
+        test.addCleanup(temporary.cleanup)
+        self.outputs = Path(temporary.name)
+        self.commit, self.alter, self.failure = head, alter, failure
+
+    def head(self):
+        return self.commit
+
+    def build(self, commit, run):
+        if self.failure:
+            raise planner.Ended("producer-failed", self.failure)
+        built = {}
+        for name, make in KITS.items():
+            kit = self.outputs / commit / name / "kit"
+            kit.mkdir(parents=True)
+            make(kit, commit)
+            if self.alter:
+                self.alter(name, kit)
+            built[name] = (kit, str(uuid4()), "5" * 64)
+        return built
+
+    def kill(self):
+        pass
+
+
+class ShutBox:
+    """A box the night must not reach past its leftover check."""
+
+    def leftover(self):
+        return None
+
+    def clean(self, name=None):
+        pass
+
+    def __getattr__(self, name):
+        raise AssertionError(f"the night reached the box: {name}")
+
+
+def planned(night, head, **kiln):
+    (night.state / "deployment.json").write_text(json.dumps({"placements": {"kiln-language": {
+        "reservation": RESERVATION}}}))
+    return planner.Planner(night.state, kiln=Kiln(night.test, head, **kiln), box=ShutBox(),
+                           clock=Clock(datetime(2026, 12, 8, 18, 30, tzinfo=timezone.utc)),
+                           closure=lambda kit, scratch: None)
+
+
+def without_release(name, kit):
+    """A HEAD whose Frames Place was built without --release."""
+    if name == "frames":
+        locked = json.loads((kit / "kit.json").read_text())
+        locked["identities"]["frames"]["place"]["flags"].remove("--release")
+        (kit / "kit.json").write_text(json.dumps(locked, sort_keys=True))
+
+
+class PlannerTest(unittest.TestCase):
+    def night(self):
+        night = Night(self, {ROW: (C1, E1, {"wall": 0.01, "cycles": 0.01, "peak_rss": 0.01}, 0.03)})
+        night.test = self
+        return night
+
+    def test_r9_only_a_complete_or_rebased_night_moves_base(self):
+        # Bug: a deferred or failed night advances BASE and a regression interval is never measured.
+        night = self.night()
+        for day, head, outcome in ((3, C1[:40], "complete"), (4, C2[:40], "deferred-capacity"),
+                                   (5, C3, "rebased"), (6, D4, "producer-failed")):
+            (night.root / f"nights/2026-12-0{day}.json").write_text(json.dumps(
+                {"night": f"2026-12-0{day}", "base": None, "head": head, "outcome": outcome, "failures": {}}))
+        (night.root / "nights/2026-12-07.json").unlink()
+        record = planned(night, E5, failure="build 1: root//bench/perf-canary:board-frames").run()
+        self.assertEqual((record["outcome"], record["base"], record["head"]), ("producer-failed", C3, E5))
+
+    def test_r10_an_incomparable_base_rebases_and_a_broken_head_does_not(self):
+        # Bug: the nightly stalls forever on one incomparable commit; or a broken HEAD kit silently skips an
+        # interval.
+        night = self.night()
+        planned(night, BASE).produce(BASE, night.root / "evidence/base-build")
+        stored = night.root / f"kits/{BASE}/frames/kit/frames"
+        stored.chmod(0o755)
+        (stored / "leftover").write_text("staged over a leftover directory\n")
+        record = planned(night, HEAD).run()
+        self.assertEqual((record["outcome"], nightly.anchor(night.root)["head"]), ("rebased", HEAD))
+
+        night = self.night()
+        planned(night, BASE).produce(BASE, night.root / "evidence/base-build")
+        record = planned(night, HEAD, alter=without_release).run()
+        self.assertEqual((record["outcome"], nightly.anchor(night.root)["head"]), ("invalid-input", BASE))
+
+    def test_r13_a_refused_night_is_still_recorded_as_infrastructure(self):
+        # Bug: a reboot mid-night makes summarize raise and the night vanishes with no record and no alert.
+        night = self.night()
+        fetched = night.state / "box"
+        expected = []
+        for index in range(1, 6):
+            sealed = receipt(index, {ROW: sample(C1, RATIO)}, {ROW: sample(C1, RATIO)},
+                             boot=str(uuid4()) if index == 4 else BOOT)
+            (fetched / str(index)).mkdir(parents=True)
+            raw = wire.canonical(sealed)
+            (fetched / str(index) / "pair.json").write_bytes(raw)
+            expected.append(sha256(raw).hexdigest())
+        (fetched / "acquired.json").write_text(json.dumps(
+            {"outcome": "complete", "reason": None, "sealed": [1, 2, 3, 4, 5], "waits": []}))
+        record = planner.record_night(night.state, NIGHT, BASE, HEAD, fetched)
+        self.assertEqual((record["outcome"], record["pairs"]), ("infrastructure", expected))
+        self.assertIn("host epochs", record["reason"])
 
 
 if __name__ == "__main__":
