@@ -881,9 +881,13 @@ fn random_arm(
 ) -> Result[(), Error] waits {
     let (take rows, take marks) = take tables
     let options = view swarm.options
-    let mut db = open_funded(tasks, d, c, r, clone(options))?
+    // Every Db this arm opens on a write-faulted disk opts out of the drop
+    // check: an early `?` drops it holding damage the case's receipts excuse.
+    // The final trust_store still checks the reopened store explicitly.
     let w = swarm.faults.writes
-    if w.corrupt != 0 || w.misdirect != 0 || w.lost_write != 0 {
+    let write_faults = w.corrupt != 0 || w.misdirect != 0 || w.lost_write != 0
+    let mut db = open_funded(tasks, d, c, r, clone(options))?
+    if write_faults {
         trust_opt_out("L69/seeded-write", mut db)
     }
     let mut g = std.rand.new(seed, 2397)
@@ -1221,6 +1225,9 @@ fn random_arm(
             let relabelled = op == SWARM_CRASH_AFTER
             let crashing = take db
             db = random_crash(d, c, r, tasks, take crashing, relabelled, clone(options))?
+            if write_faults {
+                trust_opt_out("L69/seeded-write", mut db)
+            }
             crashes += 1
             // vopr probe rare
             let _ = std.prop.sometimes("crash before the rename", !relabelled)
@@ -1242,6 +1249,9 @@ fn random_arm(
     random_check(d, db, rows, Some(clone(marks)), model)?
     close(take db)?
     let mut reopened = open_funded(tasks, d, c, r, options)?
+    if write_faults {
+        trust_opt_out("L69/seeded-write", mut reopened)
+    }
     let _ = checkpoint(mut reopened)?
     random_check(d, reopened, rows, Some(clone(marks)), model)?
     trust_store(mut reopened)?
