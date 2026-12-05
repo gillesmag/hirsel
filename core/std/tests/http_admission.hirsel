@@ -1387,7 +1387,7 @@ fn chunk_work_request(n: Net, c: Clock, addr: Addr, head: Bytes, until: Until) -
 fn chunk_work_origin(take job: (Listener, Until)) waits {
     let (take active, until) = take job
     let mut listener = take active
-    for _ in 0u64 .. 3 {
+    for k in 0u64 .. 3 {
         let (take socket, _) = result.unwrap(host.accept(mut listener, until))
         let (take reader, take writer) = net.split(take socket)
         let mut input = take reader
@@ -1398,7 +1398,24 @@ fn chunk_work_origin(take job: (Listener, Until)) waits {
             assert(result.unwrap(host.recv_bounded(mut input, mut raw, 1024, until)) > 0)
         }
         send_request(mut output, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", until)
-        send_request(mut output, bytebuf.as_bytes(WORK_BODY), until)
+        // The second and third clients refuse the body and close mid-body, so the rest of
+        // their send may meet Reset. The first reads it all.
+        let body = bytebuf.as_bytes(WORK_BODY)
+        let end = list.len(body)
+        let mut at = 0u64
+        while at < end {
+            match host.send_pair(mut output, list.slice(body, at, end), b"", until) {
+                Ok(n) => {
+                    assert(n > 0)
+                    at += n
+                },
+                Error(Reset) => {
+                    assert(k > 0)
+                    break
+                },
+                Error(_) => assert(false),
+            }
+        }
     }
 }
 
