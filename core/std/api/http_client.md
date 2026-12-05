@@ -427,3 +427,17 @@ keeps the bound limits for its lifetime. See the [operator settings](../../../do
 `set_chunk_work(mut connection, work)` sets the cumulative chunk-control
 allowance on a fresh response before its first read. `limit_response` keeps
 it. Exhaustion returns `TooLarge` and retires the connection.
+
+`transform_fixed(take connection, max_input, work_bytes, context, transform)`
+checks the fresh fixed framing, reads the exact payload and settles its
+decoder before invoking `transform(bytes, context)`. The input, codec scratch
+and output share one byte grant. Encoded output may exceed `max_input` while
+it fits the grant. `Transfer` carries a framing or transport error, `Workspace`
+carries refused byte capacity and `CodecFailed` carries the transform's causes.
+The returned output retains its allocation charge. To bound aggregate transform
+storage, acquire `http.read_slot` before conversion and attach that permit
+to the owned response with `http.hold_read`. The listener's `reads_max`
+applies across plan generations. With a stable per-slot ceiling `B` on
+`work_bytes`, outstanding transform storage is bounded by `reads_max × B`,
+including outputs waiting to be written. Completion and cancellation return
+the slot.

@@ -1,0 +1,413 @@
+// http_client.transform_fixed (api/http_client.md): a fixed upstream body
+// settles before its transform runs, and the input, codec scratch and output
+// share one byte grant. Held behind http.read_slot, outstanding transform
+// storage stays within reads_max × B across plan generations.
+fn send_request(mut w: WriteHalf, data: Bytes, until: Until) waits {
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
+        assert(n > 0)
+        at += n
+    }
+}
+
+fn status(mut input: ReadHalf, until: Until) -> u16 waits {
+    let mut received: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    loop {
+        match http1.response(received, mut head) {
+            Complete => return head.status,
+            Partial => {},
+            _ => return 0u16,
+        }
+        match host.recv_bounded(mut input, mut received, 512, until) {
+            Ok(0) => return 0u16,
+            Ok(_) => {},
+            Error(_) => return 0u16,
+        }
+    }
+}
+
+fn cap_status(n: Net, addr: Addr, raw: Bytes, until: Until) -> u16 waits {
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output, raw, until)
+    status(mut input, until)
+}
+
+// The upstream every conversion reads: 128 bytes of b'z' under Content-Length.
+type TransformSite: shareable + send {
+    network: Net,
+    time: Clock,
+    tasks: Tasks,
+    upstream: Addr
+}
+
+// One plan generation: its reply status and the per-slot grant B for its conversions.
+type TransformStatus: shareable + send {
+    code: u16,
+    room: u64,
+    site: TransformSite
+}
+
+type TransformPlan: shareable + send {
+    routes: Arc[router.Router[TransformStatus]],
+    status: Arc[TransformStatus]
+}
+
+const PAYLOAD: u64 = 128
+
+// A refused reservation exposes the bytes left in this conversion's grant.
+fn transform_charge(room: u64) -> u64 {
+    let mut probe: Bytes = list.new()
+    let Error(refused) = list.try_reserve(mut probe, room + 1) else {
+        fail("missing byte bound")
+    }
+    room - refused.available
+}
+
+// Copies the input and records, in its first three bytes, the grant's peak
+// charge (input and output both live) and the output's own charge.
+fn convert_sample(plain: Bytes, room: u64) -> Bytes {
+    let before = transform_charge(room)
+    let mut output = http.copy_bytes(plain)
+    let used = transform_charge(room)
+    output[0] = int.truncate(used)
+    output[1] = int.truncate(used >> 8)
+    output[2] = int.truncate(used - before)
+    take output
+}
+
+fn convert_route(
+    req: http.Request,
+    _region: Region,
+    mut body: http.Responder,
+    state: TransformStatus,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let site = state.site
+    let Some(take permit) = http.read_slot(body, site.tasks) else {
+        return http.empty_reply(503, true)
+    }
+    let ask = http_client.Request(method: "GET", target: "/", headers: list.new(), body: Fixed(0))
+    let mut conn = result
+        .unwrap(http_client.dial(
+        site.network,
+        site.upstream,
+        "source",
+        site.time,
+        ask,
+        http.handler_deadline(req),
+    ))
+    result.unwrap(http_client.finish_request(mut conn, PAYLOAD))
+    let output = match http_client.transform_fixed(
+        take conn,
+        PAYLOAD,
+        state.room,
+        state.room,
+        convert_sample,
+    ) {
+        Ok(take data) => take data,
+        Error(Workspace(_)) => return http.empty_reply(503, true),
+        Error(_) => return http.empty_reply(502, true),
+    }
+    let mut converted = http.response(state.code, take output, true)?
+    http.hold_read(mut converted, take permit, None)
+    Ok(Reply(take converted))
+}
+
+fn which_plan(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    selected: TransformStatus,
+) -> Result[http.Outcome, http.HandlerError] {
+    http.empty_reply(selected.code, false)
+}
+
+fn transform_plan(code: u16, room: u64, site: TransformSite) -> Arc[TransformPlan] {
+    let mut builder: router.Builder[TransformStatus] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/convert", router.raw(convert_route)))
+    result.unwrap(router.add(mut builder, "GET", "/plan", router.raw(which_plan)))
+    arc
+        .new(TransformPlan(
+        routes: arc.new(result.unwrap(router.build(take builder))),
+        status: arc.new(TransformStatus(code, room, site)),
+    ))
+}
+
+fn plan_router(plan: TransformPlan) -> Arc[router.Router[TransformStatus]] noalloc {
+    arc.share(plan.routes)
+}
+
+fn plan_state(plan: TransformPlan) -> Arc[TransformStatus] noalloc {
+    arc.share(plan.status)
+}
+
+fn unused_stream(take _job: stream.Work, take _context: ()) {
+    fail("no stream route")
+}
+
+// reads_max = 2 conversions may hold their output at once; http_max = 3 lets
+// a third head reach the handler and be refused by the read slot.
+fn transform_config() -> http.Config {
+    let mut cfg = http.defaults()
+    cfg.sockets_max = 4
+    cfg.http_max = 3
+    cfg.conns_max = 4
+    cfg.ip_sockets_max = 4
+    cfg.refuse_max = 1
+    cfg.out_cap = 512
+    cfg.reads_max = 2
+    cfg.streams_max = 1
+    cfg.heartbeat_ms = 1000
+    cfg.state_max = 32
+    take cfg
+}
+
+type TransformServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks,
+    plans: Latest[TransformPlan],
+    stop: Receiver[u64]
+}
+
+fn run_transform_server(take job: TransformServer) waits {
+    let TransformServer(
+        listener: take listener,
+        c,
+        tasks,
+        plans: take plans,
+        stop: take stop,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let (err, _) = provide.stderr(bytes 0, None)
+    let serving: http.PlanServing[
+        TransformPlan,
+        TransformStatus,
+        (),
+        (),
+    ] = http.PlanServing(
+        routes: plan_router,
+        body_policy: None,
+        state: plan_state,
+        stream_bytes: 0,
+        make_stream: fn(_plan: Arc[TransformPlan]) -> Option[()] {
+            None
+        },
+        drive: unused_stream,
+        retired: None,
+        make_session: None,
+    )
+    result
+        .unwrap(http.serve_planned(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        transform_config(),
+        take plans,
+        serving,
+        Some(take stop),
+    ))
+}
+
+fn transform_origin(take job: (Listener, Until)) waits {
+    let (take accepting, until) = take job
+    let mut listener = take accepting
+    for _ in 0u64 .. 5 {
+        let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+        let (take from, take to) = net.split(take socket)
+        let mut input = take from
+        let mut output = take to
+        let mut raw: Bytes = list.with_capacity(512)
+        let mut head = http1.head()
+        while http1.request(raw, mut head) == Partial {
+            let room = 512 - list.len(raw)
+            assert(result.unwrap(host.recv_bounded(mut input, mut raw, room, until)) > 0)
+        }
+        let mut payload: Bytes = list.with_capacity(PAYLOAD)
+        list.fill(mut payload, PAYLOAD, b'z')
+        send_request(mut output, b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\n", until)
+        send_request(mut output, payload, until)
+    }
+}
+
+// Reads only the response head, leaving the converted body unread so the
+// server keeps its read slot until the client drains or drops the socket.
+fn held_conversion(n: Net, addr: Addr, expected: u16, until: Until) -> ReadHalf waits {
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut output = take to
+    let mut input = take from
+    send_request(mut output, b"GET /convert HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    let mut raw: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    while http1.response(raw, mut head) == Partial {
+        assert(result.unwrap(host.recv_bounded(mut input, mut raw, 1, until)) == 1)
+    }
+    assert(head.status == expected)
+    take input
+}
+
+// Drains a held conversion: (peak grant charge, output charge).
+fn measured_conversion(take from: ReadHalf, until: Until) -> (u64, u64) waits {
+    let mut input = take from
+    let mut data: Bytes = list.with_capacity(PAYLOAD + 1)
+    loop {
+        let room = PAYLOAD + 1 - list.len(data)
+        if result.unwrap(host.recv_bounded(mut input, mut data, room, until)) == 0 {
+            break
+        }
+    }
+    assert(list.len(data) == PAYLOAD)
+    for i in 3u64 .. PAYLOAD {
+        assert(data[i] == b'z')
+    }
+    let low: u64 = int.widen(data[0])
+    let high: u64 = int.widen(data[1])
+    (low + (high << 8), int.widen(data[2]))
+}
+
+// Each conversion holds a 128-byte output, peaks at no less than input plus
+// output and no more than its plan's B (1024 old, 512 new). An old-generation
+// output still waiting to be written and a new-generation conversion together
+// stay within reads_max × B, and a third conversion is refused while both slots
+// are held. Completion and a dropped reader each return their slot.
+// expect: run transform_storage_spans_published_plans(network) = true
+fn transform_storage_spans_published_plans(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take origin, source) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let producer = task.spawn(tasks, bytes 16384, (take origin, until), transform_origin)
+    let site = TransformSite(network: n, time: c, tasks, upstream: source)
+    let root = latest.new(transform_plan(201, 1024, site))
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let funding = option
+        .unwrap(http.planned_supervisor_bytes(transform_config(), 1, 0, None, Some(131072)))
+    let server = task.spawn(
+        tasks,
+        bytes funding,
+        TransformServer(
+            listener: take listener,
+            c,
+            tasks,
+            plans: latest.handle(root),
+            stop: take stop,
+        ),
+        run_transform_server,
+    )
+    let old = held_conversion(n, addr, 201, until)
+    latest.publish(root, transform_plan(202, 512, site))
+    let new = held_conversion(n, addr, 202, until)
+    assert(
+        cap_status(n, addr, b"GET /plan HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", until)
+            == 202,
+    )
+    assert(cap_status(n, addr, b"GET /convert HTTP/1.1\r\nHost: a\r\n\r\n", until) == 503)
+    let (old_peak, old_held) = measured_conversion(take old, until)
+    // A third reader takes the freed slot and drops before consuming its output.
+    {
+        let _ = held_conversion(n, addr, 202, until)
+    }
+    let (new_peak, new_held) = measured_conversion(take new, until)
+    assert(old_held == PAYLOAD && new_held == PAYLOAD)
+    assert(old_peak >= 2 * PAYLOAD && old_peak <= 1024)
+    assert(new_peak >= 2 * PAYLOAD && new_peak <= 512)
+    assert(old_held + new_peak <= 2 * 1024)
+    // Both slots came back: two more conversions hold at once.
+    let one = held_conversion(n, addr, 202, until)
+    let two = held_conversion(n, addr, 202, until)
+    assert(measured_conversion(take one, until) == (new_peak, new_held))
+    assert(measured_conversion(take two, until) == (new_peak, new_held))
+    result.unwrap(task.join(take producer))
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    true
+}
+
+fn gzip_level_one(plain: Bytes, _arg: ()) -> Bytes {
+    let mut out: Bytes = list.new()
+    flate.encode(mut out, Gzip, plain, 1)
+    take out
+}
+
+fn must_not_transform(_plain: Bytes, _arg: ()) -> Bytes {
+    fail("incomplete or refused input reached codec")
+}
+
+fn response_source(take job: (Listener, Until)) waits {
+    let (take accepting, until) = take job
+    let mut listener = take accepting
+    for wire in [
+        b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabcdefghijklmnopqrst",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nshort",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabcdefghijklmnopqrst",
+    ] {
+        let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+        let (take from, take to) = net.split(take socket)
+        let mut reader = take from
+        let mut writer = take to
+        let mut head = http1.head()
+        let mut raw: Bytes = list.with_capacity(512)
+        while http1.request(raw, mut head) == Partial {
+            let room = 512 - list.len(raw)
+            assert(result.unwrap(host.recv_bounded(mut reader, mut raw, room, until)) > 0)
+        }
+        send_request(mut writer, wire, until)
+    }
+}
+
+// A complete 20-byte body is transformed and its gzip output may exceed
+// max_input. A short body, an oversized Content-Length and chunked framing
+// are refused as transfer errors before the codec runs, and a grant too small
+// for the codec's output is a Workspace refusal.
+// expect: run fixed_transform_refuses_before_codec_and_bounds_workspace(network) = true
+fn fixed_transform_refuses_before_codec_and_bounds_workspace(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
+    let until = At(c, deadline)
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let origin = task.spawn(tasks, bytes 16384, (take listener, until), response_source)
+    for i in 0u64 .. 5 {
+        let ask = http_client.Request(
+            method: "GET",
+            target: "/",
+            headers: list.new(),
+            body: Fixed(0),
+        )
+        let mut conn = result.unwrap(http_client.dial(n, addr, "source", c, ask, deadline))
+        result.unwrap(http_client.finish_request(mut conn, 128))
+        let codec: fn(Bytes, ()) -> Bytes = if i == 0 || i == 4 {
+            gzip_level_one
+        } else {
+            must_not_transform
+        }
+        let room = if i == 4 {
+            128u64
+        } else {
+            1048576u64
+        }
+        match http_client.transform_fixed(take conn, 20, room, (), codec) {
+            Ok(take zipped) => {
+                assert(i == 0 && list.len(zipped) > 20)
+                let mut plain: Bytes = list.new()
+                result.unwrap(flate.decode(mut plain, Gzip, zipped, 20))
+                assert(plain == b"abcdefghijklmnopqrst")
+            },
+            Error(Transfer(BodyFraming)) => assert(i == 1 || i == 3),
+            Error(Transfer(TooLarge)) => assert(i == 2),
+            Error(Workspace(cause)) => assert(i == 4 && cause.available < cause.requested),
+            _ => return false,
+        }
+    }
+    result.unwrap(task.join(take origin))
+    true
+}

@@ -1289,6 +1289,54 @@ pub fn set_chunk_work(mut c: Connection, work: http.ChunkWork) -> Result[(), Err
     }
 }
 
+/// A fixed response must settle before its transform runs. All input, output
+/// and codec allocations use the same byte allowance.
+pub type TransformError: send = Transfer(Error) | Workspace(Capacity) | CodecFailed(Causes)
+
+pub fn transform_fixed[C](
+    take upstream: Connection,
+    max_input: u64,
+    work_bytes: u64,
+    context: C,
+    transform: fn(Bytes, C) -> Bytes,
+) -> Result[Bytes, TransformError] waits {
+    let mut conn = take upstream
+    let frame = limit_response(mut conn, max_input) ?=> Transfer
+    let ContentLength(n) = frame else {
+        return Error(Transfer(BodyFraming))
+    }
+    let made = bound bytes work_bytes {
+        let mut plain: Bytes = list.new()
+        list.try_reserve(mut plain, n) ?=> Workspace
+        while list.len(plain) < n {
+            if (read(mut conn, mut plain) ?=> Transfer) == 0 {
+                return Error(Transfer(BodyFraming))
+            }
+        }
+        if !end_empty(mut conn) {
+            return Error(Transfer(BodyFraming))
+        }
+        isolate(
+            fn() -> Bytes {
+                transform(plain, context)
+            },
+        )
+    }
+    match take made {
+        Ok(Ok(Ok(take output))) => Ok(take output),
+        Error(c) => Error(Workspace(c)),
+        Ok(Error(c)) => Error(Workspace(c)),
+        Ok(Ok(Error(take causes))) => {
+            for cause in causes {
+                if let Capacity(c) = cause.kind {
+                    return Error(Workspace(c))
+                }
+            }
+            Error(CodecFailed(take causes))
+        },
+    }
+}
+
 /// Closes the socket, retaining its response head.
 pub fn close_response(take c: Connection) -> ResponseHead noalloc {
     let mut owned = take c
