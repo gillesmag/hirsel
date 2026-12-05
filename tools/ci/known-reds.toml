@@ -180,37 +180,37 @@ first_red = "96bfa904e944"
 
 [reds."//:core-runner-front-edge-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-fairness-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-h2-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-h3-early-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-h3-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-route-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-row-entry-evaluator"]
 ticket = "NW-FR3: evaluator hosts only Clock/Tasks tests (test_eval.rs MODEL_GRANTS); these Front laws take Net or Random"
-owner = "S&R"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-row-guard-evaluator"]
