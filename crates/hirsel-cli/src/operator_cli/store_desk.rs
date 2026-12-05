@@ -48,7 +48,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
             "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]"
         }
         _ => {
-            "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE]"
+            "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--memory BYTES]"
         }
     };
     let misuse = || -> Error { format!("usage: hirsel {usage}").into() };
@@ -64,6 +64,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     let (mut state, mut context) = (None, None);
     let mut export_options = ExportOptions::default();
     let mut flags: Vec<String> = Vec::new();
+    let mut memory = None;
     for option in invocation.options {
         let (flag, value) = match option {
             O::DeskAt(text) => {
@@ -114,6 +115,10 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                 context = Some(name);
                 continue;
             }
+            O::DeskMemory(bytes) => {
+                memory = Some(bytes);
+                continue;
+            }
             O::DeskKey(key) => ("--key", Some(key)),
             O::DeskLo(key) => ("--lo", Some(key)),
             O::DeskHi(key) => ("--hi", Some(key)),
@@ -144,6 +149,17 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     };
     if let Some(kind) = &kind
         && !matches!(kind.as_str(), "added" | "removed" | "changed")
+    {
+        return Err(misuse());
+    }
+    // `--memory` funds the helper's own capture of a directory at latest, and nothing else.
+    if memory.is_some()
+        && (source == "dev"
+            || source.starts_with("dev:")
+            || source.starts_with("group:")
+            || source.starts_with('@')
+            || paired.is_some()
+            || selectors[0][0] != "latest")
     {
         return Err(misuse());
     }
@@ -224,6 +240,10 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     let latest = selectors.iter().all(|words| words[0] == "latest");
     if directory && latest && !incremental {
         let dir = open_dir(source)?;
+        // Only the helper's own capture takes a budget: `stats --memory BYTES`.
+        if let Some(bytes) = memory {
+            tail = vec!["--memory".to_owned(), bytes];
+        }
         let mut command = store_process::desk_command(&dir)?;
         command.arg(verb).args(&tail);
         return export::run_helper(command, export);

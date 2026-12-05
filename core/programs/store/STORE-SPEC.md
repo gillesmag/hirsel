@@ -2843,6 +2843,8 @@ Open checks every listed pack once. After that, the Store answers from resident 
 `open_read_only(d: Dir, c: Clock, opening: Opening) -> Result[ReadOnly, Error] waits`
 captures an existing log@1 Directory store using §3.3b's reader protocol. The caller supplies the clock. Capture waits without a deadline. Table reads use the captured roots. Section 12.5 covers followers.
 
+**Least funding.** `read_only_opening(d: Dir) -> Result[Opening, Error] waits` reads the MANIFEST without the Directory lock and returns the least Opening `open_read_only` funds for it: the recorded limits, `resident_limit` = max(the recorded account, Memory plus Tiered, 1 MiB), and the share `directory_writer_need` gives for those settings. A read-only capture starts no pager and reserves no cache, so a Tiered MANIFEST adds no Tiered term. A journal tail past the last cut can replay above the recorded account; that open is `Full(Resident(c))`, and `read_only_opening_at(d, c.requested)` is the least Opening for the replayed account.
+
 **A Tiered Directory.** `open_read_only` opens a Directory whose MANIFEST lists Tiered collections. The capture validates the whole graph as it does for a Memory store and keeps Cold slots Cold. It starts no pager task and reserves no cache.
 
 - **Memory.** A Cold page is read by the task that calls the Reader, into that Reader's pin map. The map is bounded by the `pin_bytes` the caller passes to `read_only_reader` and is charged to the caller's current limit. On a Tiered capture `read_only_reader` applies §13.4's rule: a request below `VALUE_LIMIT + 1,048,576` returns `Missing("pin_bytes")`. `read_only_get` reserves exactly that minimum for its one read. A capture with no Tiered collection accepts any `pin_bytes` and reserves nothing.
@@ -5818,7 +5820,7 @@ Two kinds of command read a store for an operator. `inspect`, `stats`, `rows` an
 |---|---|---|
 | `hirsel store inspect SOURCE` | `store_desk`, the `Catalog` frame | prints `store <id> head <H>`, then one line per collection: its form, name, exact row count and, for indexes and aggregates, state and composite identity (§1.2) |
 | `hirsel store inspect SOURCE --schema` | `store_desk`, the `Catalog` frame | every retained value schema as generated declarations (`std.codec_source`), each module headed `// package.module` |
-| `hirsel store stats SOURCE` | `store_desk`, the `Stats` frame (a Directory answers it from a prepared Describe capture) | the `inspect` lines with each collection's charged bytes, plus the journal prefix, the last complete scrub round (if any), the account at the cut, pins and pack rows |
+| `hirsel store stats SOURCE [--memory BYTES]` | `store_desk`, the `Stats` frame (a Directory answers it from a prepared Describe capture; its capture opens at `read_only_opening`'s least share, or at BYTES, refused `Memory(requested, minimum)` below that share) | the `inspect` lines with each collection's charged bytes, plus the journal prefix, the last complete scrub round (if any), the account at the cut, pins and pack rows |
 | `hirsel store rows SOURCE COLLECTION` | `store_desk`, `Page` frames | the collection's rows in key order, one `KEY VALUE` line each (§15.9) |
 | `hirsel store verify DIR` | `store_tool`, a prepared Check on a copy | checks the listed packs, the checkpoint graph and the selected journal; prints each fault and the Check totals below |
 | `hirsel store verify DIR --release EXE` | the release, on a copy | the checks below, in `Report` mode |
@@ -6083,7 +6085,8 @@ A session answers every frame at one Snapshot. `Page` and `ChangesPage` are `cha
 `next` concatenate to the uncapped result (L-D6, `projector_bounded`).
 
 **Directory source.** `libexec/hirsel/store_desk` holds the store directory as fd 8 under a
-`ReadOnlyDir` grant. It opens a `ReadOnly` with `open_read_only` (§11.19), beside a live writer
+`ReadOnlyDir` grant. It opens a `ReadOnly` with `open_read_only` (§11.19) at
+`read_only_opening`'s least share, or at the share `stats --memory BYTES` names, beside a live writer
 or with none, and answers at that capture's Snapshot; a Tiered Directory reads Cold pages under
 the Reader's `pin_bytes`. `Stats` is the prepared Describe capture (§15.6). `store_desk serve`
 answers request frames on stdin with reply frames on stdout until stdin ends. `rows`, `inspect`

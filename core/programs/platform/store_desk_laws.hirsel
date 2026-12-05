@@ -558,3 +558,202 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     }
     Ok(())
 }
+
+// A store whose 40-row table is Tiered and Cold on disk, written at the least share the Tiered
+// plan's floor funds (L70: r = 182,375,272, plus 1 MiB for the rows). Returns that share.
+fn desk_law_tiered_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Dir, u64),
+    store.Error] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "desk-tiered-")
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(182375272u64 + 1048576u64)
+    let written = store.directory_writer_need(sizes)
+    let mut db = store.open(tasks, dir, c, r, store.writer_opening(Directory, written, sizes))?
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let items = store.finish(mut schema, take created)?
+    let _ = store.seal(mut db, take schema)?
+    let wrote = store.run(mut db, None, items, fn(mut tx, t) -> Result[(), store.Error] {
+        for k in 0u64 .. 40u64 {
+            store.put(mut tx, t, k, k * 7u64)?
+        }
+        Ok(())
+    })?
+    desk_law_ticket(mut db, wrote)?
+    let (_, id) = store.table_identity(items)
+    store.set_residency(mut db, id, Tiered)?
+    let _ = store.checkpoint(mut db)?
+    store.close(take db)?
+    Ok((dir, written))
+}
+
+// V5 (a): `store stats` opens at the least share a read-only capture of this Store admits, not
+// a fixed 2 GiB. On a Tiered Store the old 2 GiB open admitted, that share opens, reads every
+// Cold row, and is at most the share the Store was written with. Oracles: the Store's own
+// admission predicate (one byte below the share is `Full(OpeningShare)` naming it), and the
+// hand-derived resident limit, 1 MiB, since 40 rows charge far less (§11.19 "Least funding").
+@test
+fn desk_least_share_opens_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let (dir, written) = desk_law_tiered_store(d, c, r, tasks)?
+    let ro = host.read_only(dir)
+    let _ = store.open_read_only(ro, c,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()))?
+    let least = store.read_only_opening(ro)?
+    if least.share > written {
+        fail(
+            "V5 (a): the least read-only share \(least.share) exceeds the share \(written) the Store was written with")
+    }
+    if least.settings.resident_limit != Some(1048576u64) {
+        fail("V5 (a): 40 rows open at the 1 MiB resident floor")
+    }
+    let mut below: store.Opening = clone(least)
+    below.share = least.share - 1
+    match store.open_read_only(ro, c, below) {
+        Error(Full(OpeningShare(short))) if short.requested == least.share => {},
+        _ => fail("V5 (a): one byte below the least share is Full(OpeningShare) naming it"),
+    }
+    let source = open_source(ro, c)?
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
+        exchange(ro, c, source, request)
+    }
+    let lines: core.Cell[u64] = cell.new(0)
+    let out = scoped fn(line: String) -> Result[(), Exit] {
+        let _ = string.byte_len(line)
+        cell.set(lines, cell.get(lines) + 1)
+        Ok(())
+    }
+    let err = scoped fn(line: String) {
+        let _ = string.byte_len(line)
+    }
+    let every = RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None,
+        json: false)
+    if let Error(_) = rows(ask, every, out, err) {
+        fail("V5 (a): the least share reads the Cold rows")
+    }
+    if cell.get(lines) != 40 {
+        fail("V5 (a): the least share reads all 40 Cold rows")
+    }
+    if let Error(_) = stats(ask, out, err) {
+        fail("V5 (a): store stats answers at the least share")
+    }
+    Ok(())
+}
+
+// V5 (b): `stats --memory BYTES` below the least share is `Underfunded`, naming BYTES and that
+// share, before the open reserves anything; at or above it, BYTES is the share it opens with.
+// Oracle: the least share is the `requested` of the Store's own `Full(OpeningShare)` refusal one
+// byte below it.
+@test
+fn desk_memory_below_minimum_refuses(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let (dir, _) = desk_law_tiered_store(d, c, r, tasks)?
+    let ro = host.read_only(dir)
+    let probe = store.read_only_opening(ro)?
+    let mut below: store.Opening = clone(probe)
+    below.share = 1048576u64
+    let minimum = match store.open_read_only(ro, c, below) {
+        Error(Full(OpeningShare(short))) => short.requested,
+        _ => fail("V5 (b): a 1 MiB share is below a read-only open's least share"),
+    }
+    match open_source_given(ro, c, minimum - 1) {
+        Error(Underfunded(short)) if short.requested == minimum - 1 && short.minimum == minimum =>
+            {},
+        _ => fail("V5 (b): --memory one byte below the minimum is Underfunded naming both"),
+    }
+    let Ok(_) = open_source_given(ro, c, minimum) else {
+        fail("V5 (b): --memory at the minimum opens")
+    }
+    let Ok(_) = open_source_given(ro, c, 2147483648u64) else {
+        fail("V5 (b): --memory above the minimum is honoured")
+    }
+    Ok(())
+}
+
+// V5 (a), content: a Memory Store whose account is above the 1 MiB floor opens at a resident
+// limit of that account, the `account at cut` line `store stats` prints (the Store's Describe,
+// not the opening), and the share stays at most the 256 MiB it was written with. Rows written
+// after the cut sit in the journal tail and replay above that account; the open retries at the
+// replayed account and reads every row.
+@test
+fn desk_least_share_funds_the_account(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "desk-account-")
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let written = 268435456u64
+    let mut db = store.open(tasks, dir, c, r,
+        store.writer_opening(Directory, written, store.default_settings()))?
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(),
+        std.codec.of_bytes())?
+    let items = store.finish(mut schema, take created)?
+    let _ = store.seal(mut db, take schema)?
+    for batch in 0u64 .. 4u64 {
+        let wrote = store.run(mut db, None, (store.copy_env(items), batch), fn(mut tx, env) -> Result[(),
+            store.Error] {
+            for k in env.1 * 500u64 .. env.1 * 500u64 + 500u64 {
+                let mut value: Bytes = list.with_capacity(1024)
+                for _ in 0u64 .. 1024u64 {
+                    list.push(mut value, 7u8)
+                }
+                store.put(mut tx, env.0, k, value)?
+            }
+            Ok(())
+        })?
+        desk_law_ticket(mut db, wrote)?
+        if batch == 1 {
+            let _ = store.checkpoint(mut db)?
+        }
+    }
+    store.close(take db)?
+    let ro = host.read_only(dir)
+    let least = store.read_only_opening(ro)?
+    let Some(resident) = least.settings.resident_limit else {
+        fail("V5 (a): the least opening names its resident limit")
+    }
+    if resident <= 1048576u64 {
+        fail("V5 (a): 1,000 rows of 1 KiB charge above the 1 MiB floor")
+    }
+    if least.share > written {
+        fail(
+            "V5 (a): the least read-only share \(least.share) exceeds the share \(written) the Store was written with")
+    }
+    let source = open_source(ro, c)?
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
+        exchange(ro, c, source, request)
+    }
+    let printed: core.Cell[List[String]] = cell.new(list.new())
+    let out = scoped fn(line: String) -> Result[(), Exit] {
+        cell.with(printed, clone(line), fn(mut all: List[String], take one: String) {
+            list.push(mut all, take one)
+        })
+        Ok(())
+    }
+    let err = scoped fn(line: String) {
+        let _ = string.byte_len(line)
+    }
+    if let Error(_) = stats(ask, out, err) {
+        fail("V5 (a): store stats answers at the least share")
+    }
+    let mut account_line = false
+    for line in cell.into_inner(take printed) {
+        if string.starts_with(line, "account at cut ") && string.ends_with(line, ": \(resident)\n") {
+            account_line = true
+        }
+    }
+    if !account_line {
+        fail("V5 (a): the least resident limit is the account at the cut")
+    }
+    let count = match ask(Count(source: "items", lo: Unbounded, hi: Unbounded)) {
+        Ok(Counted(n)) => n,
+        _ => fail("V5 (a): the least share counts the table"),
+    }
+    if count != 2000 {
+        fail("V5 (a): the least share replays the journal tail's rows")
+    }
+    Ok(())
+}

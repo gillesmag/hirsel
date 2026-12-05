@@ -33,9 +33,41 @@ type Source {
     mounted: bool
 }
 
+/// Why `stats --memory BYTES` opened nothing.
+type Unopened = StoreRefusal(store.Error) | Underfunded(Shortfall)
+
+/// A `--memory` below the least share a read-only open of this Store admits.
+type Shortfall {
+    requested: u64,
+    minimum: u64
+}
+
+/// Opens at the least share the Store's own sizing funds for this capture
+/// (`store.read_only_opening`). A journal tail past the last cut that replays above the
+/// recorded account refuses `Full(Resident)`; the retry is funded at its replayed account.
 fn open_source(d: Dir, c: Clock) -> Result[Source, store.Error] waits {
-    let capture = store.open_read_only(d, c,
-        store.writer_opening(Directory, 2147483648u64, store.default_settings()))?
+    let capture = match store.open_read_only(d, c, store.read_only_opening(d)?) {
+        Ok(take captured) => take captured,
+        Error(Full(Resident(short))) => store.open_read_only(d, c,
+            store.read_only_opening_at(d, short.requested)?)?,
+        Error(e) => return Error(e),
+    }
+    source_of(take capture)
+}
+
+/// Opens at `memory`, the share `stats --memory` names. Below the least share the Store
+/// admits it is `Underfunded`, decided before the open reserves anything.
+fn open_source_given(d: Dir, c: Clock, memory: u64) -> Result[Source, Unopened] waits {
+    let least = store.read_only_opening(d) ?=> |e| StoreRefusal(e)
+    if memory < least.share {
+        return Error(Underfunded(Shortfall(requested: memory, minimum: least.share)))
+    }
+    let capture = store.open_read_only(d, c, store.writer_opening(Directory, memory,
+        store.default_settings())) ?=> |e| StoreRefusal(e)
+    Ok(source_of(take capture) ?=> |e| StoreRefusal(e))
+}
+
+fn source_of(take capture: store.ReadOnly) -> Result[Source, store.Error] {
     let reader = store.read_only_reader(capture, store.READER_PIN_MIN)?
     let session = store.desk_session(take reader, store.read_only_snapshot(capture))?
     Ok(Source(capture: take capture, session: take session, mounted: false))
@@ -750,6 +782,26 @@ fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> R
     Error(Exit(status: 2u8))
 }
 
+// `stats --memory BYTES`: the share the capture opens with. No other verb takes it.
+fn memory_arg(verb: String, argv: Args) -> Result[Option[u64], ()] {
+    if verb != "stats" {
+        return Ok(None)
+    }
+    let Some(flag) = args.get(argv, 1u64) else {
+        return Ok(None)
+    }
+    if flag != "--memory" || args.get(argv, 3u64) != None {
+        return Error(())
+    }
+    let Some(value) = args.get(argv, 2u64) else {
+        return Error(())
+    }
+    match std.int.parse_uint(value, 10) {
+        Ok(n) => Ok(Some(n)),
+        Error(_) => Error(()),
+    }
+}
+
 pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> Result[(),
     Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
@@ -769,10 +821,29 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
     if string.starts_with(verb, "served-") {
         return served(verb, input, out, err, argv)
     }
-    let source = match open_source(d, c) {
+    let memory = match memory_arg(verb, argv) {
+        Ok(m) => m,
+        Error(_) => {
+            let _ = stderr.write(err, "usage: hirsel store stats SOURCE [--memory BYTES]\n")
+            return Error(Exit(status: 2u8))
+        },
+    }
+    let opened = match memory {
+        Some(share) => open_source_given(d, c, share),
+        None => match open_source(d, c) {
+            Ok(take s) => Ok(take s),
+            Error(e) => Error(StoreRefusal(e)),
+        },
+    }
+    let source = match opened {
         Ok(take s) => take s,
-        Error(e) => {
+        Error(StoreRefusal(e)) => {
             let _ = stderr.write(err, "hirsel store: refused: \(store.refusal_name(e))\n")
+            return Error(Exit(status: 1u8))
+        },
+        Error(Underfunded(short)) => {
+            let _ = stderr.write(err,
+                "hirsel store: refused: Memory(requested: \(short.requested), minimum: \(short.minimum))\n")
             return Error(Exit(status: 1u8))
         },
     }

@@ -414,6 +414,7 @@ pub enum StoreOption {
     DeskHi(String),
     DeskLimit(String),
     DeskSchema,
+    DeskMemory(String),
     DeskArchive(String),
     DeskFrom(String),
     DeskTo(String),

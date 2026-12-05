@@ -148,6 +148,27 @@ pub fn directory_archive_binding(d: Dir) -> Result[(StoreId, u64), Error] waits 
     Ok((store_key_from_rep(store), record.binding_id))
 }
 
+/// The least Opening `open_read_only` funds for this Directory as its MANIFEST stands now,
+/// read without the Directory lock: its recorded limits, a resident limit of its recorded
+/// account (at least 1 MiB), and the least share that binds them. A read-only capture starts
+/// no pager and reserves no cache, so a Tiered MANIFEST adds no Tiered term. A journal tail
+/// past the last cut can raise the replayed account above it; that open is
+/// `Full(Resident(c))`, and `read_only_opening_at(d, c.requested)` funds the retry.
+pub fn read_only_opening(d: Dir) -> Result[Opening, Error] waits {
+    read_only_opening_at(d, 0)
+}
+
+/// `read_only_opening` with a resident limit of at least `resident`.
+pub fn read_only_opening_at(d: Dir, resident: u64) -> Result[Opening, Error] waits {
+    let (_, _, take record) = failure_result_from_rep(capture.read_only_manifest(d))?
+    let mut settings = default_settings()
+    settings.limits = Some(limits_from_rep(record.limits))
+    settings.resident_limit = Some(order.max(order.max(manifest.manifest_account(record),
+        resident), history.MIB))
+    let share = directory_writer_need(settings)
+    Ok(writer_opening(Directory, share, settings))
+}
+
 /// The binding id the archive head of `parent` carries now.
 pub fn archive_head_binding(mut src: s3.Client, parent: StoreId, op_ms: u64) -> Result[u64,
     Error] waits {

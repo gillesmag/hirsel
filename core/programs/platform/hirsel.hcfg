@@ -258,6 +258,12 @@ pkg_v1.Package(
                 root_limit: Some(1073741824))),
             ("platform@1/store_desk/export_incremental_since", TestRun(root_limit: Some(
                 1073741824))),
+            ("platform@1/store_desk/desk_least_share_opens_tiered", TestRun(
+                root_limit: Some(1073741824))),
+            ("platform@1/store_desk/desk_memory_below_minimum_refuses", TestRun(
+                root_limit: Some(1073741824))),
+            ("platform@1/store_desk/desk_least_share_funds_the_account", TestRun(
+                root_limit: Some(536870912))),
             ("platform@1/platform/test_la11_host_adopts_restored_child", TestRun(
                 root_limit: Some(536870912))),
             ("platform@1/store_tool/test_la9_adoption_checks_restore_origin", TestRun(

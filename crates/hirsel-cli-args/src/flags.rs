@@ -259,6 +259,7 @@ flags! {
     DeskLo ["--lo"] "KEY" => "Read from this key, inclusive, written as --key takes it.";
     DeskHi ["--hi"] "KEY" => "Read below this key, written as --key takes it.";
     DeskLimit ["--limit"] "N" => "Print at most N rows, then `next` and the first unread key.";
+    DeskMemory ["--memory"] "BYTES" => "Open a directory SOURCE at latest with this many bytes, at least the least share a read-only open of the store admits. Without it the open takes exactly that least share.";
     DeskSchema ["--schema"] => "Print the Hirsel declarations of every retained value schema.";
     DeskArchive ["--archive"] "@ARCHIVE" => "The archive a directory SOURCE is bound to, read for a selector other than latest.";
     DeskFrom ["--from"] "SELECTOR" => "The boundary the diff starts from, written as --at takes it.";
