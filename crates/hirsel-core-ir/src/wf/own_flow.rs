@@ -322,6 +322,56 @@ impl Own<'_> {
             .fold(0, |m, &(_, _, bp)| m | now[bp]);
         dropped(now[p], true) & bound & D
     }
+    /// Place `q` was just dropped, through the joins `via` when `bound`: mark the join
+    /// places that may be it. A join place overlapping one dropped through the join is
+    /// that drop's: `Two(..)` dropping `*v.case1.0` leaves `*v` and `*v.case1.1`
+    /// undropped. A join place that holds a finer marked place of its own join lying
+    /// whole over `q` leaves the mark to it: dropping `*w`, which `*v.1` passed on, marks
+    /// `*v.1` and leaves `*v` and `*v.0` undropped. Any use or drop reaching `q` through
+    /// `*v` overlaps `*v.1`, so it still sees the drop.
+    pub(super) fn drop_shadows(
+        &self,
+        m: &Module,
+        now: &mut [u8],
+        q: usize,
+        bound: bool,
+        via: &[usize],
+        seen: &mut Vec<usize>,
+    ) {
+        let tracked = &self.tracked;
+        let held = |t: usize| via.iter().any(|&o| overlap(&tracked[o], &tracked[t]));
+        let marks: Vec<usize> = self.shadow[q]
+            .iter()
+            .copied()
+            .filter(|&t| !held(t) && (bound || self.may_bind(now, q, t)))
+            .collect();
+        let over_q = |u: &Pl| {
+            !u.cut
+                && self.n.vals[self.joins[u.root - self.roots]]
+                    .iter()
+                    .any(|src| {
+                        let mut x = src.clone();
+                        x.steps.extend(u.steps.iter().copied());
+                        !src.cut && covers(m, self.b, &x, &tracked[q])
+                    })
+        };
+        let finer = |t: &Pl| {
+            !t.cut
+                && marks.iter().map(|&u| &tracked[u]).any(|u| {
+                    u.root == t.root
+                        && u.steps.len() > t.steps.len()
+                        && u.steps.starts_with(&t.steps)
+                        && over_q(u)
+                })
+        };
+        for &t in marks.iter().filter(|&&t| !finer(&tracked[t])) {
+            if bound {
+                self.drop_shadow(now, q, t, via);
+            } else {
+                self.drop(now, t, false, seen);
+            }
+        }
+    }
     /// Join place `t` may be place `q`, which a drop through the joins `via` dropped
     /// ([`Self::drop_bound`]): under a flag that guards both, `t` may be dropped only
     /// in the halves where `q` was; under any other, wherever it is.

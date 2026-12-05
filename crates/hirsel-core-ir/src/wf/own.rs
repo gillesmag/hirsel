@@ -312,19 +312,7 @@ impl Own<'_> {
                         } else {
                             self.drop(now, q, strong, seen);
                         }
-                        // A join place overlapping one dropped through the join is that drop's:
-                        // `Two(..)` dropping `*v.case1.0` leaves `*v` and `*v.case1.1` undropped.
-                        let held = |t: &usize| {
-                            own.iter()
-                                .any(|&o| overlap(&self.tracked[o], &self.tracked[*t]))
-                        };
-                        for &t in self.shadow[q].iter().filter(|t| !held(t)) {
-                            if bound {
-                                self.drop_shadow(now, q, t, &own);
-                            } else if self.may_bind(now, q, t) {
-                                self.drop(now, t, false, seen);
-                            }
-                        }
+                        self.drop_shadows(m, now, q, bound, &own, seen);
                     }
                 }
             }
@@ -459,7 +447,7 @@ impl Own<'_> {
             }
         }
     }
-    fn drop(&self, now: &mut [u8], q: usize, strong: bool, seen: &mut Vec<usize>) {
+    pub(super) fn drop(&self, now: &mut [u8], q: usize, strong: bool, seen: &mut Vec<usize>) {
         self.mark(now, q, |s| dropped(s, true), strong);
         self.invalidate(now, &self.lent[q], seen);
     }

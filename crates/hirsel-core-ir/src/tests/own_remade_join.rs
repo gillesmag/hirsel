@@ -145,3 +145,77 @@ fn f2 = n2 g2 extern
     .unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
 }
+
+/// Bug (lane 4407): a field of a joined place handed on through a second join and
+/// dropped there drops only that field. This is a `match` built into a field of a
+/// `list.push` element (`*v5` is the element's slot or heap home, `*v7` the arm join
+/// over its `host` field): the failure edge after it drops `host`, then `id`, and took
+/// the first drop for one of the whole element. The whole value or that field is still
+/// dropped there, through either join. A field dropped beside the join leaves the whole
+/// joined value dropped, even with no address naming the field through the join.
+#[test]
+fn ownership_drops_a_field_handed_on_through_a_second_join_alone() {
+    let module = |a4: &str, b3: &str, tail: &str| {
+        format!(
+            r#"core v1
+type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
+type t1 = own "p@0/m/P" {{ a: t0, b: t0 }}
+sig g0 = (ptr, bool) -> ()
+sig g1 = (ptr) -> ()
+sig g2 = () -> (ptr)
+inst n0 = p@0/m/f [] []
+inst n1 = p@0/m/R [] []
+inst n2 = p@0/m/spare [] []
+fn f0 = n0 g0 {{
+  slot s0 = t1
+  addr a0 = s0 : t1
+  addr a1 = v0 : t1
+  addr a2 = v5 : t1
+  addr a3 = a2 field 0 : t0
+  addr a4 = {a4} : t0
+  addr a5 = v7 : t0
+  addr a6 = a0 field 1 : t0
+b0(v0: ptr, v1: bool):
+  v2: u64 = held_size t1
+  live s0
+  address a0
+  address a1
+  copy a0, a1, v2
+  branch v1, b1, b2
+b1:
+  v3: ptr = pointer a0
+  jump b3(v3)
+b2:
+  v4: ptr = call f2 g2 ()
+  jump b3(v4)
+b3(v5: ptr):
+  address a2
+  address a3
+{b3}b4(v7: ptr):
+  address a5
+{tail}  return
+}}
+fn f1 = n1 g1 extern
+fn f2 = n2 g2 extern
+"#
+        )
+    };
+    let (field, on) = (
+        "a2 field 1",
+        "  address a4\n  v6: ptr = pointer a4\n  jump b4(v6)\n",
+    );
+    let tail = "  drop a5 t0\n  drop a3 t0\n";
+    wf::module(&load("sibling", &module(field, on, tail)))
+        .expect("dropping the handed-on field leaves its sibling to drop");
+    for (name, tail) in [
+        ("whole", "  drop a5 t0\n  drop a2 t1\n"),
+        ("field", "  drop a5 t0\n  drop a4 t0\n"),
+    ] {
+        let err = wf::module(&load(name, &module(field, on, tail))).unwrap_err();
+        assert!(err.contains("may be dropped already"), "{name}: {err}");
+    }
+    let beside = "  v6: u64 = const 0\n  address a6\n  drop a6 t0\n  jump b4(v5)\n";
+    let unnamed = module("a0 field 0", beside, "  drop a2 t1\n");
+    let err = wf::module(&load("beside", &unnamed)).unwrap_err();
+    assert!(err.contains("may be dropped already"), "{err}");
+}

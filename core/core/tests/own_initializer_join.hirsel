@@ -1,0 +1,291 @@
+// Lane 4407: an owned value built by a `match`, `if` or block straight into one part
+// of an element pushed onto a list, inside a loop and outside one. The element lies in
+// the list's spare slot or a fresh heap element (a join), and the `match` or `if` arm
+// result is a second join over its `host` part. Its `slot` part then fails on the last
+// round. A failed construction cleans its completed temporaries in reverse evaluation
+// order, `host` (H) then `id` (I) (FAIL-8); the list, cleaned on the failure exit, then
+// cleans each pushed element from index 0, each one's parts in reverse declaration
+// order, H then I. So two rounds log HIHI and one round HI, each Mark exactly once.
+// `wf::own` took dropping `host` through the second join for a drop of the whole
+// element and refused dropping `id`, so native compilation panicked in residue planning.
+resource type Mark {
+    out: Stdout,
+    host: bool
+} drop(m) {
+    let _ = stdout.write(m.out, if m.host {
+        "H"
+    } else {
+        "I"
+    })
+}
+
+type Row {
+    id: Mark,
+    host: Option[Mark],
+    slot: u64
+}
+
+fn mark(out: Stdout, host: bool) -> Mark {
+    result.unwrap(Mark(out, host))
+}
+
+fn pick(r: u64) -> Option[bool] {
+    if r < 9 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn settle(r: u64, last: u64) -> u64 {
+    if r == last {
+        let none: Option[u64] = None
+        option.unwrap(none)
+    } else {
+        r
+    }
+}
+
+fn row(take id: Mark, take host: Option[Mark], slot: u64) -> Row {
+    Row(id: take id, host: take host, slot)
+}
+
+// expect: stdout "HIHI"
+// expect: run match_field_in_loop(out) = fail Unwrap
+fn match_field_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, Row(id: mark(out, false), host: match pick(r) {
+            Some(n) => Some(mark(out, n)),
+            None => None,
+        }, slot: settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run match_field_once(out) = fail Unwrap
+fn match_field_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    list.push(mut rows, Row(id: mark(out, false), host: match pick(r) {
+        Some(n) => Some(mark(out, n)),
+        None => None,
+    }, slot: settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run match_tuple_in_loop(out) = fail Unwrap
+fn match_tuple_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, (mark(out, false), match pick(r) {
+            Some(n) => Some(mark(out, n)),
+            None => None,
+        }, settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run match_tuple_once(out) = fail Unwrap
+fn match_tuple_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
+    list.push(mut rows, (mark(out, false), match pick(r) {
+        Some(n) => Some(mark(out, n)),
+        None => None,
+    }, settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run match_argument_in_loop(out) = fail Unwrap
+fn match_argument_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, row(mark(out, false), match pick(r) {
+            Some(n) => Some(mark(out, n)),
+            None => None,
+        }, settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run match_argument_once(out) = fail Unwrap
+fn match_argument_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    list.push(mut rows, row(mark(out, false), match pick(r) {
+        Some(n) => Some(mark(out, n)),
+        None => None,
+    }, settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run if_field_in_loop(out) = fail Unwrap
+fn if_field_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, Row(id: mark(out, false), host: if r < 9 {
+            Some(mark(out, true))
+        } else {
+            None
+        }, slot: settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run if_field_once(out) = fail Unwrap
+fn if_field_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    list.push(mut rows, Row(id: mark(out, false), host: if r < 9 {
+        Some(mark(out, true))
+    } else {
+        None
+    }, slot: settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run if_tuple_in_loop(out) = fail Unwrap
+fn if_tuple_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, (mark(out, false), if r < 9 {
+            Some(mark(out, true))
+        } else {
+            None
+        }, settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run if_tuple_once(out) = fail Unwrap
+fn if_tuple_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
+    list.push(mut rows, (mark(out, false), if r < 9 {
+        Some(mark(out, true))
+    } else {
+        None
+    }, settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run if_argument_in_loop(out) = fail Unwrap
+fn if_argument_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, row(mark(out, false), if r < 9 {
+            Some(mark(out, true))
+        } else {
+            None
+        }, settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run if_argument_once(out) = fail Unwrap
+fn if_argument_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    list.push(mut rows, row(mark(out, false), if r < 9 {
+        Some(mark(out, true))
+    } else {
+        None
+    }, settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run block_field_in_loop(out) = fail Unwrap
+fn block_field_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, Row(id: mark(out, false), host: {
+            let h = mark(out, true)
+            Some(take h)
+        }, slot: settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run block_field_once(out) = fail Unwrap
+fn block_field_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    list.push(mut rows, Row(id: mark(out, false), host: {
+        let h = mark(out, true)
+        Some(take h)
+    }, slot: settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run block_tuple_in_loop(out) = fail Unwrap
+fn block_tuple_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, (mark(out, false), {
+            let h = mark(out, true)
+            Some(take h)
+        }, settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run block_tuple_once(out) = fail Unwrap
+fn block_tuple_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
+    list.push(mut rows, (mark(out, false), {
+        let h = mark(out, true)
+        Some(take h)
+    }, settle(r, last)))
+    list.len(rows)
+}
+
+// expect: stdout "HIHI"
+// expect: run block_argument_in_loop(out) = fail Unwrap
+fn block_argument_in_loop(out: Stdout) -> u64 {
+    let last = 1u64
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    for r in 0u64 .. 2u64 {
+        list.push(mut rows, row(mark(out, false), {
+            let h = mark(out, true)
+            Some(take h)
+        }, settle(r, last)))
+    }
+    list.len(rows)
+}
+
+// expect: stdout "HI"
+// expect: run block_argument_once(out) = fail Unwrap
+fn block_argument_once(out: Stdout) -> u64 {
+    let (r, last) = (0u64, 0u64)
+    let mut rows: List[Row] = list.with_capacity(1u64)
+    list.push(mut rows, row(mark(out, false), {
+        let h = mark(out, true)
+        Some(take h)
+    }, settle(r, last)))
+    list.len(rows)
+}
