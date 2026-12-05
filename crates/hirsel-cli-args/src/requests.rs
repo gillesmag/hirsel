@@ -119,6 +119,15 @@ pub enum UpdateOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoveOption {
+    Setting(String),
+    PackagePlan,
+    Json,
+    Offline,
+    PackageStore(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VendorOption {
     Output(String),
     VendorArchive(String),

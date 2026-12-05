@@ -279,7 +279,8 @@ member, and its bindings are roots, so published content forms no cycle either.
 workspace's choice of one exact root for an identity that the closure binds to more than one
 root. A single-package workspace's root is its one manifest. Every edge to an identity in
 the [selection map](hcfg.md#selections) binds the selected root (section 5).
-Only `hirsel update` writes `selections` (section 12). A member's manifest with
+Only `hirsel update` writes `selections`, and `hirsel remove` drops the rows no edge reaches any
+more (section 12). A member's manifest with
 `selections` is refused. A selection of a member's identity is refused, because a member is
 already the workspace's choice for its identity.
 
@@ -1438,6 +1439,7 @@ packages between a Git revision and the working tree (section 12).
 | `hirsel new DIR\|SCOPED_NAME` | writes the [new package](cli.md#creating-packages) manifest, sources, tests and first lock |
 | `hirsel add SOURCE` | binds one dependency in a manifest and updates the lock |
 | `hirsel update [ALIAS\|ID[@VERSION]]` | re-reads sources and selects one root per identity (below) |
+| `hirsel remove ALIAS` | drops one dependency row and the lock rows only it reached (below) |
 | `hirsel audit [DIR]` | prints each bound package's binding, tested root and card (section 11) |
 | `hirsel audit [DIR] --since REV` | prints the per-export diff of the workspace's own packages since a Git revision (below) |
 
@@ -1665,7 +1667,8 @@ writing. A ceiling violation is a refusal.
 
 `hirsel update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]`
 
-Only `update` writes selections. Use the same workspace transaction as `add`.
+Only `update` writes selections; `remove` only drops unreached ones. Use the same workspace
+transaction as `add`.
 
 1. **Re-read the named rows.** With no argument, every published row of the workspace; with
    an alias, that row of the nearest member (or of the workspace table); with an identity,
@@ -1700,6 +1703,25 @@ Only `update` writes selections. Use the same workspace transaction as `add`.
 `update` never edits an `authority` list, never adds or removes a dependency row, and never
 crosses a major: a new major is a new identity, which `add` binds. `--locked` and `--frozen`
 refuse; under `--offline` update fetches nothing. Update uses the same operator receipt and exit codes as add.
+
+### Removing dependencies
+
+`hirsel remove ALIAS [--plan] [--offline] [--package-store DIR] [--json]`
+
+1. **Find the row.** `ALIAS` names a row of the current package's `dependencies`, in its own
+   manifest or in the workspace root's `root_package`. Any other alias is refused, naming it,
+   and nothing is written. A workspace's shared `dependencies` table is edited by hand.
+2. **Drop it.** The row is removed from the manifest with every other byte kept. Each
+   `selections` row that no remaining edge reaches is removed with it; a selection a
+   remaining edge still reaches is kept, so no other root changes.
+3. **Check before writing.** The edited manifests are resolved and checked on an overlay as
+   `update`'s step 4 does. The lock is derived from that resolution, so it loses the removed
+   row and every row only that row reached, and keeps each row another edge still reaches.
+4. **Report, then commit.** It prints the removed binding, then one `dropped` line per lock
+   row it loses. `--plan` stops here. Otherwise the manifests and the lock are committed in
+   `add`'s workspace transaction: a failed write leaves both files as they were.
+
+Remove uses the same operator receipt and exit codes as add.
 
 ### Auditing dependencies
 

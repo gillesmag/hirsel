@@ -127,7 +127,7 @@ pub(super) fn run(
                     name, &args, error, json,
                 )));
             }
-            if matches!(name, "add" | "update") {
+            if matches!(name, "add" | "update" | "remove") {
                 let plan = args
                     .iter()
                     .skip(1)
@@ -246,6 +246,9 @@ pub(super) fn run(
             conclude(Outcome::Exit(crate::package_add::run(compiler, request)?))
         }
         Invocation::Update(request) => conclude(Outcome::Exit(crate::package_update::run(
+            compiler, request,
+        )?)),
+        Invocation::Remove(request) => conclude(Outcome::Exit(crate::package_update::remove::run(
             compiler, request,
         )?)),
         Invocation::Audit(request) => {

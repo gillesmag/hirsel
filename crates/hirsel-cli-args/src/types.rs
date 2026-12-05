@@ -79,6 +79,7 @@ pub enum Invocation {
     RegistryAdmin(Request<RegistryAdminOption>),
     Add(Request<AddOption>),
     Update(Request<UpdateOption>),
+    Remove(Request<RemoveOption>),
     Audit(Request<AuditOption>),
     Vendor(Request<VendorOption>),
     Cache(Request<CacheOption>),

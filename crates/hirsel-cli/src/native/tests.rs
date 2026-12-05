@@ -45,6 +45,7 @@ mod package_add_laws {
     include!("../package_add/laws.rs");
     include!("../package_add/laws_selection.rs");
     include!("../package_add/laws_update_audit.rs");
+    include!("../package_add/laws_remove.rs");
     include!("../package_add/laws_workspace.rs");
     include!("../package_add/laws_git.rs");
     include!("../package_add/laws_git_fetch.rs");

@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 
 mod graph_delta;
 pub(crate) mod plan;
+#[path = "package_remove.rs"]
+pub(crate) mod remove;
 pub(crate) mod report;
 pub(crate) mod transaction;
 use report::Report;

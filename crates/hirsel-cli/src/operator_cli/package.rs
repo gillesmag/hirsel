@@ -1,6 +1,8 @@
 use super::finite::{Envelope, Failure};
 use crate::package_update::plan::{Plan, digest};
-use hirsel_cli_args::{Action, AddOption, DecideOption, Invocation, Request, UpdateOption};
+use hirsel_cli_args::{
+    Action, AddOption, DecideOption, Invocation, RemoveOption, Request, UpdateOption,
+};
 use hirsel_config_schema::host_v1 as h;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -116,6 +118,15 @@ impl<'a> EditReceipt<'a> {
             AddOption::Locked => args.push("--locked".into()),
             AddOption::Offline => args.push("--offline".into()),
             AddOption::Frozen => args.push("--frozen".into()),
+        }));
+    }
+
+    pub(crate) fn remove_intent(&mut self, cwd: &Path, req: &Request<RemoveOption>) {
+        self.intent = Some(Intent::new(cwd, req, |option, args| match option {
+            RemoveOption::PackagePlan | RemoveOption::Json => {}
+            RemoveOption::Setting(value) => pair(args, "--set", value),
+            RemoveOption::PackageStore(value) => pair(args, "--package-store", value),
+            RemoveOption::Offline => args.push("--offline".into()),
         }));
     }
 

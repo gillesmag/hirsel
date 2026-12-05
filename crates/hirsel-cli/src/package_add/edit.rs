@@ -358,6 +358,17 @@ pub(crate) fn shared(
     }
     editor.finish()
 }
+/// Drop the current package's dependency row `alias`, keeping every other span.
+pub(crate) fn remove(input: &[u8], alias: &str) -> Result<String, Failure> {
+    let mut editor = Editor::new(input)?;
+    let mut map = editor.member()?;
+    map.push(Field("dependencies".into()));
+    let edit = editor
+        .document()?
+        .remove_key(&map, alias, Limits::default())?;
+    editor.apply(edit);
+    Ok(editor.text)
+}
 pub(super) fn inherit(input: &[u8], alias: &str) -> Result<String, Failure> {
     let mut editor = Editor::new(input)?;
     editor.inherit(alias)?;
