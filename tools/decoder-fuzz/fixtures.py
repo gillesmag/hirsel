@@ -40,7 +40,7 @@ def frozen_input(reference):
     raw = (FORMAT21 / path).read_bytes()
     name = Path(path).name
     directory = FORMAT21_SOURCE.read_text().split("fn corpus_bucket_objects()", 1)[0]
-    match = re.search(rf'string\.from\("{re.escape(name)}"\),\s+corpus_decode_b64\(\s*b"([A-Za-z0-9+/=]+)"\)',
+    match = re.search(rf'string\.from\("{re.escape(name)}"\),\s+corpus_decode_b64\(\s*b"([A-Za-z0-9+/=]+)",\s*\)',
                       directory)
     if match is None or base64.b64decode(match[1], validate=True) != raw:
         raise ValueError(f"embedded Format 21 corpus differs from {path}")
