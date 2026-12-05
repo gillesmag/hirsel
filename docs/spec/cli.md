@@ -814,11 +814,16 @@ requested definition are skipped. The command refuses malformed paths, unknown d
 and definitions outside the workspace. With or without `--workspace`, an `--exact`
 definition that exists but is not a test of its package is refused with status 2, naming
 the selector; `--exact` never selects zero tests. `--locked` checks the same workspace lock as a
-package-directory invocation. `--filter` applies to each member and cannot be combined
-with `--exact`. A member the filter matches no test in is skipped and shown as
-`skipped: no matching test instances`; the status reflects only the members that ran. A
-filter that matches no test in any member, or in the one package of a direct invocation,
-is refused with status 2 naming the filter. To select one package, pass its directory to `hirsel test`.
+package-directory invocation. `--filter TEXT` selects the tests whose definition path
+contains `TEXT`. Repeated `--filter` options select the union: a test runs when its path
+contains any of them, and a test that several match runs once. `--filter` applies to each
+member and cannot be combined with `--exact`. A member that no filter matches a test in is
+skipped and shown as `skipped: no matching test instances`; the status reflects only the
+members that ran. Each filter must match a test. A filter that matches no test in any
+member, or in the one package of a direct invocation, is refused with status 2 naming that
+filter, whether or not the other filters match. A direct invocation refuses before it runs
+any test. A workspace refuses after its members have run and reported. To select one
+package, pass its directory to `hirsel test`.
 
 The command prints each member's standard output after a line `== MEMBER`,
 and its standard error, in member order. `test` runs each member's tests

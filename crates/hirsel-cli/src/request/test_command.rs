@@ -11,19 +11,25 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// A `--filter` that selects no test of the package. A workspace skips such a
-/// member and refuses only when no member matches.
+/// The `--filter` values that select no test of the package. Their union
+/// selecting nothing skips a workspace member; the workspace refuses only a
+/// filter that no member matches.
 #[derive(Debug)]
 pub(crate) struct Unmatched {
-    pub filter: String,
+    pub filters: Vec<String>,
     owner: Option<PackageId>,
 }
 
 impl std::fmt::Display for Unmatched {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "--filter {:?} matches no test", self.filter)?;
-        if let Some(owner) = &self.owner {
-            write!(f, " of {}@{}", owner.name, owner.version)?;
+        for (k, filter) in self.filters.iter().enumerate() {
+            if k > 0 {
+                f.write_str("; ")?;
+            }
+            write!(f, "--filter {filter:?} matches no test")?;
+            if let Some(owner) = &self.owner {
+                write!(f, " of {}@{}", owner.name, owner.version)?;
+            }
         }
         Ok(())
     }
@@ -31,12 +37,29 @@ impl std::fmt::Display for Unmatched {
 
 impl std::error::Error for Unmatched {}
 
+thread_local! {
+    /// While a workspace member runs, the filters it matched no test with.
+    /// Such a member runs the tests its other filters select; the workspace
+    /// refuses a filter only when it matched no test in any member.
+    static MEMBER_MISSES: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `run` as a workspace member: a filter that matches no test of the
+/// member is returned instead of refused.
+pub(super) fn member_misses<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let outer = MEMBER_MISSES.replace(Some(Vec::new()));
+    let ran = run();
+    let misses = MEMBER_MISSES.replace(outer).unwrap_or_default();
+    (ran, misses)
+}
+
 pub(super) struct Request<'a> {
     pub product: Arc<CheckProduct>,
     pub refusals: Vec<serde_json::Value>,
     pub runs: TestRuns,
     pub owner: Option<PackageId>,
-    pub filter: Option<String>,
+    pub filter: Vec<String>,
     pub exact: Vec<DefPath>,
     pub options: NativeOptions,
     pub link_only: bool,
@@ -131,10 +154,10 @@ impl Request<'_> {
             std::fs::canonicalize(&repro.dir).or_else(|_| std::path::absolute(&repro.dir))?;
         let remote_failed = remote.and_then(|remote| remote.failed.as_deref());
         let narrowed =
-            test_failed || remote_failed.is_some() || filter.is_some() || !exact.is_empty();
+            test_failed || remote_failed.is_some() || !filter.is_empty() || !exact.is_empty();
         let rounds = test_seeds.unwrap_or(1);
         let (tests, instances) = if test_failed || remote_failed.is_some() {
-            let tests = test_run::select_tests(&product, &runs, owner.as_ref(), None, &[])?;
+            let tests = test_run::select_tests(&product, &runs, owner.as_ref(), &[], &[])?;
             let previous;
             let failures = if let Some(failures) = remote_failed {
                 failures
@@ -159,13 +182,29 @@ impl Request<'_> {
             }
             (selected, instances)
         } else {
-            let tests =
-                test_run::select_tests(&product, &runs, owner.as_ref(), filter.as_deref(), &exact)?;
-            if let Some(filter) = filter.as_deref().filter(|_| tests.is_empty()) {
-                return Err(Box::new(Unmatched {
-                    filter: filter.to_owned(),
-                    owner: owner.clone(),
-                }));
+            let tests = test_run::select_tests(&product, &runs, owner.as_ref(), &filter, &exact)?;
+            // Repeated filters select their union. Each must match a test, or a
+            // mistyped one would pass beside the others unnoticed.
+            let mut misses: Vec<String> = Vec::new();
+            for wanted in &filter {
+                if !misses.contains(wanted)
+                    && !tests
+                        .iter()
+                        .any(|test| test.to_string().contains(wanted.as_str()))
+                {
+                    misses.push(wanted.clone());
+                }
+            }
+            if !misses.is_empty() {
+                let member = MEMBER_MISSES.with_borrow_mut(|record| {
+                    record.as_mut().map(|record| record.clone_from(&misses))
+                });
+                if tests.is_empty() || member.is_none() {
+                    return Err(Box::new(Unmatched {
+                        filters: misses,
+                        owner: owner.clone(),
+                    }));
+                }
             }
             if remote.is_some() {
                 super::remote_test::admit_plan(tests.len(), rounds)?;

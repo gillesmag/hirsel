@@ -33,7 +33,7 @@ pub(super) struct CompilerFlags {
     pub(super) n_place: Option<u64>,
     pub(super) place_timeout: Duration,
     pub(super) test_fixtures: std::collections::BTreeMap<String, String>,
-    pub(super) test_filter: Option<String>,
+    pub(super) test_filter: Vec<String>,
     pub(super) test_exact: Vec<String>,
     pub(super) test_jobs: Option<std::num::NonZeroUsize>,
     pub(super) test_timeout: Option<Duration>,
@@ -248,7 +248,7 @@ impl CompilerFlags {
                         return Err(format!("duplicate test fixture {name}").into());
                     }
                 }
-                Opt::Filter(value) => flags.test_filter = Some(value),
+                Opt::Filter(value) => flags.test_filter.push(value),
                 Opt::TestExact(value) => flags.test_exact.push(value),
                 Opt::TestJobs(value) => {
                     flags.test_jobs = Some(
@@ -388,7 +388,7 @@ impl CompilerFlags {
         if flags.test_schedule.debug && (flags.test_replay || flags.corpus_path.is_some()) {
             return Err("test: --debug refuses --replay and --property-corpus".into());
         }
-        if flags.test_filter.is_some() && !flags.test_exact.is_empty() {
+        if !flags.test_filter.is_empty() && !flags.test_exact.is_empty() {
             return Err("test: --filter and --exact cannot be combined".into());
         }
         if flags.expect_verdict.is_some() && !flags.test_replay {
@@ -401,7 +401,7 @@ impl CompilerFlags {
         }
         if flags.test_schedule.failed {
             let conflict = [
-                (flags.test_filter.is_some(), "--filter"),
+                (!flags.test_filter.is_empty(), "--filter"),
                 (!flags.test_exact.is_empty(), "--exact"),
                 (flags.test_sim, "--sim"),
                 (flags.test_seed.is_some(), "--seed"),

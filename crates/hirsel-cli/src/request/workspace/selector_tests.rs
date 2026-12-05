@@ -274,6 +274,16 @@ fn workspace_selectors_report_plans_and_verdicts() {
                 row("child", child, Some(37)),
             ],
         ),
+        // bug: a repeated --filter kept only its last value (lane 4489), so
+        // root_test was dropped. Repeated filters select their union (cli.md).
+        (
+            &["--filter", "root_test", "--filter", "child_test"][..],
+            vec![
+                row(".", root, None),
+                browser.clone(),
+                row("child", child, None),
+            ],
+        ),
         (
             &["--exact", root, "--exact", root][..],
             vec![
@@ -335,6 +345,24 @@ fn workspace_selectors_report_plans_and_verdicts() {
         err.contains("--filter \"absent\" matches no test of local/child@1"),
         "{err}"
     );
+    // bug: a mistyped filter beside one that matches passed unnoticed. Each
+    // filter must match a test, in the workspace or the one package (cli.md).
+    for (args, refusal) in [
+        (
+            &["work", "--workspace", "--list", "--json"][..],
+            "--filter \"absent\" matches no test in the workspace",
+        ),
+        (
+            &["work/child", "--backend", "eval"],
+            "--filter \"absent\" matches no test of local/child@1",
+        ),
+    ] {
+        let filters = ["--filter", "absent", "--filter", "child_test", "--locked"];
+        let (status, out, err) = law.run(&[&["test"][..], args, &filters].concat());
+        assert_eq!(status, Some(2), "{args:?}\n{out}{err}");
+        assert!(err.contains(refusal), "{args:?}\n{err}");
+        assert!(!err.contains("child_test\" matches"), "{args:?}\n{err}");
+    }
     let not_a_test =
         "--exact \"local/child@1/checks/helper\": that definition exists but is not a test";
     for args in [

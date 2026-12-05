@@ -26,7 +26,7 @@ pub fn select_tests(
     product: &CheckProduct,
     runs: &hirsel_pkg::package_dir::TestRuns,
     owner: Option<&PackageId>,
-    filter: Option<&str>,
+    filters: &[String],
     exact: &[DefPath],
 ) -> Result<Vec<DefPath>, String> {
     let own_tests = || {
@@ -58,7 +58,11 @@ pub fn select_tests(
     }
     Ok(own_tests()
         .filter(|path| {
-            filter.is_none_or(|filter| path.to_string().contains(filter))
+            let path_text = path.to_string();
+            (filters.is_empty()
+                || filters
+                    .iter()
+                    .any(|filter| path_text.contains(filter.as_str())))
                 && (exact.is_empty() || exact.contains(path))
         })
         .cloned()

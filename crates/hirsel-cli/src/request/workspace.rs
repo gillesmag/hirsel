@@ -170,18 +170,25 @@ fn run_manifest(
         BTreeMap::new()
     };
     let skip_testless = test_mode && exact.is_empty() && !has_ad_hoc_test_root_limit(&invocation);
-    let filter = invocation.options.iter().find_map(|option| match option {
-        Opt::Filter(text) if test_mode => Some(text.as_str()),
-        _ => None,
-    });
-    // A filter that matches no test anywhere selects nothing to run or list.
-    let unmatched = || {
+    let mut filters: Vec<&str> = Vec::new();
+    for option in &invocation.options {
+        if let Opt::Filter(text) = option
+            && test_mode
+            && !filters.contains(&text.as_str())
+        {
+            filters.push(text);
+        }
+    }
+    // A filter that matches no test in any member is refused, alone or beside
+    // filters that match.
+    let unmatched = |missed: &[&str]| {
         Err::<Outcome, Box<dyn std::error::Error>>(
-            format!(
-                "--filter {:?} matches no test in the workspace",
-                filter.unwrap()
-            )
-            .into(),
+            missed
+                .iter()
+                .map(|filter| format!("--filter {filter:?} matches no test in the workspace"))
+                .collect::<Vec<_>>()
+                .join("; ")
+                .into(),
         )
     };
     let members: Vec<_> = package
@@ -204,8 +211,8 @@ fn run_manifest(
     {
         return Err("workspace membership changed while selecting tests".into());
     }
-    if filter.is_some() && members.iter().all(|(_, skip)| skip.is_some()) {
-        return unmatched();
+    if !filters.is_empty() && members.iter().all(|(_, skip)| skip.is_some()) {
+        return unmatched(&filters);
     }
     if members.is_empty() && !list && !json {
         return conclude(Outcome::Exit(0));
@@ -243,7 +250,7 @@ fn run_manifest(
             |(k, (member, skip))| {
                 if let Some(reason) = skip {
                     let _turn = turn.wait(k);
-                    return Ok(MemberResult::Skipped(*reason));
+                    return Ok((MemberResult::Skipped(*reason), Vec::new()));
                 }
                 if test_mode {
                     let mut sets = hirsel_core_driver::working_sets::sets();
@@ -256,7 +263,7 @@ fn run_manifest(
                 let selectors = exact
                     .get(&Path::new(&root).join(member).join(MANIFEST))
                     .map(Vec::as_slice);
-                let (result, session, printed) =
+                let (result, session, printed, misses) =
                     run_member(compiler, &invocation, &root, member, selectors);
                 // A test session stays on the thread that built it.
                 let _turn = turn.wait(k);
@@ -270,7 +277,7 @@ fn run_manifest(
                         Err(error)
                             if hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
                         {
-                            let (retry_result, retry_session, retry_printed) =
+                            let (retry_result, retry_session, retry_printed, _) =
                                 super::launch::with_damaged_body_repair(|| {
                                     run_member(compiler, &invocation, &root, member, selectors)
                                 });
@@ -301,16 +308,27 @@ fn run_manifest(
                     drop(sets);
                     hirsel_core_driver::working_sets::release_unused_pages();
                 }
-                Ok::<_, std::io::Error>(result)
+                Ok::<_, std::io::Error>((result, misses))
             },
         )
     })?;
-    if filter.is_some()
+    // A skipped member matched none of the filters.
+    let missed: Vec<&str> = filters
+        .iter()
+        .copied()
+        .filter(|filter| {
+            results.iter().all(|(result, misses)| {
+                matches!(result, MemberResult::Skipped(_)) || misses.iter().any(|m| m == filter)
+            })
+        })
+        .collect();
+    let results: Vec<MemberResult> = results.into_iter().map(|(result, _)| result).collect();
+    if !filters.is_empty()
         && results
             .iter()
             .all(|result| matches!(result, MemberResult::Skipped(_)))
     {
-        return unmatched();
+        return unmatched(&filters);
     }
     let failed: Vec<_> = members
         .iter()
@@ -334,6 +352,9 @@ fn run_manifest(
                 .map(|((member, _), result)| (member.as_str(), result)),
             failed.is_empty(),
         )?;
+    }
+    if !missed.is_empty() {
+        return unmatched(&missed);
     }
     let Some(&(_, code)) = failed.first() else {
         return conclude(Outcome::Exit(0));
@@ -468,6 +489,7 @@ fn run_member(
     MemberResult,
     Option<Box<TestSession>>,
     hirsel_guard::output::Captured,
+    Vec<String>,
 ) {
     let directory = format!("{root}/{member}");
     let member_option = |option: &Opt| match option {
@@ -492,7 +514,7 @@ fn run_member(
         .filter(|(option, _)| member_option(option))
         .cloned()
         .collect();
-    let (ran, printed) =
+    let ((ran, printed), misses) = super::test_command::member_misses(|| {
         hirsel_guard::output::capture(|| {
             match super::launch::retry_damaged_body(|| {
                 let request = Request {
@@ -521,10 +543,11 @@ fn run_member(
                     None,
                 ),
             }
-        });
+        })
+    });
     // A member that panicked exits as a panicking request does.
     let (result, session) = ran.unwrap_or((MemberResult::Exit(101), None));
-    (result, session, printed)
+    (result, session, printed, misses)
 }
 
 #[cfg(test)]
