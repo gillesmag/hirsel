@@ -31,6 +31,7 @@ case "${1:-}" in
   */deploy_e2e_golden_path.py | deploy_e2e_golden_path.py | \
   */store_archive.py | store_archive.py | \
   */store_preview.py | store_preview.py | \
+  */store_restore.py | store_restore.py | \
   */store_host_recovery.py | store_host_recovery.py | \
   */cold_wake_probe.py | cold_wake_probe.py | \
   */ingress_front.py | ingress_front.py | \

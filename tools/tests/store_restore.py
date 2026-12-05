@@ -231,5 +231,5 @@ def drill(hirsel, work):
 if __name__ == "__main__":
     executable = (Path(sys.argv[1]) if len(sys.argv) > 1 else
                   Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel")
-    with tempfile.TemporaryDirectory(prefix="store-drill-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="store-drill-", dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as tmp:
         drill(executable.resolve(), Path(tmp))
