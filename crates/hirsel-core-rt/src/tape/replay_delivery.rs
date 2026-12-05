@@ -219,13 +219,7 @@ pub(super) unsafe fn replay_out(
         });
         o.value = handle(generation, live.objects.len());
         dir_grants::derived(live, object as usize, live.objects.len());
-        super::units::item_grants::derived_dir(
-            live,
-            op,
-            object as usize,
-            live.objects.len(),
-            o.value,
-        );
+        super::units::item_grants::derived_dir(live, op, object as usize, live.objects.len());
         if let Some(kind) = unix_kind {
             live.typed_resources
                 .insert(ordinal_of(o.value), Resource::new(kind, 0));

@@ -145,11 +145,19 @@ fn served_dir(live: &mut Live, at: Receiver<'_>, c: &mut Cursor<'_>) -> Result<u
     let ordinal = c.varint()?;
     let grant = format::ServedDirGrant::read(c)?;
     let dir = grant.dir;
-    let word = if let Some(binding) = live.takes.dir_bindings.get(&dir) {
+    let word = if let Some(binding) = live.takes.dir_bindings.get_mut(&dir) {
         if ordinal != binding.ordinal as u64 {
             return Err(Unpacked::Layout);
         }
-        binding.word
+        match binding.word {
+            Some(word) => word,
+            None => {
+                let registry = at.registry.ok_or(Unpacked::Unsupported(NO_FILES))?;
+                let word = registry.grant(at.provider, handle(at.generation, binding.ordinal));
+                binding.word = Some(word);
+                word
+            }
+        }
     } else {
         // A Dir's home binds it before any other Unit can hold it, so an
         // unbound one never arrives there.
@@ -162,7 +170,10 @@ fn served_dir(live: &mut Live, at: Receiver<'_>, c: &mut Cursor<'_>) -> Result<u
         dir_grants::mounts::bind(
             live,
             dir,
-            dir_grants::mounts::DirBinding { ordinal, word },
+            dir_grants::mounts::DirBinding {
+                ordinal,
+                word: Some(word),
+            },
             None,
         );
         word

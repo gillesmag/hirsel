@@ -294,15 +294,10 @@ unsafe fn grant(
 /// it with its granted directory's authority; the word's own restriction
 /// narrows it further where it crosses. One created under a served Dir is a
 /// Dir of the same mount, named by this stream and its ordinal here and bound
-/// to that object under its handle `word`, so it returns here like any bound
-/// Dir. Recorded and replayed alike.
-pub(in crate::tape) fn derived_dir(
-    live: &mut Live,
-    op: u8,
-    parent: usize,
-    created: usize,
-    word: u64,
-) {
+/// to that object, so it returns here like any bound Dir. Its run word is the
+/// host's, which replay mints where it first returns. Recorded and replayed
+/// alike.
+pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, created: usize) {
     if !matches!(op, MKDTEMP | OPEN_DIR) {
         return;
     }
@@ -324,7 +319,7 @@ pub(in crate::tape) fn derived_dir(
             };
             let binding = dir_grants::mounts::DirBinding {
                 ordinal: created,
-                word,
+                word: None,
             };
             live.takes.dir_bindings.insert(dir, binding);
             CrossGrant::ServedDir(dir)
@@ -487,7 +482,10 @@ pub(in crate::tape) fn arrived(
             dir_grants::mounts::bind(
                 live,
                 dir,
-                dir_grants::mounts::DirBinding { ordinal, word },
+                dir_grants::mounts::DirBinding {
+                    ordinal,
+                    word: Some(word),
+                },
                 g.inner,
             );
             designations.push(Designation {

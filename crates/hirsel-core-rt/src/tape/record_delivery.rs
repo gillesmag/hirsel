@@ -85,13 +85,7 @@ pub(super) unsafe fn record_out(
         answer.value = handle(generation, live.objects.len());
         created = Some(answer.value);
         dir_grants::derived(live, ordinal, live.objects.len());
-        super::units::item_grants::derived_dir(
-            live,
-            r.operation,
-            ordinal,
-            live.objects.len(),
-            answer.value,
-        );
+        super::units::item_grants::derived_dir(live, r.operation, ordinal, live.objects.len());
         if let Some(kind) = unix_kind {
             live.typed_resources
                 .insert(live.objects.len(), Resource::new(kind, 0));

@@ -481,7 +481,9 @@ fn test_r2_derived(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
     result.unwrap(host.mkdir(root, "s"))
     let sub = result.unwrap(host.open_dir(root, "s"))
     let w = result.unwrap(task.spawn_unit(tasks, bytes 65536, sub, r2_writer))
-    if result.unwrap(task.join(take w)) != 7 { return Error("writer") }
+    if result.unwrap(task.join(take w)) != 7 {
+        return Error("writer")
+    }
     let _ = sim_disk_unmount(take root, take server)
     Ok(())
 }
@@ -512,12 +514,16 @@ fn test_r2_derived_deep(tasks: Tasks, seed_grant: Env) -> Result[(), String] wai
     result.unwrap(host.mkdir(s, "t"))
     let t = result.unwrap(host.open_dir(s, "t"))
     let w = result.unwrap(task.spawn_unit(tasks, bytes 131072, R2Relay(tasks, d: t), r2_relay))
-    if result.unwrap(task.join(take w)) != 7 { return Error("relay") }
+    if result.unwrap(task.join(take w)) != 7 {
+        return Error("relay")
+    }
     let mut f = result.unwrap(host.open(s, "t/u/w", Read))
     let mut got: Bytes = list.with_capacity(8)
     let _ = result.unwrap(host.read(mut f, mut got))
     result.unwrap(host.close(take f))
-    if string.as_bytes("w") != got { return Error("read back") }
+    if string.as_bytes("w") != got {
+        return Error("read back")
+    }
     let _ = sim_disk_unmount(take root, take server)
     Ok(())
 }
@@ -536,12 +542,16 @@ fn test_r2_derived_home(tasks: Tasks, seed_grant: Env) -> Result[(), String] wai
     result.unwrap(host.mkdir(root, "s"))
     let s = result.unwrap(host.open_dir(root, "s"))
     let w = result.unwrap(task.spawn_unit(tasks, bytes 65536, s, r2_writer))
-    if result.unwrap(task.join(take w)) != 7 { return Error("writer") }
+    if result.unwrap(task.join(take w)) != 7 {
+        return Error("writer")
+    }
     result.unwrap(host.mkdir(root, "v"))
     let v = result.unwrap(host.open_dir(root, "v"))
     let e = result.unwrap(task.spawn_unit(tasks, bytes 65536, v, r2_echo))
     let back = result.unwrap(task.join(take e))
-    if r2_writer(back) != 7 { return Error("echo") }
+    if r2_writer(back) != 7 {
+        return Error("echo")
+    }
     let _ = sim_disk_unmount(take root, take server)
     Ok(())
 }

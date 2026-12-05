@@ -11,7 +11,9 @@ pub(in crate::tape) struct LocalDir {
 #[derive(Clone, Copy)]
 pub(in crate::tape) struct DirBinding {
     pub ordinal: usize,
-    pub word: u64,
+    /// The run word replay hands a returning Dir; a Dir its Unit derived
+    /// has none until replay mints one where it first returns.
+    pub word: Option<u64>,
 }
 
 pub(in crate::tape) fn bind(
@@ -153,7 +155,7 @@ pub(in crate::tape) fn crossed(
                             let ordinal = live.unit_object() as usize;
                             let binding = DirBinding {
                                 ordinal,
-                                word: local.word,
+                                word: Some(local.word),
                             };
                             let source = (live.mode == Mode::Record).then_some(local.source);
                             bind(live, dir_grants::Dir::root(mount), binding, source);
@@ -175,7 +177,7 @@ pub(in crate::tape) fn crossed(
                                             mount,
                                             name: dir_grants::Name::Port(*id),
                                         };
-                                        let word = words.first().copied().unwrap_or(0);
+                                        let word = words.first().copied();
                                         let binding = DirBinding { ordinal, word };
                                         bind(live, dir, binding, from(*source_handle));
                                         designated.extend(words.iter().map(|&word| (word, h)));
