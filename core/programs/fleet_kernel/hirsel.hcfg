@@ -10,7 +10,10 @@ pkg_v1.Package(
         ("roster.hirsel", "roster"),
         ("health.hirsel", "health"),
     ],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        ("claim_rule", Path(package: "claim_rule", major: 1, path: "../claim_rule", authority: [])),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     tests: Some(Tests(
         sources: [
             ("register_model.hirsel", "register_model"),

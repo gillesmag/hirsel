@@ -227,7 +227,7 @@ _dev_fixture_cache = rule(
 
 def hirsel_dev_fixture_cache(name, hirsel, runtime):
     libraries = native.glob(["core/core/**", "core/std/**"])
-    for package in ["runner", "store"]:
+    for package in ["claim_rule", "runner", "store"]:
         libraries += native.glob(["core/programs/{}/*.hirsel".format(package)]) + ["core/programs/{}/hirsel.hcfg".format(package)]
     libraries += native.glob(["core/programs/runner/tests/*.hirsel", "core/programs/runner/fixtures/**/*.hirsel", "core/programs/runner/refusals/*.hirsel"])
     libraries += native.glob(["core/programs/runner/observe/*.hirsel"])

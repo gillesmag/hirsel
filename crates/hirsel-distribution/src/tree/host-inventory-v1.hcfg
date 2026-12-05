@@ -56,9 +56,11 @@ product_v1.HostInventoryV1(
             Executable("libexec/hirsel/fleet_control"),
             Executable("libexec/hirsel/fleet_ask"),
             Executable("libexec/hirsel/fleet_link"),
+            Data("core-packages/claim_rule-1.hpkg"),
             Data("core-packages/fleet_kernel-1.hpkg"),
         ],
         storage: [
+            Data("core-packages/claim_rule-1.hpkg"),
             Data("core-packages/store-1.hpkg"),
             Data("core-packages/runner-1.hpkg"),
             Executable("libexec/hirsel/store_tool"),

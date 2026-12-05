@@ -573,6 +573,7 @@ def law_queue():
 
     workspace = law_board.hcfg.projected(law_board.WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace")["value"]
     separately_tested = {
+        "claim_rule",  # no laws of its own; Store and fleet_kernel laws run it
         "lease_directory",  # Fleet directory laws
         "replay",  # replay_receive_laws
         "registry_policy",  # schema only; core/tools/settings_reference.py reads it

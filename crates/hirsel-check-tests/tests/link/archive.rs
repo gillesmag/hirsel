@@ -279,10 +279,12 @@ impl Fixture {
         fs::create_dir_all(libraries.join("programs")).unwrap();
         fs::write(
             workspace.join("hirsel.hcfg"),
-            format!("pkg_v1.Workspace(members: [\"store\", \"runner\", \"{name}\"])\n"),
+            format!(
+                "pkg_v1.Workspace(members: [\"claim_rule\", \"store\", \"runner\", \"{name}\"])\n"
+            ),
         )
         .unwrap();
-        for package in ["store", "runner"] {
+        for package in ["claim_rule", "store", "runner"] {
             let source = root.join("core/programs").join(package);
             let staged = workspace.join(package);
             copy_package(&source, &staged);

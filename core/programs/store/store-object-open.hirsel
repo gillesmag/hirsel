@@ -49,6 +49,8 @@ fn history_claim_matches_pair(expected: Claim, current: history.HistoryPair) -> 
     hi == current.holder.hi && lo == current.holder.lo
 }
 
+// The shared admission rule (claim_rule, STORE-SPEC §12.3) over the decoded
+// ClaimAuth; a ClaimAuth whose ids are not 16 bytes authorizes nothing.
 fn history_check_claim_auth(
     options: BucketChoice,
     head: history.HistoryHead,
@@ -60,42 +62,51 @@ fn history_check_claim_auth(
     if list.len(auth.attempt) != 16 {
         return Error(Missing("claim_auth"))
     }
-    match auth.expect {
+    let expect = match auth.expect {
         Some(expected) => {
-            if expected.epoch == 0 || list.len(expected.holder) != 16 {
+            if list.len(expected.holder) != 16 {
                 return Error(Missing("claim_auth"))
             }
-            if !history_claim_matches_pair(expected, current)
-                || (auth.expect_progress != None && auth.expect_progress != Some(head.entry.seq)) {
-                return Error(history_superseded_head(head)?)
-            }
+            Some(claim_rule.claim.Pair(
+                epoch: expected.epoch,
+                hi: format.read_le(expected.holder, 0, 8),
+                lo: format.read_le(expected.holder, 8, 8),
+            ))
         },
-        None => {
-            if auth.expect_progress != None {
-                return Error(Missing("claim_auth"))
-            }
-            match auth.class {
-                // An operator Adopt is pinned to the first pair it admits:
-                // the open's later iterations check against that pair.
-                Adopt => return disk_allocation(
-                    scoped fn() -> Result[ClaimAuth, Error] {
-                        Ok(ClaimAuth(
-                            expect: Some(claim_from_pair(current)?),
-                            expect_progress: None,
-                            attempt: clone(auth.attempt),
-                            class: Adopt,
-                        ))
-                    },
-                ),
-                _ => return Error(Missing("claim_auth")),
-            }
-        },
+        None => None,
     }
-    disk_allocation(
-        scoped fn() -> Result[ClaimAuth, Error] {
-            Ok(clone(auth))
-        },
+    let adopting = match auth.class {
+        Adopt => true,
+        _ => false,
+    }
+    let verdict = claim_rule.claim.admit(
+        expect,
+        auth.expect_progress,
+        adopting,
+        claim_rule.claim.Pair(epoch: current.epoch, hi: current.holder.hi, lo: current.holder.lo),
+        head.entry.seq,
     )
+    match verdict {
+        Admitted => disk_allocation(
+            scoped fn() -> Result[ClaimAuth, Error] {
+                Ok(clone(auth))
+            },
+        ),
+        // An operator Adopt is pinned to the first pair it admits:
+        // the open's later iterations check against that pair.
+        AdoptCurrent => disk_allocation(
+            scoped fn() -> Result[ClaimAuth, Error] {
+                Ok(ClaimAuth(
+                    expect: Some(claim_from_pair(current)?),
+                    expect_progress: None,
+                    attempt: clone(auth.attempt),
+                    class: Adopt,
+                ))
+            },
+        ),
+        Superseded => Error(history_superseded_head(head)?),
+        Malformed => Error(Missing("claim_auth")),
+    }
 }
 
 // All three witnesses describe the same head (STORE-SPEC §12.3).

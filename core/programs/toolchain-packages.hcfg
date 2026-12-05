@@ -2,6 +2,7 @@
 // Published dependencies, including QUIC and H3, use the exact pins in package manifests.
 toolchain_v1.Packages(
     packages: [
+        "claim_rule",
         "reservation",
         "fleet_kernel",
         "store",

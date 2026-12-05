@@ -1,12 +1,6 @@
 // Laws for fleet_kernel@1 move_kernel, advisory lattice (K10), and independent concurrent register model (K8).
-type MockRegister {
-    head: move_kernel.HeadView,
-    next_holder: u64,
-    epoch_holders: Map[u64, move_kernel.Id16]
-}
-
-fn mock_register_genesis() -> MockRegister {
-    let h1 = move_kernel.id16_from_u64(1)
+// The Place head as its genesis open installed it: epoch 1, holder 1.
+fn genesis_head() -> move_kernel.HeadView {
     let orig = move_kernel.OriginFrame(
         epoch: 1,
         attempt: move_kernel.id16_zero(),
@@ -14,41 +8,26 @@ fn mock_register_genesis() -> MockRegister {
         permit_epoch: 0,
         permit_attempt: move_kernel.id16_zero(),
     )
-    let head = move_kernel.HeadView(
-        pair: move_kernel.HeadPair(epoch: 1, holder: h1),
+    move_kernel.HeadView(
+        pair: move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(1)),
         origin: Some(orig),
     )
-    let mut holders: Map[u64, move_kernel.Id16] = map.new()
-    map.insert(mut holders, 1u64, h1)
-    MockRegister(head: head, next_holder: 2, epoch_holders: take holders)
 }
 
-// Simulates an objects@1 head CAS with ClaimAuth precondition checked before any write.
-// Always draws a fresh unique holder per physical open (FLT-2).
-fn mock_cas(
-    mut reg: MockRegister,
+// One writer open of `head` under the shared admission rule. Each physical open
+// draws a fresh holder (FLT-2), numbered by the epoch it installs.
+fn open_head(
+    mut head: move_kernel.HeadView,
     auth: move_kernel.ClaimAuth,
 ) -> Result[move_kernel.HeadView, move_kernel.HeadPair] {
-    let Some(expected) = auth.expect else {
-        fail("fleet law: non-genesis automatic open must carry expect pair")
+    match move_kernel.claim_head(head, auth, move_kernel.id16_from_u64(head.pair.epoch + 1)) {
+        Ok(next) => {
+            head = next
+            Ok(next)
+        },
+        Error(OpenSuperseded(actual)) => Error(actual),
+        Error(OpenMalformed) => fail("fleet law: the kernel issued a ClaimAuth Store refuses"),
     }
-    if expected != reg.head.pair {
-        return Error(reg.head.pair)
-    }
-    let fresh_holder = move_kernel.id16_from_u64(reg.next_holder)
-    reg.next_holder += 1
-    let new_epoch = reg.head.pair.epoch + 1
-    let next_orig = move_kernel.next_origin(reg.head.origin, new_epoch, auth.attempt, auth.class)
-    let next_head = move_kernel.HeadView(
-        pair: move_kernel.HeadPair(epoch: new_epoch, holder: fresh_holder),
-        origin: Some(next_orig),
-    )
-    if map.contains(reg.epoch_holders, new_epoch) {
-        fail("fleet law: duplicate holder installed at same epoch")
-    }
-    map.insert(mut reg.epoch_holders, new_epoch, fresh_holder)
-    reg.head = next_head
-    Ok(next_head)
 }
 
 fn find_issued_claim(actions: List[move_kernel.Action]) -> Option[move_kernel.ClaimAuth] {
@@ -98,8 +77,8 @@ fn origin_wire_49_bytes_and_o3_o4() -> Result[(), ()] {
 /// oracle: docs/spec/fleet.md FLT-2 three stale-open races and lost-H settlement.
 @test
 fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
-    let mut reg = mock_register_genesis()
-    let mut st = move_kernel.init_state(10, 1, 1, 1, reg.head)
+    let mut reg = genesis_head()
+    let mut st = move_kernel.init_state(10, 1, 1, 1, reg)
     let (st1, acts1) = move_kernel.step(take st, RequestMove(2, 1, 1, 1))
     st = take st1
     let Some(auth_b) = find_issued_claim(acts1) else {
@@ -122,8 +101,8 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
         fail("a later permit epoch cannot settle the immediate successor as won")
     }
     // Race 1 (delayed A->B after C wins): C executes CAS first; B's delayed CAS MUST be Superseded.
-    let head_c = result.unwrap(mock_cas(mut reg, auth_c))
-    if let Error(actual) = mock_cas(mut reg, auth_b) {
+    let head_c = result.unwrap(open_head(mut reg, auth_c))
+    if let Error(actual) = open_head(mut reg, auth_b) {
         if actual != head_c.pair {
             fail("delayed B must observe C's head pair on Superseded")
         }
@@ -136,7 +115,7 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     if list.len(st.open_permits) != 2 {
         fail("ClaimUndecided must keep permits open until HeadRead settles")
     }
-    let (st4, _) = move_kernel.step(take st, HeadRead(reg.head))
+    let (st4, _) = move_kernel.step(take st, HeadRead(reg))
     st = take st4
     if list.len(st.open_permits) != 0
         || st.incumbent_node != 3
@@ -149,7 +128,7 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
         attempt: move_kernel.id16_from_u64(77),
         class: Continue,
     )
-    if let Error(_) = mock_cas(mut reg, deposed_retry) {} else {
+    if let Error(_) = open_head(mut reg, deposed_retry) {} else {
         fail("deposed local retry succeeded against newer epoch")
     }
     // Race 3 (janitor claiming back moved Place): A's in-flight janitor names epoch 1 Continue -> Superseded.
@@ -158,16 +137,16 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
         attempt: move_kernel.id16_from_u64(88),
         class: Continue,
     )
-    if let Error(_) = mock_cas(mut reg, janitor_claim) {} else {
+    if let Error(_) = open_head(mut reg, janitor_claim) {} else {
         fail("in-flight janitor claimed back moved Place")
     }
     // C's own local Continue restart copies permit_attempt (O3) and preserves settlement lineage.
     let c_restart = move_kernel.ClaimAuth(
-        expect: Some(reg.head.pair),
+        expect: Some(reg.pair),
         attempt: move_kernel.id16_from_u64(99),
         class: Continue,
     )
-    let head_c2 = result.unwrap(mock_cas(mut reg, c_restart))
+    let head_c2 = result.unwrap(open_head(mut reg, c_restart))
     let Some(orig_c2) = head_c2.origin else {
         fail("missing ORIGIN after C Continue")
     }
@@ -183,8 +162,8 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
 /// oracle: docs/spec/fleet.md FLT-4 scoped barrier, disruption breaker, and K11-K13 total outcomes.
 @test
 fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
-    let reg = mock_register_genesis()
-    let mut st = move_kernel.init_state(42, 1, 1, 1, reg.head)
+    let reg = genesis_head()
+    let mut st = move_kernel.init_state(42, 1, 1, 1, reg)
     let input = move_kernel.Settings(
         max_outbox: Some(2),
         max_history: Some(0),
@@ -215,28 +194,28 @@ fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
             fail("invalid barrier period")
         }
     }
-    let (pending, acts) = move_kernel.step_with(policy, st, ControllerTakeover(2, 1, reg.head))
+    let (pending, acts) = move_kernel.step_with(policy, st, ControllerTakeover(2, 1, reg))
     let mut armed = false
     for action in acts {
         if let ArmTimer(BarrierWindow(2), 31) = action {
             armed = true
         }
     }
-    if !armed || pending.known_head != reg.head {
+    if !armed || pending.known_head != reg {
         fail("barrier timer or head changed")
     }
-    let mut sink = mock_register_genesis()
+    let mut sink = genesis_head()
     let (issued, emitted) = move_kernel.step_with(policy, st, RequestMove(2, 1, 1, 1))
     let auth = option.unwrap(find_issued_claim(emitted))
-    let won = result.unwrap(mock_cas(mut sink, auth))
+    let won = result.unwrap(open_head(mut sink, auth))
     let (settled, _) = move_kernel.step_with(policy, issued, HeadRead(won))
     if list.len(settled.open_permits) != 0
         || list.len(settled.settled_attempts) != 0
         || settled.incumbent_node != 2 {
         fail("zero history retains the proven transfer only")
     }
-    let (second, _) = move_kernel.step_with(policy, pending, ControllerTakeover(3, 1, reg.head))
-    let (third, _) = move_kernel.step_with(policy, second, ControllerTakeover(4, 1, reg.head))
+    let (second, _) = move_kernel.step_with(policy, pending, ControllerTakeover(3, 1, reg))
+    let (third, _) = move_kernel.step_with(policy, second, ControllerTakeover(4, 1, reg))
     if list.len(second.outbox) != 2 || third.outbox != second.outbox {
         fail("a full outbox must preserve both outstanding probes")
     }
@@ -251,19 +230,19 @@ fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     if decoded_state != st {
         fail("K4 State codec round-trip failed")
     }
-    let (st1, _) = move_kernel.step(take st, ControllerTakeover(2, 1, reg.head))
+    let (st1, _) = move_kernel.step(take st, ControllerTakeover(2, 1, reg))
     st = take st1
     let (st2, acts2) = move_kernel.step(take st, RequestMove(2, 1, 1, 1))
     st = take st2
     if list.len(st.open_permits) != 0 || find_issued_claim(acts2) != None {
         fail("move authorized while scoped takeover barrier pending")
     }
-    let (st3, _) = move_kernel.step(take st, IncumbentProbeOk(1, 1, reg.head, 1))
+    let (st3, _) = move_kernel.step(take st, IncumbentProbeOk(1, 1, reg, 1))
     st = take st3
     if st.barrier == BarrierClear {
         fail("stale controller cleared barrier")
     }
-    let (st4, _) = move_kernel.step(take st, IncumbentProbeOk(1, 1, reg.head, 2))
+    let (st4, _) = move_kernel.step(take st, IncumbentProbeOk(1, 1, reg, 2))
     st = take st4
     let (st5, _) = move_kernel.step(take st, DisruptionFreeze(true))
     st = take st5
@@ -406,9 +385,9 @@ fn advisory_route_keeps_colliding_ranges_apart() -> Result[(), ()] {
 fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
     // 1. Exhaustive BFS check of independent concurrent register model (3 nodes, epochs 1..4).
     result.unwrap(register_model.check_model_bfs(4, 3))
-    // 2. Drive real move_kernel.step against MockRegister and verify trace conformance against the independent model.
-    let mut reg = mock_register_genesis()
-    let mut st = move_kernel.init_state(1, 1, 1, 1, reg.head)
+    // 2. Drive real move_kernel.step against the shared claim rule and verify trace conformance against the independent model.
+    let mut reg = genesis_head()
+    let mut st = move_kernel.init_state(1, 1, 1, 1, reg)
     let mut trace: List[std.model.Seen[register_model.RegLabel, register_model.RegObs]] = list.new()
     // Step A: Authorize move 1 -> 2 at epoch 1 (attempt 1).
     let (st1, acts1) = move_kernel.step(take st, RequestMove(2, 1, 1, 1))
@@ -428,8 +407,8 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
             ),
         ),
     )
-    // Step B: Execute CAS on MockRegister -> installs epoch 2.
-    let h2 = result.unwrap(mock_cas(mut reg, auth1))
+    // Step B: Execute CAS under the shared claim rule -> installs epoch 2.
+    let h2 = result.unwrap(open_head(mut reg, auth1))
     list.push(
         mut trace,
         std.model.Seen(
@@ -463,7 +442,7 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
         attempt: move_kernel.id16_from_u64(1001),
         class: Continue,
     )
-    let h3 = result.unwrap(mock_cas(mut reg, cont_auth))
+    let h3 = result.unwrap(open_head(mut reg, cont_auth))
     let (st3, _) = move_kernel.step(take st, LocalRestartObserved(2, 2, h3))
     st = take st3
     list.push(
@@ -496,7 +475,7 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
             ),
         ),
     )
-    let h4 = result.unwrap(mock_cas(mut reg, auth2))
+    let h4 = result.unwrap(open_head(mut reg, auth2))
     list.push(
         mut trace,
         std.model.Seen(
@@ -530,8 +509,8 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
 /// oracle: Acto desired-state edit laws plus std.model.conforms_check against register_model.
 @test
 fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
-    let mut reg = mock_register_genesis()
-    let mut st = move_kernel.init_state(200, 1, 1, 1, reg.head)
+    let mut reg = genesis_head()
+    let mut st = move_kernel.init_state(200, 1, 1, 1, reg)
     let mut trace: List[std.model.Seen[register_model.RegLabel, register_model.RegObs]] = list.new()
     // Edit 1: desired_node = 2 (gen 1), authorize move 1 -> 2.
     let (s1, _) = move_kernel.step(take st, DesiredEdit(2, 1))
@@ -577,7 +556,7 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     if find_issued_claim(replay_acts) != Some(auth1) {
         fail("K11 Crash+Restart did not replay open permit 1")
     }
-    let h2 = result.unwrap(mock_cas(mut reg, auth1))
+    let h2 = result.unwrap(open_head(mut reg, auth1))
     list.push(
         mut trace,
         std.model.Seen(
@@ -624,7 +603,7 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
             ),
         ),
     )
-    let h3 = result.unwrap(mock_cas(mut reg, auth2))
+    let h3 = result.unwrap(open_head(mut reg, auth2))
     list.push(
         mut trace,
         std.model.Seen(
@@ -670,7 +649,7 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
             ),
         ),
     )
-    let h4 = result.unwrap(mock_cas(mut reg, auth3))
+    let h4 = result.unwrap(open_head(mut reg, auth3))
     list.push(
         mut trace,
         std.model.Seen(

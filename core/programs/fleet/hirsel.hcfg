@@ -194,7 +194,6 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [
-            ("sim_register.hirsel", "laws"),
             ("sim_laws.hirsel", "laws"),
             ("directory_laws.hirsel", "laws"),
             ("directory_place_laws.hirsel", "laws"),

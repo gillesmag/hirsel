@@ -187,6 +187,7 @@ product_v1.Product(
                 entry: "fleet_sim/main",
                 grants: [Clock, Tasks, Stdout, Stderr],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -236,6 +237,7 @@ product_v1.Product(
                     Dir("{cwd}/identity"),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -298,6 +300,7 @@ product_v1.Product(
                     Dir("{cwd}/identity"),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -345,6 +348,7 @@ product_v1.Product(
                     Dir("{cwd}/control-work"),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -370,6 +374,7 @@ product_v1.Product(
                     Net(UnixConnect(label: "fleet", path: "operator.sock")),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -400,6 +405,7 @@ product_v1.Product(
                     ReadOnlyDir("{cwd}/fleet"),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -424,6 +430,7 @@ product_v1.Product(
                     ReadOnlyDir("{cwd}/fleet"),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -450,6 +457,7 @@ product_v1.Product(
                     Net(UnixConnect(label: "fleet", path: "fleet.sock")),
                 ],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",
@@ -468,6 +476,7 @@ product_v1.Product(
                 entry: "fleet_janitor/main",
                 grants: [Clock, Random, Tasks],
                 source_workspace: Some([
+                    "claim_rule",
                     "fleet",
                     "fleet_kernel",
                     "compute",

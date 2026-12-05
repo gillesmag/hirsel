@@ -102,12 +102,12 @@ fn bodies_checked_side_by_side_are_the_serial_check() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let staged = tempfile::tempdir().unwrap();
     let programs = staged.path().join("programs");
-    for member in ["store", "runner"] {
+    for member in ["claim_rule", "store", "runner"] {
         copy(&core.join("programs").join(member), &programs.join(member));
     }
     std::fs::write(
         programs.join("hirsel.hcfg"),
-        "pkg_v1.Workspace(members: [\"store\", \"runner\"])",
+        "pkg_v1.Workspace(members: [\"claim_rule\", \"store\", \"runner\"])",
     )
     .unwrap();
     let runner = |store: &Path| {

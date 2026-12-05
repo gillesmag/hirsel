@@ -19,6 +19,17 @@ fn store_overlay(law: &PackageLaw) -> std::path::PathBuf {
             .unwrap();
         }
     }
+    // Store's own path dependency sits beside it.
+    let rule = law.path("claim_rule");
+    fs::create_dir(&rule).unwrap();
+    for item in fs::read_dir(law.libraries.join("programs/claim_rule")).unwrap() {
+        let item = item.unwrap();
+        fs::write(rule.join(item.file_name()), fs::read(item.path()).unwrap()).unwrap();
+    }
+    law.write(
+        "hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"claim_rule\", \"store\"])\n",
+    );
     overlay
 }
 

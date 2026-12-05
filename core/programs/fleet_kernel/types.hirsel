@@ -114,6 +114,10 @@ pub type HeadView: codec + key + send {
     origin: Option[OriginFrame]
 }
 
+/// Why a writer open installs nothing: another claim holds the head, whose pair it
+/// carries, or the ClaimAuth authorizes no open.
+pub type OpenRefusal: codec + key + send = OpenSuperseded(HeadPair) | OpenMalformed
+
 /// Read-only settlement verdict for an open permit row (FLT-2).
 pub type Settlement: codec + key + send = SettledOpen | SettledWon(u64) | SettledDead(HeadPair)
 

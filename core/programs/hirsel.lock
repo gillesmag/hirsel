@@ -1,12 +1,19 @@
 // hirsel.lock: written by hirsel; do not edit.
 pkg_v1.Lock(
     packages: [
+        ("claim_rule@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "claim_rule",
+            ),
+            edges: ["std@1"],
+        )),
         ("fleet_kernel@1", LockRow(
             kind: Member(
                 version: "1.0.0",
                 dir: "fleet_kernel",
             ),
-            edges: ["std@1"],
+            edges: ["claim_rule@1", "std@1"],
         )),
         ("hirsel.ai/acme@1", LockRow(
             kind: Published(
@@ -377,7 +384,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "store",
             ),
-            edges: ["hirsel.ai/s3@1", "std@1"],
+            edges: ["claim_rule@1", "hirsel.ai/s3@1", "std@1"],
         )),
         ("telemetry@1", LockRow(
             kind: Member(

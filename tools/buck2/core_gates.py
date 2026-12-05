@@ -57,7 +57,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
         out.append("\n" + call(
             "genrule", name="edit-latency-checked-" + arm, out=arm + ".jsonl", remote=True,
             srcs=Raw("""{p: p for p in glob([
-                "core/core/**", "core/std/**", "core/programs/store/**", "core/programs/runner/**",
+                "core/core/**", "core/std/**", "core/programs/store/**", "core/programs/claim_rule/**", "core/programs/runner/**",
                 "core/programs/jwtbind/**", "core/tools/edit_latency/checked_arm.sh",
             ])}"""),
             cmd='sh "$SRCDIR/core/tools/edit_latency/checked_arm.sh" '
@@ -103,7 +103,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                 **sized,
             ))
 
-    archive_data = Raw('glob(["core/core/**", "core/std/**", "core/programs/store/**", "core/programs/runner/**", "crates/hirsel-core-rt/testdata/embed_place/**", "crates/hirsel-core-rt/testdata/embed_exec/**"]) + ["crates/hirsel-core-driver/Cargo.toml", "crates/hirsel-check-tests/Cargo.toml"]')
+    archive_data = Raw('glob(["core/core/**", "core/std/**", "core/programs/store/**", "core/programs/claim_rule/**", "core/programs/runner/**", "crates/hirsel-core-rt/testdata/embed_place/**", "crates/hirsel-core-rt/testdata/embed_exec/**"]) + ["crates/hirsel-core-driver/Cargo.toml", "crates/hirsel-check-tests/Cargo.toml"]')
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-archive-laws",
         selection=["--include-ignored", "--exact", "archive::embedded_archive_laws"],
         driver_companion="native::archive::tests::audit_only_exempts_optional_imports_from_the_runtime",
@@ -188,7 +188,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-recursive-instances/hirsel"],
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
-                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/platform/*.hirsel"]) + ["core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/std_contracts.py", "core/tools/contract_exec.py", "tools/loopback_peer.py", "core/tools/timing_shield.py", "core/tools/bench_cpus.py", "tools/capped", "core/tools/case_progress.py"]')))
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/platform/*.hirsel"]) + ["core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/platform/hirsel.hcfg", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/std_contracts.py", "core/tools/contract_exec.py", "tools/loopback_peer.py", "core/tools/timing_shield.py", "core/tools/bench_cpus.py", "tools/capped", "core/tools/case_progress.py"]')))
     out.append("\n" + call("hirsel_script_test", name="core-check-corpus", script="crates/hirsel-core-front/check-cost.py", host=True, production=True,
                             args=["--verify", "--compiler", "buck-out/tmp/cargo-bin-exe/core-check-corpus/hirsel", "--request-compiler", "buck-out/tmp/cargo-bin-exe/core-check-corpus/hirsel"],
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
@@ -262,7 +262,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
         bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
         files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                    "HIRSEL_EMBED_RT_ARCHIVE": "//:core-embed-runtime-pic"},
-        data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/embed_place/**"]) + ["core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/testdata/embed_place_host.c", "crates/hirsel-core-rt/testdata/pipe_peer.h"]')))
+        data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/embed_place/**"]) + ["core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/testdata/embed_place_host.c", "crates/hirsel-core-rt/testdata/pipe_peer.h"]')))
 
 
 def native_host(call, Raw, library: str, features: list, fixture_deps) -> str:

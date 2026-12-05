@@ -60,18 +60,24 @@ class ToolchainPackages(unittest.TestCase):
                 (root / library).symlink_to((Path('core') / library).resolve(), target_is_directory=True)
             output = root / 'archives'
             work = root / 'work'
+            claim_rule = sources / 'claim_rule'
             store = sources / 'store'
             runner = sources / 'runner'
-            store.mkdir(parents=True)
+            claim_rule.mkdir(parents=True)
+            store.mkdir()
             runner.mkdir()
-            for package in (store, runner):
+            (sources / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["claim_rule", "store", "runner"])\n')
+            for package in (claim_rule, store, runner):
                 deps = ['("std", Toolchain(package: "std", major: 1, authority: []))']
+                if package == store:
+                    deps.append('("claim_rule", Path(package: "claim_rule", major: 1, path: "../claim_rule", authority: []))')
                 if package == runner:
                     deps.append('("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock]))')
                 (package / 'hirsel.hcfg').write_text(
                     f'pkg_v1.Package(name: "{package.name}", version: "1.0.0", charge: ChargeV1, '
                     f'sources: [("{package.name}.hirsel", "{package.name}")], dependencies: [{", ".join(deps)}])\n',
                     encoding='utf-8')
+            (claim_rule / 'claim_rule.hirsel').write_text('pub fn admitted() -> bool { true }\n')
             (store / 'store.hirsel').write_text(
                 'pub fn sample_count() -> u64 {\n'
                 '    let kept = log.samples(0)\n'
@@ -114,12 +120,12 @@ class ToolchainPackages(unittest.TestCase):
                 'package': 'store', 'major': 1, 'authority': []}}
             programs = Path(os.environ['HIRSEL_PACK_PROGRAMS']).resolve()
             subprocess.run([sys.executable, programs, 'pack', compiler, sources, output, work,
-                            'store', 'runner'], cwd=root, check=True)
+                            'claim_rule', 'store', 'runner'], cwd=root, check=True)
 
             staged = subprocess.check_output([compiler, 'config', 'export', work / 'runner/hirsel.hcfg', '--json'])
             bindings = dict(json.loads(staged)['value']['dependencies'])
             self.assertEqual(bindings, expected)
-            self.assertEqual({path.name for path in output.iterdir()}, {'store-1.hpkg', 'runner-1.hpkg'})
+            self.assertEqual({path.name for path in output.iterdir()}, {'claim_rule-1.hpkg', 'store-1.hpkg', 'runner-1.hpkg'})
 
 
 if __name__ == '__main__':

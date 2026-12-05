@@ -59,13 +59,18 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     for lib in ["core", "std"] {
         std::os::unix::fs::symlink(repo.join("core").join(lib), libraries.join(lib)).unwrap();
     }
-    for package in ["runner", "store"] {
+    for package in ["runner", "store", "claim_rule"] {
         let path = workspace.join(package);
         fs::create_dir(&path).unwrap();
         let package_sources = repo.join("core/programs").join(package);
         let manifest = fs::read_to_string(package_sources.join("hirsel.hcfg")).unwrap();
-        let (production, _) = manifest.split_once("    tests: Some(Tests(").unwrap();
-        fs::write(path.join("hirsel.hcfg"), format!("{production})\n")).unwrap();
+        match manifest.split_once("    tests: Some(Tests(") {
+            Some((production, _)) => {
+                fs::write(path.join("hirsel.hcfg"), format!("{production})\n"))
+            }
+            None => fs::write(path.join("hirsel.hcfg"), manifest),
+        }
+        .unwrap();
         for entry in fs::read_dir(&package_sources).unwrap() {
             let entry = entry.unwrap();
             if entry.path().extension().is_some_and(|ext| ext == "hirsel") {
@@ -86,7 +91,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     }
     fs::write(
         workspace.join("hirsel.hcfg"),
-        "pkg_v1.Workspace(members: [\"place\", \"runner\", \"store\"])\n",
+        "pkg_v1.Workspace(members: [\"place\", \"runner\", \"store\", \"claim_rule\"])\n",
     )
     .unwrap();
     fs::write(

@@ -144,3 +144,32 @@ pub fn next_origin(
         },
     }
 }
+
+fn rule_pair(pair: HeadPair) -> claim_rule.claim.Pair noalloc {
+    claim_rule.claim.Pair(epoch: pair.epoch, hi: pair.holder.hi, lo: pair.holder.lo)
+}
+
+/// One objects@1 writer open of the Place head `head` under `auth`, decided by
+/// Store's own admission rule (claim_rule, STORE-SPEC §12.3). A won open draws
+/// `holder` and installs the next epoch with its O3 `ORIGIN` frame.
+pub fn claim_head(head: HeadView, auth: ClaimAuth, holder: Id16) -> Result[HeadView, OpenRefusal] {
+    let expect = match auth.expect {
+        Some(pair) => Some(rule_pair(pair)),
+        None => None,
+    }
+    let adopt = match auth.class {
+        Adopt => true,
+        _ => false,
+    }
+    match claim_rule.claim.admit(expect, None, adopt, rule_pair(head.pair), 0) {
+        Admitted | AdoptCurrent => {
+            let epoch = head.pair.epoch + 1
+            Ok(HeadView(
+                pair: HeadPair(epoch, holder),
+                origin: Some(next_origin(head.origin, epoch, auth.attempt, auth.class)),
+            ))
+        },
+        Superseded => Error(OpenSuperseded(head.pair)),
+        Malformed => Error(OpenMalformed),
+    }
+}

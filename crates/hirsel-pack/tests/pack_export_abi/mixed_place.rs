@@ -48,7 +48,7 @@ fn fixture(dir: &Path) -> PathBuf {
 }
 
 fn package_fixture(dir: &Path, prefix: &Path) -> PathBuf {
-    for name in ["store-1.hpkg", "runner-1.hpkg"] {
+    for name in ["claim_rule-1.hpkg", "store-1.hpkg", "runner-1.hpkg"] {
         std::fs::copy(
             input("HIRSEL_PLACE_TEST_PACKAGES").join(name),
             prefix.join("core-packages").join(name),

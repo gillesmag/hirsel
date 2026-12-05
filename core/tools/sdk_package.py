@@ -87,7 +87,7 @@ def stage_place(root, work, fixture):
     app.mkdir(parents=True)
     for name in ('core', 'std'):
         (libraries / name).symlink_to(root / 'core' / name, target_is_directory=True)
-    for name in ('store', 'runner'):
+    for name in ('claim_rule', 'store', 'runner'):
         source = root / 'core/programs' / name
         for directory, subdirs, files in os.walk(source):
             subdirs[:] = [d for d in subdirs if not d.startswith('.')]
@@ -96,7 +96,7 @@ def stage_place(root, work, fixture):
                     dest = programs / name / Path(directory).relative_to(source) / filename
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(Path(directory) / filename, dest)
-    (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["store", "runner", "client"])\n')
+    (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["claim_rule", "store", "runner", "client"])\n')
     shutil.copyfile(fixture, app / 'main.hirsel')
     shutil.copyfile(fixture.with_suffix('.hcfg'), app / 'hirsel.hcfg')
     return app, libraries

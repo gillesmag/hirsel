@@ -525,18 +525,20 @@ fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
         .unwrap();
     let work = tempfile::tempdir().unwrap();
     let app = work.path().join("app");
-    let store = work.path().join("store");
     std::fs::create_dir(&app).unwrap();
-    std::fs::create_dir(&store).unwrap();
-    for entry in std::fs::read_dir(root.join("core/programs/store")).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_file() {
-            std::fs::copy(entry.path(), store.join(entry.file_name())).unwrap();
+    for member in ["store", "claim_rule"] {
+        let copy = work.path().join(member);
+        std::fs::create_dir(&copy).unwrap();
+        for entry in std::fs::read_dir(root.join("core/programs").join(member)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                std::fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+            }
         }
     }
     std::fs::write(
         work.path().join("hirsel.hcfg"),
-        r#"pkg_v1.Workspace(members: ["app", "store"])"#,
+        r#"pkg_v1.Workspace(members: ["app", "store", "claim_rule"])"#,
     )
     .unwrap();
     std::fs::write(

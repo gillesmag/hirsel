@@ -161,12 +161,12 @@ fn packed_consumer_workspace(root: &Path, libraries: &Path) -> std::path::PathBu
     for name in ["core", "std"] {
         std::os::unix::fs::symlink(root.join("core").join(name), libraries.join(name)).unwrap();
     }
-    for name in ["store", "runner"] {
+    for name in ["claim_rule", "store", "runner"] {
         copy_tree(&root.join("core/programs").join(name), &programs.join(name));
     }
     std::fs::write(
         programs.join("hirsel.hcfg"),
-        "pkg_v1.Workspace(members: [\"store\", \"runner\", \"client\"])\n",
+        "pkg_v1.Workspace(members: [\"claim_rule\", \"store\", \"runner\", \"client\"])\n",
     )
     .unwrap();
     fixture
@@ -429,10 +429,10 @@ fn swift_sdk_fixture() -> SwiftSdkFixture {
     }
     fs::write(
         workspace.join("hirsel.hcfg"),
-        "pkg_v1.Workspace(members: [\"store\", \"runner\", \"app\"])\n",
+        "pkg_v1.Workspace(members: [\"claim_rule\", \"store\", \"runner\", \"app\"])\n",
     )
     .unwrap();
-    for name in ["runner", "store"] {
+    for name in ["runner", "store", "claim_rule"] {
         let staged = workspace.join(name);
         copy_tree(&root.join("core/programs").join(name), &staged);
         symlink(staged, programs.join(name)).unwrap();

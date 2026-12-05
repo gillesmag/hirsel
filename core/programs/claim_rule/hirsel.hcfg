@@ -1,0 +1,7 @@
+pkg_v1.Package(
+    name: "claim_rule",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [("claim.hirsel", "claim")],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+)

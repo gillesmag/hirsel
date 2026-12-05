@@ -43,10 +43,10 @@ def store_retain_adapter(compiler, product, libraries, llvm_ar, work, output, ta
         programs.mkdir(parents=True)
         for library in ('core', 'std'):
             (staged / library).symlink_to((libraries / library).resolve(), target_is_directory=True)
-        for package in ('platform', 'runner', 'store'):
+        for package in ('claim_rule', 'platform', 'runner', 'store'):
             shutil.copytree(libraries / 'programs' / package, programs / package,
                             ignore=shutil.ignore_patterns('hirsel.lock', 'corpus'))
-        (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["platform", "runner", "store"])\n')
+        (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["claim_rule", "platform", "runner", "store"])\n')
         objects = directory / 'objects'
         subprocess.run([compiler, '--emit-store-retain-objects', programs / 'platform',
                         '--entry', f"platform@1/{helpers['store_tool']['entry']}", '--emit', 'module',

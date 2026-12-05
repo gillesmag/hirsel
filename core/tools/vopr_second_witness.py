@@ -18,11 +18,11 @@ def prepare(work):
     programs.mkdir(parents=True)
     for name in ("core", "std"):
         (libraries / name).symlink_to(ROOT / "core" / name)
-    for name in ("runner", "store"):
+    for name in ("runner", "store", "claim_rule"):
         shutil.copytree(ROOT / "core" / "programs" / name, programs / name,
                         ignore=shutil.ignore_patterns("*.md", "corpus"))
     (programs / "hirsel.hcfg").write_text(
-        'pkg_v1.Workspace(members: ["runner", "store"])\n')
+        'pkg_v1.Workspace(members: ["runner", "store", "claim_rule"])\n')
     package = programs / "runner"
     shutil.copyfile(ROOT / "core/tools" / FIXTURE, package / FIXTURE)
     manifest = package / "hirsel.hcfg"

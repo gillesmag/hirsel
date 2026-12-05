@@ -310,7 +310,7 @@ fn refusal_cases_keep_their_corpus_rules() {
     // them and the runner binds its private PACK-17 operations; a `runner@1` anywhere
     // else is a plain package (launch.md, "Private prefix").
     let law = PackageLaw::new();
-    let libraries = library_tree(&law, &["store", "runner"]);
+    let libraries = library_tree(&law, &["claim_rule", "store", "runner"]);
     let cases = [
         ("refusals/ctx-escape.hirsel", "OWN-20", "3:49"),
         ("refusals/ctx-send.hirsel", "CONC-2", "6:46"),
@@ -418,7 +418,7 @@ fn libraries_supply_a_toolchain_dependency_from_source() {
     // store passed against the installed copy (S&R 30325, 30326). The oracle is the
     // mutant itself: only store's source in the library root calls `fail`.
     let law = PackageLaw::new();
-    let libraries = library_tree(&law, &["store"]);
+    let libraries = library_tree(&law, &["claim_rule", "store"]);
     let layout = "work/programs/store/store-api-layout.hirsel";
     let source = std::fs::read_to_string(law.path(layout)).unwrap();
     let body = "    option.unwrap(charge.seq(bytes[pages.PageTree], pages.KEYED_TREE_COUNT))\n";

@@ -42,6 +42,7 @@ genrule(
         "$work/hirsel" core-product --install "$OUT"
         "$work/hirsel" std-product --install "$OUT" --target x86_64-unknown-linux-gnu \
             --runtime "$SRCDIR/tools/runtime.a" --link-kit "$SRCDIR/tools/link-kit"
+        cp "$SRCDIR/tools/claim_rule-1.hpkg" "$OUT/core-packages/claim_rule-1.hpkg"
         cp "$SRCDIR/tools/store-1.hpkg" "$OUT/core-packages/store-1.hpkg"
     """.format(NATIVE_TOOLS_REQUEST[0]),
     out = "native-tools",

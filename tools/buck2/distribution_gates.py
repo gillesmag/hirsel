@@ -259,7 +259,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_ios_gate_inputs", name="ios-gate-inputs",
                             script="tools/ci/ios_gate/export.py",
                             sources=Raw('glob(["core/core/**", "core/std/**", "core/programs/runner/**", '
-                                        '"core/programs/store/**", "tools/ci/ios_gate/*.hirsel"])'),
+                                        '"core/programs/store/**", "core/programs/claim_rule/**", "tools/ci/ios_gate/*.hirsel"])'),
                             exec_compatible_with=Raw('[special_budget("ios_gate_inputs")]')))
     packages = toolchain_packages(reads, reads.root)
     package_deps = {}
@@ -272,7 +272,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_toolchain_packages", name="toolchain-packages",
                             packages=[f":toolchain-package-{package}" for package in packages]))
     out.append("\n" + call("hirsel_toolchain_packages", name="place-starter-packages",
-                            packages=[f":toolchain-package-{package}" for package in ("store", "runner", "jwtbind")]))
+                            packages=[f":toolchain-package-{package}" for package in ("claim_rule", "store", "runner", "jwtbind")]))
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-packages", script="tools/tests/toolchain_packages.py",
                             # The vendored-store law regenerates core/vendor from every in-tree pin.
                             data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg", "core/programs/**/hirsel.hcfg", '
@@ -302,7 +302,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     platform_sources = Raw(f'glob({helper_patterns!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])')
     retain_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"] + [
         f"core/programs/{package}/**/*.{ext}"
-        for package in ("platform", "runner", "store") for ext in ("hirsel", "hcfg")
+        for package in ("claim_rule", "platform", "runner", "store") for ext in ("hirsel", "hcfg")
     ]
     retain_sources = Raw(f'glob({retain_patterns!r}, exclude = ["core/std/tests/**"])')
     out.append("\n" + call("hirsel_store_retain", name="store-retain", hirsel="//:hirsel-cli-bin-hirsel",
@@ -411,8 +411,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                             data=Raw('glob(["core/programs/store/corpus/format-21/directory/*"]) + ["core/tools/operator_fixture.py"]'),
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="store-archive-recovery", script="tools/tests/store_archive.py", host=True,
-                            data=Raw('glob(["core/programs/store/**/*.hirsel"]) + ' + repr([
-                                "core/programs/store/hirsel.hcfg",
+                            data=Raw('glob(["core/programs/store/**/*.hirsel", "core/programs/claim_rule/*.hirsel"]) + ' + repr([
+                                "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg",
                                 "tools/tests/store_archive_server.py", "tools/tests/store_gap_recovery.py",
                                 "tools/tests/fixtures/store-archive-gap-format21.json", "tools/tests/store_index_recovery.py",
                                 "tools/tests/fixtures/store-archive-format21.json",

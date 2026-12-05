@@ -51,11 +51,11 @@ def export(compiler, package, output):
         programs = libraries / "programs"
         programs.mkdir(parents=True)
         (workspace / "hirsel.hcfg").write_text(
-            'pkg_v1.Workspace(members: ["store", "runner", "app"])\n'
+            'pkg_v1.Workspace(members: ["claim_rule", "store", "runner", "app"])\n'
         )
         for name in ("core", "std"):
             (libraries / name).symlink_to(ROOT / "core" / name, target_is_directory=True)
-        for name in ("runner", "store"):
+        for name in ("runner", "store", "claim_rule"):
             staged = workspace / name
             shutil.copytree(ROOT / "core/programs" / name, staged)
             (programs / name).symlink_to(staged, target_is_directory=True)

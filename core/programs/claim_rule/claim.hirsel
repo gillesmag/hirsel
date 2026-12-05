@@ -1,0 +1,49 @@
+// The writer-open claim admission rule of objects@1 (STORE-SPEC §12.3). Store's
+// open checks a presented ClaimAuth with `admit` before any write, and the Fleet
+// kernel's models open a Place head under the same call, so a model cannot pass
+// against a rule Store does not run. The rule sees words only: callers decode
+// their own holder bytes and map the verdict to their own refusals.
+
+/// A head's `(epoch, holder)` identity, the holder as its two 64-bit words.
+pub type Pair: codec + key + send {
+    epoch: u64,
+    hi: u64,
+    lo: u64
+}
+
+/// What an open does with a presented ClaimAuth. `Admitted`: the expected pair,
+/// and any expected progress, name the current head. `AdoptCurrent`: an operator
+/// Adopt with no expected pair pins the open to the current pair, against which
+/// its later iterations check. `Superseded`: another claim installed the current
+/// head, so the presenter is deposed. `Malformed`: it cannot authorize any open.
+pub type Verdict: codec + key + send = Admitted | AdoptCurrent | Superseded | Malformed
+
+/// Admit a ClaimAuth whose expected pair is `expect` and expected progress
+/// `expect_progress`, `adopt` when its class is Adopt, against the current
+/// head `current` whose entry sequence is `current_progress`.
+pub fn admit(
+    expect: Option[Pair],
+    expect_progress: Option[u64],
+    adopt: bool,
+    current: Pair,
+    current_progress: u64,
+) -> Verdict noalloc {
+    match expect {
+        Some(expected) => {
+            if expected.epoch == 0 {
+                return Malformed
+            }
+            if expected != current
+                || (expect_progress != None && expect_progress != Some(current_progress)) {
+                return Superseded
+            }
+            Admitted
+        },
+        None => {
+            if expect_progress != None || !adopt {
+                return Malformed
+            }
+            AdoptCurrent
+        },
+    }
+}
