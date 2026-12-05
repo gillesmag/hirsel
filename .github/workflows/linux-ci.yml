@@ -377,6 +377,7 @@ jobs:
         run: |
           compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
           runtime=$(.buck2/bin/buck2 build --show-simple-output //:core-driver-runtime-pic)
+          export LLVM_SYS_231_PREFIX="$PWD/tools/buck2/toolchains/llvm-files"
           python3 tools/tests/fleet_scale_gate.py --compiler "$compiler" --runtime "$runtime" --hosts 50
       - name: Run seeded Store crash simulation
         id: crash-sim
