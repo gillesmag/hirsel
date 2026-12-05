@@ -188,30 +188,26 @@ impl Plan {
                 } else {
                     DROP_PACKET_GRANT
                 };
-                writeln!(
-                    out,
-                    "drop_push(d, (DropItem){{{kind}u, 0u, (addr)({addr_expr}), 0, 0}});"
-                )
-                .unwrap();
+                writeln!(out, "drop_push(d, {kind}u, 0u, (addr)({addr_expr}), 0, 0);").unwrap();
             }
             FieldTy::Handle(Handle::Causes) => {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_CAUSES}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_CAUSES}u, 0u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
             FieldTy::FrozenBytes => {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_FROZEN_BYTES}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_FROZEN_BYTES}u, 0u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
             FieldTy::OwnFn => {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_OWN_FN}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_OWN_FN}u, 0u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
@@ -219,7 +215,7 @@ impl Plan {
                 if self.types.contains(t) {
                     writeln!(
                         out,
-                        "drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, (addr)({addr_expr}), 0, 0}});",
+                        "drop_push(d, {DROP_VALUE}u, {}u, (addr)({addr_expr}), 0, 0);",
                         t.0
                     )
                     .unwrap();
@@ -228,7 +224,7 @@ impl Plan {
             FieldTy::Box(t) => {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_BOX}u, {}u, (addr)({addr_expr}), 0, 0}});",
+                    "drop_push(d, {DROP_BOX}u, {}u, (addr)({addr_expr}), 0, 0);",
                     t.0
                 )
                 .unwrap();
@@ -236,7 +232,7 @@ impl Plan {
             FieldTy::Rc(t) | FieldTy::Arc(t) => {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_COUNTED}u, {}u, (addr)({addr_expr}), 0, 0}});",
+                    "drop_push(d, {DROP_COUNTED}u, {}u, (addr)({addr_expr}), 0, 0);",
                     t.0
                 )
                 .unwrap();
@@ -246,7 +242,7 @@ impl Plan {
             {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_FREE_SEQ}u, 0u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
@@ -258,7 +254,7 @@ impl Plan {
                     .unwrap();
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_SEQ_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_SEQ_START}u, {id}u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
@@ -270,7 +266,7 @@ impl Plan {
                     .unwrap();
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_COLUMNS_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_COLUMNS_START}u, {id}u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
@@ -283,7 +279,7 @@ impl Plan {
                         .unwrap();
                     writeln!(
                         out,
-                        "drop_push(d, (DropItem){{{DROP_RANGE}u, {id}u, (addr)({addr_expr}), 0, {count}ull}});"
+                        "drop_push(d, {DROP_RANGE}u, {id}u, (addr)({addr_expr}), 0, {count}ull);"
                     )
                     .unwrap();
                 }
@@ -296,7 +292,7 @@ impl Plan {
                     .unwrap();
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_MAP_START}u, {id}u, (addr)({addr_expr}), 0, 0}});"
+                    "drop_push(d, {DROP_MAP_START}u, {id}u, (addr)({addr_expr}), 0, 0);"
                 )
                 .unwrap();
             }
@@ -443,6 +439,9 @@ pub(super) fn emit_worklist(
     } else {
         ""
     };
+    // `drop_push` takes an item's fields, not a `DropItem`: `drop_step` pushes from every
+    // arm of one switch, and a struct argument costs each call its own stack slots (the
+    // literal's, and on Wasm32 the copy the callee reads), which overran the C stack.
     write!(
         out,
         "typedef struct {{ unsigned kind, aux; addr at; word index, limit; }} DropItem;\n\
@@ -453,7 +452,7 @@ pub(super) fn emit_worklist(
              DropItem *items;\n\
              size_t len, cap;\n\
          }} DropFrame;\n\
-         static void drop_push(DropFrame *d, DropItem item) {{\n\
+         static void drop_push(DropFrame *d, unsigned kind, unsigned aux, addr at, word index, word limit) {{\n\
              if (stopped()) return;\n\
              if (d->len == d->cap) {{\n\
                  size_t next_cap = d->cap * 2;\n\
@@ -465,20 +464,20 @@ pub(super) fn emit_worklist(
                  d->items = next;\n\
                  d->cap = next_cap;\n\
              }}\n\
-             (d->items ? d->items : d->inline_items)[d->len++] = item;\n\
+             (d->items ? d->items : d->inline_items)[d->len++] = (DropItem){{kind, aux, at, index, limit}};\n\
          }}\n\
          static void drop_step(Frame *frame);\n\
          static void enter_drop(addr at, unsigned ty, word site) {{\n\
              DropFrame *d = (DropFrame *)push(drop_step, FRAME_STRIDE(sizeof(DropFrame)), site);\n\
              if (!d) return;\n\
              {zero_status}d->items = 0; d->len = 0; d->cap = 16;\n\
-             drop_push(d, (DropItem){{0u, ty, at, 0, 0}});\n\
+             drop_push(d, 0u, ty, at, 0, 0);\n\
          }}\n\
          static void enter_release(addr node, unsigned ty, word site) {{\n\
              DropFrame *d = (DropFrame *)push(drop_step, FRAME_STRIDE(sizeof(DropFrame)), site);\n\
              if (!d) return;\n\
              {zero_status}d->items = 0; d->len = 0; d->cap = 16;\n\
-             drop_push(d, (DropItem){{15u, ty, node, 0, 0}});\n\
+             drop_push(d, 15u, ty, node, 0, 0);\n\
          }}\n\
          static void drop_step(Frame *frame) {{\n\
              DropFrame *d = (DropFrame *)frame;\n\
@@ -501,23 +500,14 @@ pub(super) fn emit_worklist(
                 "addr blk = (addr)load(item.at, 4); if (stopped()) return;"
             )
             .unwrap();
-            writeln!(
-                out,
-                "drop_push(d, (DropItem){{{DROP_FREE_RESOURCE}u, 0u, blk, 0, 0}});"
-            )
-            .unwrap();
+            writeln!(out, "drop_push(d, {DROP_FREE_RESOURCE}u, 0u, blk, 0, 0);").unwrap();
             if recipes[t.index()].drop.is_some() {
-                writeln!(
-                    out,
-                    "drop_push(d, (DropItem){{{DROP_FIELDS}u, {}u, blk, 0, 0}});",
-                    t.0
-                )
-                .unwrap();
+                writeln!(out, "drop_push(d, {DROP_FIELDS}u, {}u, blk, 0, 0);", t.0).unwrap();
             }
             if let Some(hook) = row.finalizer {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_FINALIZER_END}u, 0u, blk, 0, 0}});\n\
+                    "drop_push(d, {DROP_FINALIZER_END}u, 0u, blk, 0, 0);\n\
                      if (stopped()) return;\n\
                      finalizer_begin(blk); exchange[0] = blk; frame->pc = 1; enter{}(0); return;",
                     hook.0
@@ -528,7 +518,7 @@ pub(super) fn emit_worklist(
             if recipes[t.index()].drop.is_some() {
                 writeln!(
                     out,
-                    "drop_push(d, (DropItem){{{DROP_FIELDS}u, {}u, item.at, 0, 0}});",
+                    "drop_push(d, {DROP_FIELDS}u, {}u, item.at, 0, 0);",
                     t.0
                 )
                 .unwrap();
@@ -641,7 +631,7 @@ pub(super) fn emit_worklist(
         if plan.types.contains(&t) {
             writeln!(
                 out,
-                "case {}u: drop_push(d, (DropItem){{{DROP_FREE_BOX}u, 0u, bp, 0, 0}}); drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, bp, 0, 0}}); break;",
+                "case {}u: drop_push(d, {DROP_FREE_BOX}u, 0u, bp, 0, 0); drop_push(d, {DROP_VALUE}u, {}u, bp, 0, 0); break;",
                 t.0, t.0
             )
             .unwrap();
@@ -661,7 +651,7 @@ pub(super) fn emit_worklist(
         out,
         "case {DROP_COUNTED}u: {{\n\
              addr node = (addr)load(item.at, 4);\n\
-             if (!stopped() && node) drop_push(d, (DropItem){{{DROP_RELEASE_NODE}u, item.aux, node, 0, 0}});\n\
+             if (!stopped() && node) drop_push(d, {DROP_RELEASE_NODE}u, item.aux, node, 0, 0);\n\
          }} break;\n\
          case {DROP_RELEASE_NODE}u: {{\n\
              addr node = item.at;\n\
@@ -678,7 +668,7 @@ pub(super) fn emit_worklist(
         if plan.types.contains(&t) {
             writeln!(
                 out,
-                "case {}u: drop_push(d, (DropItem){{{DROP_FREE_BOX}u, 0u, node, 0, 0}}); drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, (addr)(node + 8), 0, 0}}); break;",
+                "case {}u: drop_push(d, {DROP_FREE_BOX}u, 0u, node, 0, 0); drop_push(d, {DROP_VALUE}u, {}u, (addr)(node + 8), 0, 0); break;",
                 t.0, t.0
             )
             .unwrap();
@@ -711,7 +701,7 @@ pub(super) fn emit_worklist(
         if plan.types.contains(&t) {
             writeln!(
                 out,
-                "case {}ull: drop_push(d, (DropItem){{{DROP_FREE_BOX}u, 0u, env, 0, 0}}); drop_push(d, (DropItem){{{DROP_VALUE}u, {}u, (addr)(env + 8), 0, 0}}); break;",
+                "case {}ull: drop_push(d, {DROP_FREE_BOX}u, 0u, env, 0, 0); drop_push(d, {DROP_VALUE}u, {}u, (addr)(env + 8), 0, 0); break;",
                 t.0, t.0
             )
             .unwrap();
@@ -734,8 +724,8 @@ pub(super) fn emit_worklist(
              if (load(item.at + 16, 8)) {{\n\
                  addr data = (addr)load(item.at, 4);\n\
                  word len = load(item.at + 8, 8);\n\
-                 drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, item.at, 0, 0}});\n\
-                 if (len) drop_push(d, (DropItem){{{DROP_RANGE}u, item.aux, data, 0, len}});\n\
+                 drop_push(d, {DROP_FREE_SEQ}u, 0u, item.at, 0, 0);\n\
+                 if (len) drop_push(d, {DROP_RANGE}u, item.aux, data, 0, len);\n\
              }}\n\
          }} break;"
     )
@@ -748,8 +738,8 @@ pub(super) fn emit_worklist(
              if (load(item.at + 16, 8)) {{\n\
                  addr data = (addr)load(item.at, 4);\n\
                  word slots = load(item.at + 8, 8);\n\
-                 drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, item.at, 0, 0}});\n\
-                 if (slots) drop_push(d, (DropItem){{{DROP_MAP_RANGE}u, item.aux, data, 0, slots}});\n\
+                 drop_push(d, {DROP_FREE_SEQ}u, 0u, item.at, 0, 0);\n\
+                 if (slots) drop_push(d, {DROP_MAP_RANGE}u, item.aux, data, 0, slots);\n\
              }}\n\
          }} break;"
     )
@@ -760,7 +750,7 @@ pub(super) fn emit_worklist(
         out,
         "case {DROP_RANGE}u: {{\n\
              if (item.index < item.limit) {{\n\
-                 drop_push(d, (DropItem){{{DROP_RANGE}u, item.aux, item.at, item.index + 1, item.limit}});\n\
+                 drop_push(d, {DROP_RANGE}u, item.aux, item.at, item.index + 1, item.limit);\n\
                  switch (item.aux) {{"
     )
     .unwrap();
@@ -794,7 +784,7 @@ pub(super) fn emit_worklist(
                  while (item.index < item.limit && !load(item.at + item.index * {}ull + {}, 8)) item.index++;\n\
                  if (item.index < item.limit) {{\n\
                      addr entry = (addr)(item.at + item.index * {}ull);\n\
-                     drop_push(d, (DropItem){{{DROP_MAP_RANGE}u, item.aux, item.at, item.index + 1, item.limit}});\n",
+                     drop_push(d, {DROP_MAP_RANGE}u, item.aux, item.at, item.index + 1, item.limit);\n",
             layout.stride, layout.meta, layout.stride
         )
         .unwrap();
@@ -817,8 +807,8 @@ pub(super) fn emit_worklist(
         "case {DROP_COLUMNS_START}u: {{\n\
              if (load(item.at + 16, 8)) {{\n\
                  word len = load(item.at + 8, 8);\n\
-                 drop_push(d, (DropItem){{{DROP_FREE_SEQ}u, 0u, item.at, 0, 0}});\n\
-                 if (len) drop_push(d, (DropItem){{{DROP_COLUMNS_ROW}u, item.aux, item.at, 0, len}});\n\
+                 drop_push(d, {DROP_FREE_SEQ}u, 0u, item.at, 0, 0);\n\
+                 if (len) drop_push(d, {DROP_COLUMNS_ROW}u, item.aux, item.at, 0, len);\n\
              }}\n\
          }} break;\n\
          case {DROP_COLUMNS_ROW}u: {{\n\
@@ -826,7 +816,7 @@ pub(super) fn emit_worklist(
                  addr data = (addr)load(item.at, 4);\n\
                  word cap = load(item.at + 16, 8);\n\
                  if (!stopped()) {{\n\
-                     drop_push(d, (DropItem){{{DROP_COLUMNS_ROW}u, item.aux, item.at, item.index + 1, item.limit}});\n\
+                     drop_push(d, {DROP_COLUMNS_ROW}u, item.aux, item.at, item.index + 1, item.limit);\n\
                      switch (item.aux) {{"
     )
     .unwrap();
