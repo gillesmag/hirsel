@@ -510,6 +510,29 @@ fn send(
     write_result(http.write_wire(mut output, prefix, body, clock, deadline))
 }
 
+/// Sends under the absolute deadline, renewing a progress allowance after each successful write.
+fn send_progress(
+    mut output: WriteHalf,
+    prefix: Bytes,
+    body: Bytes,
+    clock: Clock,
+    deadline: u64,
+    progress_ms: Option[u64],
+) -> Result[(), Error] waits {
+    let mut started = false
+    write_result(http_writer.write_with_progress(
+        mut output,
+        prefix,
+        body,
+        clock,
+        deadline,
+        None,
+        None,
+        mut started,
+        progress_ms,
+    ))
+}
+
 fn send_head(
     mut c: Connection,
     headers: List[Header],
@@ -928,7 +951,15 @@ pub fn write(mut c: Connection, data: Bytes) -> Result[(), Error] waits {
     }
     c.phase = Closed
     let written = if let Some(mut writer) = c.output {
-        write_fragment(mut writer, mut c.upload, mut c.wire.head.raw, data, c.clock, c.deadline)
+        write_fragment(
+            mut writer,
+            mut c.upload,
+            mut c.wire.head.raw,
+            data,
+            c.clock,
+            c.deadline,
+            None,
+        )
     } else {
         return Error(State)
     }
@@ -953,6 +984,7 @@ fn write_fragment(
     data: Bytes,
     c: Clock,
     deadline: u64,
+    progress_ms: Option[u64],
 ) -> Result[(), Error] waits {
     match mode {
         Whole => return Error(State),
@@ -960,13 +992,13 @@ fn write_fragment(
             if list.len(data) > left {
                 return Error(InvalidRequest)
             }
-            send(mut output, b"", data, c, deadline)?
+            send_progress(mut output, b"", data, c, deadline, progress_ms)?
             mode = Remaining(left - list.len(data))
         },
         Chunks => {
             encode_chunk_prefix(mut prefix, list.len(data))?
-            send(mut output, prefix, data, c, deadline)?
-            send(mut output, b"\r\n", b"", c, deadline)?
+            send_progress(mut output, prefix, data, c, deadline, progress_ms)?
+            send_progress(mut output, b"\r\n", b"", c, deadline, progress_ms)?
         },
     }
     Ok(())

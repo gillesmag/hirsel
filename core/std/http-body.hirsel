@@ -4,6 +4,8 @@ pub opaque scoped type Body {
     clock: Clock,
     stop: Option[DrainSignal],
     handler_deadline: u64,
+    relay_end: u64,
+    write_ms: u64,
     remaining: Option[u64],
     body_max: u64,
     read_control: View[ReadControl],
@@ -440,5 +442,18 @@ pub fn relay_upload(
     let granted = channel.receive(lent) ?=> |_| Incoming(failure(503))
     let source = (take granted) ?=> Incoming
     b.remaining = None
-    http_client.duplex(take upstream, tasks, take source, next_upload, take block, response_max, 0)
+    let timing = http_client.UploadTiming(
+        deadline: clamp_deadline(b.stop, order.min(b.relay_end, b.handler_deadline)),
+        write_ms: b.write_ms,
+    )
+    http_client.duplex(
+        take upstream,
+        tasks,
+        take source,
+        next_upload,
+        take block,
+        response_max,
+        0,
+        timing,
+    )
 }

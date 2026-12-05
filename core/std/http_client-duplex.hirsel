@@ -22,7 +22,8 @@ type UploadJob[S: send]: send {
     buffer: Bytes,
     prefix: Bytes,
     clock: Clock,
-    deadline: u64
+    deadline: u64,
+    write_ms: u64
 }
 
 fn forward_upload[S: send](take job: UploadJob[S]) -> Option[WriteHalf] waits {
@@ -36,6 +37,7 @@ fn forward_upload[S: send](take job: UploadJob[S]) -> Option[WriteHalf] waits {
         prefix: take scratch,
         clock: c,
         deadline,
+        write_ms,
     ) = take job
     let mut status_record = take notice
     let mut half = take writer
@@ -55,7 +57,9 @@ fn forward_upload[S: send](take job: UploadJob[S]) -> Option[WriteHalf] waits {
                     }
                 }
                 if framing == Chunks {
-                    if let Error(e) = send(mut half, b"0\r\n\r\n", b"", c, deadline) {
+                    if let Error(
+                        e,
+                    ) = send_progress(mut half, b"0\r\n\r\n", b"", c, deadline, Some(write_ms)) {
                         break Error(Upstream(e))
                     }
                 }
@@ -64,7 +68,15 @@ fn forward_upload[S: send](take job: UploadJob[S]) -> Option[WriteHalf] waits {
             Ok(_) => {
                 if let Error(
                     e,
-                ) = write_fragment(mut half, mut framing, mut prefix, data, c, deadline) {
+                ) = write_fragment(
+                    mut half,
+                    mut framing,
+                    mut prefix,
+                    data,
+                    c,
+                    deadline,
+                    Some(write_ms),
+                ) {
                     break Error(Upstream(e))
                 }
             },
@@ -99,6 +111,12 @@ fn watch_response(take job: WatchResponse) waits {
     }
 }
 
+/// Absolute exchange deadline and per-write progress allowance on the connection clock.
+pub type UploadTiming: key + send {
+    deadline: u64,
+    write_ms: u64
+}
+
 /// Forwards a streamed request while receiving the final response. The source supplies
 /// decoded bytes into the empty block and returns zero at its framed end. Its
 /// task can allocate up to pull_bytes in addition to the transferred buffers.
@@ -110,11 +128,13 @@ pub fn duplex[S: send](
     take block: Bytes,
     body_max: u64,
     pull_bytes: u64,
+    timing: UploadTiming,
 ) -> Result[Connection, RelayError] waits {
     if connection.phase != Upload || connection.upload == Whole || list.capacity(block) == 0 {
         return Error(Upstream(State))
     }
     let mut conn = take connection
+    conn.deadline = order.min(conn.deadline, timing.deadline)
     check_deadline(mut conn) ?=> Upstream
     if parse_head(mut conn.wire, conn.head_request, body_max) ?=> Upstream {
         check_deadline(mut conn) ?=> Upstream
@@ -164,6 +184,7 @@ pub fn duplex[S: send](
         prefix: list.with_capacity(18),
         clock: c,
         deadline,
+        write_ms: timing.write_ms,
     )
     let run: fn(take UploadJob[S]) -> Option[WriteHalf] waits = forward_upload
     let writing = task.try_spawn(tasks, bytes pull_bytes, take job, run)

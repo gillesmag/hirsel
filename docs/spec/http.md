@@ -403,7 +403,10 @@ room before the handler's 503 deadline.
 During a streamed upload, `http.relay_upload` uses the admitted body decoder and one
 payload buffer. It receives upstream response heads while the producer reads the
 client or writes upstream. A final head cancels and joins an unfinished upload
-before returning the response to the handler. Both connections retire after an
+before returning the response to the handler. The upload writer starts its `write_ms`
+progress allowance when it has body data to send and renews it after a successful socket
+write. The connection deadline, handler deadline and absolute relay lifetime bound the
+upload. Both connections retire after an
 early final with unread request bytes. The relay never replays the exchange.
 
 `spec_relay(req, status, room, fields, upstream, idle_ms)` requires a fresh response head,

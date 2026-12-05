@@ -597,6 +597,8 @@ fn run_handler[S: send](take job: Invocation[S], state: S) -> Result[Answer, Han
         clock,
         stop: share_signal(stop),
         handler_deadline: deadline,
+        relay_end,
+        write_ms: cfg.write_ms,
         remaining: match frame {
             ContentLength(n) => Some(n),
             Empty => Some(0u64),

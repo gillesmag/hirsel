@@ -53,11 +53,13 @@ the final response head. A fixed-length upload must send exactly its
 declared length. A chunked upload sends one chunk per nonempty write and
 ends with a zero chunk.
 
-`duplex(take connection, tasks, take source, pull, take block, body_max, pull_bytes)`
+`duplex(take connection, tasks, take source, pull, take block, body_max, pull_bytes, timing)`
 receives the final head while forwarding a fixed or chunked upload. Each call to
 `pull` fills the empty block and returns its decoded byte count, with zero at EOF.
 `pull_bytes` bounds extra allocations in the source task. Both directions use the
-connection deadline. An early final returns a fresh response and retires the
+earlier of the connection deadline and `UploadTiming.deadline`. `UploadTiming.write_ms`
+bounds a blocked upstream write and renews after each successful send. A wait for
+source data consumes only the absolute deadline. An early final returns a fresh response and retires the
 upstream connection after its body. The exchange is never replayed.
 
 `head(connection)` borrows the current `ResponseHead`. Its status, HTTP

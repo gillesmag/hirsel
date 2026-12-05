@@ -1301,3 +1301,97 @@ fn credited_response_writes_renew_on_delivered_bytes(n: Net, c: Clock, tasks: Ta
     host.mono_ns(c) - start >= 320000000
         && list.slice(raw, head.end, list.len(raw)) == b"abcdefghijklmnopqrstuvwxyz012345"
 }
+
+fn stalled_upload_sink(take job: (Listener, Clock)) -> Bytes waits {
+    let (take accepting, c) = take job
+    let mut listener = take accepting
+    let (take socket, _) = result.unwrap(host.accept(mut listener, Never))
+    let (take from, take to) = net.split(take socket)
+    let mut input = take from
+    let mut output = take to
+    let head = option.unwrap(upstream_request(mut input, c))
+    assert(list.starts_with(head, b"POST /upload HTTP/1.1\r\n"))
+    let start = host.mono_ns(c)
+    result
+        .unwrap(http.write_wire(
+        mut output,
+        b"HTTP/1.1 100 Continue\r\n\r\n",
+        b"",
+        c,
+        after_ms(start, 100),
+    ))
+    host.sleep_until(c, after_ms(start, 60))
+    let mut prefix: Bytes = list.with_capacity(65)
+    loop {
+        let room = 65 - list.len(prefix)
+        if result
+            .unwrap(host.recv_bounded(mut input, mut prefix, room, At(c, after_ms(start, 200))))
+            == 0 {
+            break
+        }
+    }
+    take prefix
+}
+
+fn write_stalled_body(take job: (WriteHalf, Clock, u64)) -> WriteHalf waits {
+    let (take to, c, end) = take job
+    let mut output = take to
+    let _ = http.write_wire(mut output, b"abcdefghijklmnopqrs", b"", c, end)
+    take output
+}
+
+// HTTP-5: a relayed upload renews write_ms only on delivered bytes. The origin
+// reads nothing for 60 ms while the client still owes 13 body bytes, so the 25 ms
+// write allowance ends the exchange with 504 before the 100 ms handler deadline.
+// expect: run duplex_upload_expires_on_stalled_upstream_write(network) = true
+fn duplex_upload_expires_on_stalled_upstream_write(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (take origin, backend_addr) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let sink = task.spawn(tasks, bytes 16384, (take origin, c), stalled_upload_sink)
+    let (take listener, proxy) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let state = Relay(
+        tasks,
+        net: n,
+        clock: c,
+        upstream: backend_addr,
+        head_ms: 100,
+        idle_ms: 1000,
+        length: None,
+        total_ms: None,
+    )
+    let mut cfg = relay_config()
+    cfg.write_ms = 25
+    let job = ProxyJob(listener: take listener, clock: c, tasks, cfg: take cfg, state)
+    let server = task.spawn(tasks, bytes 1048576, take job, serve_proxy)
+    let start = host.mono_ns(c)
+    let end = after_ms(start, 200)
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, proxy, At(c, end))))
+    let mut input = take from
+    let mut output = take to
+    let payload = b"abcdefghijklmnopqrs"
+    result
+        .unwrap(http.write_wire(
+        mut output,
+        b"POST /upload HTTP/1.1\r\nHost: local\r\nContent-Length: 32\r\nExpect: 100-continue\r\n\r\n",
+        b"",
+        c,
+        end,
+    ))
+    assert(option.unwrap(upstream_request(mut input, c)) == b"HTTP/1.1 100 Continue\r\n\r\n")
+    let sender = task.spawn(tasks, bytes 1024, (take output, c, end), write_stalled_body)
+    let mut response: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    while http1.response(response, mut head) == Partial {
+        let room = 512 - list.len(response)
+        let received = result.unwrap(host.recv_bounded(mut input, mut response, room, At(c, end)))
+        assert(received != 0)
+    }
+    let elapsed = host.mono_ns(c) - start
+    assert(head.status == 504)
+    assert(elapsed >= 25000000 && elapsed < 60000000)
+    let _ = task.cancel_join(take sender)
+    let prefix = result.unwrap(task.join(take sink))
+    assert(list.len(prefix) > 0 && list.len(prefix) < list.len(payload))
+    assert(prefix == list.slice(payload, 0, list.len(prefix)))
+    let _ = task.cancel_join(take server)
+    true
+}
