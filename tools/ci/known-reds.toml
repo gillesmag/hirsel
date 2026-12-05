@@ -138,11 +138,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "8685c9c52d58"
 
-[reds."//:core-checkbox-wire"]
-ticket = "lane 4473"
-owner = "Network"
-first_red = "4b83f1b0"
-
 [reds."//:core-deploy-e2e-golden-path"]
 ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
@@ -492,11 +487,6 @@ first_red = "34214e1cc7c5"
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "c5bf38281e2f"
-
-[reds."gate:checkbox-wire"]
-ticket = "lane 4473"
-owner = "Network"
-first_red = "4b83f1b0"
 
 [reds."gate:edge-prep"]
 ticket = "SENTINEL-REDS Runtime owner row"

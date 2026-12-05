@@ -366,7 +366,7 @@ fn front_writer_report_in(
     take leg_port: Option[Sender[FrontEvent]],
     take msg: FrontIn,
     out: Option[Sender[FrontIn]],
-) -> bool waits {
+) -> bool {
     match take leg_port {
         Some(port) => {
             let _ = channel.try_send(port, ToPlace(take msg))
@@ -424,7 +424,7 @@ fn front_writer_binding_close(
     at_boundary: bool,
     code: u16,
     out: Option[Sender[FrontIn]],
-) -> Result[bool, ()] waits {
+) -> Result[bool, ()] {
     let cause: FrontCause = if code == 4402u16 {
         BindingRevoked
     } else {
@@ -609,7 +609,7 @@ fn front_writer_begin_order(
     mut act: FrontWriteActive,
     take order_in: ClientWriteOrder,
     out: Option[Sender[FrontIn]],
-) -> Result[bool, ()] waits {
+) -> Result[bool, ()] {
     let now = host.mono_ns(group.clock)
     let edge_stop = front_writer_stop(w)
     let is_leg = option.is_some(act.leg)
@@ -942,7 +942,7 @@ fn front_writer_advance(
     mut act: FrontWriteActive,
     n: u64,
     out: Option[Sender[FrontIn]],
-) -> Result[bool, ()] waits {
+) -> Result[bool, ()] {
     let Some(take task_now) = replace(mut act.current, None) else {
         return Ok(true)
     }
@@ -1714,7 +1714,7 @@ fn front_local_dial_start(
     take caller: Option[PlaceCaller],
     accepted: u64,
     out: Option[Sender[FrontIn]],
-) -> bool waits {
+) -> bool {
     let mut dial = take incoming_dial
     let credential = replace(mut dial.credential, list.new())
     let Some(
@@ -1756,7 +1756,7 @@ fn front_local_dial_start(
             credit: 0u64,
         ))),
     )
-    send_front_input(place, announce_front(take opening, session))
+    send_front_input(mut group, place, announce_front(take opening, session))
 }
 
 fn front_local_dial_credit(

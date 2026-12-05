@@ -13,7 +13,7 @@ fn front_dismiss(
     code: Option[u16],
     last: bool,
     out: Sender[FrontIn],
-) -> Option[bool] waits {
+) -> Option[bool] {
     if row.state == Live {
         row.state = Dismissed
         row.told = true
@@ -46,7 +46,7 @@ fn front_binding_ended(
     session: u64,
     take cause: FrontCause,
     out: Sender[FrontIn],
-) -> bool waits {
+) -> bool {
     let _ = map.remove(mut group.relayed_probes, session)
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
@@ -66,7 +66,7 @@ fn front_echoing(
     mut row: FrontRow,
     code: u16,
     out: Sender[FrontIn],
-) -> Option[bool] waits {
+) -> Option[bool] {
     if row.state != Live {
         return Some(true)
     }
@@ -92,13 +92,22 @@ fn front_drain(mut group: FrontGroup, connection: u64) -> bool {
 
 // Whole messages of framed sessions gather in one batch. Everything else the
 // group sends follows what the batch already holds.
-fn front_flush(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
+fn front_flush(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
     if list.len(group.spans) == 0u64 {
         return true
     }
     let spans = replace(mut group.spans, list.new())
     let data = replace(mut group.batch, list.new())
-    send_front_input(out, Messages(take spans, take data))
+    send_front_input(mut group, out, Messages(take spans, take data))
+}
+
+// While the group owes its Place a backlog it serves no socket readiness, so a burst
+// cannot outgrow the backlog's bound; the loop serves it once the backlog empties.
+fn front_readiness_deferred(mut group: FrontGroup) -> bool noalloc {
+    if deque.len(group.outbound) > 0u64 {
+        group.readiness_deferred = true
+    }
+    group.readiness_deferred
 }
 
 fn front_row_state(group: FrontGroup, session: u64) -> Option[RowState] noalloc {
@@ -113,7 +122,7 @@ fn front_row_flush(
     session: u64,
     mut row: FrontRow,
     out: Sender[FrontIn],
-) -> bool waits {
+) -> bool {
     while row.credit > 0u64 {
         let Some((kind, take payload)) = deque.pop_front(mut row.backlog) else {
             break
@@ -179,7 +188,7 @@ fn front_row_decode(
     mut row: FrontRow,
     data: Bytes,
     out: Sender[FrontIn],
-) -> Option[bool] waits {
+) -> Option[bool] {
     let mut cursor = 0u64
     let maximum = row.maximum
     let fixed = order.min(maximum, std.wsock.RECEIVE_LOAN_BYTES)
@@ -444,6 +453,9 @@ fn front_on_writable(
 // take finds nothing, so a round that stops early asks itself to continue.
 fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bool waits {
     for _ in 0u64 .. FRONT_TAKE_ROUND {
+        if front_readiness_deferred(mut group) {
+            return true
+        }
         let ready = match group.shared {
             Some(mut shared) => host.shared_writable(mut shared),
             None => return true,
@@ -457,6 +469,9 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
     }
     let mut taken = 0u64
     loop {
+        if front_readiness_deferred(mut group) {
+            return true
+        }
         if taken == FRONT_TAKE_ROUND {
             if let Ok(()) = channel.try_send(group.events, SharedReady) {
                 return true
@@ -711,12 +726,7 @@ fn front_bound(
     }
 }
 
-fn front_row_credit(
-    mut group: FrontGroup,
-    session: u64,
-    grant: u64,
-    out: Sender[FrontIn],
-) -> bool waits {
+fn front_row_credit(mut group: FrontGroup, session: u64, grant: u64, out: Sender[FrontIn]) -> bool {
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
@@ -990,6 +1000,7 @@ fn new_front_group(
     take shared: Option[SharedReceive],
     take events: Sender[FrontEvent],
 ) -> Result[FrontGroup, NetError] {
+    let outbound_max = front_outbound_max(cfg.sockets_max)
     Ok(FrontGroup(
         connections: map.new(),
         h1_readers: map.new(),
@@ -1026,6 +1037,10 @@ fn new_front_group(
         watermark: 0u64,
         staged: deque.new(),
         staged_sessions: map.new(),
+        outbound: deque.new(),
+        outbound_max,
+        readiness_deferred: false,
+        room_wanted: None,
     ))
 }
 

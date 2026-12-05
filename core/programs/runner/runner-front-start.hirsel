@@ -558,6 +558,23 @@ fn front_idle_group_bytes(connections: u64, h2_task: u64) -> u64 {
     maps + rows
 }
 
+// What a group can owe its Place for one socket while it serves no socket readiness
+// (`FrontGroup.outbound`): its close report, a write completion, a sent unit and a guard
+// probe. The opening window adds the group's own reports (accept acknowledgements, write-leg
+// answers and row batches).
+const FRONT_OUTBOUND_PER_SOCKET: u64 = 4u64
+
+fn front_outbound_max(connections: u64) -> u64 noalloc {
+    FRONT_OUTBOUND_PER_SOCKET * connections + 2u64 * FRONT_OPENING_WINDOW_MAX
+}
+
+// The backlog's ring at its bound, plus the half-size ring it grows from (MEM-26).
+fn front_outbound_bytes(connections: u64) -> u64 {
+    let ring = int.next_power_of_two(front_outbound_max(connections))
+    option.unwrap(charge.seq(bytes[FrontIn], ring))
+        + option.unwrap(charge.seq(bytes[FrontIn], ring / 2u64))
+}
+
 fn front_socket_funding(connections: u64, max_frame: u64, h2_task: u64) -> FrontFunding {
     front_exchanges_funding(connections, front_opening_window(connections), max_frame, h2_task)
 }
@@ -587,6 +604,7 @@ fn front_exchanges_funding(
         + charged_task(writer + 2u64 * frame)
         + charged_task(65536u64)
         + front_idle_group_bytes(connections, h2_task)
+        + front_outbound_bytes(connections)
         + opening * (row + 2076u64 + bytes[std.wsock.Dial])
         + 2u64 * std.wsock.dial_room(opening)
         + front_link_bytes(frame)

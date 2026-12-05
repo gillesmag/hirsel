@@ -206,9 +206,14 @@ fn server(take seed: Server) -> () waits {
     }
     let mut config = runner.wire_defaults(1048576u64, std.http_origin.native_origin())
     config.socket.close_ms = 200u64
+    let mut sessions = 128u64
     if let Some(mode) = args.get(a, 0u64) {
         if mode == "welcome_with_small_budget" {
             config.budget = 65536u64
+        }
+        // Room for a burst of closes larger than the Front's links to its Place hold.
+        if mode == "burst_close_serves_on" {
+            sessions = 1024u64
         }
     }
     let given: runner.Grants[
@@ -246,7 +251,7 @@ fn server(take seed: Server) -> () waits {
         c,
         post,
         config,
-        128u64,
+        sessions,
         list.new(),
         runner.bind_owner_bytes(runner.grant_binds_of(binds, admission_wire())),
         make,

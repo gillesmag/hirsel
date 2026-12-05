@@ -764,7 +764,7 @@ fn send_write_leg_credential(
     true
 }
 
-fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn]) -> bool waits {
+fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn]) -> bool {
     let Some(take routing) = share_front_routing(group.routing) else {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
@@ -886,6 +886,7 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(
+        mut group,
         out,
         announce_front(
             FrontHead(
@@ -949,6 +950,7 @@ fn admit_front_mux_leg(
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(
+        mut group,
         out,
         announce_front(
             FrontHead(

@@ -538,7 +538,7 @@ def admission_laws(args, root, work, engines, row, selected_laws=None):
 
 def socket_laws(args, root, work, engines, row):
     names = {'store_identity_placement', 'hello_order', 'slot_out_of_range', 'gone_slot_v5', 'second_hello_closes',
-             'request_mismatch_wire', 'resend_same_p', 'held_request_mismatch', 'hello_deadline', 'resume_unknown', 'history_below_latest', 'reply_over_done_max', 'faulted_owner_releases_slot', 'welcome_with_small_budget',
+             'request_mismatch_wire', 'resend_same_p', 'held_request_mismatch', 'hello_deadline', 'resume_unknown', 'history_below_latest', 'reply_over_done_max', 'faulted_owner_releases_slot', 'welcome_with_small_budget', 'burst_close_serves_on',
              'cli_call_exact_value', 'cli_call_fingerprint_mismatch', 'supplied_id_never_rotates', 'welcome_samples_store_stream_time', 'cli_query_caller_cuts', 'cli_mcp_drive', 'cli_mcp_lost_reply'}
     for engine in (e for e in engines if e != 'evaluator'):
         output = work / ('socket-' + engine)

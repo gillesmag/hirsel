@@ -282,7 +282,7 @@ fn h1_begin_direct(
     id: u64,
     take opening: FrontHead,
     out: Sender[FrontIn],
-) -> Option[u64] waits {
+) -> Option[u64] {
     let Some(take held) = map.remove(mut group.connections, id) else {
         return None
     }
@@ -297,7 +297,7 @@ fn h1_begin_direct(
     client.session = Some(session)
     map.insert(mut group.connections, id, take client)
     map.insert(mut group.sessions, session, id)
-    if !send_front_input(out, announce_front(take opening, session)) {
+    if !send_front_input(mut group, out, announce_front(take opening, session)) {
         return None
     }
     Some(session)
@@ -597,7 +597,7 @@ fn h1_drain_exchange(
     credit_in: u64,
     remote: Option[Sender[FrontEvent]],
     out: Option[Sender[FrontIn]],
-) -> Result[u64, u16] waits {
+) -> Result[u64, u16] {
     let mut credit = credit_in
     while credit > 0u64 {
         if ex.head_left != 0u64 {
@@ -674,7 +674,7 @@ fn h1_drain_upgraded(
     credit_in: u64,
     remote: Option[Sender[FrontEvent]],
     out: Option[Sender[FrontIn]],
-) -> Option[u64] waits {
+) -> Option[u64] {
     let mut credit = credit_in
     while credit > 0u64 && list.len(buffered) > 0u64 {
         let count = order.min(credit, list.len(buffered))

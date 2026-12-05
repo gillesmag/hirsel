@@ -344,6 +344,19 @@ def hello_deadline():
     s.close()
 
 
+# The Front's link to its Place, the Place's answers and the Front's inbox hold about 64 frames
+# each, so a Front that waits on a full link while its Place waits on its full inbox stops for
+# good after a few hundred closes. Queued instead, the closes of sockets that never said Hello
+# get no answer to wake the Front, which must still ask for room. A fresh session is served.
+def burst_close_serves_on():
+    for opened in (lambda: welcomed((), calls=False)[0], upgraded):
+        held = [opened() for _ in range(300)]
+        for s in held:
+            s.close()
+        s, _ = welcomed(())
+        s.close()
+
+
 def resume_unknown():
     s, _ = welcomed(('read',))
     with s:
@@ -917,7 +930,7 @@ def cli_dev_restores_subscription():
 CASES = {f.__name__: f for f in (store_identity_placement, hello_order, slot_out_of_range, gone_slot_v5, second_hello_closes,
          request_mismatch_wire, resend_same_p, held_request_mismatch, hello_deadline, resume_unknown,
          history_below_latest, reply_over_done_max, faulted_owner_releases_slot, welcome_with_small_budget, welcome_samples_store_stream_time,
-         cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates, cli_query_caller_cuts,
+         burst_close_serves_on,          cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates, cli_query_caller_cuts,
          cli_mcp_drive, cli_mcp_lost_reply)}
 STANDALONE_CASES = {f.__name__: f for f in (cli_dry_run_conflict, cli_dev_restores_subscription,
                                            supplied_id_never_rotates)}
@@ -970,7 +983,8 @@ def main():
             print(f'{name}: FAIL {error}; received {repr(TRACE)[-3000:]}', flush=True)
             traceback.print_exc()
         finally:
-            stop_process(process)
+            # A server that stopped reading ignores SIGTERM too; its law has already failed.
+            stop_process(process, grace=30)
             if temporary:
                 temporary.cleanup()
             stderr = process.stderr.read().decode(errors='replace')
