@@ -1,6 +1,6 @@
 name: Linux full
-# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board (one
-# `law:` label per red law, or per member that failed with none to name) and
+# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board in 8
+# parts (one `law:` label per red law, or per member that failed with none to name) and
 # native differential, ownership shape and resolver seed campaigns on new windows each night, every
 # formal model cell (formal-proofs.yml, its mutants included), the Lean extraction proofs without
 # their path gate (lean-extract.yml), then
@@ -83,6 +83,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/verdicts"
           tools/ci/user_tree.sh run tools/toolchain-dist/full-tests -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
             --verdict-report "$RUNNER_TEMP/verdicts/verdicts.json"
+      # Where the disk went: 2acfaa21's helper scratch cleanup is meant to end the ENOSPC reds of runs
+      # 47501757532 (5 shards) and 47531014473 (shard 1); this keeps the evidence either way.
+      - name: Report the runner disk
+        if: ${{ always() }}
+        run: |
+          df -h / /tmp "$RUNNER_TEMP"
+          sudo timeout 600 du -xsh buck-out /tmp "$RUNNER_TEMP" 2> /dev/null || true
       - name: Keep the shard's verdicts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -93,10 +100,17 @@ jobs:
           retention-days: 30
 
   law-board:
-    # full-tests --shard skips the workspace law board, so it runs here once.
-    name: Workspace law board
+    # full-tests --shard skips the workspace law board, so it runs here, its members in 8 parts: run
+    # 47531014473 ran them in one job, spent 48 min building the toolchain and 121 min on the runner
+    # member alone, and hit the 300-minute limit inside store with six members left. tiers.py
+    # (LAW_PARTS) reads every part's labels and body count.
+    name: Workspace law board ${{ matrix.part }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
       run:
         shell: bash
@@ -125,7 +139,7 @@ jobs:
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
-      - name: Run every workspace member's laws
+      - name: Run the part's workspace members' laws
         run: |
           built=$(.buck2/bin/buck2 build -j 4 --show-full-json-output root//:hirsel-toolchain)
           compiler="$(jq -r '."root//:hirsel-toolchain"' <<< "$built")/hirsel"
@@ -133,21 +147,23 @@ jobs:
           mkdir -p "$work"
           HIRSEL_JOBS=4 HIRSEL_LAWS_SCRATCH_DIR="$RUNNER_TEMP" python3 core/tools/law_board.py workspace \
             --compiler "$compiler" --logs "$work/logs" --compiler-scratch "$work" --test-cache "$work/cache" \
-            --labels "$work/labels.json"
-      # The verdict reads one label per red law from this list; no list is law:board:infra.
-      - name: Keep the law board's red labels
+            --labels "$work/labels.json" --part ${{ matrix.part }}/8 --bodies "$work/bodies.json"
+      # The verdict reads one label per red law from each part's list; a missing list is law:board:infra.
+      - name: Keep the part's red labels and body count
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tier-n-law-board
-          path: ${{ runner.temp }}/law-board/labels.json
+          name: tier-n-law-board-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/law-board/labels.json
+            ${{ runner.temp }}/law-board/bodies.json
           if-no-files-found: ignore
           retention-days: 30
-      - name: Keep the law board's reports
-        if: ${{ failure() }}
+      - name: Keep the part's reports
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: law-board-logs
+          name: law-board-logs-${{ matrix.part }}
           path: ${{ runner.temp }}/law-board/logs
           if-no-files-found: ignore
           retention-days: 14
@@ -385,6 +401,7 @@ jobs:
           PREVIOUS: ${{ runner.temp }}/previous/status.json
           NEEDS: ${{ toJSON(needs) }}
           SHARDS: '16'
+          LAW_PARTS: '8'
           STRICT: ${{ inputs.strict && 'true' || 'false' }}
           HEAD_SHA: ${{ github.sha }}
           WINDOW: ${{ format('nightly at {0}', github.sha) }}

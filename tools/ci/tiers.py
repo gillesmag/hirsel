@@ -5,7 +5,7 @@
     tiers.py watchdog REPO HEAD          # post ci/watchdog on HEAD (RUN_URL from the environment)
     tiers.py plan BASE OUT               # tier M: the fixed set, plus the affected set since BASE when small
     tiers.py shard PLAN I/N              # the shard's leaf labels, one per line
-    tiers.py status CONTEXT REPORTS OUT  # read NEEDS/WINDOW/SHARDS (STRICT, HEAD_SHA) from the environment
+    tiers.py status CONTEXT REPORTS OUT  # read NEEDS/WINDOW/SHARDS (LAW_PARTS, STRICT, HEAD_SHA) from the environment
 
 `tested` searches the whole first-parent history; a HEAD with no tested ancestor at all fails the
 plan job, so its ci/main is red (job:plan) rather than a silently smaller run. Tier M never runs the whole universe: when `tools/affected` fails, or
@@ -31,10 +31,13 @@ passes, so one lucky pass of an intermittent red does not drop it. It names each
 and TOML lines.
 With STRICT (a release call) the baseline is empty: every red fails.
 
-Tier N's law-board job names each red law with its own label (`law:<package>@<major>/<module>/<law>`,
-or `law:<package>@<major>:infra` for a member that failed with no red law to name; see
-core/tools/law_board.py) in its LAW_LABELS artifact. When that list is missing or unreadable, or the
-job failed with an empty list, the board itself is red as `law:board:infra`.
+Tier N's law-board job runs the workspace members in LAW_PARTS parts (one member per part would
+not fit: the runner member alone takes two hours on a hosted runner). Each part names each red law
+with its own label (`law:<package>@<major>/<module>/<law>`, or `law:<package>@<major>:infra` for a
+member that failed with no red law to name; see core/tools/law_board.py) in its LAW_LABELS list and
+counts the members that completed a test body in LAW_BODIES. The board is red as `law:board:infra`
+when any part's list is missing or unreadable, when no part counts a completed body, or when the job
+failed with no label at all.
 """
 
 from datetime import datetime, timezone
@@ -49,9 +52,12 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "tools/ci/known-reds.toml"
 CONTEXT = "ci/main"
-# The law-board job's labels list, under the tier's reports directory.
+# The law-board job's parts write their labels list and body count under the tier's reports
+# directory as LAW_PART-<part>/{LAW_LABELS,LAW_BODIES}.
 LAW_BOARD = "law-board"
-LAW_LABELS = Path("tier-n-law-board") / "labels.json"
+LAW_PART = "tier-n-law-board"
+LAW_LABELS = "labels.json"
+LAW_BODIES = "bodies.json"
 BOARD_INFRA = "law:board:infra"
 # Artifact name prefix of each tier's shard verdict reports.
 REPORTS = {"ci/main": "tier-m-verdicts", "ci/nightly": "tier-n-verdicts"}
@@ -284,6 +290,32 @@ def read_law_labels(path):
     return None
 
 
+def read_law_board(reports, parts):
+    """The union of the law board's PARTS label lists under REPORTS, with BOARD_INFRA when a part's list
+    is missing or malformed or when no part completed a test body; None when the tier has no board."""
+    if not parts:
+        return None
+    labels, bodies = set(), 0
+    for part in range(1, parts + 1):
+        directory = Path(reports) / f"{LAW_PART}-{part}"
+        found = read_law_labels(directory / LAW_LABELS)
+        if found is None:
+            labels.add(BOARD_INFRA)
+            continue
+        labels |= found
+        try:
+            count = json.loads((directory / LAW_BODIES).read_text())
+        except (OSError, ValueError):
+            count = None
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            labels.add(BOARD_INFRA)
+            continue
+        bodies += count
+    if not bodies:
+        labels.add(BOARD_INFRA)
+    return labels
+
+
 def failures(needs, found, total, laws=None):
     """Failing labels from the jobs' results, the shard verdict reports and the law board's labels
     (LAWS, None when it wrote none); shards with no report."""
@@ -389,7 +421,8 @@ def status(context, reports, out):
     if os.environ.get("STRICT") == "true":
         baseline = {}
     found = read_reports(reports, REPORTS[context], total)
-    failing, missing = failures(needs, found, total, read_law_labels(Path(reports) / LAW_LABELS))
+    laws = read_law_board(reports, int(os.environ.get("LAW_PARTS") or 0))
+    failing, missing = failures(needs, found, total, laws)
     union = union_problems(found, total, os.environ["HEAD_SHA"]) if context == "ci/nightly" else []
     if union:
         failing.add("shard:union")

@@ -64,35 +64,51 @@ class StatusRule(unittest.TestCase):
 
 
 class LawBoard(unittest.TestCase):
-    """The law board's labels reach the verdict one per law; a board with no labels is never green."""
+    """The law board's parts reach the verdict one label per law; a board missing a part's labels or
+    with no completed body anywhere is never green."""
     LAW = "law:runner@1/runner/http_stream_route_round_trip"
     BASELINE = {LAW: {"ticket": "FIG-3", "owner": "Network", "first_red": "cccc"}}
     AREAS = {"law:runner@1": "S&R", "law:board:": "Verification"}
+    INFRA = ("failure", f"1 new red: law:board:infra (Verification) in {WINDOW}")
 
-    def verdict(self, result, labels):
+    def verdict(self, result, parts):
+        """PARTS: one (labels text or None, bodies text or None) per board part."""
         with tempfile.TemporaryDirectory() as reports:
-            if labels is not None:
-                path = Path(reports) / tiers.LAW_LABELS
-                path.parent.mkdir()
-                path.write_text(labels)
+            for index, (labels, bodies) in enumerate(parts, 1):
+                directory = Path(reports) / f"{tiers.LAW_PART}-{index}"
+                directory.mkdir()
+                if labels is not None:
+                    (directory / tiers.LAW_LABELS).write_text(labels)
+                if bodies is not None:
+                    (directory / tiers.LAW_BODIES).write_text(bodies)
             failing, _ = tiers.failures({"law-board": {"result": result, "outputs": {}}}, {}, 0,
-                                        tiers.read_law_labels(Path(reports) / tiers.LAW_LABELS))
+                                        tiers.read_law_board(reports, len(parts)))
         return tiers.evaluate(failing, [], self.BASELINE, self.AREAS, WINDOW, "ci/nightly")[:2]
 
     def test_a_red_law_outside_the_baseline_is_red_under_its_own_label(self):
         other = "law:runner@1/runner/test_wire_session"
-        self.assertEqual(self.verdict("failure", json.dumps([self.LAW, other])),
+        self.assertEqual(self.verdict("failure", [(json.dumps([self.LAW]), "3"), (json.dumps([other]), "1")]),
                          ("failure", f"1 new red: {other} (S&R) in {WINDOW}"))
 
     def test_a_baselined_red_law_alone_is_green(self):
-        self.assertEqual(self.verdict("failure", json.dumps([self.LAW])), ("success", "green, 1 known reds"))
+        self.assertEqual(self.verdict("failure", [(json.dumps([self.LAW]), "2")]), ("success", "green, 1 known reds"))
+
+    def test_a_part_whose_members_declare_no_tests_is_green_beside_parts_that_ran(self):
+        self.assertEqual(self.verdict("success", [("[]", "0"), ("[]", "4")]), ("success", "green, 0 known reds"))
 
     def test_a_board_with_no_labels_is_never_green(self):
-        infra = ("failure", f"1 new red: law:board:infra (Verification) in {WINDOW}")
         for result, labels in (("failure", None), ("cancelled", None), ("success", None),
                                ("failure", "[]"), ("failure", '{"law": 1}'), ("failure", "[\"//:x\"]")):
             with self.subTest(result=result, labels=labels):
-                self.assertEqual(self.verdict(result, labels), infra)
+                self.assertEqual(self.verdict(result, [(labels, None)]), self.INFRA)
+
+    def test_a_missing_part_or_no_body_anywhere_is_board_infra_beside_the_named_reds(self):
+        for parts in ([(json.dumps([self.LAW]), "5"), (None, None)],
+                      [(json.dumps([self.LAW]), "5"), ("[]", None)],
+                      [(json.dumps([self.LAW]), "5"), ("[]", "true")],
+                      [(json.dumps([self.LAW]), "0"), ("[]", "0")]):
+            with self.subTest(parts=parts):
+                self.assertEqual(self.verdict("failure", parts), self.INFRA)
 
 
 class TestedBase(unittest.TestCase):

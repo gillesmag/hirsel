@@ -13,7 +13,9 @@ tools/ci/known-reds.toml):
                                            test body
 
 A member that declares no tests (exit 2 with an empty report) is green. The board exits nonzero
-iff it names a label. `nightly` also runs the pinned external revisions declared by
+iff it names a label. `--part I/N` runs the sorted members `[I - 1 :: N]` and writes the number of
+them that completed a test body to `--bodies` instead of judging that itself: a part may hold only
+members that declare no tests, so tier N (tools/ci/tiers.py) checks the union of its parts. `nightly` also runs the pinned external revisions declared by
 external_pins.COHORTS. `s4` collects the S4 counts."""
 
 import argparse
@@ -103,6 +105,17 @@ def package_environment(member, compiler_scratch=None):
     scratch_owner.sweep_orphaned(prefix, parent)
     with temporary_scratch(scratch_owner.owner_prefix(prefix), parent) as scratch:
         yield os.environ | {"TMPDIR": str(scratch)}
+
+
+def parse_part(spec):
+    """A 1-based `I/N` part selector with `1 <= I <= N`."""
+    try:
+        index, total = (int(value) for value in spec.split("/"))
+    except ValueError:
+        index = total = 0
+    if not 1 <= index <= total:
+        raise argparse.ArgumentTypeError(f"invalid part {spec!r}: expected I/N with 1 <= I <= N")
+    return index, total
 
 
 def members(compiler):
@@ -388,6 +401,10 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--packages", nargs="+", help="Run these nightly members alone")
     selection.add_argument("--pinset", help="Run only this nightly external cohort")
+    parser.add_argument("--part", type=parse_part, metavar="I/N",
+                        help="workspace: run only the sorted members [I - 1 :: N]")
+    parser.add_argument("--bodies", type=Path,
+                        help="workspace --part: write the count of members that completed a test body here")
     args = parser.parse_args()
     if args.packages is not None and args.mode != "nightly":
         parser.error("--packages requires nightly")
@@ -395,6 +412,10 @@ def main():
         parser.error("--pinset requires nightly")
     if args.labels is not None and args.mode != "workspace":
         parser.error("--labels requires workspace")
+    if args.part is not None and args.mode != "workspace":
+        parser.error("--part requires workspace")
+    if (args.part is None) != (args.bodies is None):
+        parser.error("--part and --bodies go together")
     args.compiler = args.compiler.absolute()
     args.test_cache = args.test_cache.absolute()
     args.logs = args.logs.absolute()
@@ -424,6 +445,9 @@ def main():
             if unknown:
                 raise SystemExit(f"unknown workspace member(s): {', '.join(unknown)}")
             selected = [member for member in selected if member in requested]
+        if args.part is not None:
+            index, total = args.part
+            selected = sorted(selected)[index - 1::total]
         if args.mode == "workspace":
             def publish(found):
                 if args.labels is not None:
@@ -442,7 +466,10 @@ def main():
                     return read_test_report(args.logs / member / "tests.jsonl")[0].get("tests")
                 except ValueError:
                     return None
-            if not any(tests(member) for member in selected):
+            bodies = sum(bool(tests(member)) for member in selected)
+            if args.bodies is not None:
+                args.bodies.write_text(f"{bodies}\n")
+            elif not bodies:
                 print("workspace: no completed test bodies", file=sys.stderr)
                 labels.append(BOARD_INFRA)
             publish(labels)
