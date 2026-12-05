@@ -1201,6 +1201,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
+                "store@1/store/test_amp1_tiered_overwrite_write_budget",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "store@1/store/test_l100_idle_retires_whole_pack_over_budget_then_pin",
                 TestRun(root_limit: Some(536870912)),
             ),

@@ -1344,3 +1344,148 @@ fn test_l88_cohort_cursor_reset_and_idle_resume(d: Dir, tasks: Tasks) -> Result[
         },
     )
 }
+
+// Bytes of every class-3 and class-4 pack file the law has not counted yet;
+// `seen` already holds each pack counted. A pack is counted at the cut that
+// lists it, before a later cut can retire its file.
+fn amp_new_tiered_bytes(
+    d: Dir,
+    db: Db,
+    mut seen: Map[u64, ()],
+    limit: u64,
+) -> Result[u64, Error] waits {
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
+    let mut written = 0u64
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
+        if (listed.class != 3 && listed.class != 4) || map.contains(seen, seq) {
+            continue
+        }
+        map.insert(mut seen, seq, ())
+        let raw = failure_result_from_rep(manifest.disk_read_file(
+            d,
+            failure_result_from_rep(manifest.paged_pack_path(seq))?,
+            limit,
+        ))?
+        written += list.len(raw)
+    }
+    Ok(written)
+}
+
+// SR-AMP1, Store write-amplification budget (§13.6): three full overwrites
+// of a Tiered table, each followed by two cuts with no edit, write at most
+// the hand bound below in Tiered pack files. Seeded bug: a policy that
+// rewrites every pack at every cut (each quiet cut copies the whole table
+// again, 9 table copies against the bound's 5.6).
+//
+// Fixture: R = 64 rows, key u64, value W = 2,000 bytes, above the 1,024-byte
+// inline threshold (AP8), so every value is its own BLOB frame and the leaf
+// holds 42-byte BlobRefs. pack_bytes = 32,768; compact_permille p = 250.
+// Logical bytes per overwrite L = R × (8 + W) = 128,512.
+//
+// Hand bound on one cut that writes the table once, C:
+// - a BLOB frame per row: envelope 16 + payload W + 2 (schema prefix) + 8
+//   (AP8: BLOB limit 16,711,688 = VALUE_MAX + 8), plus its PACK_INDEX row
+//   29 + a logical key ≤ 32: ≤ W + 96 per row, R × 2,096 = 134,144;
+// - the tree: one leaf of 64 entries ≤ 4 + 12 + 1 + 42 + 2 slot = 61 bytes
+//   each is 3,928 bytes, under the 4,096 page target (AP3); allow 3 pages
+//   of 8,400 (PAGE limit 8,384 + envelope 16) plus 61 index bytes: 25,600;
+// - per pack ≤ 128 bytes (header 72, index frame envelope 16 + prefix 12,
+//   rounding), packs ≤ ⌈134,144 / (32,768 − 128)⌉ = 5 class-4 plus one
+//   class-3: 768.
+// C = 134,144 + 25,600 + 768 = 160,512.
+// Compaction: a pack is probed only while 1000·live < p·emitted, so each
+// byte it moves frees at least (1000 − p) / p = 3 bytes; every byte written
+// is freed at most once, so moves ≤ written / 3 and
+// written ≤ user × (1000 − p) / (1000 − 2p) = 1.5 × user.
+// Bound: written ≤ 3 × C × 750 / 500 = 722,304 (5.6 table copies; 1.874 ×
+// the 385,536 logical bytes). Floor: every value reaches a pack, so
+// written ≥ 3 × R × W = 384,000.
+@test
+fn test_amp1_tiered_overwrite_write_budget(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let floor = 182375272u64
+    let row_count = 64u64
+    let width = 2000u64
+    let pack_bytes = 32768u64
+    let permille = 250u64
+    let mut plan = l70_open_options(floor)?
+    plan.pack_bytes = pack_bytes
+    // Only the law's own checkpoints cut.
+    plan.checkpoint_bytes = 1048576
+    plan.compact_permille = permille
+    plan.probe_budget = 65536
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(plan, 262144))?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let fixture: Table[u64, Bytes] = clone(rows)
+    let Committed(
+        _,
+    ) = run(
+        mut db,
+        None,
+        copy_env((fixture, row_count, width)),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
+            for key in 0u64 .. env.1 {
+                put(mut tx, env.0, key, compact_value_of(key, 0, env.2))?
+            }
+            Ok(())
+        },
+    )? else {
+        fail("SR-AMP1: the load commits")
+    }
+    set_residency(mut db, rows.id, Tiered)?
+    let _ = checkpoint(mut db)?
+    let _ = checkpoint(mut db)?
+    let limit = 2 * pack_bytes
+    let mut seen: Map[u64, ()] = map.new()
+    // The load and its conversion are not measured.
+    let _ = amp_new_tiered_bytes(d, db, mut seen, limit)?
+    let mut written = 0u64
+    for round in 1u64 .. 4 {
+        let handle: Table[u64, Bytes] = clone(rows)
+        let Committed(
+            _,
+        ) = run(
+            mut db,
+            Some(10000000),
+            copy_env((handle, row_count, width, round)),
+            fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64, u64)) -> Result[(), Error] {
+                for key in 0u64 .. env.1 {
+                    put(mut tx, env.0, key, compact_value_of(key, int.truncate(env.3), env.2))?
+                }
+                Ok(())
+            },
+        )? else {
+            fail("SR-AMP1: an overwrite commits")
+        }
+        for _ in 0u64 .. 3 {
+            let _ = checkpoint(mut db)?
+            written += amp_new_tiered_bytes(d, db, mut seen, limit)?
+        }
+    }
+    if written < 3 * row_count * width {
+        fail("SR-AMP1: every overwritten value reaches a Tiered pack (\(written) bytes)")
+    }
+    if written > 722304 {
+        fail("SR-AMP1: three overwrites write \(written) Tiered bytes, over the hand bound 722304")
+    }
+    let read_handle = reader(db)?
+    let s = snapshot(db)
+    for key in 0u64 .. row_count {
+        if get(read_handle, s, rows, key)? != Some(compact_value_of(key, 3, width)) {
+            fail("SR-AMP1: every row reads its last overwrite")
+        }
+    }
+    drop(take s)
+    drop(take read_handle)
+    close(take db)
+}
