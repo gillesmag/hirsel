@@ -364,7 +364,7 @@ if (process.argv[4]) {
         for (const name of sources) await copyFile(new URL('./' + name, import.meta.url),join(work,name));
         execFileSync(process.env.TSC ?? 'tsc',['--strict','--noEmit','--target','es2022','--module','nodenext',...sources],{cwd:work,stdio:'inherit'});
     } finally { await rm(work,{recursive:true,force:true}); }
-    const {load} = await import(pathToFileURL(join(sdk,'index.js')));
+    const {load, EngineFault} = await import(pathToFileURL(join(sdk,'index.js')));
     const binary = new Uint8Array(await readFile(process.argv[2]));
     const mismatch = binary.slice();
     mismatch[mismatch.length-1] ^= 1;
@@ -455,7 +455,8 @@ if (process.argv[4]) {
         for (const injection of ['trap','bad status','bad span']) {
             inject = injection;
             const before = instances;
-            assert.throws(() => call.abi6_echo(1n,limits),e => e.code === 'EngineFault');
+            assert.throws(() => call.abi6_echo(1n,limits),e => e instanceof EngineFault && e.name === 'EngineFault'
+                && e.code === 'EngineFault' && e.cause instanceof EngineFault);
             inject = undefined;
             empty();
             assert.equal(instances,before+1);

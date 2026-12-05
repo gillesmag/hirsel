@@ -21,9 +21,11 @@ function snapshot(source) {
   return new Uint8Array(new Uint8Array(source));
 }
 
-class EngineFault extends Error {
+// Raised for a trap or an invalid ABI projection; the instance is retired.
+export class EngineFault extends Error {
   constructor(message, cause) {
     super(message, {cause});
+    this.name = 'EngineFault';
     this.code = 'EngineFault';
   }
 }

@@ -111,7 +111,15 @@ pub fn files(
     if path_collision(&paths).is_some() {
         return Err("colliding compute stub paths".into());
     }
-    let mut js = include_str!("sdk_compute.js").to_owned();
+    // Full-line comments document the template; the shipped loader leaves them out.
+    let mut js: String = include_str!("sdk_compute.js")
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.starts_with("//") || line.starts_with("// @")
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect();
     writeln!(
         js,
         "const artifactHash = {}, descriptorHash = {};",

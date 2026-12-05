@@ -15,5 +15,12 @@ export type Outcome<T> = {tag:'Returned'; value:T} | Unreturned;
 export type IntoOutcome = number | Unreturned | {tag:'Refused'; error:{kind:'Destination'; required:number}};
 /** A step or view whose byte budget is below the bytes its machine holds. Nothing ran. */
 export type HeldRefusal = {tag:'Refused'; error:{kind:'Held'; required:bigint}};
+/** A trap or an invalid ABI projection. The instance that raised it is retired. */
+export class EngineFault extends Error {
+  readonly name:'EngineFault';
+  readonly code:'EngineFault';
+  /** The trap or nested fault that caused this one. */
+  readonly cause?:unknown;
+}
 export interface LoadOptions {crypto?:Pick<Crypto,'subtle'|'getRandomValues'>}
 export function load(source:Uint8Array|ArrayBuffer|Response, options?:LoadOptions):Promise<Binding>;

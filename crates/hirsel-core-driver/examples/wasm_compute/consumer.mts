@@ -1,4 +1,4 @@
-import {load, type IntoOutcome, type Outcome} from './sdk/index.js';
+import {EngineFault, load, type IntoOutcome, type Outcome} from './sdk/index.js';
 
 export async function echo(source: ArrayBuffer, payload: Uint8Array) {
     const binding = await load(source);
@@ -10,4 +10,9 @@ export async function echo(source: ArrayBuffer, payload: Uint8Array) {
     }, limits);
     const wire: IntoOutcome = binding.rawInto.compute.abi7_nested(new Uint8Array(64), payload, limits);
     return {number, bytes, nested, wire};
+}
+
+// A trap narrows to the exported class with its fields typed.
+export function faultCode(error: unknown): 'EngineFault' | undefined {
+    return error instanceof EngineFault ? error.code : undefined;
 }

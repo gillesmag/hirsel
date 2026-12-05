@@ -1489,7 +1489,10 @@ The outcome tags are `Returned`, `Failed`, `Refused` and `Stopped`. Details
 preserve the primary cause and its cleanup causes in order. Ordinary release
 clears the invocation even when a caller conversion throws. HostMemory retires
 the instance. A trap or invalid ABI projection raises `EngineFault` and retires
-the instance. `binding.call` and `binding.rawInto` hold call entries only and
+the instance. `index.js` exports the `EngineFault` class and `index.d.ts`
+declares it, so a caller can test `error instanceof EngineFault`. It extends
+`Error`. Its `name` and `code` are both `'EngineFault'`, and its `cause` holds
+the trap or the inner `EngineFault` that the retirement wraps. `binding.call` and `binding.rawInto` hold call entries only and
 run on an instance the binding owns. The next call on that binding after a
 retire creates a fresh instance. These two members are the whole binding of
 an artifact with no state type, and they behave the same in an artifact that
