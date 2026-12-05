@@ -648,9 +648,10 @@ impl Sockets {
     }
 
     /// Receive buffers of this registry's ring that are out of it.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(super) fn shared_buffers_out(&self) -> usize {
         match &self.poller.as_ref().unwrap().backend {
+            #[cfg(target_os = "linux")]
             Backend::Uring(ring) => ring.receive_buffers_out(),
             _ => 0,
         }

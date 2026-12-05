@@ -39,13 +39,20 @@ PARALLEL_TEST_SHARDS = {
     "hirsel-core-program-tests-unittest": 4,
 }
 
-# File ring laws need native io_uring. The runtime laws also require a
-# filesystem that supports durable O_DIRECT.
+# File ring laws, and the shared-receive laws that compare io_uring with
+# epoll, need native io_uring. The runtime laws also require a filesystem
+# that supports durable O_DIRECT.
 FILE_RING_TEST_CASES = {
     "hirsel-core-net-unittest": [
         "reactor::uring::file::tests::idle_file_ring_drive_reports_blocked_cq_overflow",
         "reactor::uring::file::tests::idle_file_ring_drop_flushes_cq_overflow",
-    ],
+    ] + ["reactor::tests::shared_tests::" + case + "_on_each_backend" for case in [
+        "a_busy_socket_does_not_starve_a_quiet_one",
+        "a_lent_half_reports_its_progress_and_one_wake",
+        "a_removed_socket_returns_its_buffers",
+        "an_exhausted_buffer_ring_loses_and_reorders_nothing",
+        "bounded_short_read_before_eof_delivers_end",
+    ]],
     "hirsel-core-rt-unittest": [
         "host::host::linux::file_tests::file_issuer_writes_and_reaps",
         "host::host::linux::file_tests::tied_write_close_releases_flock_immediately",

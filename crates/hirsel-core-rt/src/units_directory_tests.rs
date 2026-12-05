@@ -53,7 +53,14 @@ fn run_directory_case() {
         let parked_unit = 2 * 1024 + size_of::<Unit>();
         host.memory_limit = Some((fixed + root_stacks + 64 * parked_unit) as u64);
     }
-    let mut plan = UntiedPlan::derive(1, 1, 288, host, ReactorChoice::Readiness).unwrap();
+    let mut plan = UntiedPlan::derive(
+        1,
+        1,
+        288,
+        host,
+        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+    )
+    .unwrap();
     if capacity > 64 {
         assert!(
             plan.max_units > 33_001,

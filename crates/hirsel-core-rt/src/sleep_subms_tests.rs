@@ -165,7 +165,7 @@ fn live_sleep_until_subms_untied_readiness_child() {
         1,
         64 << 20,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness,
+        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
     )
     .unwrap();
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();

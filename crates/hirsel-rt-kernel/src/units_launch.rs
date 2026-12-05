@@ -136,9 +136,12 @@ fn prepare_pool(
     // One poller per worker slot for the descriptors its units register.
     let pollers = hirsel_core_net::slot_pollers(w, plan.reactor, here)
         .map_err(|e| format!("untied pollers for {w} workers: {e}"))?;
-    let uring = pollers[0].reactor().completes_files();
-    if !uring && !plan.reactor.force_epoll {
-        plan = derive(ReactorChoice::Readiness)?;
+    // The process's reactor fell back where the plan funded rings: plan for
+    // readiness pollers, carrying the pollers' reason.
+    if let hirsel_core_net::Choice::Readiness(why) = pollers.choice()
+        && plan.reactor.readiness.is_none()
+    {
+        plan = derive(ReactorChoice::Readiness(why))?;
     }
     Ok((plan, pollers))
 }
@@ -304,7 +307,7 @@ impl HostPool {
             1,
             root_limit,
             host,
-            ReactorChoice::Readiness,
+            ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
             reservation,
         )?;
         let pollers = hirsel_core_net::slot_readiness_pollers(plan.workers, here)
@@ -341,7 +344,6 @@ pub(super) fn new_pool(
     spin_ns: u64,
 ) -> Result<Pool, String> {
     let w = plan.workers;
-    let uring = pollers[0].reactor().completes_files();
     let generation =
         u32::try_from(NEXT_GENERATION.load(Ordering::Acquire)).map_err(|_| "UnitIdSpace")?;
     Ok(Pool {
@@ -360,7 +362,6 @@ pub(super) fn new_pool(
         idle: Mutex::new(Vec::with_capacity(w)),
         nsleep: AtomicUsize::new(0),
         handed: (0..w).map(|_| AtomicBool::new(false)).collect(),
-        uring,
         slots: pollers.iter().cloned().map(Slot::new).collect(),
         pollers,
         net_used: AtomicBool::new(false),

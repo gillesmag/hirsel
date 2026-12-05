@@ -208,7 +208,13 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
         HERE.get()
     }
     let at = |slot| HERE.set(Some(Here { unit: 1, slot }));
-    let pollers = share(vec![make().unwrap(), make().unwrap()], here).unwrap();
+    let pollers = vec![make().unwrap(), make().unwrap()];
+    let choice = match pollers[0].reactor() {
+        #[cfg(target_os = "linux")]
+        Reactor::IoUring => Choice::IoUring,
+        _ => Choice::Readiness(Fallback::Planned),
+    };
+    let pollers = share(pollers, choice, here).unwrap();
     pollers.publish();
     let mut sockets = Sockets::default();
     let mut woken = Vec::new();
@@ -938,17 +944,17 @@ mod readiness_batch_tests;
 fn reactor_plan_single_source_and_memlock_fallback() {
     let config = ReactorPlan {
         iowq_bounded: 1,
-        force_epoll: true,
+        readiness: Some(Fallback::Memlock),
         ..ReactorPlan::for_batch(64)
     };
-    assert_eq!(choose(config).unwrap(), Reactor::Epoll);
+    assert_eq!(choose(config), Ok(Choice::Readiness(Fallback::Memlock)));
 
     let config = super::plan::NetworkSettings::read(
         b"host_v1.Network(net: Some(NetSettings(completions: Some(7))))",
     )
     .unwrap()
     .bind(ReactorPlan {
-        force_epoll: false,
+        readiness: None,
         ..config
     })
     .unwrap();

@@ -1,6 +1,5 @@
-#[cfg(target_os = "linux")]
 use super::Reactor;
-use super::{Here, Poller, configured_plan, reactor_with, share};
+use super::{Here, Poller, SlotPollers, configured_plan, reactor_with, share};
 use hirsel_config_schema::{Config, Limits, Report, host_v1};
 use std::{
     fmt, io,
@@ -276,7 +275,8 @@ pub struct ReactorPlan {
     pub completion_cq: u32,
     pub iowq_bounded: u32,
     pub iowq_unbounded: u32,
-    pub force_epoll: bool,
+    /// Readiness pollers (epoll, kqueue) instead of io_uring rings, and why.
+    pub readiness: Option<Fallback>,
     /// Receive buffers in each ring's provided-buffer ring (a power of two),
     /// and the bytes of each.
     pub recv_buffers: u16,
@@ -289,9 +289,9 @@ pub struct ReactorPlan {
 impl ReactorPlan {
     pub const DEFAULT: Self = Self::for_batch(COMPLETIONS);
 
-    pub const fn readiness() -> Self {
+    pub const fn readiness(why: Fallback) -> Self {
         Self {
-            force_epoll: true,
+            readiness: Some(why),
             ..Self::DEFAULT
         }
     }
@@ -305,13 +305,94 @@ impl ReactorPlan {
             completion_cq: 2 * sq_entries,
             iowq_bounded: 2,
             iowq_unbounded: 1,
-            force_epoll: false,
+            readiness: None,
             recv_buffers: (2 * poll_batch).next_power_of_two() as u16,
             recv_buffer_bytes: 4096,
             turn: TurnPlan::DEFAULT,
             backend: UdpBackend::Auto,
             completions: poll_batch,
         }
+    }
+}
+
+/// Why a process's pollers wait for readiness (epoll, kqueue) rather than
+/// complete on io_uring rings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Fallback {
+    /// The plan asked for readiness pollers: `host.udp.backend: Epoll`, a
+    /// platform without io_uring, or a caller that models readiness calls.
+    Planned,
+    /// RLIMIT_MEMLOCK cannot fund a ring for each worker.
+    Memlock,
+    /// The kernel release is older than 6.13 (`release_allows_uring`).
+    Kernel,
+    /// The kernel's ring lacks an operation or feature the reactor needs.
+    Unsupported,
+    /// Setting up the ring failed with this errno.
+    Setup(i32),
+}
+
+/// The reactor a process's pollers use and, for readiness pollers, why.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Choice {
+    #[cfg(target_os = "linux")]
+    IoUring,
+    Readiness(Fallback),
+}
+
+impl Choice {
+    pub fn reactor(self) -> Reactor {
+        match self {
+            #[cfg(target_os = "linux")]
+            Choice::IoUring => Reactor::IoUring,
+            #[cfg(target_os = "linux")]
+            Choice::Readiness(_) => Reactor::Epoll,
+            #[cfg(target_vendor = "apple")]
+            Choice::Readiness(_) => Reactor::Kqueue,
+        }
+    }
+
+    /// Why the pollers wait for readiness, or None for io_uring rings.
+    pub fn fallback(self) -> Option<Fallback> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Choice::IoUring => None,
+            Choice::Readiness(why) => Some(why),
+        }
+    }
+
+    pub(super) fn failed(error: &std::io::Error) -> Fallback {
+        error
+            .raw_os_error()
+            .map_or(Fallback::Unsupported, Fallback::Setup)
+    }
+}
+
+/// `io_uring`, or the readiness reactor and its reason (`epoll:memlock`).
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.reactor().name();
+        match self {
+            #[cfg(target_os = "linux")]
+            Choice::IoUring => f.write_str(name),
+            Choice::Readiness(Fallback::Setup(errno)) => write!(f, "{name}:setup-errno-{errno}"),
+            Choice::Readiness(why) => {
+                let why = match why {
+                    Fallback::Planned => "planned",
+                    Fallback::Memlock => "memlock",
+                    Fallback::Kernel => "kernel",
+                    Fallback::Unsupported | Fallback::Setup(_) => "unsupported",
+                };
+                write!(f, "{name}:{why}")
+            }
+        }
+    }
+}
+
+impl SlotPollers {
+    /// Which reactor these pollers are, and why when it is not io_uring.
+    pub fn choice(&self) -> Choice {
+        self.choice
     }
 }
 
@@ -324,15 +405,18 @@ pub fn slot_pollers(
     here: fn() -> Option<Here>,
 ) -> io::Result<Arc<super::SlotPollers>> {
     let plan = configured_plan(plan)?;
-    let reactor = reactor_with(plan)?;
+    let choice = plan
+        .readiness
+        .map_or(reactor_with(plan)?, Choice::Readiness);
     share(
         (0..workers)
-            .map(|_| match reactor {
+            .map(|_| match choice {
                 #[cfg(target_os = "linux")]
-                Reactor::IoUring if !plan.force_epoll => Poller::new_uring_with(plan),
-                _ => Poller::new_readiness_with(plan),
+                Choice::IoUring => Poller::new_uring_with(plan),
+                Choice::Readiness(_) => Poller::new_readiness_with(plan),
             })
             .collect::<io::Result<_>>()?,
+        choice,
         here,
     )
 }
@@ -342,11 +426,12 @@ pub fn slot_readiness_pollers(
     workers: usize,
     here: fn() -> Option<Here>,
 ) -> io::Result<Arc<super::SlotPollers>> {
-    let plan = ReactorPlan::readiness();
+    let plan = ReactorPlan::readiness(Fallback::Planned);
     share(
         (0..workers)
             .map(|_| Poller::new_readiness_with(plan))
             .collect::<io::Result<_>>()?,
+        Choice::Readiness(Fallback::Planned),
         here,
     )
 }

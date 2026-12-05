@@ -1097,7 +1097,7 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
         w,
         0,
         super::plan::HostEnvelope::UNLIMITED,
-        super::plan::ReactorChoice::Readiness,
+        super::plan::ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
     )
     .unwrap();
     install_pool(super::launch::new_pool(plan, pollers, 5_000).unwrap()).unwrap();

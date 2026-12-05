@@ -26,8 +26,10 @@ pub(crate) use epoll as sys;
 pub(crate) use kqueue as sys;
 mod plan;
 mod tls_settings;
+pub use plan::{
+    Choice, Fallback, ReactorPlan, UdpBackend, UdpSettings, slot_pollers, slot_readiness_pollers,
+};
 use plan::{NetworkSettings, TurnPlan};
-pub use plan::{ReactorPlan, UdpBackend, UdpSettings, slot_pollers, slot_readiness_pollers};
 pub(crate) use tls_settings::tls_settings;
 mod udp_group;
 #[cfg(target_os = "linux")]
@@ -104,7 +106,7 @@ impl Reactor {
     }
 }
 
-static CHOSEN: OnceLock<Result<Reactor, String>> = OnceLock::new();
+static CHOSEN: OnceLock<Result<Choice, String>> = OnceLock::new();
 
 /// When an io_uring ring sends from runtime slots zero-copy (`IORING_OP_SEND_ZC`):
 /// `auto`, and an unset variable, for every TCP peer but a loopback one;
@@ -206,7 +208,7 @@ fn is_loopback(peer: &std::net::SocketAddr) -> bool {
 
 /// The process's reactor, chosen at its first use and fixed after.
 pub fn reactor() -> io::Result<Reactor> {
-    reactor_with(configured_plan(ReactorPlan::DEFAULT)?)
+    reactor_with(configured_plan(ReactorPlan::DEFAULT)?).map(Choice::reactor)
 }
 
 /// The host's IMDSv2 token lifetime, checked before binding credentials.
@@ -230,7 +232,7 @@ fn configured_plan(plan: ReactorPlan) -> io::Result<ReactorPlan> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
-fn reactor_with(plan: ReactorPlan) -> io::Result<Reactor> {
+fn reactor_with(plan: ReactorPlan) -> io::Result<Choice> {
     CHOSEN
         .get_or_init(|| choose(plan))
         .clone()
@@ -241,15 +243,15 @@ fn reactor_with(plan: ReactorPlan) -> io::Result<Reactor> {
 }
 
 #[cfg(target_vendor = "apple")]
-fn choose(plan: ReactorPlan) -> Result<Reactor, String> {
+fn choose(plan: ReactorPlan) -> Result<Choice, String> {
     match plan.backend {
-        UdpBackend::Auto | UdpBackend::Kqueue => Ok(Reactor::Kqueue),
+        UdpBackend::Auto | UdpBackend::Kqueue => Ok(Choice::Readiness(Fallback::Planned)),
         _ => Err("host.udp.backend: macOS supports Auto and Kqueue".into()),
     }
 }
 
 #[cfg(target_os = "linux")]
-fn choose(plan: ReactorPlan) -> Result<Reactor, String> {
+fn choose(plan: ReactorPlan) -> Result<Choice, String> {
     let send_zc = match std::env::var_os(SEND_ZC_ENV).as_deref() {
         None => SendZc::Auto,
         Some(v) if v == "auto" => SendZc::Auto,
@@ -264,25 +266,28 @@ fn choose(plan: ReactorPlan) -> Result<Reactor, String> {
     };
     let _ = SEND_ZC.set(send_zc);
     let forced = match plan.backend {
-        UdpBackend::Epoll => return Ok(Reactor::Epoll),
+        UdpBackend::Epoll => return Ok(Choice::Readiness(Fallback::Planned)),
         UdpBackend::IoUring => true,
         UdpBackend::Auto => false,
         UdpBackend::Kqueue => return Err("host.udp.backend: Kqueue requires macOS".into()),
     };
-    if plan.force_epoll || !release_allows_uring(&kernel_release()) {
+    let why = plan
+        .readiness
+        .or((!release_allows_uring(&kernel_release())).then_some(Fallback::Kernel));
+    if let Some(why) = why {
         return if forced {
             Err("host.udp.backend: IoUring requires Linux 6.13 or later and a funded ring".into())
         } else {
-            Ok(Reactor::Epoll)
+            Ok(Choice::Readiness(why))
         };
     }
     match Uring::open_with(plan) {
         Ok(probed) => {
             *PROBED.lock().unwrap_or_else(|e| e.into_inner()) = Some(probed);
-            Ok(Reactor::IoUring)
+            Ok(Choice::IoUring)
         }
         Err(e) if forced => Err(format!("host.udp.backend: IoUring: {e}")),
-        Err(_) => Ok(Reactor::Epoll),
+        Err(e) => Ok(Choice::Readiness(Choice::failed(&e))),
     }
 }
 
@@ -384,11 +389,8 @@ impl Poller {
         let plan = configured_plan(ReactorPlan::DEFAULT)?;
         match reactor_with(plan)? {
             #[cfg(target_os = "linux")]
-            Reactor::Epoll => Self::new_readiness_with(plan),
-            #[cfg(target_os = "linux")]
-            Reactor::IoUring => Self::new_uring_with(plan),
-            #[cfg(target_vendor = "apple")]
-            Reactor::Kqueue => Self::new_readiness_with(plan),
+            Choice::IoUring => Self::new_uring_with(plan),
+            Choice::Readiness(_) => Self::new_readiness_with(plan),
         }
     }
     #[cfg(test)]
@@ -574,6 +576,7 @@ pub struct Here {
 /// the low 16 bits of the slot generation, then the slot index.
 pub struct SlotPollers {
     pollers: Vec<Arc<Poller>>,
+    choice: Choice,
     here: fn() -> Option<Here>,
 }
 /// The file ring's completion-descriptor tag; poller-owned tags (UDP groups)
@@ -609,8 +612,16 @@ impl std::ops::Deref for SlotPollers {
 pub const SHARED_UNIT_SHIFT: u32 = 40;
 /// Unit field reserved for poller-owned events.
 pub const RESERVED_UNIT: u32 = (1 << (64 - SHARED_UNIT_SHIFT)) - 1;
-fn share(pollers: Vec<Arc<Poller>>, here: fn() -> Option<Here>) -> io::Result<Arc<SlotPollers>> {
-    Ok(Arc::new(SlotPollers { pollers, here }))
+fn share(
+    pollers: Vec<Arc<Poller>>,
+    choice: Choice,
+    here: fn() -> Option<Here>,
+) -> io::Result<Arc<SlotPollers>> {
+    Ok(Arc::new(SlotPollers {
+        pollers,
+        choice,
+        here,
+    }))
 }
 fn shared_tag(unit: u32, index: usize, generation: u32) -> u64 {
     assert!(unit < RESERVED_UNIT, "unit {unit} is reserved");

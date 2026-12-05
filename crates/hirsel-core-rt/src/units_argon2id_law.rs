@@ -58,7 +58,7 @@ fn run_raw_argon2id_pool_case() {
         1,
         64 << 20,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness,
+        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
     )
     .unwrap();
     plan.max_host_threads = 1;

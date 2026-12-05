@@ -2,7 +2,7 @@
 use super::Unit;
 pub use crate::host::envelope::HostEnvelope;
 use crate::host::envelope::{HAS_IO_URING, min_limit};
-use hirsel_core_net::{RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
+use hirsel_core_net::{Fallback, RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
 
 pub const KIB: usize = 1024;
 pub const MIB: usize = KIB * KIB;
@@ -16,7 +16,8 @@ const STACKFUL_UNITS: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReactorChoice {
     Auto,
-    Readiness,
+    /// Readiness pollers, and why.
+    Readiness(Fallback),
     IoUring,
 }
 
@@ -25,7 +26,7 @@ impl ReactorChoice {
         Ok(match hirsel_core_net::udp_backend()? {
             UdpBackend::IoUring if HAS_IO_URING => Self::IoUring,
             UdpBackend::Auto if HAS_IO_URING => Self::Auto,
-            _ => Self::Readiness,
+            _ => Self::Readiness(Fallback::Planned),
         })
     }
 }
@@ -66,9 +67,9 @@ fn reactor_plan(
     choice: ReactorChoice,
     foreign_threads: usize,
 ) -> Result<(ReactorPlan, usize, usize), String> {
-    let readiness = || (ReactorPlan::readiness(), 0, 0);
-    if choice == ReactorChoice::Readiness {
-        return Ok(readiness());
+    let readiness = |why| (ReactorPlan::readiness(why), 0, 0);
+    if let ReactorChoice::Readiness(why) = choice {
+        return Ok(readiness(why));
     }
 
     let page = host.page_bytes;
@@ -93,7 +94,7 @@ fn reactor_plan(
             ReactorChoice::IoUring => Err(format!(
                 "untied plan for {w} workers exceeds RLIMIT_MEMLOCK"
             )),
-            _ => Ok(readiness()),
+            _ => Ok(readiness(Fallback::Memlock)),
         };
     };
 
@@ -104,7 +105,7 @@ fn reactor_plan(
                 ReactorChoice::IoUring => Err(format!(
                     "untied io_uring plan for {w} workers exceeds pids.max/RLIMIT_NPROC ({limit})"
                 )),
-                _ => Ok(readiness()),
+                _ => Ok(readiness(Fallback::Memlock)),
             };
         }
         if base + 3 * w + (2 * w).min(4) > limit {

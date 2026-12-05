@@ -1,3 +1,4 @@
+use hirsel_core_net::Fallback;
 use hirsel_rt_host::{
     entry::{
         CLOCK, OsConfig, hirsel_core_entry_grant, hirsel_core_os_process_config,
@@ -62,28 +63,26 @@ fn cross_slot_socket_wake_survives_internal_unit_parks() {
 #[ignore = "invoked by cross_slot_socket_wake_survives_internal_unit_parks in a fresh process"]
 fn run_cross_slot_child() {
     let backend = std::env::var(CHILD).unwrap();
-    let choice = match backend.as_str() {
-        "epoll" => ReactorChoice::Readiness,
-        "auto" => ReactorChoice::Auto,
-        other => panic!("unknown backend {other}"),
-    };
-    let mut plan = UntiedPlan::derive(1, 2, 64 << 20, HostEnvelope::UNLIMITED, choice).unwrap();
-    let pollers = match choice {
-        ReactorChoice::Readiness => hirsel_core_net::slot_readiness_pollers(2, here).unwrap(),
-        ReactorChoice::Auto | ReactorChoice::IoUring => {
+    let derive = |choice| UntiedPlan::derive(1, 2, 64 << 20, HostEnvelope::UNLIMITED, choice);
+    let (plan, pollers) = match backend.as_str() {
+        "epoll" => (
+            derive(ReactorChoice::Readiness(Fallback::Planned)).unwrap(),
+            hirsel_core_net::slot_readiness_pollers(2, here).unwrap(),
+        ),
+        "auto" => {
+            let plan = derive(ReactorChoice::Auto).unwrap();
             let pollers = hirsel_core_net::slot_pollers(2, plan.reactor, here).unwrap();
-            if !pollers[0].reactor().completes_files() && !plan.reactor.force_epoll {
-                plan = UntiedPlan::derive(
-                    1,
-                    2,
-                    64 << 20,
-                    HostEnvelope::UNLIMITED,
-                    ReactorChoice::Readiness,
-                )
-                .unwrap();
+            // An unlimited host funds the rings: only the kernel may refuse.
+            eprintln!("auto runs on {}", pollers.choice());
+            match pollers.choice().fallback() {
+                None => (plan, pollers),
+                Some(why @ (Fallback::Kernel | Fallback::Unsupported | Fallback::Setup(_))) => {
+                    (derive(ReactorChoice::Readiness(why)).unwrap(), pollers)
+                }
+                Some(why) => panic!("auto fell back on an unlimited host: {why:?}"),
             }
-            pollers
         }
+        other => panic!("unknown backend {other}"),
     };
     let status = launch_planned(plan, pollers, &exercise_unit, 5_000).unwrap();
     assert_eq!(status, 0);

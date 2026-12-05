@@ -28,7 +28,7 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
     if timeout_ns != Some(0) {
         bump(S_GPOLL_BLOCKS);
     }
-    let n = if p.uring {
+    let n = if p.pollers.choice().reactor().completes_files() {
         match slot.poller.wait_slot(evs, timeout_ns) {
             Ok(n) => n,
             Err(_) => {
@@ -125,7 +125,7 @@ pub fn park_slot(p: &Pool, ix: usize) -> bool {
 /// syscall; epoll is asked every `POLL_EVERY_NS` once sockets exist), then
 /// fire the slot's due timers.
 pub fn check_slot(p: &Pool, ix: usize) {
-    let due = if p.uring {
+    let due = if p.pollers.choice().reactor().completes_files() {
         p.slots[ix].poller.due()
     } else {
         p.slots[ix].poller.readiness_sends_due()

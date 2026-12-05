@@ -48,7 +48,7 @@ fn refuse_io_uring_setup() {
 #[test]
 #[ignore = "run by the reactor choice law in a fresh process"]
 fn the_reactor_this_process_chose() {
-    let Some(expected) = std::env::var_os(EXPECT_ENV) else {
+    let Ok(expected) = std::env::var(EXPECT_ENV) else {
         return;
     };
     if std::env::var_os(REFUSE_ENV).is_some() {
@@ -71,7 +71,13 @@ fn the_reactor_this_process_chose() {
         );
         return;
     }
-    assert_eq!(selected.unwrap().name(), expected);
+    // The choice names its reactor and why; "epoll:" leaves the reason open.
+    let chosen = selected.unwrap().to_string();
+    if expected.ends_with(':') {
+        assert!(chosen.starts_with(&expected), "{chosen}");
+    } else {
+        assert_eq!(chosen, expected);
+    }
     let mut sockets = Sockets::default();
     let (socket, mut peer) = UnixStream::pair().unwrap();
     socket.set_nonblocking(true).unwrap();
@@ -85,18 +91,20 @@ fn the_reactor_this_process_chose() {
 
 /// D5: with the variable unset, a process takes io_uring wherever the
 /// kernel offers it and is not below the release gate, and epoll, still
-/// carrying readiness, where `io_uring_setup` is refused.
+/// carrying readiness, where `io_uring_setup` is refused; the choice says
+/// which reason put it on epoll.
 #[test]
 fn an_unset_reactor_takes_io_uring_where_offered_and_epoll_where_refused() {
-    let offered = if kernel_offers_io_uring() && release_allows_uring(&kernel_release()) {
-        "io_uring"
-    } else {
-        "epoll"
+    let released = release_allows_uring(&kernel_release());
+    let (offered, refused_as) = match (released, kernel_offers_io_uring()) {
+        (false, _) => ("epoll:kernel", "epoll:kernel"),
+        (true, true) => ("io_uring", "epoll:setup-errno-1"),
+        (true, false) => ("epoll:", "epoll:setup-errno-1"),
     };
     for (backend, refused, expected) in [
         ("Auto", false, offered),
-        ("Auto", true, "epoll"),
-        ("Epoll", false, "epoll"),
+        ("Auto", true, refused_as),
+        ("Epoll", false, "epoll:planned"),
         ("IoUring", true, "provider refusal"),
         ("Kqueue", false, "provider refusal"),
         ("Unknown", false, "document refusal"),

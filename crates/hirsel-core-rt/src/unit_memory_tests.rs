@@ -20,7 +20,7 @@ fn plan() -> UntiedPlan {
         1,
         32 * MIB as u64,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness,
+        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
     )
     .unwrap()
 }

@@ -6,7 +6,8 @@ use std::{
 };
 
 pub(super) fn current_file_poller() -> Option<std::sync::Arc<hirsel_core_net::Poller>> {
-    (in_unit() && pool().uring).then(|| pool().slots[worker_ix()].poller.clone())
+    (in_unit() && pool().pollers.choice().reactor().completes_files())
+        .then(|| pool().slots[worker_ix()].poller.clone())
 }
 
 pub fn file_poller() -> Option<std::sync::Arc<hirsel_core_net::Poller>> {

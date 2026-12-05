@@ -349,8 +349,6 @@ pub struct Pool {
     handed: Vec<AtomicBool>,
     /// Per worker slot: its poller, which only the slot's thread waits in.
     slots: Vec<Slot>,
-    /// The slot pollers are io_uring rings (else epoll).
-    uring: bool,
     /// A socket registry has registered in the slot pollers.
     net_used: AtomicBool,
     pub stop: AtomicBool,

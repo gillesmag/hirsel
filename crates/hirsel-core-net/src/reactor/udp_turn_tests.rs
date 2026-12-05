@@ -188,7 +188,9 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
     );
 
     let plan = settings
-        .bind(super::super::ReactorPlan::readiness())
+        .bind(super::super::ReactorPlan::readiness(
+            super::super::Fallback::Planned,
+        ))
         .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
     let socket = Socket::open(false, options).unwrap();
@@ -245,7 +247,9 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
     // Independently constrain the datagram count, with room for all three reads.
     let bound = read("udp_batch: Some(2)")
         .unwrap()
-        .bind(super::super::ReactorPlan::readiness())
+        .bind(super::super::ReactorPlan::readiness(
+            super::super::Fallback::Planned,
+        ))
         .unwrap();
     let poller = Poller::new_readiness_with(bound).unwrap();
     let mut budget = poller.udp_turn_budget();
@@ -262,7 +266,9 @@ fn udp_batch_128_captures_all_queued_datagrams_without_panic() {
         NetworkSettings::read(b"host_v1.Network(net: Some(NetSettings(udp_batch: Some(128))))")
             .unwrap();
     let plan = settings
-        .bind(super::super::ReactorPlan::readiness())
+        .bind(super::super::ReactorPlan::readiness(
+            super::super::Fallback::Planned,
+        ))
         .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
     // 128 slots of 1,536 bytes (payload_room = 1,280); 262,144 / 1,280 = 204 >= 128.
@@ -337,7 +343,9 @@ fn udp_bytes_65536_captures_and_dispatches_40000_byte_datagram_in_one_turn() {
         NetworkSettings::read(b"host_v1.Network(net: Some(NetSettings(udp_bytes: Some(65536))))")
             .unwrap();
     let plan = settings
-        .bind(super::super::ReactorPlan::readiness())
+        .bind(super::super::ReactorPlan::readiness(
+            super::super::Fallback::Planned,
+        ))
         .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
     let options = Options::new(8, 65_792, 0, 0).unwrap();
