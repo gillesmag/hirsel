@@ -1,6 +1,22 @@
 // expect: run pick(true) = 17
 // expect: run pick(false) = 0
 // expect: run fixed() = 23
+// expect: run local_let() = 1
+// expect: run local_mut() = 2
+// expect: run imported_annotated() = 2
+// expect: run sibling_annotated() = 2
+// LANG-7: a bare variant with no expected type reads in the current module, then the
+// prelude, and nowhere else, so a local enum's variant is inferred and an imported one is
+// refused at the constructor. The refusal names the type path its reader can write: the
+// dependency alias `ui_import`, not the package's canonical `local/ui_import` name.
+// expect: refuse LANG-7 at 64:17
+// expect: message LANG-7 at 64:17 | variant `Paused` is outside the current module and prelude. Use `ui_import.ui.PlayerState` as its expected type
+// expect: refuse LANG-7 at 69:21
+// expect: message LANG-7 at 69:21 | variant `Paused` is outside the current module and prelude. Use `ui_import.ui.PlayerState` as its expected type
+// expect: refuse LANG-7 at 88:17
+// expect: message LANG-7 at 88:17 | variant `Halted` is outside the current module and prelude. Use `helper.Mode` as its expected type
+// expect: refuse LANG-7 at 106:16
+// expect: message LANG-7 at 106:16 | two visible types declare the variant `Held` at the same level
 fn pick(present: bool) -> u64 {
     let choice = if present {
         choices.Selected(17u64)
@@ -22,7 +38,82 @@ fn fixed() -> u64 {
     }
 }
 
+// A local enum's bare variant needs no expected type: `let`, `let mut` and the
+// reassignment after a `let mut` all read the current module's type.
+type Bound = Idle | Busy
+
+fn local_let() -> u64 {
+    let state = Idle
+    match state {
+        Idle => 1
+        Busy => 2
+    }
+}
+
+fn local_mut() -> u64 {
+    let mut state = Idle
+    state = Busy
+    match state {
+        Idle => 1
+        Busy => 2
+    }
+}
+
+// An imported enum's bare variant is outside the current module and the prelude.
+fn imported_let() -> u64 {
+    let state = Paused
+    0
+}
+
+fn imported_mut() -> u64 {
+    let mut state = Paused
+    state = Running
+    0
+}
+
+// The fix: an expected type written with the visible path selects the imported variant,
+// and the reassignment and match then read it.
+fn imported_annotated() -> u64 {
+    let mut state: ui_import.ui.PlayerState = Paused
+    state = Running
+    match state {
+        Paused => 1
+        Running => 2
+    }
+}
+
+// A sibling module of the current package is imported the same way: refused bare, and
+// selected by an expected type written with its module head.
+fn sibling_let() -> u64 {
+    let state = Halted
+    0
+}
+
+fn sibling_annotated() -> u64 {
+    let mut state: helper.Mode = Halted
+    state = Moving
+    match state {
+        Halted => 1
+        Moving => 2
+    }
+}
+
+// Control: two local types declaring one variant are ambiguous and stay refused.
+type Left = Held | Free
+type Right = Held | Free
+
+fn ambiguous() -> u64 {
+    let held = Held
+    0
+}
+
 // fixture: source choices choices
 pub type Choice = Selected(u64) | Missing
 
 pub type Alternate = Selected(u64, u64) | Other
+
+// fixture: source local/ui_import ui
+pub type PlayerState = Paused | Running
+
+// fixture: source app helper
+pub type Mode = Halted | Moving

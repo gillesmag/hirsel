@@ -16,6 +16,24 @@ impl NameIndex {
             .filter(move |&&(_, d)| d == package)
             .map(|&(alias, _)| self.symbols.text(alias))
     }
+    /// LANG-7: the head a reader in `from`'s package writes before `module`'s path,
+    /// when the path needs one. A dependency is named by its alias in the reader's
+    /// package (`dep`, not the canonical `local/dep` name), and core's modules name
+    /// themselves, so `None` covers the package's own types and core's.
+    pub fn package_head(&self, from: ModuleId, module: ModuleId) -> Option<&str> {
+        let package = self.module_package(module);
+        if package == self.module_package(from) || Some(package) == self.core {
+            return None;
+        }
+        // A module of the reader's package wins a head of the same name, so an
+        // alias it shadows cannot spell this path.
+        let alias = self.dependency_aliases(from, module).find(|&name| {
+            self.symbols
+                .find(name)
+                .is_some_and(|name| self.is_dependency_alias(from, name))
+        });
+        Some(alias.unwrap_or_else(|| self.symbols.text(self.packages[package.0 as usize].short)))
+    }
     /// Whether `name` resolves as a dependency alias in `from`'s package
     /// rather than a module of `from`'s own package.
     pub fn is_dependency_alias(&self, from: ModuleId, name: Symbol) -> bool {

@@ -457,14 +457,23 @@ impl<'a> Program<'a> {
         if let Some(d) = elsewhere {
             let decl = &self.decls[d.index()];
             let path = &decl.path.0;
-            let package = self.index.module_package(decl.site.module);
-            let qualify = package != self.index.module_package(from)
-                && Some(package) != self.index.core
-                && path.modules.first() != Some(&path.package.name);
-            let spelling = qualify
-                .then_some(path.package.name.as_str())
+            // The reader writes a dependency's alias, never its canonical name, and
+            // reaches the package's root module through that head alone.
+            let head = self.index.package_head(from, decl.site.module);
+            let mut modules: &[String] = &path.modules;
+            if head.is_some() {
+                let package = self.index.module_package(decl.site.module);
+                let short = self
+                    .index
+                    .symbols
+                    .text(self.index.packages[package.0 as usize].short);
+                if modules.first().is_some_and(|module| module == short) {
+                    modules = &modules[1..];
+                }
+            }
+            let spelling = head
                 .into_iter()
-                .chain(path.modules.iter().map(String::as_str))
+                .chain(modules.iter().map(String::as_str))
                 .chain(std::iter::once(path.name.as_str()))
                 .collect::<Vec<_>>()
                 .join(".");
