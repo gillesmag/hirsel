@@ -447,7 +447,9 @@ def _toolchain_helpers_impl(ctx):
     # The host programs product.hcfg names, each built by the installed host
     # compiler in its own action: <helper>/<helper> and the debug file the
     # build leaves beside it. They are host programs of the host installation,
-    # so every bundle takes the same ones.
+    # so every bundle takes the same ones. Buck2 empties an action's scratch only
+    # before that action runs again, so each helper deletes its own (about 2 GB: the
+    # unpacked base and the compiler's cache) or a local build keeps all of them.
     platform_sources = _program_sources(ctx, "platform-sources", ctx.attrs.platform_sources)
     target = [ctx.attrs.target] if ctx.attrs.target else []
     views = {}
@@ -457,7 +459,8 @@ def _toolchain_helpers_impl(ctx):
             cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
                      'base="$1"; packages="$2"; root="$scratch/root"; export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
                      INSTALLED_SH + '; programs="$3"; product="$4"; sources="$5"; name="$6"; out="$7"; shift 7; ' +
-                     'exec python3 "$programs" helper "$product" "$root" "$sources/programs/platform" "$TMPDIR" "$name" "$out" "$@"', "sh",
+                     'python3 "$programs" helper "$product" "$root" "$sources/programs/platform" "$TMPDIR" "$name" "$out" "$@"; ' +
+                     'rm -rf "$scratch"', "sh",
                      ctx.attrs.base[DefaultInfo].default_outputs[0],
                      ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                      ctx.attrs._programs, ctx.attrs._product, platform_sources, helper, output.as_output(), target,

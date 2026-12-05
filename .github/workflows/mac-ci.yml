@@ -288,11 +288,17 @@ jobs:
           git diff --exit-code
 
   mac_driver_inputs:
-    name: Cross-build Mac driver fixtures
+    name: Cross-build Mac driver fixtures (${{ matrix.part }})
     needs: plan
     if: ${{ needs.plan.outputs.mac_driver_inputs_reason == '' }}
     runs-on: ubuntu-24.04
+    # One cold local build of both parts took 21 min in run 47311159252 and passed 30 min,
+    # still building, in run 47524950899. The Place packages alone are 1606 of its 2227 actions.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [packages, runtimes]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -307,15 +313,16 @@ jobs:
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Export the Darwin link kit and driver runtime archives
         env:
+          PART: ${{ matrix.part }}
           RELEASE_CUT: ${{ inputs.release_cut }}
         run: |
-          options=()
-          if [[ "$RELEASE_CUT" == true ]]; then
+          options=(--part "$PART")
+          if [[ "$RELEASE_CUT" == true && "$PART" == runtimes ]]; then
             options+=(--release-runtimes "$RUNNER_TEMP/release-runtimes")
           fi
           python3 tools/ci/mac_native.py export-driver-inputs "$RUNNER_TEMP/driver-inputs" "${options[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: inputs.release_cut
+        if: inputs.release_cut && matrix.part == 'runtimes'
         with:
           name: macos-release-runtimes
           path: ${{ runner.temp }}/release-runtimes
@@ -323,7 +330,7 @@ jobs:
           retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: mac-driver-inputs
+          name: mac-driver-inputs-${{ matrix.part }}
           path: ${{ runner.temp }}/driver-inputs
           if-no-files-found: error
           retention-days: 3
@@ -344,7 +351,8 @@ jobs:
         run: tools/ci/mac_assert.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: mac-driver-inputs
+          pattern: mac-driver-inputs-*
+          merge-multiple: true
           path: ${{ runner.temp }}/driver-inputs
       - name: Build the checked driver and its unittest harness
         env:
@@ -395,7 +403,8 @@ jobs:
           ref: ${{ inputs.source_commit || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: mac-driver-inputs
+          pattern: mac-driver-inputs-*
+          merge-multiple: true
           path: ${{ runner.temp }}/driver-inputs
       - name: Build the native compiler for the Place fixture
         run: |
@@ -475,7 +484,8 @@ jobs:
         run: tools/ci/mac_assert.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: mac-driver-inputs
+          pattern: mac-driver-inputs-*
+          merge-multiple: true
           path: ${{ runner.temp }}/driver-inputs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -555,7 +565,8 @@ jobs:
           path: ${{ runner.temp }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: mac-driver-inputs
+          pattern: mac-driver-inputs-*
+          merge-multiple: true
           path: ${{ runner.temp }}/driver-inputs
       - name: Build freestanding Wasm with the installed compiler
         run: |
@@ -587,12 +598,20 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.nightly_cross_reason == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The full local distribution build ran 70 min to its helper actions in run 47524950899,
+    # before the bundle, the runtime export and the corpus.
+    timeout-minutes: 120
+    env:
+      IMAGE: quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           ref: ${{ inputs.source_commit || github.sha }}
+      # The local distribution build fills more disk than the runner image leaves free,
+      # as in the release's own Linux build (_dist-pipeline.yml).
+      - name: Free runner disk and pull manylinux image
+        run: tools/toolchain-dist/free-runner-disk "$IMAGE"
       # A Linux bundle links against the build host's glibc, so it builds in the
       # release's manylinux_2_28 image (tools/toolchain-dist/build refuses elsewhere).
       - name: Build the Linux toolchain
@@ -605,7 +624,7 @@ jobs:
             --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
             -w /src -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/out:/out" \
             -e RELEASE_TAG -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
-            quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53 \
+            "$IMAGE" \
             bash -euxo pipefail -c '
               trap '"'"'.buck2/bin/buck2 kill >/dev/null 2>&1 || true; chown -R "$HOST_UID:$HOST_GID" /out /src'"'"' EXIT
               . tools/toolchain-dist/linux-release-setup.sh
@@ -613,6 +632,7 @@ jobs:
               python3 tools/toolchain-dist/product.py export-runtimes aarch64-apple-darwin \
                 /out/prefix /out/darwin-runtime-archives
             '
+          df -h /
           mv "$RUNNER_TEMP/out/prefix" "$RUNNER_TEMP/prefix"
           mv "$RUNNER_TEMP/out/darwin-runtime-archives" "$RUNNER_TEMP/darwin-runtime-archives"
       - name: Build the Linux-to-Darwin corpus

@@ -168,34 +168,39 @@ def run(source, suites=SUITES):
     return bool(failures)
 
 
-def export_driver_inputs(destination, release_runtimes=None):
-    targets = {name: f"root//:{name}[aarch64-apple-darwin]"
-               for name in DRIVER_RUNTIMES.values()}
-    packages = "root//:place-starter-packages"
-    release_archives = {}
+def export_driver_inputs(destination, part, release_runtimes=None):
+    """Export one part of the driver inputs; the two parts' directories merge into one."""
+    archives = {}
+    if part == "packages":
+        built = buck_outputs("root//:place-starter-packages")
+        destination.mkdir(parents=True)
+        shutil.copytree(ROOT / built["root//:place-starter-packages"], destination / "place-packages")
+        return
+    targets = {name: f"root//:{name}[aarch64-apple-darwin]" for name in DRIVER_RUNTIMES.values()}
     if release_runtimes is not None:
         sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
         from product import load, runtime_slots
 
         macos = "aarch64-apple-darwin"
-        release_archives = {
+        archives = {
             slot: f"root//:hirsel-core-rt{config['buck_suffix']}-archives[{macos}]"
             for slot, config in runtime_slots(load(), macos).items()
         }
-    archives = dict.fromkeys([*targets.values(), *release_archives.values()])
-    built = json.loads(subprocess.check_output(
-        [ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
-         LINK_KIT, packages, *archives], cwd=ROOT, text=True,
-    ))
+    built = buck_outputs(LINK_KIT, *dict.fromkeys([*targets.values(), *archives.values()]))
     destination.mkdir(parents=True)
     shutil.copytree(ROOT / built[LINK_KIT], destination / "kit")
     for name, target in targets.items():
         shutil.copyfile(ROOT / built[target], destination / f"{name}.a")
-    shutil.copytree(ROOT / built[packages], destination / "place-packages")
     if release_runtimes is not None:
         release_runtimes.mkdir()
-        for slot, target in release_archives.items():
+        for slot, target in archives.items():
             shutil.copyfile(ROOT / built[target], release_runtimes / f"{slot}.a")
+
+
+def buck_outputs(*targets):
+    return json.loads(subprocess.check_output(
+        [ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output", *targets], cwd=ROOT, text=True,
+    ))
 
 
 def build_driver(destination, inputs):
@@ -453,14 +458,17 @@ def main():
     parser.add_argument("path", type=Path)
     parser.add_argument("inputs", type=Path, nargs="?")
     parser.add_argument("--release-runtimes", type=Path)
+    parser.add_argument("--part", choices=("packages", "runtimes"))
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
     if (args.command in ("build-driver", "run-driver")) != (args.inputs is not None):
         parser.error("build-driver and run-driver require a driver inputs directory")
-    if args.release_runtimes is not None and args.command != "export-driver-inputs":
-        parser.error("--release-runtimes requires export-driver-inputs")
+    if (args.part is not None) != (args.command == "export-driver-inputs"):
+        parser.error("export-driver-inputs requires --part, and only it takes one")
+    if args.release_runtimes is not None and args.part != "runtimes":
+        parser.error("--release-runtimes requires export-driver-inputs --part runtimes")
     if args.fast and args.command not in ("build", "run"):
         parser.error("--fast requires build or run")
     if not 0 <= args.shard < args.shards:
@@ -471,7 +479,7 @@ def main():
         case "run":
             return run(args.path, FAST_SUITES if args.fast else SUITES)
         case "export-driver-inputs":
-            export_driver_inputs(args.path, args.release_runtimes)
+            export_driver_inputs(args.path, args.part, args.release_runtimes)
         case "build-driver":
             build_driver(args.path, args.inputs)
         case "run-driver":
