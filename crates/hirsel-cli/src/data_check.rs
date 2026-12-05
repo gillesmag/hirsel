@@ -753,7 +753,7 @@ pub(crate) fn run(
     package: Option<&str>,
 ) -> Result<Checked, Box<dyn std::error::Error>> {
     let path = std::path::absolute(file)?;
-    let text = std::fs::read(&path)?;
+    let text = std::fs::read(&path).map_err(hirsel_core_ids::path_error::at(&path))?;
     let root = document_root(&text);
     let mut checked = Checked {
         path: path.clone(),

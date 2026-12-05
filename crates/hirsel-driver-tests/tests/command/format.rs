@@ -75,6 +75,34 @@ fn fmt_files_match_check_sites_and_prepare_the_whole_directory_before_writing() 
 }
 
 #[test]
+fn an_input_path_that_cannot_be_read_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let missing = missing.to_str().unwrap();
+    for command in [
+        &["fmt"][..],
+        &["fmt", "--check"],
+        &["build"],
+        &["check"],
+        &["test"],
+        &["run"],
+        &["inspect"],
+        &["audit"],
+        &["lock"],
+        &["data", "check"],
+    ] {
+        let args = [command, &[missing]].concat();
+        let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        let (status, _, stderr) = capture(hirsel(&args, dir.path()));
+        assert_eq!(status, Some(2), "{args:?}\n{stderr}");
+        assert!(
+            stderr.contains(&format!("{missing}: No such file or directory")),
+            "{args:?}\n{stderr}"
+        );
+    }
+}
+
+#[test]
 fn fmt_stdin_checks_exact_bytes_and_renders_refusals() {
     use std::io::Write as _;
     use std::process::Stdio;

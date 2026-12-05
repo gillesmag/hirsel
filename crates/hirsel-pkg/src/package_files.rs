@@ -57,6 +57,7 @@ pub fn open_directory(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_DIRECTORY)
         .open(path)
+        .map_err(hirsel_core_ids::path_error::at(path))
 }
 
 #[derive(Clone, Eq, PartialEq)]

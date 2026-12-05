@@ -1,5 +1,6 @@
 //! Package formatting is prepare-then-write: source refusals never leave a partial reformat.
 use crate::{Diagnostic, ParseMode, ResourceRefusal, Symbols, format_verified, parse_bytes};
+use hirsel_core_ids::path_error;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -46,10 +47,11 @@ pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf,
         mode: ParseMode,
         out: &mut Vec<(PathBuf, ParseMode)>,
     ) -> io::Result<()> {
-        for entry in fs::read_dir(root)? {
-            let entry = entry?;
+        let named = || path_error::at(root);
+        for entry in fs::read_dir(root).map_err(named())? {
+            let entry = entry.map_err(named())?;
             let path = entry.path();
-            let kind = entry.file_type()?;
+            let kind = entry.file_type().map_err(path_error::at(&path))?;
             if kind.is_dir() {
                 if entry.file_name() != ".git" {
                     discover(&path, mode, out)?;
@@ -62,7 +64,7 @@ pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf,
     }
     let mut inputs = vec![];
     for (path, mode) in paths {
-        if path.metadata()?.is_dir() {
+        if path.metadata().map_err(path_error::at(path))?.is_dir() {
             discover(path, *mode, &mut inputs)?;
         } else {
             inputs.push((path.clone(), *mode));
@@ -95,7 +97,7 @@ pub fn format_sources(
     let mut prepared = vec![];
     let mut symbols = Symbols::default();
     for (path, mode) in inputs {
-        let bytes = fs::read(&path)?;
+        let bytes = fs::read(&path).map_err(path_error::at(&path))?;
         let parsed = parse_bytes(&bytes, mode, &mut symbols);
         match format_verified(&parsed, mode, &mut symbols)
             .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?
@@ -115,7 +117,7 @@ pub fn format_sources(
     }
     if action == FormatAction::Write && report.refused.is_empty() {
         for (path, text) in prepared {
-            fs::write(path, text)?;
+            fs::write(&path, text).map_err(path_error::at(&path))?;
         }
     }
     Ok(report)
