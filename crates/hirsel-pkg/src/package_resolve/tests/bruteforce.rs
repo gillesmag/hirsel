@@ -18,7 +18,8 @@
 //! `--frozen` after the workspace is read again from disk.
 //!
 //! `HIRSEL_RESOLVER_SEEDS=N` runs N seeds starting at `HIRSEL_RESOLVER_FIRST` (default: just
-//! after the PR set) as a campaign. A failure prints its seed and model; replay a seed with
+//! after the PR set) as a campaign. A failure prints its seed and model, the run checks every
+//! seed and then lists the failing ones; replay a seed with
 //! `HIRSEL_RESOLVER_SEEDS=1 HIRSEL_RESOLVER_FIRST=<seed>`.
 
 use crate::package_content::{Binding, Content, Id, Root, Source};
@@ -889,12 +890,29 @@ fn resolution_agrees_with_the_brute_force_oracle() {
     let smoke = seeds == SMOKE;
     let mut seen = BTreeMap::<Option<Class>, usize>::new();
     let mut selected = BTreeMap::<Option<Option<Class>>, usize>::new();
+    let mut failed = Vec::new();
     for seed in seeds {
-        let (settled, chosen) = check(seed);
-        *seen.entry(settled.err()).or_default() += 1;
-        *selected.entry(chosen.map(Result::err)).or_default() += 1;
+        // A failing seed has already printed its seed and model; the campaign goes on so the
+        // final report names every failing seed in the window.
+        match std::panic::catch_unwind(|| check(seed)) {
+            Ok((settled, chosen)) => {
+                *seen.entry(settled.err()).or_default() += 1;
+                *selected.entry(chosen.map(Result::err)).or_default() += 1;
+            }
+            Err(_) => failed.push(seed),
+        }
     }
     eprintln!("outcomes: {seen:?}\nselect outcomes: {selected:?}");
+    assert!(
+        failed.is_empty(),
+        "{} failing seed(s):\n{}",
+        failed.len(),
+        failed
+            .iter()
+            .map(|seed| format!("seed {seed}: failed"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
     if smoke {
         for class in [
             None,

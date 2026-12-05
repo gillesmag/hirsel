@@ -34,6 +34,7 @@
 "//:core-m1-" = "Compiler"
 "job:differential-campaign" = "Compiler"
 "job:own-shapes-campaign" = "Compiler"
+"job:resolver-campaign" = "Network"
 "//:core-sdk-" = "Compiler"
 "//:hirsel-sdk-" = "Compiler"
 "//:core-event-order" = "S&R"

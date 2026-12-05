@@ -1,6 +1,6 @@
 name: Linux full
-# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board, a
-# native differential seed campaign and an ownership shape seed campaign on new windows each night, then
+# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board and
+# native differential, ownership shape and resolver seed campaigns on new windows each night, then
 # `ci/nightly` on that SHA: green iff every failing label is in tools/ci/known-reds.toml and the
 # shard reports cover the universe exactly once. The lint fails on a known red that passed here.
 # Tier R: the release call passes `strict`, which posts nothing and fails on any red.
@@ -232,10 +232,71 @@ jobs:
           fi
           exit "$status"
 
+  resolver-campaign:
+    # The package resolver against its brute-force oracle on a fresh seed window each night: SEEDS
+    # seeds from 500 + run_number * SEEDS, so windows never repeat and never overlap the PR set's
+    # 0..500. About 10 ms per seed on Kiln RE, so 50000 seeds take about 8.5 minutes.
+    # Release (strict) calls skip it: a release gates on fixed inputs, not on a new window.
+    name: Resolver seed campaign
+    if: ${{ !inputs.strict }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      SEEDS: '50000'
+      TARGET: //:hirsel-pkg-unittest
+      CASE: package_resolve::tests::bruteforce::resolution_agrees_with_the_brute_force_oracle
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld python3-venv zstd
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Check resolution against the brute-force oracle on this night's seeds
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          first=$((500 + RUN_NUMBER * SEEDS))
+          replay() {
+            echo "tools/test-filter --env HIRSEL_RESOLVER_SEEDS=1 --env HIRSEL_RESOLVER_FIRST=$1 $TARGET -- $CASE --exact"
+          }
+          {
+            echo "Seeds $first..$((first + SEEDS)) at $GITHUB_SHA."
+            echo "Replay one seed: \`$(replay '<seed>')\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          status=0
+          tools/test-filter -j 4 --env "HIRSEL_RESOLVER_SEEDS=$SEEDS" --env "HIRSEL_RESOLVER_FIRST=$first" \
+            "$TARGET" -- "$CASE" --exact 2>&1 | tee "$RUNNER_TEMP/resolver-campaign.log" || status=$?
+          if (( status )); then
+            echo "Failing seeds (an empty list means the run stopped before reporting; replay $first..$((first + SEEDS)) in chunks):" >> "$GITHUB_STEP_SUMMARY"
+            grep -oE '\bseed [0-9]+:' "$RUNNER_TEMP/resolver-campaign.log" | grep -oE '[0-9]+' | sort -nu |
+              while read -r seed; do echo "- seed $seed: \`$(replay "$seed")\`"; done >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          exit "$status"
+
   verdict:
     # Posts ci/nightly on the main commit it tested; never issues or comments.
     name: Universe verdict
-    needs: [shards, law-board, differential-campaign, own-shapes-campaign]
+    needs: [shards, law-board, differential-campaign, own-shapes-campaign, resolver-campaign]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
