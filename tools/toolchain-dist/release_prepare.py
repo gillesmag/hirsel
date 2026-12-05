@@ -54,10 +54,10 @@ def disk_tests(run):
     """Give the full test run a Buck2 daemon whose TMPDIR is on disk, and stop it after.
 
     The tests' scratch reached 12 GiB in /dev/shm in the 0.4.5-pre prepare, and a daemon keeps
-    the TMPDIR it started with. Keep the path short: tests bind AF_UNIX sockets under it, and
-    sun_path holds 107 bytes.
+    the TMPDIR it started with. Keep the path no longer than the sentinel's /var/tmp/hirsel-sentinel:
+    tests bind AF_UNIX sockets under it, and sun_path holds 107 bytes.
     """
-    with TemporaryDirectory(prefix="hirsel-release-tests-", dir="/var/tmp") as scratch:
+    with TemporaryDirectory(prefix="hrt-", dir="/var/tmp") as scratch:
         run(BUCK, "kill")
         try:
             yield dict(os.environ, TMPDIR=scratch)
