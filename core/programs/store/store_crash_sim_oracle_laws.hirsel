@@ -374,6 +374,66 @@ fn test_csim_oracle_negative_d6_crashless(tasks: Tasks, c: Clock) -> Result[(), 
     Ok(())
 }
 
+// Rots one durable byte of `s/j-1` or `s/p-1` before site 0 of a fresh
+// mount, reads `name`, and drains the receipts as the crash sim would with
+// four worlds recorded. The plan's seed picks the byte.
+fn oc_rot(tasks: Tasks, c: Clock, seed: u64, name: String) -> Result[CsimEvidence, String] waits {
+    let image = oc_image(tasks, c)?
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let mut plan = std.sim.world.plan(seed)
+    std.sim.world.script(mut plan, 0, Rot)
+    let (d, server) = sim_disk_mount_tapped(tasks, c, take image, take plan, OC_ROOM, Some(take tx))
+    oc_get(d, name)?
+    let _ = sim_disk_unmount(take d, take server)
+    let mut ev = csim_evidence(1)
+    oc_drain(rx, mut ev, 4)
+    Ok(take ev)
+}
+
+// D6 from rot, STORE-SPEC §3.4's stated residual: a bit of a synced journal
+// frame past the last END flips at rest, the process crashes, and the
+// recovery reads that frame as the torn tail. A rot is durable as it
+// happens, so no sync is asked of it, and it may hit any frame, so only the
+// cut-level point bounds the rollback. Without a crash after it, without a
+// read of it, or on a file that is no journal segment, it explains nothing.
+@test
+fn test_csim_oracle_d6_rot(tasks: Tasks, c: Clock) -> Result[(), String] waits {
+    let mut unread = oc_rot(tasks, c, OC_ROT_JOURNAL, string.from("s/p-1"))?
+    if list.len(unread.journal) != 1 || oc_count(unread, true) != 0 {
+        return Error("rot control: expected a rot of s/j-1 and no damaged read; pick another seed")
+    }
+    unread.crashes += 1
+    if csim_rollback_allowed(unread, 0, 3) {
+        return Error("rot control: a rot of s/j-1 that no read saw was excused as D6")
+    }
+    let mut ev = oc_rot(tasks, c, OC_ROT_JOURNAL, string.from("s/j-1"))?
+    if list.len(ev.journal) != 1 || oc_count(ev, true) != 1 {
+        return Error("rot control: expected a rot of s/j-1 and its damaged read")
+    }
+    if csim_rollback_allowed(ev, 0, 3) {
+        return Error("rot control: a rot of s/j-1 read with no crash after it was excused as D6")
+    }
+    ev.crashes += 1
+    if !csim_rollback_allowed(ev, 0, 3) {
+        return Error(
+            "rot control: a rotted journal frame, a process crash and a damaged read were not D6",
+        )
+    }
+    let mut pack = oc_rot(tasks, c, OC_ROT_PACK, string.from("s/p-1"))?
+    if list.len(pack.journal) != 0 || oc_count(pack, true) != 1 {
+        return Error("rot control: expected a rot of s/p-1 and its damaged read; pick another seed")
+    }
+    pack.crashes += 1
+    if csim_rollback_allowed(pack, 0, 3) {
+        return Error("rot control: a rotted pack excused a journal rollback as D6")
+    }
+    Ok(())
+}
+
+// Plan seeds whose scripted rot hits s/j-1 and s/p-1.
+const OC_ROT_JOURNAL: u64 = 18
+const OC_ROT_PACK: u64 = 19
+
 // A complete reply-only commit leaves the sequence model at the previous prefix.
 fn seq_reply_frame(
     mut db: Db,

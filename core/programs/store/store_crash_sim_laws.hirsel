@@ -16,9 +16,9 @@
 //       no older than the last acknowledged one (`durable` Ok, a fork,
 //       `close` Ok, which makes no cut: §T1). Only D6 (§3.4) may go below
 //       that floor, and only as far as the disk's receipts explain: a write
-//       fault delivered to a journal segment since the cut-level point,
-//       whose damaged bytes the recovery read, drops its frame's commits and
-//       later ones. A rollback without that evidence fails as unresolved.
+//       fault to a journal segment since the cut-level point, or a byte of
+//       one rotted at rest, whose damaged bytes the recovery read after a
+//       crash, drops its frame's commits and later ones; else unresolved.
 //   (b) every head, pin, fork and held Snapshot reads exactly its reference
 //       rows after every step, and a held Snapshot keeps reading them across
 //       cuts, probes, unpins and branch deletes;

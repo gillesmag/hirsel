@@ -6,9 +6,9 @@
 type CsimEvidence {
     // The current mount's receipts, less any the server withdrew.
     seen: List[std.sim.world.Receipt],
-    // Write faults delivered to journal segments since the last cut-level
-    // point (a cut, or a cut-made pin, unpin, delete_branch or residency
-    // change), across mounts.
+    // Write faults delivered to journal segments, and bytes of them rotted
+    // at rest, since the last cut-level point (a cut, or a cut-made pin,
+    // unpin, delete_branch or residency change), across mounts.
     journal: List[CsimWrite],
     // Since the same point: the receipts of replies that made write damage
     // durable (a damaging write on a Durable or Direct handle, a sync of a
@@ -24,8 +24,8 @@ type CsimEvidence {
     repaired: Map[String, ()]
 }
 
-// A damaging journal write, with the number of worlds the history held and
-// the driver's crash count when its receipt was drained.
+// A damaging journal write or rot, with the number of worlds the history
+// held and the driver's crash count when its receipt was drained.
 type CsimWrite {
     worlds: u64,
     crashes: u64,
@@ -104,7 +104,7 @@ fn csim_note(mut ev: CsimEvidence, take r: std.sim.world.Receipt, worlds: u64) {
             }
             ev.journal = take kept
         },
-        Acknowledged => {
+        Acknowledged | Rotted => {
             if csim_journal_segment(r.path) {
                 list.push(
                     mut ev.journal,
@@ -187,7 +187,8 @@ fn csim_synced(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
 // Whether a recovery may show world `found` when the floor is `floor`
 // (both indexes into the history since the last cut-level point). Below
 // the floor only D6 (STORE-SPEC §3.4) explains it: a write fault delivered
-// to a journal segment since that point and made durable, then a crash,
+// to a journal segment since that point and made durable, or a byte of one
+// rotted at rest, which is durable as it happens, then a crash,
 // then this mount's recovery reading the damaged bytes. The crash is a
 // power cut (the read's receipt counts more of them than the write's) or
 // a Db the driver dropped without a clean close after it drained the
@@ -199,18 +200,22 @@ fn csim_synced(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
 // backward misdirect damages an older frame, and so can a Corrupt: it flips
 // one bit anywhere in the write, and a group write restarts at the tail's
 // 4096-byte block, over every acknowledged frame the block holds. Only the
-// cut-level point bounds those two. A Torn receipt explains nothing here: a
-// power cut tears only a write whose success was never delivered.
+// cut-level point bounds those two. A rot flips one bit of any durable
+// frame: a frame past the last END the recovery reads as the torn tail
+// (§3.4's stated residual), so it too is bounded only by the cut-level
+// point. A Torn receipt explains nothing here: a power cut tears only a
+// write whose success was never delivered.
 fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
     if found >= floor {
         return true
     }
     for w in ev.journal {
-        let older = match w.receipt.fault {
-            Some(Corrupt) => true,
-            _ => w.receipt.landed < w.receipt.at,
+        let (older, at_rest_or_synced) = match w.receipt.fault {
+            Some(Rot) => (true, true),
+            Some(Corrupt) => (true, csim_synced(ev, w.receipt)),
+            _ => (w.receipt.landed < w.receipt.at, csim_synced(ev, w.receipt)),
         }
-        if csim_synced(ev, w.receipt) && (older || found + ev.group + 1 >= w.worlds) {
+        if at_rest_or_synced && (older || found + ev.group + 1 >= w.worlds) {
             for r in ev.seen {
                 if csim_damaged_read(r)
                     && r.node == w.receipt.node
