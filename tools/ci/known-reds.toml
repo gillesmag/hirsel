@@ -242,10 +242,10 @@ owner = "Compiler"
 first_red = "e2951805"
 
 [reds."//:core-runner-front-row-guard-evaluator"]
-# On the evaluator the Front does not re-probe a blocked write by 100 ms (passes on Cranelift).
-# No fix lane yet: S&R queue item; the ticket is the Network gate brief that admitted it.
-ticket = "m1b2/4491/BRIEF.md#reds"
-owner = "S&R"
+# The evaluator keeps an answered port call's host timer (quiescence jumps the clock past the
+# law's watchdog) and refuses an empty send on a blocked served writer (native withdraws it).
+ticket = "m1b2/30355/BRIEF.md#cause"
+owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-std-tests"]
