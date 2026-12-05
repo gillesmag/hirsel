@@ -545,7 +545,14 @@ heads the connection holds `C` alone, so an idle connection pins no plan generat
 plan and router, so a waiting hook pins no replaced generation. A promoting head runs it
 with `Transferred` before handing over `C` and its plan. A promoted stream
 or upgrade holds `C` and the head's plan until its owner ends, so `C` lives as long as
-the socket. A trap or cancel drops `C` with the connection.
+the socket; the stream and session factories borrow `C` mutably before the owner starts.
+`C` is guarded wherever it is: between heads, while bound into a head's state (including
+inside the handler's task), and in the promoted owner. When `retire_connection` is set,
+each guard sends `C` home to the supervisor when dropped, whether its holder returned,
+trapped or was cancelled at the stop deadline. After the connection and any promoted owner
+have joined, the supervisor runs `retire_connection(take C)` in the slot's retirement task,
+the same mechanism and deadline as `ConnectionLifecycle.retire`; the slot is held until the
+hook returns. Without the hook, `C` drops with its last holder.
 
 `http.serve_ingress` with `StateRoutes(start, select)` takes each connection's router from
 its owned state. The connection binds `select(state)` once, when it starts, and every head

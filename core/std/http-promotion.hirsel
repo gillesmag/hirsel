@@ -170,8 +170,9 @@ fn promote_upgrade[U: send, R: send, K: send](
     mut generation: u64,
     signal: Option[DrainSignal],
     state_max: u64,
-    make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
-    states: List[Option[R]],
+    make_session: scoped[view] fn(u64, Option[R], mut Option[K]) -> Option[upgrade.Session[U]],
+    mut states: List[Option[R]],
+    mut follow: List[Option[R]],
     snapshot: fn(Option[R]) -> Option[K],
     take request: UpgradeRequest,
 ) {
@@ -215,19 +216,20 @@ fn promote_upgrade[U: send, R: send, K: send](
             return
         },
     }
-    let plan = if slot < list.len(states) {
+    let mut plan = if slot < list.len(states) {
         snapshot(states[slot])
     } else {
         None
     }
+    let carries = option.is_some(plan)
     let driver: UpgradeDriver[U] = match run {
         Direct(entry) => Direct(entry),
         Context(key) => {
             let offered = bound bytes state_max {
                 if slot < list.len(states) {
-                    make_session(key, states[slot], plan)
+                    make_session(key, states[slot], mut plan)
                 } else {
-                    make_session(key, None, plan)
+                    make_session(key, None, mut plan)
                 }
             }
             match take offered {
@@ -264,7 +266,9 @@ fn promote_upgrade[U: send, R: send, K: send](
                 generation,
                 stop: None,
                 managed: false,
+                retiring: false,
             ))
+            follow_context(mut states, mut follow, slot, vacant, carries)
             source.first = false
             source.route = None
             source.promoted = true
@@ -290,7 +294,8 @@ fn promote_stream[Q: send, R: send, K: send](
     mut generation: u64,
     signal: Option[DrainSignal],
     hooks: StreamHooks[Q, R, K],
-    states: List[Option[R]],
+    mut states: List[Option[R]],
+    mut follow: List[Option[R]],
     take request: StreamRequest,
 ) {
     let StreamRequest(
@@ -325,17 +330,18 @@ fn promote_stream[Q: send, R: send, K: send](
             return
         },
     }
-    let plan = if slot < list.len(states) {
+    let mut plan = if slot < list.len(states) {
         (hooks.snapshot)(states[slot])
     } else {
         None
     }
+    let carries = option.is_some(plan)
     let needs_context = stream.needs_context(transfer.offer)
     let context: Option[Q] = if needs_context {
         let offered = if slot < list.len(states) {
-            (hooks.make)(states[slot], plan)
+            (hooks.make)(states[slot], mut plan)
         } else {
-            (hooks.make)(None, plan)
+            (hooks.make)(None, mut plan)
         }
         match take offered {
             Ok(Some(take state)) => Some(take state),
@@ -381,7 +387,9 @@ fn promote_stream[Q: send, R: send, K: send](
                 generation,
                 stop: None,
                 managed: needs_context,
+                retiring: false,
             ))
+            follow_context(mut states, mut follow, slot, vacant, carries)
             generation = int.wrapping_add(generation, 1)
             if source.first {
                 in_first_phase -= 1
@@ -398,4 +406,68 @@ fn promote_stream[Q: send, R: send, K: send](
         },
     }
     group.connections[slot] = Some(take source)
+}
+
+// A promoted owner that carries its connection's context also takes over the connection's
+// retirement, so the HTTP slot frees when the connection task ends and the retirement runs
+// in the promoted slot once the owner ends.
+fn follow_context[R: send](
+    mut states: List[Option[R]],
+    mut follow: List[Option[R]],
+    slot: u64,
+    vacant: u64,
+    carries: bool,
+) {
+    if carries && slot < list.len(states) && vacant < list.len(follow) {
+        follow[vacant] = replace(mut states[slot], None)
+    }
+}
+
+fn follow_pending[R: send](follow: List[Option[R]], at: u64, needs: fn(R) -> bool) -> bool {
+    if at < list.len(follow) {
+        if let Some(held) = follow[at] {
+            return needs(held)
+        }
+    }
+    false
+}
+
+const RETIRE_TASK_BYTES: u64 = 4096
+
+fn completion_bytes() -> Option[u64] noalloc {
+    charge.block(bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot, bool)], 0u64)
+}
+
+fn retire_task_bytes() -> Option[u64] noalloc {
+    charge.task(bytes[()], RETIRE_TASK_BYTES)
+}
+
+// Starts the retirement task of a joined owner's connection, when it has a context that
+// needs one, in the slot the owner held. Ok(None) when there is nothing to retire; Error
+// when the task's completion cannot be admitted.
+fn spawn_retirement[R: send](
+    tasks: Tasks,
+    done: Sender[ChildSlot],
+    wake: Sender[ConnectionSignal],
+    slot: ChildSlot,
+    take held: Option[R],
+    needs: fn(R) -> bool,
+    retire: fn(take R) waits,
+) -> Result[Option[Task[()]], ()] {
+    let context = match take held {
+        Some(take state) if needs(state) => take state,
+        _ => return Ok(None),
+    }
+    let completion = match Completion(
+        done: channel.sender(done),
+        wake: channel.sender(wake),
+        slot,
+        armed: false,
+    ) {
+        Ok(take made) => take made,
+        Error(_) => return Error(()),
+    }
+    let job = RetireConnection(context: take context, run: retire, completion: take completion)
+    let retire_child: fn(take RetireConnection[R]) waits = retire_connection
+    Ok(Some(task.spawn(tasks, bytes RETIRE_TASK_BYTES, take job, retire_child)))
 }

@@ -201,8 +201,9 @@ fn run_transform_server(take job: TransformServer) waits {
         connection_bytes: 0,
         make_connection: fn() {},
         request_done: None,
+        retire_connection: None,
         stream_bytes: 0,
-        make_stream: fn(_plan: Arc[TransformPlan]) -> Option[()] {
+        make_stream: fn(_plan: Arc[TransformPlan], mut _own: ()) -> Option[()] {
             None
         },
         drive: unused_stream,

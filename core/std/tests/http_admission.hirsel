@@ -335,11 +335,12 @@ type TestStatus: shareable + send {
     code: u16
 }
 
-// What one planned connection owns: where its handlers and request_done report, and
-// where the law parks its request_done.
+// What one planned connection owns: where its handlers and hooks report, where the law
+// parks a hook, and how many streams its context has fed.
 type PlanConnection: send {
     heard: Sender[u16],
-    park: Receiver[Receiver[()]]
+    park: Receiver[Receiver[()]],
+    streams: u16
 }
 
 // The law's ends of one connection's context.
@@ -392,6 +393,16 @@ fn plan_request_done(own: PlanConnection, end: http.RequestEnd) waits {
             let _ = channel.receive(gate)
         }
     }
+}
+
+// Takes the connection's context once it has ended: reports 800 plus the streams the
+// context fed, waits on a gate when the law has parked one, then reports 900 plus them.
+fn plan_retire(take own: PlanConnection) waits {
+    let _ = channel.try_send(own.heard, 800 + own.streams)
+    if let Ok(take gate) = channel.try_receive(own.park) {
+        let _ = channel.receive(gate)
+    }
+    let _ = channel.try_send(own.heard, 900 + own.streams)
 }
 
 fn plan_stream(
@@ -528,7 +539,8 @@ type PlannedServer: send {
     entered: Sender[(u16, Sender[()])],
     retired: Sender[()],
     minted: Sender[PlanProbe],
-    stop: Receiver[u64]
+    stop: Receiver[u64],
+    retires: bool
 }
 
 fn plan_config() -> http.Config {
@@ -552,6 +564,7 @@ fn run_plans(take job: PlannedServer) waits {
         retired: take retired,
         minted: take minted,
         stop: take stop,
+        retires,
     ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
@@ -573,11 +586,17 @@ fn run_plans(take job: PlannedServer) waits {
             let (heard, told): (Sender[u16], Receiver[u16]) = channel.new(4)
             let (gates, park): (Sender[Receiver[()]], Receiver[Receiver[()]]) = channel.new(1)
             let _ = channel.try_send(minted, PlanProbe(heard: take told, park: take gates))
-            PlanConnection(heard: take heard, park: take park)
+            PlanConnection(heard: take heard, park: take park, streams: 0)
         },
         request_done: Some(plan_request_done),
+        retire_connection: if retires {
+            Some(plan_retire)
+        } else {
+            None
+        },
         stream_bytes: 0,
-        make_stream: fn(plan: Arc[TestPlan]) -> Option[StreamWitness] {
+        make_stream: fn(plan: Arc[TestPlan], mut own: PlanConnection) -> Option[StreamWitness] {
+            own.streams += 1
             Some(StreamWitness(epoch: plan.status.code, entered: channel.sender(entered)))
         },
         drive: witness_driver,
@@ -601,13 +620,15 @@ fn run_plans(take job: PlannedServer) waits {
     ))
 }
 
-const PLAN_CONNECTION_BYTES: u64 = 256
+const PLAN_CONNECTION_BYTES: u64 = 320
 
 fn launch_plans(
     n: Net,
     c: Clock,
     tasks: Tasks,
     take plans: Latest[TestPlan],
+    // A retiring connection holds its HTTP slot until its hook returns.
+    retires: bool,
 ) -> (
     Task[()],
     Addr,
@@ -645,6 +666,7 @@ fn launch_plans(
             retired: take retired,
             minted: take minted,
             stop: take stop,
+            retires,
         ),
         run_plans,
     )
@@ -652,7 +674,9 @@ fn launch_plans(
 }
 
 // A promoted stream holds its head's plan and its connection's context until the stream
-// ends, not just until the socket leaves the HTTP connection.
+// ends, not just until the socket leaves the HTTP connection. The stream factory's change
+// to the context reaches the retirement hook, which runs once the stream ends, while the
+// connection's HTTP slot is already free for another connection.
 // expect: run published_plan_spans_head_and_promotion(network) = true
 fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let old = test_plan(201, true)
@@ -664,7 +688,7 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
         take joined,
         take connections,
         take halt,
-    ) = launch_plans(n, c, tasks, latest.handle(root))
+    ) = launch_plans(n, c, tasks, latest.handle(root), true)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take left, take to_left) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut client = take left
@@ -715,8 +739,10 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
     )
     result.unwrap(channel.send(release, ()))
     result.unwrap(channel.receive_until(joined, until))
+    assert(result.unwrap(channel.receive_until(streamed, until)) == 801)
+    assert(result.unwrap(channel.receive_until(streamed, until)) == 901)
     assert(
-        match channel.try_receive(streamed) {
+        match channel.receive_until(streamed, until) {
             Error(Closed) => true,
             _ => false,
         },
@@ -749,7 +775,7 @@ fn planned_context_is_per_connection_across_publications(
         take _joined,
         take connections,
         take halt,
-    ) = launch_plans(n, c, tasks, latest.handle(root))
+    ) = launch_plans(n, c, tasks, latest.handle(root), true)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let note = b"GET /note HTTP/1.1\r\nHost: a\r\n\r\n"
     let (take first_in, take first_out) = net.split(result.unwrap(host.connect(n, addr, until)))
@@ -779,9 +805,12 @@ fn planned_context_is_per_connection_across_publications(
             _ => false,
         },
     )
-    // Closing the client ends the connection, which drops its context and its sender.
+    // Closing the client ends the connection; its retirement takes the context once, and
+    // the context's sender goes with it.
     let _ = take first_output
     let _ = take first_input
+    assert(result.unwrap(channel.receive_until(first, until)) == 800)
+    assert(result.unwrap(channel.receive_until(first, until)) == 900)
     assert(
         match channel.receive_until(first, until) {
             Error(Closed) => true,
@@ -807,7 +836,7 @@ fn planned_request_done_follows_plan_release(n: Net, c: Clock, tasks: Tasks) -> 
         take _joined,
         take connections,
         take halt,
-    ) = launch_plans(n, c, tasks, latest.handle(root))
+    ) = launch_plans(n, c, tasks, latest.handle(root), true)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let note = b"GET /note HTTP/1.1\r\nHost: a\r\n\r\n"
     let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
@@ -847,6 +876,80 @@ fn planned_request_done_follows_plan_release(n: Net, c: Clock, tasks: Tasks) -> 
     true
 }
 
+// The retirement hook may wait: a closed connection's hook parks on the law's gate while
+// the server goes on serving another connection, and reports once when released. A
+// connection cancelled mid-handler at the stop deadline still hands its bound context to
+// its hook before the server ends.
+// expect: run planned_retirement_waits_and_survives_cancel(network) = true
+fn planned_retirement_waits_and_survives_cancel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let root = latest.new(test_plan(201, true))
+    let (
+        take server,
+        addr,
+        take _observed,
+        take _joined,
+        take connections,
+        take halt,
+    ) = launch_plans(n, c, tasks, latest.handle(root), true)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let note = b"GET /note HTTP/1.1\r\nHost: a\r\n\r\n"
+    let (take closing_in, take closing_out) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut closing_input = take closing_in
+    let mut closing_output = take closing_out
+    send_request(mut closing_output, note, until)
+    assert(status(mut closing_input, until) == 201)
+    let PlanProbe(
+        heard: take closed,
+        park: take closed_park,
+    ) = result.unwrap(channel.receive_until(connections, until))
+    assert(result.unwrap(channel.receive_until(closed, until)) == 201)
+    assert(result.unwrap(channel.receive_until(closed, until)) == 0)
+    let (release, gate): (Sender[()], Receiver[()]) = channel.new(1)
+    result.unwrap(channel.send(closed_park, take gate))
+    let _ = take closing_output
+    let _ = take closing_input
+    assert(result.unwrap(channel.receive_until(closed, until)) == 800)
+    // The hook is parked; another connection is served meanwhile.
+    let (take busy_in, take busy_out) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut busy_input = take busy_in
+    let mut busy_output = take busy_out
+    send_request(mut busy_output, note, until)
+    assert(status(mut busy_input, until) == 201)
+    let PlanProbe(heard: take busy, ..) = result.unwrap(channel.receive_until(connections, until))
+    assert(result.unwrap(channel.receive_until(busy, until)) == 201)
+    assert(result.unwrap(channel.receive_until(busy, until)) == 0)
+    assert(
+        match channel.try_receive(closed) {
+            Error(Empty) => true,
+            _ => false,
+        },
+    )
+    result.unwrap(channel.send(release, ()))
+    assert(result.unwrap(channel.receive_until(closed, until)) == 900)
+    assert(
+        match channel.receive_until(closed, until) {
+            Error(Closed) => true,
+            _ => false,
+        },
+    )
+    // The handler waits for a body byte that never comes, holding the bound context, when
+    // the stop deadline passes.
+    send_request(
+        mut busy_output,
+        b"POST /events HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+        until,
+    )
+    assert(status(mut busy_input, until) == 100)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    assert(result.unwrap(channel.receive_until(busy, until)) == 800)
+    assert(result.unwrap(channel.receive_until(busy, until)) == 900)
+    match channel.receive_until(busy, until) {
+        Error(Closed) => true,
+        _ => false,
+    }
+}
+
 fn cap_status(n: Net, addr: Addr, raw: Bytes, until: Until) -> u16 waits {
     let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut input = take from
@@ -865,7 +968,7 @@ fn head_policy_refines_fixed_and_chunked_admission(n: Net, c: Clock, tasks: Task
         take _joined,
         take _connections,
         take halt,
-    ) = launch_plans(n, c, tasks, latest.handle(root))
+    ) = launch_plans(n, c, tasks, latest.handle(root), false)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
     let mut input = take from

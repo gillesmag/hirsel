@@ -24,11 +24,12 @@ pub type Connection: send {
     parked: Receiver[front_rate.Lease],
 }
 
-/// The per-connection allowance: the park, the lease and room for one context.
+/// The per-connection allowance: the park, the lease and room for the three places std
+/// holds the context (its channel slot home and its two guards).
 pub fn connection_bytes() -> Option[u64] noalloc {
     int.checked_add(
         int.checked_add(charge.channel(bytes[front_rate.Lease], 1)?, front_rate.lease_bytes()?)?,
-        bytes[Connection],
+        int.checked_mul(bytes[Connection], 3)?,
     )
 }
 
@@ -624,8 +625,9 @@ pub fn run(take server: Server) -> Result[(), std.http.ServeError] waits {
             connection(rate)
         },
         request_done: Some(request_done),
+        retire_connection: None,
         stream_bytes: 0,
-        make_stream: fn(_plan: Arc[Generation]) -> Option[()] {
+        make_stream: fn(_plan: Arc[Generation], mut _own: Connection) -> Option[()] {
             None
         },
         drive: fn(take _work: std.stream.Work, take _context: ()) {},

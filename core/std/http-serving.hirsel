@@ -107,11 +107,11 @@ fn serve_without_managed[S: send, E: send](
 ) -> Result[(), ServeError] waits {
     let make_unused: scoped[view] fn(
         Option[()],
-        Option[()],
+        mut Option[()],
     ) -> Result[
         Option[()],
         Capacity,
-    ] = fn(_retirement: Option[()], _plan: Option[()]) -> Result[Option[()], Capacity] {
+    ] = fn(_retirement: Option[()], mut _plan: Option[()]) -> Result[Option[()], Capacity] {
         Ok(None)
     }
     let no_retirement: scoped[view] fn() = fn() {}
@@ -403,11 +403,11 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
     }
     let subscription: scoped[view] fn(
         Option[R],
-        Option[()],
+        mut Option[()],
     ) -> Result[
         Option[Q],
         Capacity,
-    ] = fn(retirement: Option[R], _plan: Option[()]) -> Result[Option[Q], Capacity] {
+    ] = fn(retirement: Option[R], mut _plan: Option[()]) -> Result[Option[Q], Capacity] {
         bound bytes promotion.lifecycle.stream_bytes {
             (promotion.make_stream)(retirement)
         }
@@ -420,10 +420,10 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
     let session: scoped[view] fn(
         u64,
         Option[R],
-        Option[()],
+        mut Option[()],
     ) -> Option[
         upgrade.Session[U],
-    ] = fn(key: u64, context: Option[R], _plan: Option[()]) -> Option[upgrade.Session[U]] {
+    ] = fn(key: u64, context: Option[R], mut _plan: Option[()]) -> Option[upgrade.Session[U]] {
         if let Some(callback) = view promotion.make_session {
             callback(key, context)
         } else {
@@ -516,33 +516,123 @@ pub type PlannedState[S: shareable + send, C: send]: send {
     connection: C
 }
 
-// How a connection binds each head: the plan's shared state, joined to the connection's
-// context for that head and split from it again when the head ends.
+// How a connection binds each head: the plan's shared state, joined in place to the
+// connection's context for that head and split from it again when the head ends. `retires`
+// is set when the server has a connection retirement hook: the context then travels home on
+// `promotion`.
 type HeadState[P: shareable + send, X: shareable + send, C: send, E: send]: send {
     state: fn(P) -> Arc[X] noalloc,
-    bind: fn(take Arc[X], take C) -> E,
-    unbind: fn(take E) -> C,
+    bind: fn(mut E, take Arc[X], take C),
+    unbind: fn(mut E) -> Option[C],
     done: Option[fn(C, RequestEnd) waits],
-    promotion: Sender[Promoted[P, C]]
+    promotion: Sender[Leaving[P, C]],
+    retires: bool
 }
 
+// A connection's one channel to its supervisor: a promoting head's handover, or the
+// connection's context coming home for the retirement hook once its last owner ends.
+type Leaving[P: shareable + send, C: send]: send = Handed(Promoted[P, C]) | Home(C)
+
 // What a promoted stream or upgrade holds until its owner ends: the plan its head bound
-// and the connection's context, which leaves with the socket.
-type Promoted[P: shareable + send, C: send]: send {
+// and the connection's context, which leaves with the socket. Dropping it, wherever that
+// happens, sends the context home when the server retires connections.
+resource type Promoted[P: shareable + send, C: send]: send {
     plan: Arc[P],
-    connection: C
+    connection: Option[C],
+    home: Option[Sender[Leaving[P, C]]]
+} drop(handed) {
+    if let Some(take own) = replace(mut handed.connection, None) {
+        if let Some(to) = handed.home {
+            let _ = channel.try_send(to, Home(take own))
+        }
+    }
+}
+
+// A planned connection's handler state, holding the context while a head has it bound. It
+// moves into each handler's task and back, so wherever it is dropped, by return, trap or
+// cancel, the finalizer unbinds the head and sends the context home.
+resource type BoundHead[P: shareable + send, S: shareable + send, C: send]: send {
+    bound: Option[PlannedState[S, C]],
+    home: Option[Sender[Leaving[P, C]]]
+} drop(head) {
+    if let Some(take state) = replace(mut head.bound, None) {
+        if let Some(to) = head.home {
+            let _ = channel.try_send(to, Home(unbind_planned(take state)))
+        }
+    }
+}
+
+// The connection task's handler state and, between heads, its context. However the task
+// ends, the finalizer sends an unbound context home; the handler state's own finalizer
+// covers a bound one.
+resource type HeadSlot[P: shareable + send, S: shareable + send, C: send]: send {
+    state: Option[BoundHead[P, S, C]],
+    context: Option[C],
+    home: Option[Sender[Leaving[P, C]]]
+} drop(slot) {
+    if let Some(take back) = replace(mut slot.context, None) {
+        if let Some(to) = slot.home {
+            let _ = channel.try_send(to, Home(take back))
+        }
+    }
 }
 
 type PlannedOpening[P: shareable + send, S: shareable + send, C: send]: send {
-    head: HeadState[P, S, C, PlannedState[S, C]],
-    connection: C
+    head: HeadState[P, S, C, BoundHead[P, S, C]],
+    slot: HeadSlot[P, S, C]
 }
 
-fn bind_planned[S: shareable + send, C: send](
+// The supervisor's hold on a planned connection: the receiving end of its channel, and
+// the hook that gets the context once the connection and any promoted owner have ended.
+type PlannedRetirement[P: shareable + send, C: send]: send {
+    inbox: Receiver[Leaving[P, C]],
+    hook: Option[fn(take C) waits]
+}
+
+fn bind_planned[P: shareable + send, S: shareable + send, C: send](
+    mut head: BoundHead[P, S, C],
     take shared: Arc[S],
     take own: C,
-) -> PlannedState[S, C] {
-    PlannedState(shared: take shared, connection: take own)
+) {
+    head.bound = Some(PlannedState(shared: take shared, connection: take own))
+}
+
+fn unbind_head[P: shareable + send, S: shareable + send, C: send](
+    mut head: BoundHead[P, S, C],
+) -> Option[C] {
+    match replace(mut head.bound, None) {
+        Some(take state) => Some(unbind_planned(take state)),
+        None => None,
+    }
+}
+
+fn invoke_planned[P: shareable + send, S: shareable + send, C: send](
+    take job: Invocation[PlannedState[S, C]],
+    head: BoundHead[P, S, C],
+) -> Result[Answer, HandlerError] waits {
+    let Some(state) = head.bound else {
+        fail("missing head state")
+    }
+    run_handler(take job, state)
+}
+
+fn notify_planned[P: shareable + send, S: shareable + send, C: send](
+    hook: fn(PlannedState[S, C], RequestEnd) waits,
+    head: BoundHead[P, S, C],
+    end: RequestEnd,
+) waits {
+    if let Some(state) = head.bound {
+        hook(state, end)
+    }
+}
+
+fn finish_planned[P: shareable + send, S: shareable + send, C: send](
+    hook: fn(PlannedState[S, C]),
+    head: BoundHead[P, S, C],
+) {
+    if let Some(state) = head.bound {
+        hook(state)
+    }
 }
 
 fn unbind_planned[S: shareable + send, C: send](take bound: PlannedState[S, C]) -> C {
@@ -551,28 +641,62 @@ fn unbind_planned[S: shareable + send, C: send](take bound: PlannedState[S, C]) 
     take own
 }
 
+// A promoting head hands its plan and the connection's context to the supervisor for the
+// promoted owner. False when the handover is refused; the context then stays in `context`.
+fn hand_over[P: shareable + send, X: shareable + send, C: send, E: send](
+    head_state: HeadState[P, X, C, E],
+    take plan: Arc[P],
+    mut context: Option[C],
+) -> bool {
+    let home = if head_state.retires {
+        Some(channel.sender(head_state.promotion))
+    } else {
+        None
+    }
+    let made = Promoted(plan: take plan, connection: replace(mut context, None), home: take home)
+    let handed = match take made {
+        Ok(take value) => take value,
+        Error((_, (_, take own, _))) => {
+            context = take own
+            return false
+        },
+    }
+    let refused = match channel.try_send(head_state.promotion, Handed(take handed)) {
+        Ok(()) => return true,
+        Error(Full(take back)) => take back,
+        Error(Closed(take back)) => take back,
+    }
+    if let Handed(take back) = take refused {
+        let mut returned = take back
+        context = replace(mut returned.connection, None)
+    }
+    false
+}
+
 fn planned_connection[S: shareable + send, P: shareable + send, C: send](
     take opening: ConnectionStart[PlannedState[S, C], P],
     take start: PlannedOpening[P, S, C],
 ) waits {
-    let PlannedOpening(head: take binding, connection: take context) = take start
+    let PlannedOpening(head: take binding, slot: take held) = take start
+    let mut slot = take held
     let run: fn(
         take Invocation[PlannedState[S, C]],
-        PlannedState[S, C],
-    ) -> Result[Answer, HandlerError] waits = run_handler
+        BoundHead[P, S, C],
+    ) -> Result[Answer, HandlerError] waits = invoke_planned
     let notify: fn(
         fn(PlannedState[S, C], RequestEnd) waits,
-        PlannedState[S, C],
+        BoundHead[P, S, C],
         RequestEnd,
-    ) waits = notify_direct
+    ) waits = notify_planned
+    let finish_route: fn(fn(PlannedState[S, C]), BoundHead[P, S, C]) = finish_planned
     plain_connection(
         take opening,
-        None,
+        mut slot.state,
         Some(take binding),
-        Some(take context),
+        mut slot.context,
         run,
         notify,
-        finish_direct,
+        finish_route,
     )
 }
 
@@ -589,18 +713,47 @@ fn no_snapshot[R: send](_context: Option[R]) -> Option[()] noalloc {
 fn no_plan_session(
     _key: u64,
     _context: Option[()],
-    _plan: Option[()],
+    mut _plan: Option[()],
 ) -> Option[upgrade.Session[()]] noalloc {
     None
 }
 
 fn promotion_snapshot[P: shareable + send, C: send](
-    context: Option[Receiver[Promoted[P, C]]],
+    context: Option[PlannedRetirement[P, C]],
 ) -> Option[Promoted[P, C]] {
-    let Some(inbox) = context else {
+    let Some(held) = context else {
         fail("missing promotion context")
     }
-    Some(result.unwrap(channel.try_receive(inbox)))
+    match result.unwrap(channel.try_receive(held.inbox)) {
+        Handed(take handed) => Some(take handed),
+        Home(_) => fail("connection context home before its handover"),
+    }
+}
+
+fn plan_retires[P: shareable + send, C: send](held: PlannedRetirement[P, C]) -> bool noalloc {
+    option.is_some(held.hook)
+}
+
+// HTTP-11: runs once the connection task and any promoted owner have ended. A handover the
+// supervisor never took is dropped here, which sends its context home; the hook then gets
+// the context once. The channel closes without it only when the context's own drop traps.
+fn retire_planned[P: shareable + send, C: send](take held: PlannedRetirement[P, C]) waits {
+    let PlannedRetirement(inbox: take inbox, hook) = take held
+    let Some(run) = hook else {
+        return
+    }
+    loop {
+        match channel.receive(inbox) {
+            Ok(Home(take own)) => {
+                run(take own)
+                return
+            },
+            Ok(Handed(take queued)) => {
+                let _ = take queued
+            },
+            Error(_) => return,
+        }
+    }
 }
 
 /// Metadata available to pre-body admission after the router has selected an entry.
@@ -622,14 +775,17 @@ pub type BodyPolicy[P: shareable + send, S: send]: send {
 /// Views and promotion factories for an application-defined immutable head plan.
 /// Handlers see `PlannedState[S, C]`: `shared` from the head's plan, and `connection`
 /// from `make_connection`, which the supervisor calls once per admitted connection.
-/// `connection_bytes` covers what it allocates and room for one `C` in the connection's
-/// promotion slot. Put what every connection reads in `S`, and what one connection owns
-/// or sends with (a `Sender`, a resource released on drop) in `C`. `C` lives as long as
-/// the socket: a promoted stream or upgrade holds it until its owner ends.
+/// `connection_bytes` covers what it allocates and room for three `C`s: the connection's
+/// channel slot and the two slots of its guard. Put what every connection reads in `S`,
+/// and what one connection owns or sends with (a `Sender`, a resource released on drop)
+/// in `C`. `C` lives as long as the socket: a promoted stream or upgrade holds it until
+/// its owner ends. The stream and session factories borrow it `mut` from that owner.
 /// `request_done` runs once per head with the connection's context, after the reply is
 /// written or abandoned and after the head has dropped its plan and router, so a hook that
 /// waits holds no replaced generation. A head that promotes runs it with `Transferred`
-/// before its context and plan pass to the promoted owner.
+/// before its context and plan pass to the promoted owner. `retire_connection` takes `C`
+/// once per admitted connection, after the connection task and any promoted owner have
+/// ended, however they ended, in a retirement task as `ConnectionLifecycle.retire` runs.
 pub scoped type PlanServing[P: shareable + send, S: shareable + send, C: send, Q: send, U: send] {
     routes: fn(P) -> Arc[router.Router[PlannedState[S, C]]] noalloc,
     body_policy: Option[BodyPolicy[P, PlannedState[S, C]]],
@@ -637,11 +793,12 @@ pub scoped type PlanServing[P: shareable + send, S: shareable + send, C: send, Q
     connection_bytes: u64,
     make_connection: scoped[view] fn() -> C,
     request_done: Option[fn(C, RequestEnd) waits],
+    retire_connection: Option[fn(take C) waits],
     stream_bytes: u64,
-    make_stream: scoped[view] fn(Arc[P]) -> Option[Q],
+    make_stream: scoped[view] fn(Arc[P], mut C) -> Option[Q],
     drive: fn(take stream.Work, take Q) waits,
     retired: Option[scoped[view] fn()],
-    make_session: Option[scoped[view] fn(u64, Arc[P]) -> Option[upgrade.Session[U]]]
+    make_session: Option[scoped[view] fn(u64, Arc[P], mut C) -> Option[upgrade.Session[U]]]
 }
 
 fn bytes_for_connection(cfg: Config) -> u64 noalloc {
@@ -678,10 +835,7 @@ fn serving_bytes(
     let streams = order.min(cfg.streams_max, cfg.sockets_max)
     let upgrades = order.min(cfg.upgrades_max, cfg.sockets_max)
     let promoted = int.checked_add(streams, upgrades)?
-    let complete = charge.block(
-        bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot, bool)],
-        0u64,
-    )?
+    let complete = completion_bytes()?
     let conn = int.checked_add(
         complete,
         int.checked_add(factory_bytes, charge.task(bytes[()], bytes_for_connection(cfg))?)?,
@@ -784,17 +938,42 @@ pub fn planned_supervisor_bytes(
     upgrade_limit: Option[u64],
     stream_group: Option[u64],
 ) -> Option[u64] noalloc {
-    serving_bytes(
+    let follow = bytes[Option[PlannedRetirement[(), ()]]]
+    let promoted = int.checked_add(
+        order.min(cfg.streams_max, cfg.sockets_max),
+        order.min(cfg.upgrades_max, cfg.sockets_max),
+    )?
+    // A promoted owner's slot keeps the connection's retirement and then runs it.
+    let retire = int.checked_add(
+        charge.seq(follow, promoted)?,
+        int.checked_mul(promoted, int.checked_add(retire_task_bytes()?, completion_bytes()?)?)?,
+    )?
+    let total = serving_bytes(
         cfg,
         0,
-        bytes[Option[Receiver[Arc[()]]]],
+        follow,
         listeners,
-        int.checked_add(charge.channel(bytes[Arc[()]], 1)?, connection_bytes)?,
+        int.checked_add(planned_connection_bytes()?, connection_bytes)?,
         stream_context,
         0,
         upgrade_limit,
         stream_group,
-    )
+    )?
+    int.checked_add(total, retire)
+}
+
+// What serve_planned's `make` charges per connection besides `connection_bytes`: the
+// channel slot and the two guards, each at its size with a unit context.
+fn planned_connection_bytes() -> Option[u64] noalloc {
+    let head = charge.block(
+        bytes[(Option[PlannedState[(), ()]], Option[Sender[Leaving[(), ()]]])],
+        0u64,
+    )?
+    let slot = charge.block(
+        bytes[(Option[BoundHead[(), (), ()]], Option[()], Option[Sender[Leaving[(), ()]]])],
+        0u64,
+    )?
+    int.checked_add(charge.channel(bytes[Leaving[(), ()]], 1)?, int.checked_add(head, slot)?)
 }
 
 /// Bind the published plan once per parsed head, before the listener attributes its source.
@@ -809,77 +988,100 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
     serving: PlanServing[P, S, C, Q, U],
     take incoming: Option[Receiver[u64]],
 ) -> Result[(), ServeError] waits {
-    // One allowance covers the context and its promotion slot, the same sum
+    // One allowance covers the context, its channel slot and its guard, the same sum
     // planned_supervisor_bytes reserves for each connection.
-    let Some(slot) = charge.channel(bytes[Arc[()]], 1) else {
+    let Some(fixed) = planned_connection_bytes() else {
         return Error(Configuration)
     }
-    let Some(allowance) = int.checked_add(slot, serving.connection_bytes) else {
+    let Some(allowance) = int.checked_add(fixed, serving.connection_bytes) else {
         return Error(Configuration)
     }
+    let retires = option.is_some(serving.retire_connection)
     let make: scoped[view] fn() -> Result[
-        ConnectionPlan[PlannedOpening[P, S, C], Receiver[Promoted[P, C]]],
+        ConnectionPlan[PlannedOpening[P, S, C], PlannedRetirement[P, C]],
         Capacity,
-    ] = fn() -> Result[
-        ConnectionPlan[PlannedOpening[P, S, C], Receiver[Promoted[P, C]]],
-        Capacity,
-    ] {
-        let made: Result[
-            (C, Sender[Promoted[P, C]], Receiver[Promoted[P, C]]),
-            Capacity,
-        ] = bound bytes allowance {
-            let (tx, rx): (Sender[Promoted[P, C]], Receiver[Promoted[P, C]]) = channel.new(1)
-            ((serving.make_connection)(), take tx, take rx)
+    ] = fn() -> Result[ConnectionPlan[PlannedOpening[P, S, C], PlannedRetirement[P, C]], Capacity] {
+        let made = bound bytes allowance {
+            let (tx, rx): (Sender[Leaving[P, C]], Receiver[Leaving[P, C]]) = channel.new(1)
+            let (
+                home,
+                back,
+            ): (Option[Sender[Leaving[P, C]]], Option[Sender[Leaving[P, C]]]) = if retires {
+                (Some(channel.sender(tx)), Some(channel.sender(tx)))
+            } else {
+                (None, None)
+            }
+            let unbound: Option[PlannedState[S, C]] = None
+            let handler = match BoundHead(bound: take unbound, home: take back) {
+                Ok(take held) => take held,
+                Error((cap, _)) => return Error(cap),
+            }
+            let own = (serving.make_connection)()
+            let guarded = HeadSlot(
+                state: Some(take handler),
+                context: Some(take own),
+                home: take home,
+            )
+            (take guarded, take tx, take rx)
         }
-        let (take own, take tx, take rx) = made?
+        let (take guarded, take tx, take rx) = made?
+        let slot = match take guarded {
+            Ok(take held) => take held,
+            Error((cap, _)) => return Error(cap),
+        }
         let head: HeadState[
             P,
             S,
             C,
-            PlannedState[S, C],
+            BoundHead[P, S, C],
         ] = HeadState(
             state: serving.state,
             bind: bind_planned,
-            unbind: unbind_planned,
+            unbind: unbind_head,
             done: serving.request_done,
             promotion: take tx,
+            retires,
         )
         Ok(ConnectionPlan(
-            state: PlannedOpening(head: take head, connection: take own),
-            retire: Some(take rx),
+            state: PlannedOpening(head: take head, slot: take slot),
+            retire: Some(PlannedRetirement(inbox: take rx, hook: serving.retire_connection)),
         ))
     }
     let subscription: scoped[view] fn(
-        Option[Receiver[Promoted[P, C]]],
-        Option[Promoted[P, C]],
+        Option[PlannedRetirement[P, C]],
+        mut Option[Promoted[P, C]],
     ) -> Result[
         Option[Q],
         Capacity,
     ] = fn(
-        _context: Option[Receiver[Promoted[P, C]]],
-        promoted: Option[Promoted[P, C]],
+        _context: Option[PlannedRetirement[P, C]],
+        mut promoted: Option[Promoted[P, C]],
     ) -> Result[Option[Q], Capacity] {
-        let Some(handed) = promoted else {
-            return Ok(None)
+        if let Some(mut handed) = promoted {
+            if let Some(mut own) = handed.connection {
+                return bound bytes serving.stream_bytes {
+                    (serving.make_stream)(handed.plan, mut own)
+                }
+            }
         }
-        bound bytes serving.stream_bytes {
-            (serving.make_stream)(handed.plan)
-        }
+        Ok(None)
     }
     let session: scoped[view] fn(
         u64,
-        Option[Receiver[Promoted[P, C]]],
-        Option[Promoted[P, C]],
+        Option[PlannedRetirement[P, C]],
+        mut Option[Promoted[P, C]],
     ) -> Option[
         upgrade.Session[U],
     ] = fn(
         key: u64,
-        _context: Option[Receiver[Promoted[P, C]]],
-        promoted: Option[Promoted[P, C]],
+        _context: Option[PlannedRetirement[P, C]],
+        mut promoted: Option[Promoted[P, C]],
     ) -> Option[upgrade.Session[U]] {
         if let Some(callback) = view serving.make_session {
-            if let Some(handed) = promoted {
-                return callback(key, handed.plan)
+            if let Some(mut handed) = promoted {
+                if let Some(mut own) = handed.connection {
+                    return callback(key, handed.plan, mut own)
+                }
             }
         }
         None
@@ -891,7 +1093,7 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
     }
     let hooks: StreamHooks[
         Q,
-        Receiver[Promoted[P, C]],
+        PlannedRetirement[P, C],
         Promoted[P, C],
     ] = StreamHooks(
         snapshot: promotion_snapshot,
@@ -915,9 +1117,9 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
         hooks,
         session,
         None,
-        option.is_some(serving.request_done),
-        no_connection_retirement,
-        ignore_retirement,
+        option.is_some(serving.request_done) || retires,
+        plan_retires,
+        retire_planned,
         take incoming,
     )
 }

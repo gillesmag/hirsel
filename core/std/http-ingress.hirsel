@@ -127,7 +127,7 @@ type StreamJob[Q: send, K: send]: send {
 
 scoped type StreamHooks[Q: send, R: send, K: send] {
     snapshot: fn(Option[R]) -> Option[K],
-    make: scoped[view] fn(Option[R], Option[K]) -> Result[Option[Q], Capacity],
+    make: scoped[view] fn(Option[R], mut Option[K]) -> Result[Option[Q], Capacity],
     drive: fn(take stream.Work, take Q) waits,
     retired: scoped[view] fn(),
 }
@@ -235,7 +235,9 @@ fn shared_connection[S: shareable + send](
     let run: fn(take Invocation[S], Arc[S]) -> Result[Answer, HandlerError] waits = invoke_shared
     let notify: fn(fn(S, RequestEnd) waits, Arc[S], RequestEnd) waits = notify_shared
     let unbound: Option[HeadState[(), (), (), Arc[S]]] = None
-    plain_connection(take opening, Some(take state), take unbound, None, run, notify, finish_shared)
+    let mut held = Some(take state)
+    let mut context: Option[()] = None
+    plain_connection(take opening, mut held, take unbound, mut context, run, notify, finish_shared)
 }
 
 fn owned_connection[S: send](take opening: ConnectionStart[S, ()], take state: Box[S]) waits {
@@ -252,16 +254,18 @@ fn owned_connection[S: send](take opening: ConnectionStart[S, ()], take state: B
     let run: fn(take Invocation[S], Box[S]) -> Result[Answer, HandlerError] waits = invoke_owned
     let notify: fn(fn(S, RequestEnd) waits, Box[S], RequestEnd) waits = notify_owned
     let unbound: Option[HeadState[(), (), (), Box[S]]] = None
-    plain_connection(take start, Some(take state), take unbound, None, run, notify, finish_owned)
+    let mut held = Some(take state)
+    let mut context: Option[()] = None
+    plain_connection(take start, mut held, take unbound, mut context, run, notify, finish_owned)
 }
 
 // Under a TLS ingress the handshake runs here, in the connection's own task,
 // under the first head's deadline and before any request.
 fn plain_connection[S: send, E: send, P: shareable + send, X: shareable + send, C: send](
     take opening: ConnectionStart[S, P],
-    take state: Option[E],
+    mut state: Option[E],
     take binding: Option[HeadState[P, X, C, E]],
-    take context: Option[C],
+    mut context: Option[C],
     run: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
     notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
     finish_route: fn(fn(S), E),
@@ -310,9 +314,9 @@ fn plain_connection[S: send, E: send, P: shareable + send, X: shareable + send, 
         charged,
         accepted,
         routes,
-        take state,
+        mut state,
         binding,
-        take context,
+        mut context,
         inbox,
         slot,
         signal,
@@ -358,9 +362,11 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
     charged: Option[Ip],
     accepted: u64,
     routes: HeadRouting[S, P],
-    take initial_state: Option[E],
+    // The caller owns the head's state and the connection's context, so a planned
+    // connection's guard still holds them when this task traps or is cancelled.
+    mut state: Option[E],
     binding: Option[HeadState[P, X, C, E]],
-    take initial_context: Option[C],
+    mut context: Option[C],
     inbox: Sender[ConnectionSignal],
     slot: u64,
     signal: Option[DrainSignal],
@@ -372,10 +378,6 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
     notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
     finish_route: fn(fn(S), E),
 ) -> u64 waits {
-    let mut state = take initial_state
-    // A planned connection's own context waits here between heads; each head moves it
-    // into the state it binds and back out when the head ends.
-    let mut context = take initial_context
     let mut note: Option[http_diagnostics.Note] = None
     let mut reader = take r
     let mut writer = take w
@@ -422,7 +424,11 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             let Some(take carried) = replace(mut context, None) else {
                 fail("missing connection context")
             }
-            state = Some((head_state.bind)((head_state.state)(snapshot), take carried))
+            if let Some(mut held) = state {
+                (head_state.bind)(mut held, (head_state.state)(snapshot), take carried)
+            } else {
+                fail("missing head state")
+            }
         }
         if let Some(expected) = exchange_target {
             if part(input, head.target) != expected.target
@@ -620,15 +626,15 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             if let Some(head_state) = binding {
                 // The promoted owner holds the plan and the context until it ends, so the
                 // head's hook sees the context before the plan is handed over.
-                let Some(take bound) = replace(mut state, None) else {
-                    fail("missing head state")
+                if let Some(mut held) = state {
+                    context = (head_state.unbind)(mut held)
                 }
-                let leaving = (head_state.unbind)(take bound)
                 if let Some(done) = head_state.done {
-                    done(leaving, ending)
+                    if let Some(own) = context {
+                        done(own, ending)
+                    }
                 }
-                let handed = Promoted(plan: option.unwrap(take plan), connection: take leaving)
-                if let Error(_) = channel.try_send(head_state.promotion, take handed) {
+                if !hand_over(head_state, option.unwrap(take plan), mut context) {
                     return completed_replies
                 }
             }
@@ -698,12 +704,13 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             // the next head.
             let _ = take plan
             let _ = take selected_routes
-            if let Some(take bound) = replace(mut state, None) {
-                let own = (head_state.unbind)(take bound)
+            if let Some(mut held) = state {
+                context = (head_state.unbind)(mut held)
                 if let Some(done) = head_state.done {
-                    done(own, ending)
+                    if let Some(own) = context {
+                        done(own, ending)
+                    }
                 }
-                context = Some(take own)
             }
         }
         if !reuse {
@@ -947,7 +954,9 @@ type PromotedSlot {
     route: Arc[router.RouteName],
     generation: u64,
     stop: Option[stream.StopHandle],
-    managed: bool
+    managed: bool,
+    // Runs the retirement of the connection whose context the slot's owner held.
+    retiring: bool
 }
 
 resource type ServerTasks {
@@ -1033,7 +1042,7 @@ fn route_requests(group: ServerTasks, route: router.RouteName) -> u64 noalloc {
     }
     for current in group.promoted {
         if let Some(slot) = current {
-            if router.same_route(slot.route, route) {
+            if !slot.retiring && router.same_route(slot.route, route) {
                 count += 1
             }
         }
@@ -1049,7 +1058,7 @@ fn route_upgrades(
     let mut count = 0u64
     for i in 0u64 .. end {
         if let Some(slot) = slots[i] {
-            if router.same_route(slot.route, route) {
+            if !slot.retiring && router.same_route(slot.route, route) {
                 count += 1
             }
         }
@@ -1154,7 +1163,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     make_state: scoped[view] fn() -> Result[ConnectionPlan[E, R], Capacity],
     run: fn(take ConnectionStart[S, P], take E) waits,
     hooks: StreamHooks[Q, R, K],
-    make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
+    make_session: scoped[view] fn(u64, Option[R], mut Option[K]) -> Option[upgrade.Session[U]],
     request_done: Option[fn(S, RequestEnd) waits],
     hooked: bool,
     needs_retirement: fn(R) -> bool,
@@ -1206,12 +1215,12 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     let http_slots = order.min(settings.http_max, settings.sockets_max)
     // A server with request or connection hooks joins its owners at the stop deadline.
     let has_retirement = hooked
-    let has_context = has_retirement
-        || match routing {
-            Published(..) => true,
-            Fixed(_) => false,
-            Owned(..) => false
-        }
+    let planned = match routing {
+        Published(..) => true,
+        Fixed(_) => false,
+        Owned(..) => false
+    }
+    let has_context = has_retirement || planned
     let mut retiring: List[Option[R]] = if has_context {
         list.with_capacity(http_slots)
     } else {
@@ -1225,6 +1234,17 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     let upgrade_slots = order.min(settings.upgrades_max, settings.sockets_max)
     let stream_slots = order.min(settings.streams_max, settings.sockets_max)
     let promoted_slots = int.saturating_add(upgrade_slots, stream_slots)
+    // A planned connection's retirement moves here when a promoted owner takes its context.
+    let mut follow: List[Option[R]] = if planned {
+        list.with_capacity(promoted_slots)
+    } else {
+        list.new()
+    }
+    if planned {
+        for _ in 0u64 .. promoted_slots {
+            list.push(mut follow, None)
+        }
+    }
     let mut slots: List[Option[HttpSlot]] = list.with_capacity(http_slots)
     let mut promoted: List[Option[PromotedSlot]] = list.with_capacity(promoted_slots)
     let (
@@ -1491,8 +1511,19 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         group.connections[i] = Some(take live_job)
                     }
                 }
+                // A promoted owner holding a connection's context is cancelled and joined
+                // like an HTTP child, so its retirement still runs.
                 for i in 0u64 .. promoted_slots {
-                    let _ = replace(mut group.promoted[i], None)
+                    if let Some(take active) = replace(mut group.promoted[i], None) {
+                        let mut live_owner = take active
+                        let pending = follow_pending(follow, i, needs_retirement)
+                        if live_owner.retiring || pending {
+                            if !live_owner.retiring {
+                                task.cancel(mut live_owner.child)
+                            }
+                            group.promoted[i] = Some(take live_owner)
+                        }
+                    }
                 }
             },
             StreamReady(slot, ticket, take recipient) => {
@@ -1606,7 +1637,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         signal,
                         settings.state_max,
                         make_session,
-                        retiring,
+                        mut retiring,
+                        mut follow,
                         hooks.snapshot,
                         take request,
                     )
@@ -1633,7 +1665,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         mut generation,
                         signal,
                         hooks,
-                        retiring,
+                        mut retiring,
+                        mut follow,
                         take request,
                     )
                 }
@@ -1673,30 +1706,19 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         if first {
                             in_first_phase -= 1
                         }
-                        let retirement_work = match take retirement {
-                            Some(take state) if needs_retirement(state) => Some(take state),
-                            _ => None,
+                        let started = spawn_retirement(
+                            tasks,
+                            done_tx,
+                            tx,
+                            HttpChild(i),
+                            take retirement,
+                            needs_retirement,
+                            retire,
+                        )
+                        let Ok(take retired) = take started else {
+                            return Error(Configuration)
                         }
-                        if let Some(take context) = take retirement_work {
-                            let completion = Completion(
-                                done: channel.sender(done_tx),
-                                wake: channel.sender(tx),
-                                slot: HttpChild(i),
-                                armed: false,
-                            )
-                                ?=> |_| Configuration
-                            let job = RetireConnection(
-                                context: take context,
-                                run: retire,
-                                completion: take completion,
-                            )
-                            let retire_child: fn(take RetireConnection[R]) waits = retire_connection
-                            let retired_child = task.spawn(
-                                tasks,
-                                bytes 4096u64,
-                                take job,
-                                retire_child,
-                            )
+                        if let Some(take retired_child) = take retired {
                             group.connections[
                                 i
                             ] = Some(HttpSlot(
@@ -1718,15 +1740,56 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         let PromotedSlot(
                             child: take child,
                             first,
+                            route: take route,
                             managed: managed_stream,
+                            retiring: was_retiring,
                             ..,
                         ) = take s
+                        let carried = if i < list.len(follow) {
+                            replace(mut follow[i], None)
+                        } else {
+                            None
+                        }
                         let _ = task.join(take child)
                         if managed_stream {
                             (hooks.retired)()
                         }
                         if first {
                             in_first_phase -= 1
+                        }
+                        let owed = if was_retiring {
+                            None
+                        } else {
+                            take carried
+                        }
+                        let started = spawn_retirement(
+                            tasks,
+                            done_tx,
+                            tx,
+                            PromotedChild(i),
+                            take owed,
+                            needs_retirement,
+                            retire,
+                        )
+                        let Ok(take retired) = take started else {
+                            return Error(Configuration)
+                        }
+                        if let Some(take retired_child) = take retired {
+                            // It holds the promoted slot and its socket count, not its
+                            // route, until the hook returns.
+                            group.promoted[
+                                i
+                            ] = Some(PromotedSlot(
+                                child: take retired_child,
+                                first: false,
+                                ip: None,
+                                route: take route,
+                                generation,
+                                stop: None,
+                                managed: false,
+                                retiring: true,
+                            ))
+                            generation = int.wrapping_add(generation, 1)
                         }
                     }
                 },
