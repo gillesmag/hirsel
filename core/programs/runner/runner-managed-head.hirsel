@@ -999,16 +999,15 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     } else {
         list.new()
     }
-    let reported: Bytes = if hosted {
-        match opened_description(reg, clock, schema, n_place, fields) {
-            Ok(take raw) => take raw,
-            Error(take problem) => {
-                let _ = close_store(take db);
-                return Error(Open(take problem))
-            },
-        }
-    } else {
-        list.new()
+    let (
+        take reported,
+        take manifest,
+    ) = match opened_description(reg, clock, schema, n_place, fields, hosted) {
+        Ok(take found) => take found,
+        Error(take problem) => {
+            let _ = close_store(take db);
+            return Error(Open(take problem))
+        },
     }
     let activated = Activated(
         clone(release),
@@ -1016,6 +1015,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         store.identity_words(db),
         take read,
         take reported,
+        take manifest,
         take archive_receipt,
     )
     if !head_await_store_acceptance(mut db, inbox, to, take activated, archive_policy) {

@@ -238,17 +238,25 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
     Ok((take reg, take h, take release))
 }
 
-// The opened release's full Describe, its tables included, as describe mode reports it.
+// The opened release's v2 SDK manifest, which the Front serves, and, for a hosted head,
+// its full Describe with tables as describe mode reports it.
 fn opened_description[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     clock: Clock,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     n_place: u64,
     fields: ServingFields,
-) -> Result[Bytes, OpenError] {
+    hosted: bool,
+) -> Result[(Bytes, String), OpenError] {
     let tables = store.describe_declarations(clock, schema) ?=> Migrate
-    let (take payload, _) = activation_of(r, n_place, take tables, release_image(fields)) ?=> Place
-    Ok(take payload)
+    let description = describe_of(r, n_place, take tables, release_image(fields))
+    let manifest = manifest_json(description) ?=> |_| Place(Bounds)
+    let payload: Bytes = if hosted {
+        encode_describe(description) ?=> |_| Place(Bounds)
+    } else {
+        list.new()
+    }
+    Ok((take payload, take manifest))
 }
 
 // Register a candidate once under its allowance and derive its Describe and release

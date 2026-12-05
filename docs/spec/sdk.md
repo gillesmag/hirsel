@@ -1153,8 +1153,11 @@ entry's own code, and Hirsel has no `store import` verb.
 **Schemas.** With SERVER, the CLI builds the SDK manifest from its Describe.
 The Describe registration allowance must match the serving Place. Without
 SERVER, the CLI fetches the v2 manifest published alongside the WebSocket
-ingress at the HTTP path with `/manifest.json` appended. `hirsel dev` serves
-`/hirsel/manifest.json` from the active generation's Describe. The Frame codec
+ingress at the HTTP path with `/manifest.json` appended. A serving Place's
+Front answers `GET` and `HEAD /hirsel/manifest.json` with the manifest of its
+activated release: what `hirsel sdk json` writes for that source, with the
+serving image's `launch` fields. Before the Store is activated it answers 503. `hirsel dev` serves the same path from
+the active generation's Describe. The Frame codec
 is the same one the SDK uses, from the checked-in Runner frame schema. Before sending a Call, the CLI
 checks two things:
 

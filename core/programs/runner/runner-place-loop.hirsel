@@ -484,8 +484,17 @@ fn serve_place_loop(
                 publish_phase(status, watch, observer, mut current, Starting(Activating))?
                 let _ = channel.try_send(head_to, HeadContinue)
             },
-            Activated(take release, version, identity, take read, take reported, take archive) => {
+            Activated(
+                take release,
+                version,
+                identity,
+                take read,
+                take reported,
+                take manifest,
+                take archive,
+            ) => {
                 current.read = take read
+                current.manifest = take manifest
                 current.release = take release
                 current.activation = version
                 current.store_id = identity

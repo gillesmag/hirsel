@@ -148,7 +148,7 @@ def law(driver, root):
         assert invalid["result"]["class"] == "invalid", invalid
         assert invalid["result"]["detail"] == f"admission exchange: Hash({body.name})", invalid
 
-        lifecycle(driver, root, local, remote, run, host)
+        lifecycle(root, local, remote, run, host)
         keys = run(local, "host", "operators", "--json")["keys"]
         fingerprint, = keys
         assert len(fingerprint) == 64 and len(bytes.fromhex(fingerprint)) == 32
@@ -159,7 +159,7 @@ def law(driver, root):
         assert denied["error"]["code"] == "denied", denied
 
 
-def lifecycle(driver, root, local, remote, run, host):
+def lifecycle(root, local, remote, run, host):
     name = "ledger"
     app = root / name
     fixture = Path(__file__).resolve().parent / "fixtures/operator-lifecycle"
@@ -192,6 +192,16 @@ def lifecycle(driver, root, local, remote, run, host):
     assert recipes[1] != recipes[2]
     trace = []
     store_id = None
+    # An activation is the Store version an install commits at (`v = head + 1`), so writes
+    # between installs skip numbers. The model counts installs: each newly seen activation
+    # must exceed every earlier one and becomes the next ordinal.
+    ordinals = {0: 0}
+
+    def ordinal(activation):
+        if activation not in ordinals:
+            assert activation > max(ordinals), (activation, ordinals)
+            ordinals[activation] = len(ordinals)
+        return ordinals[activation]
     ready_bindings = {}
 
     def call(entry, *args):
@@ -236,8 +246,9 @@ def lifecycle(driver, root, local, remote, run, host):
                 probe.settimeout(1)
                 assert probe.connect_ex(("127.0.0.1", int(address.split(":")[1]))) != 0
         trace.append(dict(command=dict(verb=verb, operation=op),
-                          observation=dict(reply=reply, predecessor=predecessor,
-                                           activation=activation, release=release, rows=rows)))
+                          observation=dict(reply=reply, predecessor=ordinal(predecessor),
+                                           activation=ordinal(activation), release=release,
+                                           rows=rows)))
         return activation
 
     def request(op):
@@ -274,16 +285,14 @@ def lifecycle(driver, root, local, remote, run, host):
             digest = receipt["result"]["plan_digest"]
             doc = f'host_v1.Decision(plan_digest: "{digest}", verdict: Approve, entries: [])'
             args = [*command, "--decision", "-"]
-            if lost and stage == "admission":
-                discarded = subprocess.run([driver, *args], env=remote, cwd=root, input=doc,
-                                           text=True, stdout=subprocess.DEVNULL, timeout=120)
-                discarded.check_returncode()
-                observe("lose reply", op, "lost")
-                return
             result = run(remote, *args, input=doc, exit_code=1 if stale else (0, 75),
                          timeout=120)
             assert result["operation"]["id"] == operation, result
             if result["outcome"]["kind"] != "AwaitDecision":
+                if lost:
+                    # The decision that ends the request loses its reply; `retry` recovers it.
+                    observe("lose reply", op, "lost")
+                    return
                 assert result["outcome"]["kind"] == ("Failed" if stale else "Completed"), (
                     result, (root / "host.log").read_text()[-8192:])
                 terminal = result["result"]
@@ -301,8 +310,8 @@ def lifecycle(driver, root, local, remote, run, host):
         observed = run(local, "op", "get", "@" + str(saved), "--json")
         assert replayed["result"] == observed["result"], (replayed, observed)
         assert observed["result"]["request"] == request(op), observed
-        assert observed["result"]["activation"] == "2", observed
-        observe("retry", op, observed["result"]["phase"])
+        activation = observe("retry", op, observed["result"]["phase"])
+        assert observed["result"]["activation"] == str(activation), observed
 
     def write(version):
         result = call("put", "--arg", str(version))

@@ -31,8 +31,33 @@ type SiteExchange: send {
     completion: ExchangeCompletion,
 }
 
-fn opening_status_target(target: Bytes) -> bool noalloc {
-    list.slice(target, 0u64, uri_path_end(target)) == string.as_bytes("/hirsel/status")
+// The routes the Front itself answers before any upgrade: the upgrade, the Place's status,
+// and the v2 SDK manifest `hirsel call --url` reads its schemas from.
+fn opening_routes() -> List[(String, String)] {
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/hirsel"))
+    list.push(mut table, ("GET", "/hirsel/status"))
+    list.push(mut table, ("HEAD", "/hirsel/status"))
+    list.push(mut table, ("GET", "/hirsel/manifest.json"))
+    list.push(mut table, ("HEAD", "/hirsel/manifest.json"))
+    take table
+}
+
+// Any other target reads no status, so an upgrade copies nothing.
+fn opening_document(
+    target: Bytes,
+    status: Latest[Status],
+) -> Result[Option[(bool, String)], Capacity] {
+    let path = list.slice(target, 0u64, uri_path_end(target))
+    if path == string.as_bytes("/hirsel/status") {
+        return Ok(Some(status_response(latest.read(status))?))
+    }
+    if path == string.as_bytes("/hirsel/manifest.json") {
+        let current = latest.read(status)
+        let ready = list.len(string.as_bytes(current.manifest)) != 0u64
+        return Ok(Some((ready, string.from(current.manifest))))
+    }
+    Ok(None)
 }
 
 fn serve_site_exchange(take job: SiteExchange) waits {
@@ -56,10 +81,8 @@ fn serve_site_exchange(take job: SiteExchange) waits {
         accepted_ns,
         Some(take site),
         scoped fn(path: Bytes) -> Result[Option[(bool, String)], Capacity] {
-            if opening_status_target(path) {
-                if let Some(life) = control {
-                    return Ok(Some(status_response(latest.read(life.status))?))
-                }
+            if let Some(life) = control {
+                return opening_document(path, life.status)
             }
             Ok(None)
         },
@@ -155,21 +178,23 @@ fn opening_reply(
     if let Some(life) = lifecycle {
         let path = list.slice(input, head.target.start, head.target.end)
         let method = list.slice(input, head.method.start, head.method.end)
-        if opening_status_target(path) && (method == b"GET" || method == b"HEAD") {
-            let Ok((ready, take body)) = status_response(latest.read(life.status)) else {
+        if method == b"GET" || method == b"HEAD" {
+            let Ok(served) = opening_document(path, life.status) else {
                 return (None, b"")
             }
-            let mut reply: Bytes = list.new()
-            std.wsock_site.static_head(
-                mut reply,
-                ready,
-                "application/json",
-                list.len(string.as_bytes(body)),
-            )
-            if method == b"GET" {
-                list.append(mut reply, string.as_bytes(body))
+            if let Some((ready, take body)) = served {
+                let mut reply: Bytes = list.new()
+                std.wsock_site.static_head(
+                    mut reply,
+                    ready,
+                    "application/json",
+                    list.len(string.as_bytes(body)),
+                )
+                if method == b"GET" {
+                    list.append(mut reply, string.as_bytes(body))
+                }
+                return (None, take reply)
             }
-            return (None, take reply)
         }
     }
     match std.wsock.upgrade_head(input, clone(head), config.origin) {

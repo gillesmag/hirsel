@@ -1133,10 +1133,7 @@ fn serve_rows_loop(
         fence: take initial_fence,
     ) = take listener
     let mut front_fence = take initial_fence
-    let mut table: List[(String, String)] = list.new()
-    list.push(mut table, ("GET", "/hirsel"))
-    list.push(mut table, ("GET", "/hirsel/status"))
-    list.push(mut table, ("HEAD", "/hirsel/status"))
+    let mut table = opening_routes()
     if let Some(_) = config.site {
         list.push(mut table, ("GET", "/{asset...}"))
         list.push(mut table, ("HEAD", "/{asset...}"))

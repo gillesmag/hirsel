@@ -1,0 +1,519 @@
+// The v2 SDK manifest (docs/spec/sdk.md "Schema manifest") of this Place's Describe. The
+// Front serves it at `/hirsel/manifest.json`, where `hirsel call --url` reads its schemas.
+// Its bytes equal `hirsel sdk json` for the same release: compact, with sorted keys.
+
+type ManifestError: send = MalformedDescribe()
+
+type ManifestSlot {
+    name: (u64, u64),
+    kind: u64,
+    key: (u64, u64),
+    key_json: (u64, u64),
+    value: (u64, u64),
+}
+
+type ManifestRoom {
+    state: (u64, u64),
+    message: (u64, u64),
+    peers: u64,
+    spokes: u64,
+    state_max: u64,
+    message_max: u64,
+}
+
+// What a subscribable entry's `Described.result` carries beyond a call's result codec.
+type ManifestProjection {
+    value: (u64, u64),
+    slots: List[ManifestSlot],
+    room: Option[ManifestRoom],
+    payload: Option[(u64, u64)],
+}
+
+// The ordered unit key of a cell slot, which carries no key codec of its own.
+const CELL_KEY: String = "{\"definitions\":[],\"key\":true,\"root\":[0]}"
+
+fn manifest_u8(raw: Bytes, mut at: u64) -> Result[u8, ManifestError] noalloc {
+    Ok(std.codec.take_u8(raw, mut at) ?=> |_| MalformedDescribe())
+}
+
+fn manifest_count(raw: Bytes, mut at: u64) -> Result[u64, ManifestError] noalloc {
+    Ok(int.widen(std.codec.take_u32(raw, mut at) ?=> |_| MalformedDescribe()))
+}
+
+// A length-prefixed byte string's bounds in `raw`.
+fn manifest_span(raw: Bytes, mut at: u64) -> Result[(u64, u64), ManifestError] noalloc {
+    let n = manifest_count(raw, mut at)?
+    if n > list.len(raw) - at {
+        return Error(MalformedDescribe())
+    }
+    let first = at
+    at += n
+    Ok((first, at))
+}
+
+fn manifest_text(mut out: String, raw: Bytes, span: (u64, u64)) -> Result[(), ManifestError] {
+    let Some(text) = string.view_utf8(list.slice(raw, span.0, span.1)) else {
+        return Error(MalformedDescribe())
+    }
+    std.json.push_quoted(mut out, text)
+    Ok(())
+}
+
+fn manifest_bytes(mut out: String, b: Bytes) {
+    string.push(mut out, "[")
+    for i in 0u64 .. list.len(b) {
+        if i != 0u64 {
+            string.push(mut out, ",")
+        }
+        string.push_u64(mut out, int.widen(b[i]))
+    }
+    string.push(mut out, "]")
+}
+
+fn manifest_decimal(mut out: String, n: u64) {
+    string.push(mut out, "\"")
+    string.push_u64(mut out, n)
+    string.push(mut out, "\"")
+}
+
+// A type expression: an array that starts with its codec schema opcode.
+fn manifest_type(
+    mut out: String,
+    raw: Bytes,
+    mut at: u64,
+    key: bool,
+    definitions: u64,
+) -> Result[(), ManifestError] {
+    let op = manifest_u8(raw, mut at)?
+    string.push(mut out, "[")
+    string.push_u64(mut out, int.widen(op))
+    if op <= 13u8 || op == 20u8 {
+        ()
+    } else if op == 14u8 || op == 16u8 || (op == 21u8 && key) {
+        string.push(mut out, ",")
+        manifest_type(mut out, raw, mut at, key, definitions)?
+    } else if op == 15u8 || op == 17u8 {
+        string.push(mut out, ",")
+        manifest_type(mut out, raw, mut at, key, definitions)?
+        string.push(mut out, ",")
+        manifest_type(mut out, raw, mut at, key, definitions)?
+    } else if op == 18u8 {
+        let n = manifest_count(raw, mut at)?
+        string.push(mut out, ",[")
+        for i in 0u64 .. n {
+            if i != 0u64 {
+                string.push(mut out, ",")
+            }
+            manifest_type(mut out, raw, mut at, key, definitions)?
+        }
+        string.push(mut out, "]")
+    } else if op == 19u8 {
+        let index = manifest_count(raw, mut at)?
+        if index >= definitions {
+            return Error(MalformedDescribe())
+        }
+        string.push(mut out, ",")
+        string.push_u64(mut out, index)
+    } else {
+        return Error(MalformedDescribe())
+    }
+    string.push(mut out, "]")
+    Ok(())
+}
+
+fn manifest_removed(raw: Bytes, mut at: u64) -> Result[String, ManifestError] noalloc {
+    match manifest_u8(raw, mut at)? {
+        0u8 => Ok("false"),
+        1u8 => Ok("true"),
+        _ => Error(MalformedDescribe()),
+    }
+}
+
+// A codec AST: `definitions`, `key` and `root` from one codec schema.
+fn manifest_schema(mut out: String, raw: Bytes, span: (u64, u64)) -> Result[(), ManifestError] {
+    let schema = list.slice(raw, span.0, span.1)
+    let mut at = 0u64
+    let key = match manifest_u8(schema, mut at)? {
+        3u8 => false,
+        4u8 => true,
+        _ => return Error(MalformedDescribe()),
+    }
+    let definitions = manifest_count(schema, mut at)?
+    string.push(mut out, "{\"definitions\":[")
+    for d in 0u64 .. definitions {
+        if d != 0u64 {
+            string.push(mut out, ",")
+        }
+        let name = manifest_span(schema, mut at)?
+        string.push(mut out, "{\"arguments\":[")
+        for i in 0u64 .. manifest_count(schema, mut at)? {
+            if i != 0u64 {
+                string.push(mut out, ",")
+            }
+            manifest_type(mut out, schema, mut at, key, definitions)?
+        }
+        string.push(mut out, "],\"body\":")
+        let kind = manifest_u8(schema, mut at)?
+        if kind == 0u8 {
+            string.push(mut out, "[")
+            for i in 0u64 .. manifest_count(schema, mut at)? {
+                if i != 0u64 {
+                    string.push(mut out, ",")
+                }
+                let removed = manifest_removed(schema, mut at)?
+                string.push(mut out, "{\"name\":")
+                manifest_text(mut out, schema, manifest_span(schema, mut at)?)?
+                string.push(mut out, ",\"removed\":")
+                string.push(mut out, removed)
+                string.push(mut out, ",\"type\":")
+                manifest_type(mut out, schema, mut at, key, definitions)?
+                string.push(mut out, "}")
+            }
+            string.push(mut out, "]")
+        } else if kind == 1u8 {
+            string.push(mut out, "[")
+            for i in 0u64 .. manifest_count(schema, mut at)? {
+                if i != 0u64 {
+                    string.push(mut out, ",")
+                }
+                let removed = manifest_removed(schema, mut at)?
+                let variant = manifest_span(schema, mut at)?
+                string.push(mut out, "{\"fields\":[")
+                for j in 0u64 .. manifest_count(schema, mut at)? {
+                    if j != 0u64 {
+                        string.push(mut out, ",")
+                    }
+                    manifest_type(mut out, schema, mut at, key, definitions)?
+                }
+                string.push(mut out, "],\"name\":")
+                manifest_text(mut out, schema, variant)?
+                string.push(mut out, ",\"removed\":")
+                string.push(mut out, removed)
+                string.push(mut out, "}")
+            }
+            string.push(mut out, "]")
+        } else if kind == 2u8 {
+            manifest_type(mut out, schema, mut at, key, definitions)?
+        } else {
+            return Error(MalformedDescribe())
+        }
+        string.push(mut out, ",\"kind\":")
+        string.push_u64(mut out, int.widen(kind))
+        string.push(mut out, ",\"name\":")
+        manifest_text(mut out, schema, name)?
+        string.push(mut out, "}")
+    }
+    string.push(mut out, "],\"key\":")
+    string.push(
+        mut out,
+        if key {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    string.push(mut out, ",\"root\":")
+    manifest_type(mut out, schema, mut at, key, definitions)?
+    string.push(mut out, "}")
+    if at != list.len(schema) {
+        return Error(MalformedDescribe())
+    }
+    Ok(())
+}
+
+fn manifest_slots(raw: Bytes, mut at: u64) -> Result[List[ManifestSlot], ManifestError] {
+    let mut found: List[ManifestSlot] = list.new()
+    for _ in 0u64 .. manifest_count(raw, mut at)? {
+        let name = manifest_span(raw, mut at)?
+        let kind = manifest_count(raw, mut at)?
+        let key = manifest_span(raw, mut at)?
+        let key_json = manifest_span(raw, mut at)?
+        let value = manifest_span(raw, mut at)?
+        list.push(mut found, ManifestSlot(name, kind, key, key_json, value))
+    }
+    Ok(take found)
+}
+
+// The projection a query, room or event entry describes in its `Described.result`.
+fn manifest_projection(kind: Kind, raw: Bytes) -> Result[ManifestProjection, ManifestError] {
+    let mut at = 0u64
+    let projection = match kind {
+        Query => {
+            let value = manifest_span(raw, mut at)?
+            let listed_slots = manifest_slots(raw, mut at)?
+            ManifestProjection(value, slots: take listed_slots, room: None, payload: None)
+        },
+        Room => {
+            let value = manifest_span(raw, mut at)?
+            let held = manifest_span(raw, mut at)?
+            let listed = list.slice(raw, held.0, held.1)
+            let mut inner = 0u64
+            let listed_slots = manifest_slots(listed, mut inner)?
+            if inner != list.len(listed) {
+                return Error(MalformedDescribe())
+            }
+            let state = manifest_span(raw, mut at)?
+            let message = manifest_span(raw, mut at)?
+            let peers = manifest_count(raw, mut at)?
+            let spokes = manifest_count(raw, mut at)?
+            let state_max = manifest_count(raw, mut at)?
+            let message_max = manifest_count(raw, mut at)?
+            ManifestProjection(
+                value,
+                slots: take listed_slots,
+                room: Some(ManifestRoom(state, message, peers, spokes, state_max, message_max)),
+                payload: None,
+            )
+        },
+        Event => {
+            let domain = manifest_span(raw, mut at)?
+            if list.slice(raw, domain.0, domain.1) != b"hirsel.event.v1" {
+                return Error(MalformedDescribe())
+            }
+            let value = manifest_span(raw, mut at)?
+            let listed_slots = manifest_slots(raw, mut at)?
+            let payload = manifest_span(raw, mut at)?
+            ManifestProjection(value, slots: take listed_slots, room: None, payload: Some(payload))
+        },
+        _ => return Error(MalformedDescribe()),
+    }
+    if at != list.len(raw) {
+        return Error(MalformedDescribe())
+    }
+    Ok(take projection)
+}
+
+fn manifest_slot(mut out: String, raw: Bytes, entry: ManifestSlot) -> Result[(), ManifestError] {
+    let kind = match entry.kind {
+        0u64 => "table",
+        1u64 => "cell",
+        2u64 => "log",
+        3u64 => "groups",
+        4u64 => "seqtable",
+        _ => return Error(MalformedDescribe()),
+    }
+    string.push(mut out, "{\"key\":")
+    if entry.kind == 1u64 {
+        if entry.key.0 != entry.key.1 {
+            return Error(MalformedDescribe())
+        }
+        string.push(mut out, CELL_KEY)
+    } else {
+        manifest_schema(mut out, raw, entry.key)?
+    }
+    string.push(mut out, ",\"key_json\":")
+    manifest_schema(mut out, raw, entry.key_json)?
+    string.push(mut out, ",\"kind\":\"")
+    string.push(mut out, kind)
+    string.push(mut out, "\",\"name\":")
+    manifest_text(mut out, raw, entry.name)?
+    string.push(mut out, ",\"value\":")
+    manifest_schema(mut out, raw, entry.value)?
+    string.push(mut out, "}")
+    Ok(())
+}
+
+// An entry's stub path (docs/spec/sdk.md section 4): its PROG-9 definition path without the
+// package, each component percent-decoded.
+fn manifest_path(identity: Bytes) -> Result[List[String], ManifestError] {
+    if list.len(identity) == 0u64 || identity[0u64] != 2u8 {
+        return Error(MalformedDescribe())
+    }
+    let mut end = 1u64
+    while end < list.len(identity) && identity[end] != b'[' && identity[end] != b'(' {
+        end += 1u64
+    }
+    if end == list.len(identity) {
+        return Error(MalformedDescribe())
+    }
+    let mut path: List[String] = list.new()
+    let mut component: Bytes = list.new()
+    let mut package = true
+    let mut i = 1u64
+    while i <= end {
+        if i == end || identity[i] == b'/' {
+            if !package {
+                let Ok(text) = string.from_utf8(replace(mut component, list.new())) else {
+                    return Error(MalformedDescribe())
+                }
+                list.push(mut path, take text)
+            }
+            package = false
+            list.clear(mut component)
+        } else if identity[i] == b'%' {
+            if i + 2u64 >= end {
+                return Error(MalformedDescribe())
+            }
+            let mut decoded: Bytes = list.new()
+            if !std.hex.decode(mut decoded, list.slice(identity, i + 1u64, i + 3u64)) {
+                return Error(MalformedDescribe())
+            }
+            list.append(mut component, decoded)
+            i += 2u64
+        } else {
+            list.push(mut component, identity[i])
+        }
+        i += 1u64
+    }
+    if list.len(path) < 2u64 {
+        return Error(MalformedDescribe())
+    }
+    Ok(take path)
+}
+
+fn manifest_entry(mut out: String, entry: Exported) -> Result[(), ManifestError] {
+    let d = view entry.described
+    let mut path = manifest_path(d.identity)?
+    let Some(name) = list.pop(mut path) else {
+        return Error(MalformedDescribe())
+    }
+    let (kind, projection): (String, Option[ManifestProjection]) = match d.kind {
+        Compute => ("compute", None),
+        Transact => ("transact", None),
+        Granted => ("granted", None),
+        Query => ("query", Some(manifest_projection(d.kind, d.result)?)),
+        Room => ("room", Some(manifest_projection(d.kind, d.result)?)),
+        Event => ("event", Some(manifest_projection(d.kind, d.result)?)),
+    }
+    string.push(mut out, "{\"args\":")
+    manifest_schema(mut out, d.args, (0u64, list.len(d.args)))?
+    string.push(mut out, ",\"args_fp\":")
+    manifest_decimal(mut out, entry.args_fp)
+    if let Some(p) = projection {
+        if let Some(payload) = p.payload {
+            string.push(mut out, ",\"event\":{\"payload\":")
+            manifest_schema(mut out, d.result, payload)?
+            string.push(mut out, "}")
+        }
+    }
+    string.push(mut out, ",\"identity\":")
+    manifest_bytes(mut out, d.identity)
+    string.push(mut out, ",\"kind\":\"")
+    string.push(mut out, kind)
+    string.push(mut out, "\",\"module\":[")
+    for i in 0u64 .. list.len(path) {
+        if i != 0u64 {
+            string.push(mut out, ",")
+        }
+        std.json.push_quoted(mut out, path[i])
+    }
+    string.push(mut out, "],\"name\":")
+    std.json.push_quoted(mut out, name)
+    string.push(mut out, ",\"recovery\":")
+    match d.recovery {
+        Some(Recovered) => string.push(mut out, "\"recovered\""),
+        Some(Unrecovered) => string.push(mut out, "\"unrecovered\""),
+        Some(Participating) => string.push(mut out, "\"participating\""),
+        None => string.push(mut out, "null"),
+    }
+    string.push(mut out, ",\"result\":")
+    match projection {
+        Some(p) => manifest_schema(mut out, d.result, p.value)?,
+        None => manifest_schema(mut out, d.result, (0u64, list.len(d.result)))?,
+    }
+    string.push(mut out, ",\"result_fp\":")
+    manifest_decimal(mut out, entry.result_fp)
+    string.push(mut out, ",\"revision\":")
+    manifest_bytes(mut out, entry.revision)
+    if let Some(p) = projection {
+        if let Some(r) = p.room {
+            string.push(mut out, ",\"room\":{\"message\":")
+            manifest_schema(mut out, d.result, r.message)?
+            string.push(mut out, ",\"message_max\":")
+            string.push_u64(mut out, r.message_max)
+            string.push(mut out, ",\"peers\":")
+            string.push_u64(mut out, r.peers)
+            string.push(mut out, ",\"spokes\":")
+            string.push_u64(mut out, r.spokes)
+            string.push(mut out, ",\"state\":")
+            manifest_schema(mut out, d.result, r.state)?
+            string.push(mut out, ",\"state_max\":")
+            string.push_u64(mut out, r.state_max)
+            string.push(mut out, "}")
+        }
+    }
+    string.push(mut out, ",\"slots\":[")
+    if let Some(p) = projection {
+        for i in 0u64 .. list.len(p.slots) {
+            if i != 0u64 {
+                string.push(mut out, ",")
+            }
+            manifest_slot(mut out, d.result, p.slots[i])?
+        }
+    }
+    string.push(mut out, "]}")
+    Ok(())
+}
+
+fn manifest_json(description: Describe) -> Result[String, ManifestError] {
+    let mut out = string.new()
+    string.push(mut out, "{\"entries\":[")
+    for i in 0u64 .. list.len(description.exported) {
+        if i != 0u64 {
+            string.push(mut out, ",")
+        }
+        manifest_entry(mut out, description.exported[i])?
+    }
+    string.push(mut out, "]")
+    if list.len(description.hooks) != 0u64 {
+        string.push(mut out, ",\"hooks\":[")
+        for i in 0u64 .. list.len(description.hooks) {
+            let hook = description.hooks[i]
+            if i != 0u64 {
+                string.push(mut out, ",")
+            }
+            string.push(mut out, "{\"byte_limit\":")
+            manifest_decimal(mut out, hook.byte_limit)
+            string.push(mut out, ",\"identity\":")
+            manifest_bytes(mut out, hook.identity)
+            string.push(mut out, ",\"revision\":")
+            manifest_bytes(mut out, hook.revision)
+            string.push(
+                mut out,
+                match hook.role {
+                    Connect => ",\"role\":\"connect\"",
+                    Disconnect => ",\"role\":\"disconnect\"",
+                },
+            )
+            string.push(mut out, ",\"step_limit\":")
+            manifest_decimal(mut out, hook.step_limit)
+            string.push(mut out, "}")
+        }
+        string.push(mut out, "]")
+    }
+    string.push(mut out, ",\"launch\":{\"digest\":")
+    manifest_bytes(mut out, description.digest)
+    string.push(mut out, ",\"n_place\":")
+    manifest_decimal(mut out, description.n_place)
+    string.push(mut out, ",\"revision\":")
+    manifest_bytes(mut out, description.revision)
+    string.push(mut out, ",\"target\":")
+    std.json.push_quoted(mut out, description.target)
+    string.push(mut out, "},\"tables\":[")
+    for i in 0u64 .. list.len(description.tables) {
+        let table = description.tables[i]
+        if i != 0u64 {
+            string.push(mut out, ",")
+        }
+        let kind = match table.kind {
+            1u8 => "table",
+            2u8 => "index",
+            3u8 => "cell",
+            4u8 => "log",
+            5u8 => "blobs",
+            6u8 => "seqtable",
+            _ => return Error(MalformedDescribe()),
+        }
+        string.push(mut out, "{\"id\":")
+        string.push_u64(mut out, int.widen(table.id))
+        string.push(mut out, ",\"kind\":\"")
+        string.push(mut out, kind)
+        string.push(mut out, "\",\"name\":")
+        std.json.push_quoted(mut out, table.name)
+        string.push(mut out, ",\"owner\":")
+        string.push_u64(mut out, int.widen(table.owner))
+        string.push(mut out, "}")
+    }
+    string.push(mut out, "],\"version\":2}\n")
+    Ok(take out)
+}

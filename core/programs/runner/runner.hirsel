@@ -115,6 +115,8 @@ pub type Status: shareable + send {
     activation: u64,
     store_id: (u64, u64),
     read: Bytes,
+    // The v2 SDK manifest of the activated release; empty until the Store is activated.
+    manifest: String,
     addr: Option[Addr],
     store: store.Attention,
     upkeep: UpkeepCounts

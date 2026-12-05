@@ -456,7 +456,7 @@ fn generation_law_switch(
     }
     result.unwrap(channel.send(head_to, HeadContinue))
     // A hosted head reports its release's Describe with the tables its schema declares.
-    let Ok(Activated(_, _, _, _, reported_open, _)) = channel.receive(events) else {
+    let Ok(Activated(_, _, _, _, reported_open, _, _)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
     let table_codec: std.codec.Codec[List[store.DeclaredCollection]] = std.codec.of()
@@ -1020,7 +1020,7 @@ fn resident_head_runs_released_trigger(
         fail("resident head did not recover")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
-    if let Ok(Activated(_, _, _, _, _, _)) = channel.receive(events) {} else {
+    if let Ok(Activated(_, _, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("resident head did not activate")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
@@ -1661,13 +1661,17 @@ fn runner_host_writer_streams_large_describe(
     let dir = triggers.law_directory(d)
     let n_place = 1048576u64
     let reg = result.unwrap(placed(code.describe(large_describe_place), n_place))
-    let desc_bytes = result
+    let (
+        desc_bytes,
+        _,
+    ) = result
         .unwrap(opened_description(
         reg,
         c,
         code.describe(large_describe_schema),
         n_place,
         standalone_fields(launch_env()),
+        true,
     ))
     if list.len(desc_bytes) <= HOST_WRITER_BYTES {
         return Error("fixture Describe must exceed HOST_WRITER_BYTES, got \(list.len(desc_bytes))")

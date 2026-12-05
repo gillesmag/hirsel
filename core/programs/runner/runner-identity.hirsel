@@ -415,17 +415,15 @@ fn installed_release_image(words: LaunchEnv) -> ReleaseImage {
     )
 }
 
-fn activation_of[G: send, H: shareable + inert + send](
+// A registered release's Describe under its declared tables and image.
+fn describe_of[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     n_place: u64,
     take tables: List[store.DeclaredCollection],
     take image: ReleaseImage,
-) -> Result[(Bytes, ReleaseRecord), RegisterError] {
-    let hooks = session_contracts(r)
-    let release = contract_release(r.t.exported, r.t.bindings, hooks) ?=> |_| Bounds
+) -> Describe {
     let ReleaseImage(revision: take revision, digest: take pack, target: take target) = take image
-    let unbound = list.len(revision) == 0u64
-    let description = Describe(
+    Describe(
         digest: take pack,
         target: take target,
         n_place: n_place,
@@ -433,10 +431,21 @@ fn activation_of[G: send, H: shareable + inert + send](
         exported: clone(r.t.exported),
         tables: take tables,
         bindings: clone(r.t.bindings),
-        hooks: take hooks,
+        hooks: session_contracts(r),
         bucket_cutover: r.bucket_cutover,
         sizing: clone(r.sizing),
     )
+}
+
+fn activation_of[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    n_place: u64,
+    take tables: List[store.DeclaredCollection],
+    take image: ReleaseImage,
+) -> Result[(Bytes, ReleaseRecord), RegisterError] {
+    let release = contract_release(r.t.exported, r.t.bindings, session_contracts(r)) ?=> |_| Bounds
+    let unbound = list.len(image.revision) == 0u64
+    let description = describe_of(r, n_place, take tables, take image)
     let binding: Bytes = if unbound {
         list.new()
     } else {

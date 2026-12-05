@@ -313,7 +313,7 @@ fn trigger_scan_last_entry(
         fail("L40: serving head did not recover")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
-    if let Ok(Activated(_, _, _, _, _, _)) = channel.receive(events) {} else {
+    if let Ok(Activated(_, _, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("L40: serving head did not activate")
     }
     result.unwrap(channel.send(head_to, HeadContinue))

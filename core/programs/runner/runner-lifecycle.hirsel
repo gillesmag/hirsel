@@ -1090,7 +1090,15 @@ pub type ArchivePolicyRequest: send {
 type LifeEvent: send =
     StopRequested(StopSource)
     | Recovered
-    | Activated(Bytes, u64, (u64, u64), Bytes, Bytes, Option[store.ArchiveActivationReceipt])
+    | Activated(
+        Bytes,
+        u64,
+        (u64, u64),
+        Bytes,
+        Bytes,
+        String,
+        Option[store.ArchiveActivationReceipt],
+    )
     | StoreAttention(store.Attention, UpkeepCounts)
     | Published(PublisherPost)
     | ServePrepared
