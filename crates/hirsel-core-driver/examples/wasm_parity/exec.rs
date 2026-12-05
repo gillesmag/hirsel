@@ -595,6 +595,9 @@ pub struct ParityEnv {
     pub kit: ComputeKit,
     pub runtime_archive: PathBuf,
     pub cc: PathBuf,
+    /// `--emit DIR`: each source module's bytes, and each of its returning
+    /// calls timed under Wasmtime, for the G4 size and speed baselines.
+    pub emit: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -671,6 +674,7 @@ pub fn run_source_batch(
     let native_outcomes = run_native(&ir_module, &call_specs, &env.runtime_archive, &env.cc)?;
     let mut raw = RawWasm::new(&wasm_bytes)?;
     let mut failures = Vec::new();
+    let mut timed = Vec::new();
     for ((call, spec), (eval_out, native_out)) in calls
         .iter()
         .zip(&call_specs)
@@ -682,6 +686,14 @@ pub fn run_source_batch(
         let wasm_out = raw.invoke(id, &call.args, &sig.results, call.limit, u64::MAX)?;
         if matches!(wasm_out, Outcome::Stopped(_)) {
             raw = RawWasm::new(&wasm_bytes)?;
+        }
+        if let (Some(_), Outcome::Returned(words)) = (&env.emit, &wasm_out) {
+            let nanos = time_call(&mut raw, id, &call.args, &sig.results, call.limit)?;
+            timed.push(serde_json::json!({
+                "label": call.label, "export": id, "limit": call.limit.to_string(),
+                "args": call.args.iter().map(u64::to_string).collect::<Vec<_>>(),
+                "word0": words.first().map(u64::to_string), "wasmtime_ns": nanos,
+            }));
         }
         let mut mismatch = eval_out != native_out || eval_out != wasm_out;
         if let Some(expected) = &call.expected {
@@ -716,5 +728,57 @@ pub fn run_source_batch(
             });
         }
     }
+    if let Some(dir) = &env.emit {
+        emit_module(dir, &calls[0].label, &wasm_bytes, timed)?;
+    }
     Ok(failures)
+}
+
+/// The fastest of repeated runs of one call, in nanoseconds: at least three,
+/// and more until 300 ms have passed or 1,000 have run.
+fn time_call(
+    raw: &mut RawWasm,
+    id: usize,
+    args: &[u64],
+    results: &[Ty],
+    limit: u64,
+) -> Result<u64, Box<dyn Error>> {
+    let started = std::time::Instant::now();
+    let mut best = u64::MAX;
+    let mut runs = 0;
+    while runs < 3 || (started.elapsed().as_millis() < 300 && runs < 1000) {
+        let run = std::time::Instant::now();
+        let outcome = raw.invoke(id, args, results, limit, u64::MAX)?;
+        best = best.min(run.elapsed().as_nanos() as u64);
+        if !matches!(outcome, Outcome::Returned(_)) {
+            return Err(format!("a timed rerun ended {}", describe_outcome(&outcome)).into());
+        }
+        runs += 1;
+    }
+    Ok(best)
+}
+
+/// Writes a module as `DIR/<first call>.wasm` and appends its record to
+/// `DIR/modules.jsonl`.
+fn emit_module(
+    dir: &Path,
+    first: &str,
+    wasm: &[u8],
+    calls: Vec<serde_json::Value>,
+) -> Result<(), Box<dyn Error>> {
+    use std::io::Write as _;
+    let name: String = first
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let file = format!("{name}.wasm");
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(&file), wasm)?;
+    let record = serde_json::json!({"module": file, "bytes": wasm.len(), "calls": calls});
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("modules.jsonl"))?;
+    writeln!(log, "{record}")?;
+    Ok(())
 }

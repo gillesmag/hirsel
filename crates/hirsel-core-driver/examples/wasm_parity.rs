@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut shard_index = 0usize;
     let mut shard_total = 1usize;
     let mut keep_going = false;
+    let mut emit: Option<PathBuf> = None;
     let mut summary_json: Option<PathBuf> = None;
 
     let mut args = std::env::args().skip(1);
@@ -51,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             "--keep-going" => keep_going = true,
+            "--emit" => emit = Some(PathBuf::from(args.next().ok_or("--emit value")?)),
             "--summary-json" => {
                 summary_json = Some(PathBuf::from(args.next().ok_or("--summary-json value")?))
             }
@@ -87,6 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map_err(|error| format!("compute kit {}: {error}", kit_dir.display()))?,
         runtime_archive,
         cc,
+        emit,
     };
     let filter = Filter {
         substr: filter_sub,
@@ -103,6 +106,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "packages",
             "awfy",
             "langarena",
+            "frame",
         ]
     } else {
         corpus.split(',').collect()
@@ -117,6 +121,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "packages" => programs::run_packages(&env, &exclusions, &filter)?,
             "awfy" => programs::run_awfy(&env, &exclusions, &filter)?,
             "langarena" => programs::run_langarena(&env, &exclusions, &filter)?,
+            "frame" => programs::run_frame(&env)?,
             other => return Err(format!("unknown corpus {other}").into()),
         };
         println!(

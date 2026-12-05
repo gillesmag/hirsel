@@ -300,7 +300,7 @@ pub fn run_awfy(
 
     let json_input = awfy_json_fixture();
     let mut wrapper = String::from(
-        "// Auto-generated pure parity wrappers calling harness.run with verified checksum inputs.\n",
+        "// Auto-generated pure parity wrappers calling each harness workload with verified checksum inputs.\n",
     );
     let mut selected = Vec::new();
     for (ord, name) in names.iter().enumerate() {
@@ -330,11 +330,15 @@ pub fn run_awfy(
             "Towers" => (1, "13,13".into()),
             other => return Err(format!("unconfigured AWFY workload {other}").into()),
         };
-        let fn_name = format!("__awfy_{}", name.to_lowercase());
+        let lower = name.to_lowercase();
+        let fn_name = format!("__awfy_{lower}");
         let escaped_input = serde_json::to_string(&input)?;
+        // Hirsel gap: compute admission refuses `harness.run`'s call through the
+        // `Entry` its `entry(name)` picks ("unresolved indirect call"), so each
+        // wrapper calls its workload's `run_<name>` directly.
         writeln!(
             wrapper,
-            "pub fn {fn_name}() -> u64 {{\n    match harness.run(\"{name}\", {inner}, {escaped_input}) {{\n        Ok(true) => 1,\n        Ok(false) => 0,\n        Error(_) => 2,\n    }}\n}}"
+            "pub fn {fn_name}() -> u64 {{\n    match harness.run_{lower}({inner}, {escaped_input}) {{\n        Ok(true) => 1,\n        Ok(false) => 0,\n        Error(_) => 2,\n    }}\n}}"
         )?;
         selected.push((name.clone(), fn_name));
     }
@@ -351,7 +355,8 @@ pub fn run_awfy(
             let stem = p.file_stem().unwrap().to_string_lossy().to_string();
             if stem == "harness" {
                 let mut src = fs::read_to_string(&p)?;
-                src = src.replace("\nfn run(", "\npub fn run(");
+                // The wrappers call each workload, `run_<name>`.
+                src = src.replace("\nfn run_", "\npub fn run_");
                 let out_p = temp.path().join("harness.hirsel");
                 fs::write(&out_p, src)?;
                 sources.push(ModuleSource {
@@ -595,6 +600,65 @@ pub fn run_langarena(
         }
         if !filter.keep_going && report.failed > 0 {
             break;
+        }
+    }
+    Ok(report)
+}
+
+// ---------------------------------------------------------------------------
+// Corpus 6: G4's call-heavy UI-frame microbenchmark (examples/wasm_compute/frame.hirsel)
+// ---------------------------------------------------------------------------
+/// Frames per run: enough calls (about 1,500 a frame) to time, few enough for
+/// the evaluator.
+const FRAMES: u64 = 64;
+
+pub fn run_frame(env: &ParityEnv) -> Result<CorpusReport, Box<dyn Error>> {
+    let mut report = CorpusReport {
+        corpus: "frame".into(),
+        enumerated: 1,
+        executed: 1,
+        ..Default::default()
+    };
+    let file = env
+        .checkout
+        .join("crates/hirsel-core-driver/examples/wasm_compute/frame.hirsel");
+    let temp = tempfile::tempdir()?;
+    let pkg_id = PackageId::v1("frame");
+    let mut request =
+        CheckRequest::libraries(&env.checkout.join("core"), &temp.path().join("store"))?;
+    request.inputs.packages.push(PackageManifest {
+        namespace: None,
+        package: pkg_id.clone(),
+        dependencies: vec![hirsel_core_driver::package("core")],
+        sources: vec![ModuleSource {
+            package_path: None,
+            file,
+            modules: vec!["frame".into()],
+            signatures: false,
+            foreign: None,
+            captured: None,
+        }],
+        toolchain: false,
+    });
+    let bench = DefPath::from_full("frame@1/frame/bench").unwrap();
+    let calls = [SourceCall {
+        label: format!("frame:bench({FRAMES})"),
+        export: bench.clone(),
+        args: vec![FRAMES],
+        limit: 1 << 20,
+        expected: None,
+    }];
+    match run_source_batch(env, request, &pkg_id, &[bench], &calls, DEFAULT_PROFILE) {
+        Ok(fails) => {
+            report.failed = fails.len();
+            report.passed = 1 - fails.len();
+            for f in fails {
+                report.failures.push(format!("{}: {}", f.label, f.detail));
+            }
+        }
+        Err(err) => {
+            report.failed = 1;
+            report.failures.push(format!("frame: {err}"));
         }
     }
     Ok(report)

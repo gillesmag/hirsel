@@ -6,7 +6,9 @@
 //! packed across calls, resource drop order with failing finalizers, and the
 //! failure edges of `core/front/cases/body/failure-sites.hirsel` (a checked op,
 //! bounds, `fail` raised directly and through a call, a generic instance,
-//! `option.unwrap`, a finalizer, and a body failure plus a finalizer failure).
+//! `option.unwrap`, a finalizer, and a body failure plus a finalizer failure),
+//! a `bound steps` account that runs out between step-free calls and the
+//! checked operations among them, and recursion that ends in `Stack`.
 //!
 //! A seed names one source program. Every program the generator writes must
 //! check without refusal and lower to a module that passes `wf::module`; one
@@ -26,6 +28,9 @@ pub struct Program {
     /// Each run's entry and its arguments as `eval::scalar` text at the
     /// entry's parameter types.
     pub runs: Vec<(String, Vec<String>)>,
+    /// Runs that need a task stack: recursion that ends in `Stack` and its
+    /// shallow calls. A runner without a task stack skips them.
+    pub stack_runs: Vec<(String, Vec<String>)>,
 }
 
 /// splitmix64, shared with the A4 ownership shape generator.
@@ -243,9 +248,16 @@ pub enum Shape {
     Enum,
     /// Nested resources dropped in reverse order, some finalizers failing.
     Drops,
+    /// Step-free calls and checked operations inside `bound steps k`, with
+    /// `k` swept across the body's charges: every charge where the account
+    /// can run out, before and after a failure.
+    Budget,
+    /// Self, mutual, bounded and resource-holding recursion with 4 KiB
+    /// frames: shallow calls return, a deep one fails with `Stack`.
+    Recursion,
 }
 impl Shape {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Checked,
         Self::Bounds,
         Self::Raise,
@@ -261,6 +273,8 @@ impl Shape {
         Self::Tuple,
         Self::Enum,
         Self::Drops,
+        Self::Budget,
+        Self::Recursion,
     ];
 }
 
@@ -273,6 +287,7 @@ struct Writer {
     rng: Rng,
     source: String,
     runs: Vec<(String, Vec<String>)>,
+    stack_runs: Vec<(String, Vec<String>)>,
     next: usize,
 }
 
@@ -609,6 +624,66 @@ impl Writer {
                     self.runs.push((name.clone(), args));
                 }
             }
+            Shape::Budget => {
+                let op = *self.rng.pick(&["+", "-", "*"]);
+                let lit = 1 + self.rng.below(3);
+                let mid = 1 + self.rng.below(9);
+                let trips = self.rng.below(4);
+                self.line(format!(
+                    "fn leaf{n}(x: u64) -> u64 {{\n    x {op} {lit}u64\n}}\n\nfn budget{n}(x: u64, k: u64) -> u64 {{\n    match (\n        bound steps k {{\n            let a = leaf{n}(x)\n            let b = a + {mid}u64\n            let mut acc = leaf{n}(b)\n            let mut i = 0u64\n            while i < {trips}u64 {{\n                acc = leaf{n}(acc)\n                i += 1u64\n            }}\n            acc\n        }}\n    ) {{\n        Ok(v) => v,\n        Error(e) => e.steps + 1000000007u64,\n    }}\n}}"
+                ));
+                // Each call and each trip charges at least one step, so the
+                // sweep's top runs the whole body and its bottom refuses it.
+                let charges = 2 + 2 * trips + 2;
+                let name = format!("budget{n}");
+                for x in [
+                    Int::U64.argument(&mut self.rng),
+                    self.rng.below(16).to_string(),
+                ] {
+                    for k in 0..=charges {
+                        self.runs
+                            .push((name.clone(), vec![x.clone(), k.to_string()]));
+                    }
+                }
+            }
+            Shape::Recursion => {
+                const PAD: &str =
+                    "let mut pad: Inline[u64, 512] = [0u64; 512]\n    pad[d % 512u64] = d";
+                let name = match self.rng.below(4) {
+                    0 => {
+                        self.line(format!(
+                            "fn deep{n}(d: u64) -> u64 {{\n    {PAD}\n    if d == 0u64 {{ pad[0u64] }} else {{ deep{n}(d - 1u64) + pad[d % 512u64] - d + 1u64 }}\n}}"
+                        ));
+                        format!("deep{n}")
+                    }
+                    1 => {
+                        self.line(format!(
+                            "fn even{n}(d: u64) -> u64 {{\n    {PAD}\n    if d == 0u64 {{ pad[0u64] + 1u64 }} else {{ odd{n}(d - 1u64) + pad[d % 512u64] - d }}\n}}\n\nfn odd{n}(d: u64) -> u64 {{\n    {PAD}\n    if d == 0u64 {{ pad[0u64] }} else {{ even{n}(d - 1u64) + pad[d % 512u64] - d }}\n}}"
+                        ));
+                        format!("even{n}")
+                    }
+                    2 => {
+                        // `bound steps` does not catch `Stack`: its arms never run.
+                        self.line(format!(
+                            "fn sunk{n}(d: u64) -> u64 {{\n    {PAD}\n    if d == 0u64 {{ pad[0u64] }} else {{ sunk{n}(d - 1u64) + pad[d % 512u64] - d + 2u64 }}\n}}\n\nfn bounded{n}(d: u64) -> u64 {{\n    match (bound steps 1000000000 {{ sunk{n}(d) }}) {{\n        Ok(v) => v,\n        Error(e) => e.steps,\n    }}\n}}"
+                        ));
+                        format!("bounded{n}")
+                    }
+                    _ => {
+                        // Every level holds a resource its unwinding drops.
+                        let id = self.fresh();
+                        self.line(format!(
+                            "fn held{n}(d: u64) -> u64 {{\n    match R(id: {id}, d: 1) {{\n        Ok(r) => {{\n            {PAD}\n            if d == 0u64 {{ r.id + pad[0u64] }} else {{ held{n}(d - 1u64) + pad[d % 512u64] - d + r.d }}\n        }},\n        Error(_) => 0,\n    }}\n}}"
+                        ));
+                        format!("held{n}")
+                    }
+                };
+                // Shallow depths stay far inside every build's stack; a
+                // million levels of 4 KiB frames exceed every build's.
+                for d in [0, 1 + self.rng.below(8), 1_000_000] {
+                    self.stack_runs.push((name.clone(), vec![d.to_string()]));
+                }
+            }
         }
         self.line("");
     }
@@ -680,6 +755,7 @@ pub fn generate(seed: u64) -> Program {
         rng: Rng(seed ^ 0xa3a3_a3a3_0068_0068),
         source: format!("// A3 native differential seed {seed}\n{PRELUDE}\n"),
         runs: Vec::new(),
+        stack_runs: Vec::new(),
         next: 0,
     };
     let lead = Shape::ALL[(seed % Shape::ALL.len() as u64) as usize];
@@ -692,6 +768,7 @@ pub fn generate(seed: u64) -> Program {
         seed,
         source: writer.source,
         runs: writer.runs,
+        stack_runs: writer.stack_runs,
     }
 }
 

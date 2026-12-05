@@ -44,6 +44,34 @@ def buck_host_triple(reads):
     return host
 
 
+# The wasm32 parity sweep's corpora: the data each reads beside the libraries, and its
+# shard count, so each leaf runs in a few minutes. `smoke` is tier M's fixed leaf; the
+# rest are the nightly full sweep.
+WASM_PARITY = {
+    "smoke": ("core_ir,frame", ["crates/hirsel-core-ir/samples/**"], 1),
+    "front-cases": ("front_cases", ["core/front/cases/**"], 4),
+    "awfy": ("awfy", ["bench/awfy/hirsel/**"], 1),
+    "langarena": ("langarena", ["core/langarena/**"], 3),
+}
+
+
+def wasm_parity_gates(out, call, Raw):
+    """`test-wasm-parity-*`: the evaluator, native x86_64 and the C-path wasm32 compute
+    module agree on every corpus entry (crates/hirsel-core-driver/examples/wasm_parity)."""
+    for name, (corpora, globs, shards) in WASM_PARITY.items():
+        data = Raw(f'glob({["core/core/**", "core/std/**", *globs]!r}, exclude = ["**/__pycache__/**"]) + '
+                   '["tools/tests/wasm_parity.py", "crates/hirsel-core-driver/examples/wasm_parity/exclusions.json", '
+                   '"crates/hirsel-core-driver/examples/wasm_compute/frame.hirsel"]')
+        for shard in range(shards):
+            out.append("\n" + call(
+                "hirsel_script_test", name=f"test-wasm-parity-{name}" + (f"-{shard}" if shards > 1 else ""),
+                script="tools/tests/wasm_parity.py", data=data, host=True,
+                args=[corpora] + ([f"{shard}/{shards}"] if shards > 1 else []),
+                files_env={"HIRSEL_WASM_PARITY": "//:hirsel-core-driver-example-wasm_parity",
+                           "HIRSEL_COMPUTE_INSTALL": "//:wasm32-compute-install",
+                           "HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"}))
+
+
 def compute_kit_gate(out, call, Raw, host):
     kit = "//:wasm32-compute-kit"
     clang = '$(location toolchains//:clang)'
@@ -58,6 +86,12 @@ def compute_kit_gate(out, call, Raw, host):
             cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {triple} '
                 f'{shipped} "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" --build-llvm {clang} '
                 '--source-archive $(location //tools/buck2/native-toolchain:llvm-source)'))
+    # The host kit in an installation's layout: `compute/` beside the
+    # installed linker `bin/ld.lld`, which `ComputeKit` links with.
+    out.append("\n" + call(
+        "genrule", name="wasm32-compute-install", out="install",
+        cmd='mkdir -p "$OUT/bin" && cp -R $(location :wasm32-compute-kit) "$OUT/compute" && '
+            'cp $(location //tools/buck2/native-toolchain:kit)/ld.lld "$OUT/bin/ld.lld"'))
     out.append("\n" + call("hirsel_script_test", name="test-wasm32-compute-dx",
                             script="//tools/toolchain-dist:compute_smoke.py",
                             data=["//tools/toolchain-dist:compute_smoke.py", "crates/hirsel-sdk/src/compute_loader_bytes",
@@ -73,6 +107,7 @@ def compute_kit_gate(out, call, Raw, host):
                                        "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
                                        "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
                             extra_env={"HIRSEL_JOBS": "1", "HIRSEL_NATIVE_TARGET": host}))
+    wasm_parity_gates(out, call, Raw)
     out.append("\n" + call("alias", name="wasm32-dist-compute-kit", actual=Raw(
         'select({"//tools/buck2:dist_floor_arm": ":wasm32-compute-kit-arm64", "DEFAULT": ":wasm32-compute-kit"})')))
     return "//:wasm32-dist-compute-kit"

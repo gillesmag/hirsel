@@ -351,6 +351,17 @@ pub fn run_front_cases(
             ));
             continue;
         }
+        if orig_source
+            .lines()
+            .any(|l| l.starts_with("// expect: refuse "))
+        {
+            report.excluded += 1;
+            report.excluded_items.push((
+                rel,
+                "refuses on purpose; compute admits only a package with no diagnostics".into(),
+            ));
+            continue;
+        }
         let mut names = BTreeSet::new();
         let mut parsed_calls = Vec::new();
         let mut non_scalar = false;

@@ -1,0 +1,106 @@
+// G4's call-heavy microbenchmark: the compute of one UI frame, `frames` times. Each
+// frame lays out four panels of 28 widgets through small acyclic helpers (no
+// recursion), and paints each widget through a closure that captures its tint, so
+// almost every operation is a call. `bench` returns a checksum of every frame; the
+// parity sweep's `frame` corpus checks it against the evaluator and the native build.
+
+type Rect {
+    x: u64,
+    y: u64,
+    w: u64,
+    h: u64,
+}
+
+fn mix(a: u64, b: u64) -> u64 {
+    int.wrapping_add(int.wrapping_mul(a ^ b, 1099511628211u64), 7u64)
+}
+
+fn min(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+fn max(a: u64, b: u64) -> u64 {
+    if a < b { b } else { a }
+}
+
+fn clamp(v: u64, lo: u64, hi: u64) -> u64 {
+    max(lo, min(v, hi))
+}
+
+fn inset(r: Rect, d: u64) -> Rect {
+    let w = clamp(r.w, 2u64 * d, 4096u64) - 2u64 * d
+    let h = clamp(r.h, 2u64 * d, 4096u64) - 2u64 * d
+    Rect(x: r.x + d, y: r.y + d, w: w, h: h)
+}
+
+fn split(r: Rect, i: u64, n: u64) -> Rect {
+    let w = r.w / n
+    Rect(x: r.x + w * i, y: r.y, w: w, h: r.h)
+}
+
+fn area(r: Rect) -> u64 {
+    r.w * r.h
+}
+
+fn hit(r: Rect, px: u64, py: u64) -> bool {
+    px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h
+}
+
+fn color(depth: u64, i: u64) -> u64 {
+    mix(depth, i) % 16777216u64
+}
+
+fn styled(r: Rect, paint: scoped fn(u64) -> u64) -> u64 {
+    paint(area(r))
+}
+
+fn widget(r: Rect, depth: u64, i: u64, px: u64, py: u64) -> u64 {
+    let inner = inset(r, 1u64 + depth % 3u64)
+    let tint = color(depth, i)
+    let paint = scoped fn(a: u64) -> u64 { mix(a, tint) }
+    let base = styled(inner, paint)
+    let pressed = if hit(inner, px, py) { 1u64 } else { 0u64 }
+    mix(base, pressed)
+}
+
+fn row(r: Rect, depth: u64, n: u64, px: u64, py: u64) -> u64 {
+    let mut acc = depth
+    let mut i = 0u64
+    while i < n {
+        acc = mix(acc, widget(split(r, i, n), depth, i, px, py))
+        i += 1u64
+    }
+    acc
+}
+
+fn panel(r: Rect, px: u64, py: u64) -> u64 {
+    let header = Rect(x: r.x, y: r.y, w: r.w, h: 32u64)
+    let body = Rect(x: r.x, y: r.y + 32u64, w: r.w, h: r.h - 32u64)
+    let top = row(header, 0u64, 4u64, px, py)
+    let list = row(inset(body, 4u64), 1u64, 8u64, px, py)
+    let grid = row(body, 2u64, 16u64, px, py)
+    mix(top, mix(list, grid))
+}
+
+fn draw(t: u64) -> u64 {
+    let screen = Rect(x: 0u64, y: 0u64, w: 1280u64, h: 800u64)
+    let px = t * 37u64 % 1280u64
+    let py = t * 53u64 % 800u64
+    let mut acc = t
+    let mut p = 0u64
+    while p < 4u64 {
+        acc = mix(acc, panel(split(screen, p, 4u64), px, py))
+        p += 1u64
+    }
+    acc
+}
+
+pub fn bench(frames: u64) -> u64 {
+    let mut acc = 0u64
+    let mut t = 0u64
+    while t < frames {
+        acc = mix(acc, draw(t))
+        t += 1u64
+    }
+    acc
+}

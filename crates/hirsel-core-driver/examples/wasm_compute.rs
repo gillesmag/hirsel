@@ -7,6 +7,8 @@ mod instance;
 mod matrix;
 #[path = "wasm_compute/numeric.rs"]
 mod numeric;
+#[path = "wasm_compute/scale.rs"]
+mod scale;
 #[path = "wasm_compute/simd.rs"]
 mod simd;
 use hirsel_core_contained::wasmtime::{Config, Engine};
@@ -57,6 +59,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         numeric::status(&kit)?;
         return exercise(&checkout, &kit, "status", &STATUS_ROOTS);
     }
+    if let [mode, units] = selector
+        && mode == "scale"
+    {
+        let units = units.to_str().ok_or("UNITS")?.parse()?;
+        return scale::measure(&checkout, &kit, units);
+    }
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
     }
@@ -81,7 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }

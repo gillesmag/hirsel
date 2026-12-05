@@ -40,6 +40,8 @@ hirsel-intern = { path = "../hirsel-intern" }
 [dev-dependencies]
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "std"] }
 hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 hirsel-core-eval = { path = "../hirsel-core-eval", features = ["map-observation"] }
 llvm-sys = { version = "=231.0.1", default-features = false, features = ["strict-versioning", "force-dynamic"] }
 object = { version = "=0.40.0", default-features = false, features = ["elf", "read_core", "std", "write", "build"] }

@@ -70,6 +70,7 @@ FIXED = (
     "//:store-restore-directory", "//:store-archive-recovery", "//:store-host-recovery",
     "//:core-sdk-recovery", "//:hirsel-cli-unittest", "//:hirsel-pkg-unittest",
     "//:hirsel-core-net-unittest", "//:test-wasm32-compute-dx",
+    "//:hirsel-core-program-tests-test-wasm_differential", "//:test-wasm-parity-smoke",
 )
 DESCRIPTION = 140
 # More affected leaves than this beyond the fixed set make tier M run the fixed set only (B1 measured
