@@ -706,9 +706,9 @@ fn sleeps(c: Clock) -> Result[(), ()] waits {
 
 /// Law (cli.md, "Test rounds and explanation"): `--explain` stores its snapshot under the
 /// digest it prints, and `--since DIGEST` reports the one leaf whose module
-/// changed (its body, and its annex: a leaf's site positions are read from
-/// its module's source), on the path from the test that reaches it, and no
-/// change for a test that does not.
+/// changed, on the path from the test that reaches it, and no change for a
+/// test that does not. The edit keeps every position, so the leaf's body
+/// changes and its annex (each site's file, line and column) does not.
 /// Bug: a closure's leaves read from the other snapshot's leaf table, which
 /// reports leaves that did not change (or misses one that did).
 #[test]
@@ -786,7 +786,7 @@ fn b_reaches() -> Result[(), ()] { if help.helper(1u64) == 1u64 { Ok(()) } else 
                 main("b_reaches"),
                 vec![(
                     helper.clone(),
-                    serde_json::json!(["body", "annex"]),
+                    serde_json::json!(["body"]),
                     vec![main("b_reaches"), helper]
                 )]
             ),

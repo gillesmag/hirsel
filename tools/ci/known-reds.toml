@@ -303,9 +303,3 @@ first_red = "585c2a94"
 ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
-
-[reds."//:hirsel-test-runner-unittest-shard-1"]
-# --explain --since reports [body], expects [body, annex] (pass_native.rs:781): the annex cut.
-ticket = "orchestrators/compiler/briefs/leaf-edit-slices-3-6.md"
-owner = "Compiler"
-first_red = "5183b41f"
